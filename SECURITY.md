@@ -16,7 +16,7 @@ English below: [English](#english)
 
 보안 수정은 최신 릴리스에만 들어가요. 아직 0.x 버전이라 이전 버전은 따로 고치지 않아요.
 
-앱이 새 버전을 확인해 주지만 설치는 직접 눌러야 해요. 설정 → 정보에서 '시작할 때 확인'을 꺼 두셨다면 Homebrew로 업데이트하거나 [Releases](https://github.com/dinggi5/kura/releases)를 Watch 해 두세요.
+앱이 새 버전을 확인해 주지만 설치는 직접 눌러야 해요. 설정 → 정보에서 '시작할 때 확인'을 꺼 두셨다면 [Releases](https://github.com/dinggi5/kura/releases)를 Watch 해 두세요. Homebrew로 설치했어도 `brew upgrade`만으로는 Kura가 올라가지 않아요. 앱이 스스로 업데이트하는 캐스크라서 `brew upgrade --cask --greedy dinggi5/tap/kura`처럼 `--greedy`를 붙여야 해요.
 
 ## 특히 알고 싶은 것
 
@@ -64,7 +64,7 @@ Kura는 [GitHub Releases](https://github.com/dinggi5/kura/releases)와 Homebrew 
 
 직접 확인하고 싶다면 릴리스의 `latest.json`에 든 서명과 `src-tauri/tauri.conf.json`의 `plugins.updater.pubkey`를 대조해 보세요. 둘 다 공개돼 있어요.
 
-업데이트를 아예 쓰고 싶지 않다면 확인을 끄고, 새 버전은 Releases나 Homebrew에서 직접 받아 설치하면 돼요.
+업데이트를 아예 쓰고 싶지 않다면 확인을 끄고, 새 버전은 Releases에서 직접 받거나 `brew upgrade --cask --greedy dinggi5/tap/kura`로 설치하면 돼요.
 
 ---
 
@@ -76,7 +76,7 @@ Kura handles private keys. If you find a vulnerability, please report it private
 
 Use Security → Report a vulnerability on this repository, or email `dinggi5@proton.me`. This is a one-person project, so I aim to reply within a week. If you don't hear back, please send it again. Please don't publish details until a fix ships. I'm happy to credit you in the release notes. There's no bug bounty.
 
-Security fixes go into the latest release only.
+Security fixes go into the latest release only. If you turn off the update check, watch Releases. With Homebrew, plain `brew upgrade` skips Kura because the cask updates itself; use `brew upgrade --cask --greedy dinggi5/tap/kura`.
 
 ### What I most want to hear about
 
