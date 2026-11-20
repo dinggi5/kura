@@ -462,7 +462,7 @@ info "커밋 $GIT_SHA"
 
 # 태그 v<버전> 이 이 배포본의 소스와 맞는지.
 #
-# README 는 "git checkout v0.1.0 으로 배포본과 같은 소스를 받는다"고 약속한다.
+# CONTRIBUTING.md 는 "마지막 태그를 checkout 하면 배포본과 같은 소스"라고 약속한다.
 # 이 약속이 깨지는 길이 셋인데, 셋 다 나온 DMG 는 서명·공증 검사를 멀쩡히 통과하므로
 # 어디서도 안 걸린다 → 게이트로 막는다.
 #
@@ -1213,7 +1213,7 @@ EOF
     info "태그 $VERSION_TAG → $GIT_SHA"
   fi
   # 원격 태그가 **다른 커밋**을 가리키면 덮어쓰지 않는다. 이미 나간 릴리스의 소스를
-  # 바꾸는 짓이고, README 의 "git checkout <태그> = 배포본 소스" 약속을 깬다.
+  # 바꾸는 짓이고, CONTRIBUTING.md 의 "git checkout <태그> = 배포본 소스" 약속을 깬다.
   REMOTE_TAG_LINE="$(git ls-remote --tags origin "refs/tags/$VERSION_TAG" "refs/tags/$VERSION_TAG^{}" || die "원격 태그를 확인하지 못했다")"
   # 애노테이트 태그면 ^{} 줄이 실제 커밋이다. 우리는 가벼운 태그를 쓰지만, 원격에 어떤
   # 종류가 있든 커밋으로 비교해야 "다른 커밋을 가리킨다"를 제대로 잡는다.
