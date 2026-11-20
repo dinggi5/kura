@@ -11,11 +11,11 @@ English below: [English](#english)
 ```bash
 git clone https://github.com/dinggi5/kura.git
 cd kura
-git checkout v<버전>
+git checkout v0.5.2   # Releases 의 최신 버전으로 바꾸세요
 npm ci
 ```
 
-`<버전>`에는 [Releases](https://github.com/dinggi5/kura/releases/latest)에 나온 최신 버전을 넣으세요. 릴리스 태그는 배포한 앱을 빌드한 커밋에 찍혀 있어서, 배포된 앱과 같은 소스를 받을 수 있어요. 개발 중인 최신 코드를 보려면 이 줄을 빼세요. `npm ci`는 `package-lock.json`에 적힌 버전 그대로 설치해요.
+버전은 [Releases](https://github.com/dinggi5/kura/releases/latest)에 나온 최신 버전을 넣으세요. 릴리스 태그는 배포한 앱을 빌드한 커밋에 찍혀 있어서, 배포된 앱과 같은 소스를 받을 수 있어요. 개발 중인 최신 코드를 보려면 이 줄을 빼세요. `npm ci`는 `package-lock.json`에 적힌 버전 그대로 설치해요.
 
 개발 모드로 실행하려면:
 
@@ -94,7 +94,7 @@ You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20.19+ or 2
 ```bash
 git clone https://github.com/dinggi5/kura.git
 cd kura
-git checkout v<version>
+git checkout v0.5.2   # replace with the latest version on Releases
 npm ci
 ```
 
