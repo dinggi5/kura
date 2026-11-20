@@ -11,11 +11,11 @@ English below: [English](#english)
 ```bash
 git clone https://github.com/dinggi5/kura.git
 cd kura
-git checkout "$(git describe --tags --abbrev=0)"
+git checkout v<버전>
 npm ci
 ```
 
-`git checkout` 줄은 마지막 릴리스 태그로 옮겨 가요. 배포된 앱과 같은 소스를 받으려면 이 줄을 두고, 개발 중인 최신 코드를 보려면 빼세요. `npm ci`는 `package-lock.json`에 적힌 버전 그대로 설치해요.
+`<버전>`에는 [Releases](https://github.com/dinggi5/kura/releases/latest)에 나온 최신 버전을 넣으세요. 릴리스 태그는 배포한 앱을 빌드한 커밋에 찍혀 있어서, 배포된 앱과 같은 소스를 받을 수 있어요. 개발 중인 최신 코드를 보려면 이 줄을 빼세요. `npm ci`는 `package-lock.json`에 적힌 버전 그대로 설치해요.
 
 개발 모드로 실행하려면:
 
@@ -94,11 +94,11 @@ You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20.19+ or 2
 ```bash
 git clone https://github.com/dinggi5/kura.git
 cd kura
-git checkout "$(git describe --tags --abbrev=0)"
+git checkout v<version>
 npm ci
 ```
 
-The `git checkout` line moves to the latest release tag, so you build the same source as the released app. Leave it out for the latest development code. `npm ci` installs exactly the versions in `package-lock.json`.
+Use the latest version shown on [Releases](https://github.com/dinggi5/kura/releases/latest). Release tags sit on the commit each release was built from, so you get the same source as the released app. Leave the line out for the latest development code. `npm ci` installs exactly the versions in `package-lock.json`.
 
 Run in development mode with `npm run tauri dev`, or build and install the app:
 
