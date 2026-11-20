@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.dinggi5/kura",
   "title": "Kura",
-  "description": "A local crypto wallet for AI agents — Base, Arc, x402, AI, MCP",
+  "description": "A wallet on your Mac that lets AI agents pay over x402 on Base or Arc, with your approval",
   "version": "0.5.2",
   "websiteUrl": "https://dinggi5.github.io/kura/",
   "repository": {

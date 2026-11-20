@@ -3,8 +3,8 @@
   "name": "kura",
   "display_name": "Kura",
   "version": "0.5.2",
-  "description": "A local Ethereum wallet for AI agents on Base and Arc (Circle's USDC-native L1) — read balances, pay with x402. The key never leaves this Mac.",
-  "long_description": "Connects to the installed Kura app to read balances and history, and to **ask** for payments. By default a payment only goes out after the app opens an approval window and a human approves it with their password (automatic approval without a password happens only if the user turned autopay on themselves, and only within an unlocked session, a small limit, and a trusted address). Passwords and recovery phrases are typed in the app alone — they never enter a conversation or a config file.\n\nThis extension contains no executable. It verifies and runs the signed, notarized binary inside the installed Kura.app. Install Kura first: https://github.com/dinggi5/kura",
+  "description": "A wallet on your Mac that lets AI agents pay with USDC over x402, on Base or Arc. By default you approve each payment, and the key stays on your Mac.",
+  "long_description": "Connects to the installed Kura app to read balances and history and to request payments. A payment goes out only after the app shows an approval window and a person approves it with their password. The one exception is autopay, which the user has to turn on, and which covers only an unlocked session, a small limit and trusted addresses. Passwords and recovery words are typed only in the app, never in a conversation or a config file.\n\nThis extension contains no executable. It checks the signed, notarized binary inside the installed Kura.app and runs it, so install Kura first: https://github.com/dinggi5/kura",
   "author": {
     "name": "dinggi5",
     "url": "https://github.com/dinggi5"
@@ -41,19 +41,19 @@
     },
     {
       "name": "request_payment",
-      "description": "Ask to pay — by default a human approves it with their password in the app (automatic only within the autopay limit and trusted addresses, if turned on)"
+      "description": "Request a payment to an address. A person approves it in the app, unless autopay is on and the payment fits its limit and trusted addresses"
     },
     {
       "name": "x402_fetch",
-      "description": "Fetch an x402 paid resource — if payment is required, the same approval rules apply"
+      "description": "Fetch a URL or API that may charge over x402. If it asks for payment, the same approval rules apply"
     },
     {
       "name": "x402_resubmit",
-      "description": "Re-send the proof of an x402 payment the wallet already broadcast, to get the content — no new payment"
+      "description": "Re-send the proof of an x402 payment the wallet already put on-chain, to get the content. No new payment"
     },
     {
       "name": "lookup_agent",
-      "description": "Read an agent's ERC-8004 record on-chain (read only) — registration is permissionless, so it is a claim, not proof of safety"
+      "description": "Read an agent's ERC-8004 record on-chain (read only). Anyone can register, so a record is a claim, not proof of safety"
     }
   ],
   "keywords": [
