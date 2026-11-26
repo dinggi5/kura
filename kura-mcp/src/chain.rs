@@ -4,7 +4,7 @@
 // 공유 크레이트를 만들지 않는 게 이 프로젝트의 정책: Tauri 빌드 위험 0). 활성 체인은 GUI 와
 // 공유하는 settings.json 의 chain_id 로 **런타임 선택**한다(두 프로세스가 자동으로 같은 체인).
 // 그 선택 판정과 체인 ID·데이터 파일 이름 규칙은 shared/policy.rs 를 GUI 와 **같은 소스로**
-// 컴파일한다(개발 56) — 사본으로 남는 건 ChainConfig 의 나머지 값(RPC·주소·x402 표기)뿐이다.
+// 컴파일한다 — 사본으로 남는 건 ChainConfig 의 나머지 값(RPC·주소·x402 표기)뿐이다.
 
 use alloy::primitives::{address, Address};
 
@@ -23,7 +23,7 @@ pub struct ChainConfig {
     pub usdc_decimals: u8,
     /// USDC(FiatToken)의 EIP-712 도메인 이름/버전 — src-tauri/src/chain.rs 와 같은 값.
     /// MCP 는 서명하지 않지만, 서버가 결제 요구에 붙여 보내는 `extra`(어느 도메인에 서명하라)가
-    /// 우리가 실제로 서명할 도메인과 같은지 대조하는 데 쓴다 (개발 50 — x402 extra 가드).
+    /// 우리가 실제로 서명할 도메인과 같은지 대조하는 데 쓴다 (x402 extra 가드).
     pub usdc_eip712_name: &'static str,
     pub usdc_eip712_version: &'static str,
     /// x402 네트워크 표기 — V1 단축명(있는 체인만)과 V2 CAIP-2 (서버가 둘 중 하나로 제시).
@@ -31,13 +31,13 @@ pub struct ChainConfig {
     /// 요구가 빈 문자열과 같다고 판정돼 **아무 체인 요구나 통과**하므로 Option 이어야 한다.
     pub x402_network_v1: Option<&'static str>,
     pub x402_network_caip2: &'static str,
-    /// **네이티브(가스) 토큰이 위 USDC 와 같은 자산인가** (개발 50, Arc). 자세한 배경은
+    /// **네이티브(가스) 토큰이 위 USDC 와 같은 자산인가** (Arc). 자세한 배경은
     /// src-tauri/src/chain.rs 의 같은 필드 주석 참고 — 한 잔액에 인터페이스가 둘(18dp/6dp)이라
     /// "USDC + 가스 토큰"을 따로 세면 같은 돈을 두 번 세게 된다. MCP 는 잔액 보고 문구에 쓴다.
     pub native_is_usdc: bool,
     /// 익스플로러 트랜잭션 URL 접두사 (뒤에 tx 해시를 붙인다).
     pub explorer_tx_prefix: &'static str,
-    /// ERC-8004 IdentityRegistry (개발 47). `None` = 이 체인엔 레지스트리가 없다 →
+    /// ERC-8004 IdentityRegistry. `None` = 이 체인엔 레지스트리가 없다 →
     /// 에이전트 신원 조회를 아예 안 한다(예: 아직 배포 안 된 신규 체인).
     pub erc8004_identity: Option<Address>,
     /// ERC-8004 ReputationRegistry — 피드백 클라이언트 수 조회용. 없으면 피드백은 0으로 둔다.
@@ -76,16 +76,16 @@ pub const BASE_MAINNET: ChainConfig = ChainConfig {
     native_is_usdc: false,
 };
 
-/// Arc 테스트넷 (Circle L1, 개발 50). USDC 가 네이티브 가스 토큰인 체인.
+/// Arc 테스트넷 (Circle L1). USDC 가 네이티브 가스 토큰인 체인.
 ///
 /// x402: **V1 단축명이 없다** — 이 체인을 아는 서버는 CAIP-2 `eip155:5042002` 로만 제시한다.
-/// ⚠️ 개발 50 시점에 이 네트워크를 지원하는 페이실리테이터는 Circle Gateway 하나뿐인데, 그쪽은
+/// ⚠️ 이 네트워크를 지원하는 페이실리테이터는 Circle Gateway 하나뿐인데, 그쪽은
 /// USDC EIP-3009 가 아니라 **GatewayWallet 도메인**에 서명하라고 요구한다(우리 형식과 다름).
 /// 그래서 Arc 결제는 "서명 경로는 서 있지만 받아 줄 상대가 아직 없다" 상태다 — 서버가 우리 형식으로
 /// 제시하면 그대로 동작하고, Gateway 형식으로 제시하면 x402.rs 의 extra 가드가 걸러 낸다.
 ///
 /// ERC-8004 레지스트리는 **Base Sepolia 와 같은 주소로 Arc 테스트넷에도 있다**(결정론적 배포).
-/// 개발 50 에서 두 주소 모두 Arc RPC 로 `getVersion()` = "2.0.0" 실응답 확인 — 그래서 Some 이다.
+/// 두 주소 모두 Arc RPC 로 `getVersion()` = "2.0.0" 실응답 확인 — 그래서 Some 이다.
 pub const ARC_TESTNET: ChainConfig = ChainConfig {
     chain_id: policy::ARC_TESTNET_ID,
     default_rpc: "https://rpc.testnet.arc.network",
@@ -101,17 +101,17 @@ pub const ARC_TESTNET: ChainConfig = ChainConfig {
     native_is_usdc: true,
 };
 
-/// Arc 메인넷 (Circle L1, 실제 자금, 개발 62). 2026-09-16 공개. USDC 가 네이티브 가스인 건 테스트넷과 같다.
+/// Arc 메인넷 (Circle L1, 실제 자금). 2026-09-16 공개. USDC 가 네이티브 가스인 건 테스트넷과 같다.
 /// 체인 값의 출처(전부 공식 RPC 실응답)는 src-tauri/src/chain.rs 의 ARC_MAINNET 주석.
 ///
 /// x402: 테스트넷과 같이 **V1 단축명이 없다** — CAIP-2 `eip155:5042` 로만 매칭한다.
-/// ⚠️ 개발 62 시점에도 이 체인을 우리 형식(USDC EIP-3009 도메인)으로 정산해 주는 페이실리테이터는 없다.
+/// ⚠️ 이 체인을 우리 형식(USDC EIP-3009 도메인)으로 정산해 주는 페이실리테이터는 없다.
 /// Circle Gateway 메인넷(`gateway-api.circle.com/v1/x402/supported`)이 `eip155:5042` 를 올렸지만 여전히
 /// `extra:{name:"GatewayWalletBatched", version:"1", verifyingContract:"0x7777…00ee"}` 다 — x402.rs 의 extra
 /// 가드가 걸러 낸다. x402.org 페이실리테이터는 테스트넷 전용(Arc 없음). 「서명 경로는 서 있고 받아 줄 상대가
 /// 없다」는 상태가 메인넷에서도 그대로다.
 ///
-/// ERC-8004: **Base 메인넷과 같은 주소**(테스트넷 쌍이 아니라 메인넷 쌍)로 있다 — 개발 62 에서 두 주소 모두
+/// ERC-8004: **Base 메인넷과 같은 주소**(테스트넷 쌍이 아니라 메인넷 쌍)로 있다 — 두 주소 모두
 /// 메인넷 RPC 로 `getVersion()` = "2.0.0" 실응답, 테스트넷 쌍 주소엔 코드가 없음(`eth_getCode` = 0x).
 pub const ARC_MAINNET: ChainConfig = ChainConfig {
     chain_id: policy::ARC_MAINNET_ID,
@@ -137,7 +137,7 @@ fn selected_chain_id() -> u64 {
 fn env_chain_id() -> Option<u64> {
     // 환경변수 우선 — 테스트·스크립트가 사용자의 라이브 settings.json 에 의존하지 않게 체인을 고정한다.
     // GUI 와 다른 (정상) 체인을 가리키더라도, 결제 요청에 각인된 chain_id 를 GUI 가 승인 시 대조해
-    // 거부하므로(개발 20 가드) 잘못된 체인으로 송금되지 않는다. 단, **잘못/미지원 값은 조용히
+    // 거부하므로 잘못된 체인으로 송금되지 않는다. 단, **잘못/미지원 값은 조용히
     // settings 로 폴백하지 않는다** — 오타(예: "84532x")가 사용자 의도와 다른 체인(메인넷=실돈)으로
     // 조용히 동작하는 footgun 을 막으려고, 명시 override 가 유효하지 않으면 즉시 종료한다.
     if let Some(v) = std::env::var("KURA_CHAIN_ID")
@@ -185,11 +185,11 @@ fn settings_chain_id() -> u64 {
     }
 }
 
-/// **환경변수가 settings 와 다른 체인을 강제하고 있는가** (개발 49).
+/// **환경변수가 settings 와 다른 체인을 강제하고 있는가**.
 ///
 /// `KURA_CHAIN_ID` 는 체인만 바꾸고 `settings.json` 의 `rpc_url` 은 그대로 뒀다 → 커스텀 RPC
 /// (또는 프리셋 RPC)를 쓰는 사람이 이 환경변수로 체인을 넘기면 **딴 체인의 RPC 에 이 체인의
-/// 컨트랙트를 묻는 꼴**이 되어 잔액 조회가 `returned no data ("0x")` 로 죽는다(개발 48 실측).
+/// 컨트랙트를 묻는 꼴**이 되어 잔액 조회가 `returned no data ("0x")` 로 죽는다(실측).
 /// GUI 로 체인을 바꾸면 프리셋이 새 체인으로 재매핑되므로 정상 — 환경변수 경로만의 함정이다.
 ///
 /// 두 체인이 **같으면 false** — 그때 rpc_url 은 이 체인의 것이 맞으니 그대로 존중한다.
@@ -224,7 +224,7 @@ mod tests {
 
     /// 레지스트리 주소를 문자로 못박는다 — 하드코딩한 컨트랙트 주소의 오타는 조용히
     /// **엉뚱한 컨트랙트를 신뢰 근거로 읽는** 실패라, 눈으로 못 잡는다.
-    /// 값 출처: erc-8004/erc-8004-contracts 공식 배포 목록 + 개발 47에서 두 체인 모두
+    /// 값 출처: erc-8004/erc-8004-contracts 공식 배포 목록 + 두 체인 모두
     /// 온체인 `getVersion()` = "2.0.0" 실응답으로 교차 확인.
     #[test]
     fn erc8004_registry_addresses_are_pinned() {
@@ -246,14 +246,14 @@ mod tests {
         );
         // 두 체인의 레지스트리는 서로 다르다(체인별 배포) — 한쪽을 복사하다 생기는 사고 방지.
         assert_ne!(BASE_MAINNET.erc8004_identity, BASE_SEPOLIA.erc8004_identity);
-        // Arc 테스트넷은 **Base Sepolia 와 같은 주소**다(결정론적 배포 — 개발 50 에서 Arc RPC 로
+        // Arc 테스트넷은 **Base Sepolia 와 같은 주소**다(결정론적 배포 — Arc RPC 로
         // getVersion()="2.0.0" 실응답 확인). 우연히 같은 게 아니라 그래야 맞는 값이다.
         assert_eq!(ARC_TESTNET.erc8004_identity, BASE_SEPOLIA.erc8004_identity);
         assert_eq!(
             ARC_TESTNET.erc8004_reputation,
             BASE_SEPOLIA.erc8004_reputation
         );
-        // Arc 메인넷은 **Base 메인넷 쌍**과 같다(개발 62 메인넷 RPC getVersion()="2.0.0" 실응답; 테스트넷 쌍
+        // Arc 메인넷은 **Base 메인넷 쌍**과 같다(메인넷 RPC getVersion()="2.0.0" 실응답; 테스트넷 쌍
         // 주소엔 코드 없음). 테스트넷 상수를 복사하다 테스트넷 쌍을 남기면 조회가 늘 「없음」이 된다.
         assert_eq!(ARC_MAINNET.erc8004_identity, BASE_MAINNET.erc8004_identity);
         assert_eq!(
@@ -263,7 +263,7 @@ mod tests {
         assert_ne!(ARC_MAINNET.erc8004_identity, ARC_TESTNET.erc8004_identity);
     }
 
-    /// Arc 메인넷 상수 회귀 가드 (개발 62). 전부 공식 RPC 실응답을 옮겨 적은 값(src-tauri ARC_MAINNET 주석).
+    /// Arc 메인넷 상수 회귀 가드. 전부 공식 RPC 실응답을 옮겨 적은 값(src-tauri ARC_MAINNET 주석).
     #[test]
     fn arc_mainnet_constants_are_pinned() {
         assert_eq!(ARC_MAINNET.chain_id, 5042);
@@ -290,7 +290,7 @@ mod tests {
         );
     }
 
-    /// Arc 테스트넷 상수 회귀 가드 (개발 50). 전부 라이브 RPC 실응답을 옮겨 적은 값.
+    /// Arc 테스트넷 상수 회귀 가드. 전부 라이브 RPC 실응답을 옮겨 적은 값.
     #[test]
     fn arc_testnet_constants_are_pinned() {
         assert_eq!(ARC_TESTNET.chain_id, 5_042_002);
@@ -312,7 +312,7 @@ mod tests {
     }
 
     // policy::SUPPORTED_CHAIN_IDS 와 이 크레이트의 체인 셋(active_chain 의 match·env_chain_id 의 검사)이
-    // 같은 집합이어야 한다(개발 57) — policy 는 이 목록으로 「chain_id 를 못 알아보는 파일의 지정 RPC 를
+    // 같은 집합이어야 한다 — policy 는 이 목록으로 「chain_id 를 못 알아보는 파일의 지정 RPC 를
     // 버릴지」 정한다. src-tauri 의 같은 테스트와 짝.
     #[test]
     fn supported_chain_ids_match_this_crate() {

@@ -2,7 +2,7 @@
 
 export type WalletInfo = { address: string };
 
-/** 계정 하나 (개발 54) — 같은 시드의 HD 파생 인덱스(m/44'/60'/0'/0/n) + 주소 + 사람이 붙인 이름.
+/** 계정 하나 — 같은 시드의 HD 파생 인덱스(m/44'/60'/0'/0/n) + 주소 + 사람이 붙인 이름.
  *  label 이 빈 값이면 화면이 「계정 N」(N = index+1)으로 부른다. */
 export type Account = { index: number; address: string; label: string };
 
@@ -18,7 +18,7 @@ export type WalletStatus = {
 };
 
 /** 잔액. `eth` = 네이티브(가스) 토큰 — **가스가 곧 USDC 인 체인(Arc)에선 백엔드가 아예 안 보낸다**
- *  (개발 50). 같은 잔액을 18dp 로 한 번 더 담으면 화면이 같은 돈을 두 번 세기 때문이다. */
+ * . 같은 잔액을 18dp 로 한 번 더 담으면 화면이 같은 돈을 두 번 세기 때문이다. */
 export type Balances = { eth?: string; usdc: string };
 
 export type Settings = {
@@ -36,21 +36,21 @@ export type Settings = {
   lock_on_blur: boolean;
   /** 자율 결제 알림: 비번 없이 자동 승인된 결제를 OS 알림으로 사후 통지. */
   notify_auto: boolean;
-  /** 알림에서 금액 숨기기 (개발 46) — 켜면 알림 제목이 금액 없이 「자율 결제」로만 뜬다. */
+  /** 알림에서 금액 숨기기 — 켜면 알림 제목이 금액 없이 「자율 결제」로만 뜬다. */
   notify_hide_amount: boolean;
   /** 자율 결제는 신뢰 주소(비번으로 승인한 적 있는 주소)만. */
   auto_trusted_only: boolean;
   /** 활성 체인 ID — 8453=Base 메인넷 / 84532=Base Sepolia / 5042002=Arc 테스트넷 / 5042=Arc 메인넷.
    *  체인별로 사용액·내역·신뢰목록 파일이 분리된다(한도는 settings.json 하나 — 모든 체인 공통). 목록은 lib/chain.ts 의 CHAINS 가 정본. */
   chain_id: number;
-  /** ERC-8004 에이전트 신원 조회 (개발 47). AI 가 에이전트 번호를 주면 온체인 기록과 대조해
+  /** ERC-8004 에이전트 신원 조회. AI 가 에이전트 번호를 주면 온체인 기록과 대조해
    *  승인 창에 사실 한 줄을 붙인다. 읽기 전용·온체인만(웹 fetch 없음). 기본 켜짐. */
   agent_lookup: boolean;
-  /** 시작 시 업데이트 자동 확인 (개발 31). 읽기 전용으로만 쓴다 — 변경은 set_auto_check_update. */
+  /** 시작 시 업데이트 자동 확인. 읽기 전용으로만 쓴다 — 변경은 set_auto_check_update. */
   auto_check_update: boolean;
 };
 
-/** 백엔드가 찾은 업데이트 (개발 31). 사람이 설치를 누르기 전에 보는 값 = 판단 근거 전부. */
+/** 백엔드가 찾은 업데이트. 사람이 설치를 누르기 전에 보는 값 = 판단 근거 전부. */
 export type UpdateInfo = {
   version: string;
   current_version: string;
@@ -78,7 +78,7 @@ export type HistoryEntry = {
   token: string;
   to: string;
   amount: string;
-  status: string; // "sent"|"blocked"|"failed"|"signed"(x402 정산 대기)|"settled"(x402 정산됨)|"settle_failed"|"unknown"(전송 확인 필요, 개발 66)|"received"(입금, 개발 69 — to=보낸 주소, detail=tx 해시)|"reverted"(체인에서 되돌려짐, 개발 71)|"expired"(x402 서명이 안 쓰이고 만료, 개발 71)
+  status: string; // "sent"|"blocked"|"failed"|"signed"(x402 정산 대기)|"settled"(x402 정산됨)|"settle_failed"|"unknown"(전송 확인 필요)|"received"(입금 — to=보낸 주소, detail=tx 해시)|"reverted"(체인에서 되돌려짐)|"expired"(x402 서명이 안 쓰이고 만료)
   detail: string;
   /** x402 정산 tx 해시. 정산 전엔 빈 값. */
   settle_tx?: string;
@@ -89,7 +89,7 @@ export type HistoryEntry = {
  *  domain: match | differs | unknown */
 export type CheckResult = "match" | "differs" | "unset" | "unknown";
 
-/** ERC-8004 대조 결과 (개발 47) — MCP 가 **온체인만** 읽어 대조까지 마친 사실.
+/** ERC-8004 대조 결과 — MCP 가 **온체인만** 읽어 대조까지 마친 사실.
  *
  * ⚠️ 여기엔 "안전/검증됨"이 없고 앞으로도 없어야 한다. ERC-8004 등록은 무허가라 누구나 아무
  * 이름·도메인·지갑을 적을 수 있고 피드백도 누구나 남긴다. 화면은 **일치·다름·모름**만 말한다.
@@ -121,31 +121,31 @@ export type PaymentRequest = {
   memo: string;
   created: number;
   /** "transfer"(온체인 송금) | "x402"(EIP-3009 오프체인 서명) |
-   *  "x402-direct"(EIP-3009 인가를 지갑이 **직접 체인에 올린다** — 개발 64, 가스가 USDC 인 체인).
+   *  "x402-direct"(EIP-3009 인가를 지갑이 **직접 체인에 올린다**, 가스가 USDC 인 체인).
    *  없으면 transfer. */
   kind?: string;
   /** x402일 때 결제 대상 리소스 URL. */
   resource?: string;
   /** 요청 생성 시점의 체인 ID. 승인 시 현재 활성 체인과 다르면 백엔드가 거부. */
   chain_id?: number;
-  /** 요청 생성 시점의 활성 계정 (개발 54) — 파생 인덱스 + 주소. 승인 시 지금 계정과 다르면
+  /** 요청 생성 시점의 활성 계정 — 파생 인덱스 + 주소. 승인 시 지금 계정과 다르면
    *  백엔드가 거부하고, 같으면 승인 전체를 그 계정으로 고정한다. from 이 비면 옛 요청(검사 없음). */
   account?: number;
   from?: string;
   /** ERC-8004 대조 결과 — AI 가 에이전트 번호를 함께 준 x402 결제에만 붙는다.
    *  없으면 승인 창은 예전 그대로다(말할 사실이 있을 때만 한 줄이 붙는다). */
   agent?: AgentTrust;
-  /** 이 시각(유닉스 초)이 지나면 앱이 제출하지 않는다 (개발 76) — seed 모드 x402 직접 제출만. 0·없음 = 만든 시각 + 5분. */
+  /** 이 시각(유닉스 초)이 지나면 앱이 제출하지 않는다 — seed 모드 x402 직접 제출만. 0·없음 = 만든 시각 + 5분. */
   approve_by?: number;
 };
 
 export type AgentStatus = { connected: boolean; client: string };
 
-/** AI 연결 화면(개발 35) 감지 상태 — 전부 로컬 파일 감지, 최종 진실은 AgentStatus. */
+/** AI 연결 화면 감지 상태 — 전부 로컬 파일 감지, 최종 진실은 AgentStatus. */
 export type ConnectStatus = {
   desktop_installed: boolean;
   desktop_ext_installed: boolean;
-  /** 확장은 깔려 있는데 Claude 데스크톱 설정에서 꺼 둠(개발 74) — 「준비됨」이 아니다. */
+  /** 확장은 깔려 있는데 Claude 데스크톱 설정에서 꺼 둠 — 「준비됨」이 아니다. */
   desktop_ext_disabled: boolean;
   cli_path: string | null;
   /** kura 등록이 있고 command 가 이 빌드의 kura-mcp 경로와 일치. */
@@ -161,12 +161,12 @@ export type ConnectStatus = {
   /**
    * 임시 위치 실행이라 **설치본** 경로를 등록하게 되는데 그 설치본이 이 앱과 다른
    * 버전일 때, 그 설치본 버전. AI 에 붙을 kura-mcp 는 설치본 안의 것이라 화면과
-   * 실물이 갈린다 (코덱스 개발38 2차 P2). 같거나 못 읽으면 null.
+   * 실물이 갈린다. 같거나 못 읽으면 null.
    */
   installed_version_mismatch: string | null;
 };
 
-/** connect_claude_code 가 실패할 때 주는 모양 (코덱스 개발38 2차 P2). */
+/** connect_claude_code 가 실패할 때 주는 모양. */
 export type ConnectError = {
   message: string;
   /**

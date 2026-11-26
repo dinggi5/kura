@@ -1,9 +1,9 @@
-// AI 연결 화면 (개발 35) — 지금까지 앱 밖(릴리스 페이지의 .mcpb, 터미널의 claude mcp add)에
+// AI 연결 화면 — 지금까지 앱 밖(릴리스 페이지의 .mcpb, 터미널의 claude mcp add)에
 // 있던 연결을 앱 안으로 들인다: 설치 → 지갑 생성 → 연결이 이 창 안에서 끝난다.
 //
 // 감지(설치·등록)는 3초 폴링 — 전부 로컬 파일 읽기라 싸고, 사용자가 Claude 쪽에서
 // '설치'를 누르고 돌아오면 화면이 스스로 따라잡는다. 맨 위 상태 카드는 배지와 같은 셋이다
-// (개발 74): 쓰는 중(하트비트) / 준비됨(등록이 살아 있음) / 연결 필요.
+//: 쓰는 중(하트비트) / 준비됨(등록이 살아 있음) / 연결 필요.
 
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -38,7 +38,7 @@ function CodeBox({ text }: { text: string }) {
 }
 
 /** 임시 실행(디스크 이미지 등) + 설치본이 다른 버전일 때의 경고
- *  (코덱스 개발38 2차 P2 · 자리는 개발44 2차 P2).
+ * .
  *
  *  🔴 클라이언트 카드 **안**에 두면 안 된다. 처음엔 "등록 안 된 Claude Code" 와
  *  "다른 AI 앱" 두 갈래에만 넣었는데, 정작 흔한 경우들이 다 빠졌다:
@@ -119,7 +119,7 @@ export function ConnectScreen({
   onClose,
 }: {
   agent: AgentStatus;
-  /** 「준비됨」(개발 74) — 배지와 같은 값. 이 화면은 3초마다 자기 감지를 따로 돌린다. */
+  /** 「준비됨」 — 배지와 같은 값. 이 화면은 3초마다 자기 감지를 따로 돌린다. */
   ready: boolean | null;
   onClose: () => void;
 }) {
@@ -185,20 +185,20 @@ export function ConnectScreen({
   };
 
   // 수동 등록 명령. mcp_path 는 이 빌드의 실제 사이드카 경로 — dev 에서도 맞는 걸 보여준다.
-  // 셸 인용(코덱스 개발35 2차): 앱이 공백 든 경로에 있으면 인용 없는 복사 명령이 경로를
+  // 셸 인용: 앱이 공백 든 경로에 있으면 인용 없는 복사 명령이 경로를
   // 여러 인자로 쪼개 command 가 반토막 난 채 등록된다. 작은따옴표로 감싸고 안의 '는 탈출.
   const mcpPath = status?.mcp_path ?? "/Applications/Kura.app/Contents/MacOS/kura-mcp";
   const shellQuoted = `'${mcpPath.replace(/'/g, `'\\''`)}'`;
   const cliCommand = `claude mcp add --scope user kura -- ${shellQuoted}`;
   // 등록 대행이 실패했을 때의 수동 명령. 실패 시 옛 등록을 원복해 두므로(백엔드) kura
-  // 항목이 남아 있을 수 있고, bare add 는 "already exists" 로 거부된다(코덱스 개발38 1차)
+  // 항목이 남아 있을 수 있고, bare add 는 "already exists" 로 거부된다
   // — 지우고 다시 등록하는 시퀀스로 안내한다(항목이 없으면 remove 만 실패하고 add 는 된다).
   const reRegisterCommand = `claude mcp remove --scope user kura; ${cliCommand}`;
   // 임시 위치(디스크 이미지·Translocation) 실행 + 설치본 없음 — 등록할 유효 경로 자체가
   // 없다. 이 상태에선 모든 클라이언트 카드가 경로 대신 "옮기기" 안내를 보여준다.
   const tempNoPath = !!status?.temp_location && !status.mcp_path;
   // 임시 실행이라 설치본 경로를 등록하는데, 그 설치본이 이 앱과 다른 버전인 경우
-  // (코덱스 개발38 2차 P2). 등록 자체는 막지 않는다 — 설치본 경로가 어차피 오래 갈
+  //. 등록 자체는 막지 않는다 — 설치본 경로가 어차피 오래 갈
   // 유일한 경로다. 다만 지금 AI 에 붙을 바이너리가 이 화면과 다른 버전이라는 건 말한다.
   const staleInstall = status?.installed_version_mismatch ?? null;
   // 대행 실패 때 백엔드가 준 "옛 등록 되살리기" 명령. 지역 const 로 받아야 JSX 안에서
@@ -448,7 +448,7 @@ export function ConnectScreen({
                   </button>
                   {/* 🔴 위 시퀀스의 remove 는 우리가 방금 되돌려 놓은 옛 등록도 지운다.
                       대행이 실패한 환경에서는 손으로 쳐도 add 가 또 실패하기 쉬워서,
-                      그대로 두면 멀쩡하던 등록만 잃는다 (코덱스 개발38 2차 P2). */}
+                      그대로 두면 멀쩡하던 등록만 잃는다. */}
                   {restoreCmd && (
                     <div className="space-y-2 pt-1">
                       <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
@@ -501,7 +501,7 @@ export function ConnectScreen({
         <ClientCard icon={<Bot size={14} />} title={t("다른 AI 앱 (Cursor 등)", "Other AI apps (Cursor and friends)")}>
           {tempNoPath ? (
             // 이 상태의 mcpPath 폴백(/Applications/…)은 아직 없는 파일이다 — 복사하게
-            // 두면 죽은 경로를 등록한다(코덱스 개발38 1차). 같은 "옮기기" 안내로 대체.
+            // 두면 죽은 경로를 등록한다. 같은 "옮기기" 안내로 대체.
             <p>
               {t(
                 <>

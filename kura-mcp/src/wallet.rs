@@ -4,7 +4,7 @@
 // 잔액은 공개 RPC로 조회한다. → 비번 없이도 안전하게 노출 가능한 정보들.
 //
 // ⚠️ 체인 기본값(RPC·USDC 주소·decimals)은 chain.rs 의 active_chain() 에서 온다. 실제 RPC는
-//    effective_rpc() 가 settings.json(GUI와 공유)을 **GUI 와 같은 함수**(shared/policy.rs, 개발 57)로
+//    effective_rpc() 가 settings.json(GUI와 공유)을 **GUI 와 같은 함수**(shared/policy.rs)로
 //    읽어 결정하므로 사용자가 RPC를 바꾸면 두 프로세스가 자동으로 같은 RPC를 쓴다. default_rpc 는
 //    설정이 비었을 때의 폴백.
 
@@ -45,11 +45,11 @@ fn legacy_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join("wallet.json"))
 }
 
-/// 활성 계정의 내역 파일 (개발 54: 체인별 + 계정별). src-tauri 의 account_file 과 같은 규칙.
+/// 활성 계정의 내역 파일 (체인별 + 계정별). src-tauri 의 account_file 과 같은 규칙.
 /// 계정 0 폴백은 **wallet.enc 가 없을 때뿐**(옛 평문 wallet.json 만 있는 지갑 — 계정이 하나고
-/// 내역은 예전 이름 그대로다. 코덱스 개발54 1차 P2: 여기서 에러를 내면 내역이 통째로 빈다).
+/// 내역은 예전 이름 그대로다. 여기서 에러를 내면 내역이 통째로 빈다).
 /// 파일은 있는데 못 읽거나 깨졌으면 에러 — 그것까지 0 으로 접으면 활성이 딴 계정일 때 **남의
-/// 계정 내역**을 활성 계정 것처럼 AI 에게 준다(코덱스 개발54 2차 P2). read_history 는 에러를
+/// 계정 내역**을 활성 계정 것처럼 AI 에게 준다. read_history 는 에러를
 /// 빈 목록으로 다룬다.
 fn history_path() -> Result<PathBuf, String> {
     let index = history_account_index(enc_path()?.exists(), active_account)?;
@@ -69,7 +69,7 @@ fn history_account_index(
     }
 }
 
-/// 계정별 데이터 파일 이름 (개발 54) — GUI 와 같은 함수(shared/policy.rs). 어긋나면 GUI 가 적은
+/// 계정별 데이터 파일 이름 — GUI 와 같은 함수(shared/policy.rs). 어긋나면 GUI 가 적은
 /// 내역을 AI 가 못 본다.
 pub use crate::policy::account_file_name;
 
@@ -79,8 +79,8 @@ fn settings_path() -> Result<PathBuf, String> {
 
 /// 잔액·내역 조회·x402 제출이 붙는 RPC. 판정은 `policy::rpc_url_for` + `policy::pick_rpc` — GUI
 /// `effective_rpc` 와 **같은 함수**로 같은 settings.json 을 읽으므로 두 프로세스의 RPC 가 어긋날 길이
-/// 없다(개발 57. 그 전엔 GUI 가 Settings 전체를 파싱해 한도 필드 하나 깨진 파일에서 공식 RPC 로 접는
-/// 동안 여기는 rpc_url 만 읽어 커스텀 RPC 를 썼다 — 개발 51 하네스 실측). 지정한 게 없으면 활성 체인의
+/// 없다(예전엔 GUI 가 Settings 전체를 파싱해 한도 필드 하나 깨진 파일에서 공식 RPC 로 접는
+/// 동안 여기는 rpc_url 만 읽어 커스텀 RPC 를 썼다). 지정한 게 없으면 활성 체인의
 /// 공식 RPC. 단, 환경변수로 체인을 갈아탄 경우엔 그 rpc_url 이 딴 체인 것이므로 쓰지 않는다(pick_rpc 주석).
 pub fn effective_rpc() -> String {
     let file = settings_path()
@@ -93,10 +93,10 @@ pub fn effective_rpc() -> String {
     )
 }
 
-/// AI(MCP)/CLI 로 나가는 문자열의 URL 을 `[RPC]` 로 가린다 — 정본은 `policy::redact_urls`(GUI 와 같은 함수, 개발 57).
+/// AI(MCP)/CLI 로 나가는 문자열의 URL 을 `[RPC]` 로 가린다 — 정본은 `policy::redact_urls`(GUI 와 같은 함수).
 pub use crate::policy::redact_urls;
 
-/// 계정 하나 (개발 54) — 같은 시드의 HD 파생 인덱스 + 주소(공개정보) + 사람이 붙인 라벨.
+/// 계정 하나 — 같은 시드의 HD 파생 인덱스 + 주소(공개정보) + 사람이 붙인 라벨.
 /// GUI 와 같은 타입(shared/policy.rs) — wallet.enc 의 항목이자 MCP 상태의 항목.
 pub use crate::policy::Account;
 
@@ -107,7 +107,7 @@ pub use crate::policy::Account;
 #[derive(Serialize)]
 pub struct WalletStatus {
     pub state: String,
-    /// **활성 계정**의 주소 (개발 54). 잔액·내역·결제 요청이 이 계정 기준이다.
+    /// **활성 계정**의 주소. 잔액·내역·결제 요청이 이 계정 기준이다.
     pub address: Option<String>,
     pub backed_up: bool,
     /// 활성 계정의 파생 인덱스.
@@ -122,7 +122,7 @@ struct EncMeta {
     address: String,
     #[serde(default)]
     backed_up: bool,
-    /// 계정 목록 (개발 54). 옛 파일엔 없다 → 계정 0(= address) 하나.
+    /// 계정 목록. 옛 파일엔 없다 → 계정 0(= address) 하나.
     #[serde(default)]
     accounts: Vec<Account>,
     #[serde(default)]
@@ -157,7 +157,7 @@ fn read_enc_meta() -> Result<EncMeta, String> {
     })
 }
 
-/// 지금 활성인 계정 (개발 54) — 결제 요청에 각인하고(GUI 가 승인 시 대조) 내역 파일을 고를 때 쓴다.
+/// 지금 활성인 계정 — 결제 요청에 각인하고(GUI 가 승인 시 대조) 내역 파일을 고를 때 쓴다.
 /// 암호화 지갑이 없으면 오류(옛 평문 지갑은 계정이 하나라 결제 요청 자체가 앱에서 막힌다).
 pub fn active_account() -> Result<Account, String> {
     Ok(read_enc_meta()?.active_account())
@@ -213,7 +213,7 @@ pub fn wallet_status() -> Result<WalletStatus, String> {
 
 /// 잔액 — 십진수 문자열.
 ///
-/// `eth` = **네이티브(가스) 토큰이 USDC 와 다른 자산인 체인에서만 있다** (개발 50). Arc 처럼
+/// `eth` = **네이티브(가스) 토큰이 USDC 와 다른 자산인 체인에서만 있다**. Arc 처럼
 /// 네이티브가 곧 USDC 인 체인에선 아예 안 내보낸다 — 같은 잔액의 18dp 뷰를 나란히 주면 읽는 쪽
 /// (여기선 AI 모델)이 **같은 돈을 두 몫으로 센다**. src-tauri/src/transfer.rs 의 Balances 와 같은 규칙.
 #[derive(Serialize)]
@@ -223,7 +223,7 @@ pub struct Balances {
     pub usdc: String,
 }
 
-/// RPC 가 답한 체인 id 가 고른 체인과 같은가 — 다르면 사람이 읽는 오류 (개발 74 코덱스 1차 P1).
+/// RPC 가 답한 체인 id 가 고른 체인과 같은가 — 다르면 사람이 읽는 오류.
 fn rpc_chain_matches(got: u64, want: u64) -> Result<(), String> {
     if got == want {
         return Ok(());
@@ -252,7 +252,7 @@ pub async fn get_balances(addr_hex: &str) -> Result<Balances, String> {
         })?;
 
     let usdc_contract = IERC20::new(active_chain().usdc_address, &provider);
-    // 🔴 지정 RPC 가 다른 체인이면 잔액을 내지 않는다(개발 74 코덱스 1차 P1) — 앱 `transfer::get_balances` 와 같은 대조.
+    // 🔴 지정 RPC 가 다른 체인이면 잔액을 내지 않는다 — 앱 `transfer::get_balances` 와 같은 대조.
     // Arc 테스트넷·메인넷은 USDC 주소가 같아 조회가 「성공」하며 남의 체인 잔액을 AI 에게 말하게 된다.
     let want = active_chain().chain_id;
     let (_, wei, raw): ((), Option<U256>, U256) = tokio::try_join!(
@@ -301,20 +301,20 @@ pub async fn get_balances(addr_hex: &str) -> Result<Balances, String> {
     })
 }
 
-/// 거래 내역 1건 — src-tauri 가 기록한 history 파일을 **같은 타입**으로 읽는다(`policy::HistoryEntry`, 개발 57).
+/// 거래 내역 1건 — src-tauri 가 기록한 history 파일을 **같은 타입**으로 읽는다(`policy::HistoryEntry`).
 pub use crate::policy::HistoryEntry;
 
 /// 저장된 거래 내역을 읽는다 (최신순). 없거나 깨졌으면 빈 목록.
 /// detail 은 출력 시점에 redact — 이번 패치 이전(또는 다른 빌드)이 기록한 비redact 에러에
-/// RPC URL·키가 들어 있어도 get_history(→AI)·CLI 로 다시 새지 않게 한다(코덱스 High 반영).
+/// RPC URL·키가 들어 있어도 get_history(→AI)·CLI 로 다시 새지 않게 한다.
 ///
-/// 입금 기록(개발 69 — GUI 가 체인에서 찾아 적는다)도 시각순으로 섞는다. GUI 내역 화면과 **같은 함수**
+/// 입금 기록(GUI 가 체인에서 찾아 적는다)도 시각순으로 섞는다. GUI 내역 화면과 **같은 함수**
 /// (`policy::merge_received`) — AI 가 「돈이 들어왔나」를 물을 때 화면과 다른 답을 하지 않게.
 ///
-/// `limit` = 돌려줄 줄 수. 보낸 기록은 본 파일(최신 200건) 다음에 **보관 파일**까지 읽는다(개발 70 — 예전엔
+/// `limit` = 돌려줄 줄 수. 보낸 기록은 본 파일(최신 200건) 다음에 **보관 파일**까지 읽는다(예전엔
 /// 200건을 넘친 기록이 지워져서 여기서도 200건이 끝이었다). 보관 파일은 본 파일이 모자랄 때만 연다.
 ///
-/// 주인이 다른 기록(지갑 파일을 지우고 다른 시드를 가져온 뒤 남은 옛 기록)은 뺀다(개발 71). 주소를 못 읽으면
+/// 주인이 다른 기록(지갑 파일을 지우고 다른 시드를 가져온 뒤 남은 옛 기록)은 뺀다. 주소를 못 읽으면
 /// (옛 평문 지갑 등) 거르지 않는다 — 예전과 같다.
 pub fn read_history(limit: usize) -> Vec<HistoryEntry> {
     let owner = active_account().map(|a| a.address).unwrap_or_default();
@@ -343,7 +343,7 @@ fn read_deposits() -> Vec<crate::policy::Deposit> {
 mod tests {
     use super::*;
 
-    /// 개발 74 코덱스 1차 P1: 지정 RPC 의 체인이 고른 체인과 다르면 잔액을 내지 않는다(Arc 테스트넷·메인넷은 USDC 주소가 같다).
+    /// 지정 RPC 의 체인이 고른 체인과 다르면 잔액을 내지 않는다(Arc 테스트넷·메인넷은 USDC 주소가 같다).
     #[test]
     fn balance_refuses_other_chain_rpc() {
         assert!(rpc_chain_matches(5042002, 5042002).is_ok());
@@ -351,7 +351,7 @@ mod tests {
         assert!(rpc_chain_matches(8453, 84532).is_err());
     }
 
-    // RPC 선택(pick_rpc)·rpc_url 읽기 테스트는 policy::tests 가 본다(정본이 그쪽으로 갔다, 개발 57).
+    // RPC 선택(pick_rpc)·rpc_url 읽기 테스트는 policy::tests 가 본다(정본이 그쪽으로 갔다).
 
     /// 핵심 계약: wallet.enc 를 읽을 때 주소만 가져오고 ciphertext(니모닉)는 무시한다.
     /// EncMeta 에 ciphertext 필드 자체가 없으므로 역직렬화 결과에 비밀이 들어올 수 없다.
@@ -371,7 +371,7 @@ mod tests {
         // EncMeta 구조체엔 ciphertext/salt/nonce 필드가 없다 → 컴파일 타임에 비밀 차단.
     }
 
-    /// 계정 목록 (개발 54): 옛 파일은 계정 0 하나, 새 파일은 인덱스 순 + address 필드가 0 의 정본,
+    /// 계정 목록: 옛 파일은 계정 0 하나, 새 파일은 인덱스 순 + address 필드가 0 의 정본,
     /// 없는 active 는 0 으로. 규칙 자체는 policy::tests 가 보고, 여기는 EncMeta 역직렬화가 그 함수에
     /// 제대로 물리는지(필드 이름·serde 기본값)만 본다.
     #[test]
@@ -399,7 +399,7 @@ mod tests {
     }
 
     /// 내역 파일의 계정: 계정 0 폴백은 wallet.enc 가 없을 때뿐. 파일이 있는데 깨졌으면 에러 —
-    /// 0 으로 접으면 남의 계정 내역을 준다(코덱스 개발54 2차 P2).
+    /// 0 으로 접으면 남의 계정 내역을 준다.
     #[test]
     fn history_account_index_falls_back_to_zero_only_without_enc() {
         let broken = || Err::<Account, String>("broken".into());
@@ -431,10 +431,10 @@ mod tests {
         assert_eq!(m.address, "0xdef");
     }
 
-    // HistoryEntry 형식·redact_urls 테스트는 policy::tests 가 본다(정본이 그쪽으로 갔다, 개발 57).
+    // HistoryEntry 형식·redact_urls 테스트는 policy::tests 가 본다(정본이 그쪽으로 갔다).
     // 여기 남은 것은 **이 크레이트의 읽기 경로**가 그 타입·함수를 실제로 물고 있는지 보는 검사다.
 
-    /// 과거 history 의 비redact detail 도 읽기 시점에 가려진다(코덱스 High).
+    /// 과거 history 의 비redact detail 도 읽기 시점에 가려진다.
     #[test]
     fn read_history_redacts_detail() {
         let e = HistoryEntry {

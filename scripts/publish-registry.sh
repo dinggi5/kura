@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MCP 공식 레지스트리 발행 (개발 37).
+# MCP 공식 레지스트리 발행.
 #
 #   ./scripts/publish-registry.sh            → server.json 갱신 + 검증 + 발행
 #   ./scripts/publish-registry.sh --dry-run  → 발행만 빼고 전부 (로그인 불필요)
@@ -10,8 +10,8 @@
 #
 # 순서: 릴리스(release.sh --publish)가 끝난 뒤에 돌린다. 자산이 없으면 여기서 죽는다.
 # 발행 계정: 네임스페이스 io.github.dinggi5 는 GitHub 로그인(dinggi5)으로 증명한다.
-# 로그인은 **이 스크립트가 발행 직전에 직접** 한다 (개발 44) — 토큰 수명이 5분뿐이라
-# 사람이 먼저 로그인해 두면 그사이 다른 걸 하다 만료된다(개발 40·43 이 연속으로 밟았다).
+# 로그인은 **이 스크립트가 발행 직전에 직접** 한다 — 토큰 수명이 5분뿐이라
+# 사람이 먼저 로그인해 두면 그사이 다른 걸 하다 만료된다.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -21,7 +21,7 @@ info() { printf '  %s\n' "$*"; }
 die()  { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
 # 발행은 취소 불가능한 원격 부작용이다 — 오타난 플래그가 조용히 무시된 채 발행으로
-# 흘러가지 않게, 모르는 인자는 전부 거부한다 (코덱스 1차 P1).
+# 흘러가지 않게, 모르는 인자는 전부 거부한다.
 DRY_RUN=0
 for arg in "$@"; do
   case "$arg" in
@@ -92,7 +92,7 @@ fi
 
 # 같은 이름+버전은 레지스트리가 재발행을 거부한다. 지난 실행이 발행까지 하고 확인만
 # 실패했으면, 무조건 다시 발행하려는 스크립트는 자기 검증 경로에 영영 못 간다
-# (코덱스 1차 P2) — 그래서 발행 전에 원격을 먼저 본다.
+# — 그래서 발행 전에 원격을 먼저 본다.
 LOOKUP="https://registry.modelcontextprotocol.io/v0.1/servers/${REGISTRY_NAME/\//%2F}/versions/$VERSION"
 fetch_remote_sha() {
   # 미발행(404)이든 일시 장애든 빈 문자열 — 어느 쪽이어도 발행 시도로 진행하면 된다.
@@ -112,16 +112,16 @@ if [[ -n "$REMOTE_SHA" ]]; then
   exit 0
 fi
 
-# ── 로그인 — 발행 직전에, 스크립트가 직접 (개발 44) ────────────────────────
-# 토큰은 JWT 고 수명이 5분이다(exp - iat 실측). 개발 40 이 "발행 직전에 로그인"으로
-# 정리했는데 개발 43 이 또 밟았다 — 로그인해 두고 그사이 앱 확인을 하나 끼웠더니 만료.
+# ── 로그인 — 발행 직전에, 스크립트가 직접 ────────────────────────
+# 토큰은 JWT 고 수명이 5분이다(exp - iat 실측). "발행 직전에 로그인"으로
+# 정리했는데 또 밟았다 — 로그인해 두고 그사이 앱 확인을 하나 끼웠더니 만료.
 # 사람이 두 명령 사이에 아무것도 안 끼우기를 바라는 대신, 여기서 붙여 버린다.
 #
 # 만료를 "발행이 실패하면 안다"로 두지 않고 **미리 재는** 이유: 발행은 되돌릴 수 없는
 # 원격 부작용이라, 만료된 토큰으로 절반쯤 나가는 것보다 쏘기 전에 아는 게 낫다.
 # 🔴 XDG_CONFIG_HOME 을 존중하면 **안 된다**. mcp-publisher 1.8.1 은 그 변수를 무시하고
-# 언제나 ~/.config/mcp-publisher/token.json 을 읽고 쓴다(코덱스 1차 P2 — 임시 HOME·XDG 로
-# 실측해 보였다: XDG 쪽에만 토큰을 두면 "not authenticated" + "token storage moved to
+# 언제나 ~/.config/mcp-publisher/token.json 을 읽고 쓴다(임시 HOME·XDG 로
+# 실측했다: XDG 쪽에만 토큰을 두면 "not authenticated" + "token storage moved to
 # ~/.config/mcp-publisher/" 를 뱉는다). XDG 를 쓰는 환경에서 이 경로를 XDG 로 잡으면,
 # 로그인은 성공하는데 우리가 엉뚱한 파일을 다시 재서 0 이 나오고 **발행이 영영 막힌다.**
 TOKEN_FILE="$HOME/.config/mcp-publisher/token.json"

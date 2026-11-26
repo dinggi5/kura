@@ -1,4 +1,4 @@
-// 어댑터 공통 결제 흐름 (개발 22) — MCP(main.rs)와 CLI(bin/kura.rs)가 같은 로직을 공유한다.
+// 어댑터 공통 결제 흐름 — MCP(main.rs)와 CLI(bin/kura.rs)가 같은 로직을 공유한다.
 //
 // 결제·x402 의 보안 민감한 부분(리다이렉트 가드·single-flight·정산 게이팅·승인 대기)을 여기 한 곳에
 // 모은다. 두 어댑터가 각자 구현하면 한쪽만 고쳐져 보안이 갈라질 위험이 있다 → 하나의 진실.
@@ -15,31 +15,31 @@ use crate::{payment, x402};
 use crate::{tf, ts};
 
 /// 402 응답 본문 상한(바이트) — 외부 서버가 거대 본문으로 어댑터 메모리를 채우지 못하게 스트리밍으로 끊는다.
-/// 콘텐츠 응답의 상한은 `fetch::MAX_RESPONSE_BYTES`(개발 77).
+/// 콘텐츠 응답의 상한은 `fetch::MAX_RESPONSE_BYTES`.
 const MAX_BODY_BYTES: u64 = 4 * 1024 * 1024; // 4 MiB
 
-/// 직접 제출(개발 64)에서 **영수증을 기다리는 상한**. 서버는 최소 1 확인을 요구하므로 브로드캐스트
+/// 직접 제출에서 **영수증을 기다리는 상한**. 서버는 최소 1 확인을 요구하므로 브로드캐스트
 /// 직후 바로 내면 거절된다. Arc 블록은 1초 남짓이라 넉넉한 값이다. 넘겨도 **실패로 바꾸지 않는다** —
 /// 돈은 이미 나갔고, 「못 받았다」와 「안 냈다」는 다른 말이다(arc_direct::wait_for_receipt).
 const RECEIPT_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// 영수증을 잡은 **뒤** 증거를 제출하는 데 남겨 둘 시간(초). seed 수명에서 이만큼을 더 뺀다 —
 /// 영수증이 45초 꽉 차서 나왔는데 제출 왕복 중에 만료되면 그것도 「돈만 나감」이다.
-/// 개발 76: 20 → 30 — 증거 제출 HTTP 상한(`http_client_no_redirect`, 30초)보다 짧으면 마지막 왕복이 만료를 넘을 수 있었다(코덱스 1차 P0).
+/// 20 → 30 — 증거 제출 HTTP 상한(`http_client_no_redirect`, 30초)보다 짧으면 마지막 왕복이 만료를 넘을 수 있었다.
 const PROOF_TAIL_SECS: u64 = 30;
 
 /// 승인 **뒤** GUI 가 거래를 채우고(nonce·가스·서명) 올리는 데 남겨 둘 시간(초) — seed 수명에서 이것도 뺀다
-/// (개발 68, 코덱스 1차). 빼지 않으면 마감 직전 승인 + 느린 RPC 에서 전송은 성공하고 증거를 낼 땐 seed 가
+///. 빼지 않으면 마감 직전 승인 + 느린 RPC 에서 전송은 성공하고 증거를 낼 땐 seed 가
 /// 만료된다 = 돈만 나감. 값은 GUI `transfer.rs` `broadcast_via` 가 **성공으로 끝날 수 있는 가장 긴 길**이다:
 /// 채우기(`FILL_WAIT` 30) + 첫 제출(`SEND_WAIT` 30) + 되묻기(`LOOKUP_WAIT` 10) + 재제출(`SEND_WAIT` 30) = 100초.
-/// 개발 75 에 두 번 고쳤다 — 처음엔 채우기만(30), 1차 반영 땐 「되묻기·재제출은 불명으로 끝난다」며 60 으로 뒀는데
-/// 둘 다 `Ok(hash)` 를 돌려줄 수 있는 길이다(코덱스 2차 P0). 대가로 seed 300초 중 승인에 쓸 시간이 125초로 준다(개발 76 에 증거 꼬리 20→30).
+/// 채우기만(30)이나 「되묻기·재제출은 불명으로 끝난다」며 60 으로 두면 안 된다 —
+/// 둘 다 `Ok(hash)` 를 돌려줄 수 있는 길이다. 대가로 seed 300초 중 승인에 쓸 시간이 125초로 준다.
 /// GUI 의 제출 줄(앞 송금을 기다리기)은 여기에 없다 — 이 결제는 줄을 기다리지 않는다(`broadcast_now`).
 const BROADCAST_TAIL_SECS: u64 = 100;
 
 /// 최초 probe 용 HTTP 클라이언트 — 리다이렉트를 따라간다(결제 헤더가 없어 유출 위험 없음 —
 /// "리다이렉트 후 402" 같은 정상 케이스를 깨지 않게). 요청당 30초 타임아웃.
-/// **인자 없는 GET 일 때만** 쓴다(개발 77) — method·headers·body 가 있으면 첫 요청도 리다이렉트를 따라가지 않는다
+/// **인자 없는 GET 일 때만** 쓴다 — method·headers·body 가 있으면 첫 요청도 리다이렉트를 따라가지 않는다
 /// (301/302 는 POST 를 GET 으로 바꾸고 body 를 버리며, 호출자 헤더는 다른 호스트로도 따라간다).
 fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
@@ -63,7 +63,7 @@ fn http_client_no_redirect() -> Result<reqwest::Client, String> {
 /// 요청당 시간 상한(기본). 직접 제출의 증거 꼬리(`PROOF_TAIL_SECS`)가 이 값에 맞춰져 있다 — 그 갈래는 이 값을 쓴다.
 const HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// 서명 갈래의 결제 재요청 시간 상한(개발 77) — 이미지 생성처럼 응답까지 수십 초 걸리는 유료 API 가 있다.
+/// 서명 갈래의 결제 재요청 시간 상한 — 이미지 생성처럼 응답까지 수십 초 걸리는 유료 API 가 있다.
 /// 30초에 끊으면 페이실리테이터는 정산했는데 콘텐츠는 못 받는다. 직접 제출 갈래엔 쓰지 않는다(위 주석).
 const PAID_SIGNED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
@@ -80,7 +80,7 @@ fn http_client_no_redirect_for(timeout: std::time::Duration) -> Result<reqwest::
         })
 }
 
-/// 결제 헤더를 실어도 되는 주소인가(개발 78) — https, 또는 이 컴퓨터 안의 개발 서버(localhost·루프백 IP)만.
+/// 결제 헤더를 실어도 되는 주소인가 — https, 또는 이 컴퓨터 안의 개발 서버(localhost·루프백 IP)만.
 fn payment_url_ok(u: &reqwest::Url) -> bool {
     if u.scheme() == "https" {
         return true;
@@ -119,7 +119,7 @@ pub struct PayOutcome {
 /// (`src-tauri/src/ipc.rs` watchdog: `!needs_setup()` 일 때만 찍는다 — 승인할 사람이 없는데
 /// 살아 있다고 하면 MCP 가 요청을 두고 5분을 조용히 기다린다). 그래서 `app_alive()==false` 는
 /// 「앱이 꺼짐」이거나 「앱은 켜져 있는데 지갑이 없음」이다. 둘을 한 문구로 뭉치면 사용자가
-/// **이미 켜져 있는 앱을 다시 켜려 한다**(개발 49 이월). 지갑 파일 상태로 갈라서 안내한다.
+/// **이미 켜져 있는 앱을 다시 켜려 한다**. 지갑 파일 상태로 갈라서 안내한다.
 fn app_unavailable() -> String {
     // 앱은 떠 있는데 화면만 죽은 경우 — 켜라고 하면 안 된다(이미 켜져 있다). 다시 시작해야 한다.
     if payment::ui_stalled() {
@@ -158,7 +158,7 @@ fn app_unavailable() -> String {
 ///
 /// `on_pending` 은 **요청 파일을 실제로 쓴 직후** 한 번 불린다 — 여기서부터가 진짜 대기 구간이다.
 /// CLI 가 「승인을 기다리는 중…」을 이 콜백에서 찍는다: 예전엔 호출 **전에** 찍어서, 토큰 오류나
-/// 앱 꺼짐으로 요청이 나가지도 않았는데 기다린다고 말했다(개발 50 이월). 검사를 CLI 에 복사하면
+/// 앱 꺼짐으로 요청이 나가지도 않았는데 기다린다고 말했다. 검사를 CLI 에 복사하면
 /// 두 벌이 갈라지므로, 판단은 여기 한 곳에 두고 **시점만** 넘긴다.
 pub async fn run_payment(
     token: &str,
@@ -186,7 +186,7 @@ pub async fn run_payment(
         )
         .into());
     }
-    // 앱이 안 켜져 있으면 승인할 사람이 없다 → 깨워 보고(개발 74), 그래도 없으면 즉시 안내(5분 대기 안 함).
+    // 앱이 안 켜져 있으면 승인할 사람이 없다 → 깨워 보고, 그래도 없으면 즉시 안내(5분 대기 안 함).
     if !payment::ensure_app_alive().await {
         return Err(app_unavailable());
     }
@@ -199,11 +199,11 @@ pub async fn run_payment(
         .into());
     }
 
-    // ERC-8004 대조 (개발 51) — AI 가 번호를 준 경우에만. x402 와 달리 **도메인 앵커가 없다**
+    // ERC-8004 대조 — AI 가 번호를 준 경우에만. x402 와 달리 **도메인 앵커가 없다**
     // (요청 URL 이라는 게 없으니 domain_check 는 늘 "unknown"). 남는 건 「받는 주소 ↔ 등록 지갑」
     // 하나뿐인데, 그 값은 **비대칭**이다:
     //   · 일치 = 안전의 증거가 아니다(등록은 무허가라 공격자도 자기 주소로 등록한다) → 승인 창은
-    //     회색 꼬리말 한 마디로만 붙인다. 개발 47 이 「신호 가치가 약하다」고 안 붙인 이유가 이것.
+    //     회색 꼬리말 한 마디로만 붙인다. 「신호 가치가 약하다」고 안 붙인 이유가 이것.
     //   · 불일치 = 값이 있다. AI 가 「에이전트 42에게」라고 해 놓고 주소가 42의 등록 지갑과 다르면
     //     **주소 바꿔치기 정황**이다 → 호박색 경고 + `agent_contradicts` 가 자율 승인도 막는다.
     // 그래서 「일치를 자랑하려고」가 아니라 **「불일치를 잡으려고」** 붙인다.
@@ -234,10 +234,10 @@ pub async fn run_payment(
     if agent_id.is_some() && !payment::app_alive() {
         return Err(app_unavailable());
     }
-    // 요청에 실린 대조 = 응답에 실리는 대조 (코덱스 개발51 1차 P2). 조회 도중 사용자가 네트워크를
+    // 요청에 실린 대조 = 응답에 실리는 대조. 조회 도중 사용자가 네트워크를
     // 바꿨으면 write 쪽이 대조를 버리는데, 여기서 필터 전 값을 돌려주면 **승인 창에도 안 뜬 대조**를
     // AI 에게 사실처럼 말하게 된다.
-    // 탐색기 링크는 **요청에 각인한 체인**의 것이어야 한다(개발 72 코덱스 1·2차 P2) — 승인을 기다린 최대 5분 뒤의
+    // 탐색기 링크는 **요청에 각인한 체인**의 것이어야 한다 — 승인을 기다린 최대 5분 뒤의
     // 활성 체인으로 만들면, 그새 사용자가 네트워크를 바꿨을 때 거래가 없는 체인의 링크가 나갔다.
     // 작성기 직전에 따로 읽어도 두 읽기 사이 전환으로 갈린다 → 작성기가 각인한 그 체인의 주소를 받는다.
     let (id, agent, explorer_prefix) =
@@ -260,7 +260,7 @@ pub async fn run_payment(
                 agent_note,
             })
         }
-        // None = **아무것도 안 나갔을 때만**(개발 66) — 요청은 await_result 가 이미 거뒀다.
+        // None = **아무것도 안 나갔을 때만** — 요청은 await_result 가 이미 거뒀다.
         // 사람이 승인해 전송 중이었으면 None 이 아니라 status "unknown" 결과가 온다.
         None => Err(ts!(
             "승인 시간 초과(5분). 사용자가 응답하지 않았어요.",
@@ -271,21 +271,21 @@ pub async fn run_payment(
 }
 
 /// x402 리소스 가져오기 결과.
-// 호출마다 하나 만들어 바로 JSON 으로 내보내는 값이라 갈래 크기 차이는 상관없다(개발 79 에 정산 tx 칸이 늘며 걸림).
+// 호출마다 하나 만들어 바로 JSON 으로 내보내는 값이라 갈래 크기 차이는 상관없다.
 #[allow(clippy::large_enum_variant)]
 pub enum X402Outcome {
     /// 402 가 아니었다 — 결제 불필요, 본문 그대로.
     NotPaid { http_status: u16, body: FetchedBody },
     /// 결제가 필요했지만 사용자가 승인하지 않았다(rejected | failed).
     Declined { status: String, detail: String },
-    /// 🔴 **돈은 나갔는데 콘텐츠를 못 받았다** (개발 64, 직접 제출 전용).
+    /// 🔴 **돈은 나갔는데 콘텐츠를 못 받았다** (직접 제출 전용).
     /// 영수증이 제때 안 잡혔거나(Pending) 체인에서 revert 했다 → 서버에 증거를 내지 못했다.
     /// 이 갈래가 따로 있는 이유: 이걸 `Declined`(안 냈다)나 `Err`(진행 불가)로 뭉치면 AI 가
     /// **다시 결제한다**. tx 해시와 「다시 요청하면 또 결제된다」를 구조로 들고 나간다.
     PaidNoContent {
         tx: String,
         explorer: String,
-        /// "pending"(GUI 는 받혔다는데 영수증을 못 봄) | "unknown"(GUI 도 받혔는지 모름 — 개발 66)
+        /// "pending"(GUI 는 받혔다는데 영수증을 못 봄) | "unknown"(GUI 도 받혔는지 모름)
         /// | "undelivered"(채굴됐는데 증거를 못 보냄) | "reverted"(체인에서 실패 — 결제액은 안 나감)
         reason: String,
         notice: String,
@@ -297,7 +297,7 @@ pub enum X402Outcome {
         notice: String,
         /// 직접 제출일 때 **우리가 올린 트랜잭션**(서명 갈래면 빈 값). 성공했을 때도 싣지만,
         /// 진짜로 필요한 건 `ok == false` 일 때다 — 서버가 증거를 거절하면 돈은 이미 나갔는데
-        /// 그 자리에 tx 가 없으면 AI 도 사람도 **어디로 갔는지 못 찾는다**(코드 리뷰 P2).
+        /// 그 자리에 tx 가 없으면 AI 도 사람도 **어디로 갔는지 못 찾는다**.
         tx: String,
         explorer: String,
         http_status: u16,
@@ -308,7 +308,7 @@ pub enum X402Outcome {
         resource: String,
         /// 정산 증빙 헤더(base64). 없으면 빈 문자열.
         settlement: String,
-        /// 서명 갈래에서 **판매자가 정산 증빙에 적은** tx 와 그 탐색기 링크(개발 79) — 지갑이 체인에서 확인한 값이
+        /// 서명 갈래에서 **판매자가 정산 증빙에 적은** tx 와 그 탐색기 링크 — 지갑이 체인에서 확인한 값이
         /// 아니다. `tx` 에 섞지 않는 이유: `tx` 는 「우리가 올린 트랜잭션」이고 `payment_state` 가 그걸로 「나갔다」를
         /// 판정한다. 판매자 말로 그 판정이 바뀌면 안 된다.
         settlement_tx: String,
@@ -317,9 +317,9 @@ pub enum X402Outcome {
     },
 }
 
-/// 돈의 행방 세 갈래 (개발 66, 개발 65 코덱스 #7). `paid` 한 비트로는 「확실히 나갔다」와 「나갔을 수 있다」가
+/// 돈의 행방 세 갈래. `paid` 한 비트로는 「확실히 나갔다」와 「나갔을 수 있다」가
 /// 한 덩이였다 — 그래서 서명 갈래에서 서버가 402/500 을 돌려준 경우(페이실리테이터가 정산했는지 이 응답만으론
-/// 모른다)를 `paid:true` 로 말할 수밖에 없었다. `false` 로 바꾸면 개발 51 의 「정직한 실패 = 이중 결제」가 된다.
+/// 모른다)를 `paid:true` 로 말할 수밖에 없었다. `false` 로 바꾸면 「정직한 실패 = 이중 결제」가 된다.
 pub const PAYMENT_CONFIRMED: &str = "confirmed";
 /// 나갔을 수 있다 — **재시도하면 두 번 나갈 수 있다.** 사람에게 알리고 확인한다.
 pub const PAYMENT_UNKNOWN: &str = "unknown";
@@ -327,7 +327,7 @@ pub const PAYMENT_UNKNOWN: &str = "unknown";
 pub const PAYMENT_NONE: &str = "none";
 
 impl X402Outcome {
-    /// 이 결과에서 돈이 어떻게 됐는가 — **MCP 와 CLI 가 이 함수 하나를 쓴다**(개발 65 교훈: 같은 규칙을 두 벌로
+    /// 이 결과에서 돈이 어떻게 됐는가 — **MCP 와 CLI 가 이 함수 하나를 쓴다**(같은 규칙을 두 벌로
     /// 두면 한쪽이 뒤처진다).
     pub fn payment_state(&self) -> &'static str {
         match self {
@@ -356,8 +356,8 @@ impl X402Outcome {
     pub fn paid(&self) -> bool {
         self.payment_state() != PAYMENT_NONE
     }
-    /// MCP·CLI 가 AI/자동화에 내보내는 JSON — **한 곳에서 만든다**(개발 66 전엔 main.rs 와 bin/kura.rs 에
-    /// 같은 match 가 두 벌 있었고, 개발 65 의 `undelivered` P1 이 바로 그 두 벌 사이에서 났다).
+    /// MCP·CLI 가 AI/자동화에 내보내는 JSON — **한 곳에서 만든다**(main.rs 와 bin/kura.rs 에
+    /// 같은 match 가 두 벌 있었고, `undelivered` 버그가 바로 그 두 벌 사이에서 났다).
     pub fn to_json(&self) -> serde_json::Value {
         let paid = self.paid();
         let payment = self.payment_state();
@@ -404,11 +404,11 @@ impl X402Outcome {
                 "pay_to": pay_to,
                 "resource": resource,
                 // 직접 제출이면 **우리가 올린 트랜잭션**. `settlement_failed` 일 때 이게 없으면
-                // 돈은 나갔는데 행방을 알 길이 없다(코드 리뷰 P2).
+                // 돈은 나갔는데 행방을 알 길이 없다.
                 "tx": tx,
                 "explorer": explorer,
                 "settlement": settlement,   // X-PAYMENT-RESPONSE (base64) — 정산 증빙
-                // 판매자가 증빙에 적은 정산 tx(개발 79) — 서명 갈래 성공일 때만. 지갑이 확인한 값은 아니다.
+                // 판매자가 증빙에 적은 정산 tx — 서명 갈래 성공일 때만. 지갑이 확인한 값은 아니다.
                 "settlement_tx": settlement_tx,
                 "settlement_explorer": settlement_explorer,
                 // 빈 값이 아니면 **돈은 나갔는데 서버가 증거를 안 받은 것**이다 — 재시도 금지.
@@ -416,7 +416,7 @@ impl X402Outcome {
                 "body": body.text,
             }),
         };
-        // 받은 응답의 종류와 저장 위치(개발 77) — 본문이 있는 갈래에만, 값이 있을 때만 싣는다.
+        // 받은 응답의 종류와 저장 위치 — 본문이 있는 갈래에만, 값이 있을 때만 싣는다.
         if let Some(b) = self.body() {
             if !b.content_type.is_empty() {
                 v["content_type"] = serde_json::json!(b.content_type);
@@ -424,7 +424,7 @@ impl X402Outcome {
             if !b.saved_file.is_empty() {
                 v["saved_file"] = serde_json::json!(b.saved_file);
             }
-            // 저장이 늦어 결과가 먼저 나갔다 — 파일은 뒤에 이 경로에 생긴다(개발 79).
+            // 저장이 늦어 결과가 먼저 나갔다 — 파일은 뒤에 이 경로에 생긴다.
             if !b.saving_file.is_empty() {
                 v["saving_file"] = serde_json::json!(b.saving_file);
             }
@@ -458,7 +458,7 @@ pub struct X402Result {
 ///
 /// `memo` = 호출자가 준 결제 사유(없으면 서버 설명으로 폴백). `agent_id` = AI 가 알아낸 상대의
 /// ERC-8004 에이전트 번호(선택) — 주면 온체인 기록과 대조해 승인 창에 사실 한 줄이 붙는다.
-/// `request` = 보낼 method·headers·body(개발 77). **첫 요청과 결제 재요청이 이 값 하나를 쓴다.**
+/// `request` = 보낼 method·headers·body. **첫 요청과 결제 재요청이 이 값 하나를 쓴다.**
 /// `Err` = 진행 불가(요청/파싱 실패·앱 꺼짐·대기 중·시간 초과·서명 누락·재요청 실패).
 pub async fn run_x402(
     url: &str,
@@ -513,7 +513,7 @@ pub async fn run_x402(
     // probe 가 리다이렉트를 따라갔을 수 있으니 402 를 실제로 낸 "최종" URL 을 잡아둔다 —
     // 결제 재요청(서명 헤더 포함)은 이 최종 URL 에만 보낸다(원본 URL 로 보내면 다시 리다이렉트).
     let final_url = resp.url().clone();
-    // 🔴 **평문 HTTP 로는 결제하지 않는다** (개발 78, 코덱스 1차 P1). 결제 헤더(서명된 인가)·호출자 헤더·본문이 그대로
+    // 🔴 **평문 HTTP 로는 결제하지 않는다**. 결제 헤더(서명된 인가)·호출자 헤더·본문이 그대로
     // 보이고 바뀔 수 있다 — EIP-3009 인가는 받는 사람·금액만 묶고 method·본문은 안 묶어서, 중간자가 인가를 먼저 써 버리거나
     // 다른 걸 사게 만들 수 있다. HTTPS → HTTP 로 내려간 리다이렉트도 여기서 걸린다(최종 주소를 본다). 로컬 개발 서버만 예외.
     if !payment_url_ok(&final_url) {
@@ -547,10 +547,10 @@ pub async fn run_x402(
             "Couldn't parse the 402 response: {e}"
         )
     })?;
-    // 체인을 **한 번** 읽어 고르기·대조·요청 각인을 모두 그 값으로 한다(개발 73, 코덱스 1차 P1).
+    // 체인을 **한 번** 읽어 고르기·대조·요청 각인을 모두 그 값으로 한다.
     let picked = active_chain();
     let req = x402::pick_requirement_for(&required, &picked)?;
-    // 🔴 **요구를 고른 그 순간의 체인을 붙잡는다** (개발 64 코덱스 P1). `pick_requirement` 는 활성
+    // 🔴 **요구를 고른 그 순간의 체인을 붙잡는다**. `pick_requirement` 는 활성
     // 체인으로 고르는데, 아래 ERC-8004 조회가 최대 10초를 먹는다 — 그 사이 사용자가 네트워크를
     // 바꾸면 요청 작성기가 **바뀐 체인**을 각인하고, GUI 는 그 각인과 현재가 같으니 그대로 승인한다.
     // 서명 갈래였으면 서버가 거절하고 끝이지만(돈 안 나감), 직접 제출은 **그 체인으로 진짜 송금이
@@ -558,10 +558,10 @@ pub async fn run_x402(
     let picked_chain = picked.chain_id;
     let picked_explorer = picked.explorer_tx_prefix;
     let amount_usdc = x402::base_units_to_usdc(&req.amount)?;
-    // 🔴 승인 창·내역·알림에 보이는 리소스 URL은 **우리가 실제로 요청한 최종 URL**이다 (개발 47 이월).
+    // 🔴 승인 창·내역·알림에 보이는 리소스 URL은 **우리가 실제로 요청한 최종 URL**이다.
     // 예전엔 402 응답이 주장한 `resource` 문자열을 우선 썼다 — 그러면 evil.example 이
     // `resource: "https://api.trusted.io/x"` 라고 적어 두는 것만으로 **사람이 보는 창에 신뢰
-    // 도메인이 뜬다**(비번을 넣는 판단 근거가 공격자가 쓴 문자열이 된다). 개발 47 은 ERC-8004
+    // 도메인이 뜬다**(비번을 넣는 판단 근거가 공격자가 쓴 문자열이 된다). ERC-8004
     // 도메인 대조만 final_url 로 옮겼고 **표시는 주장값 그대로 남아** 있었다 — 같은 창에서 위쪽
     // URL(주장)과 아래쪽 경고의 「실제 요청 주소」(final_url)가 서로 다를 수 있었다.
     // 서버의 주장은 프로토콜 제출(V2 raw 에코)에만 쓰고, 사람에게는 보여주지 않는다.
@@ -579,7 +579,7 @@ pub async fn run_x402(
 
     // 3) 승인할 앱이 켜져 있는지 + single-flight. **조회보다 먼저** 본다 — 어차피 못 띄울
     // 요청이면 레지스트리를 4번 읽어 봐야 결과를 버릴 뿐이고, 느린 RPC 만큼 즉시 줘야 할
-    // 안내가 늦어진다(코덱스 개발47 1차 P2). 꺼져 있으면 먼저 깨운다(개발 74).
+    // 안내가 늦어진다. 꺼져 있으면 먼저 깨운다.
     if !payment::ensure_app_alive().await {
         return Err(app_unavailable());
     }
@@ -591,7 +591,7 @@ pub async fn run_x402(
         .into());
     }
 
-    // 4) ERC-8004 대조 (개발 47) — AI 가 번호를 준 경우에만. **여기서 실패해도 결제는 계속된다**:
+    // 4) ERC-8004 대조 — AI 가 번호를 준 경우에만. **여기서 실패해도 결제는 계속된다**:
     // 조회는 판단 재료를 하나 더 얹는 일이지 결제의 전제조건이 아니다. 못 읽으면 줄이 안 붙고,
     // 사용자는 예전과 똑같은 승인 창을 본다.
     let mut agent_note = String::new();
@@ -605,9 +605,9 @@ pub async fn run_x402(
             .to_string();
             None
         }
-        // 🔴 대조 상대는 서버가 주장한 `resource` 가 **아니라** `final_url` 이다(코덱스 개발47 2차 P1).
+        // 🔴 대조 상대는 서버가 주장한 `resource` 가 **아니라** `final_url` 이다.
         // 공격자의 주장을 레지스트리와 맞춰 보면 검사 의미가 사라진다. 우리가 서명한 결제 헤더를
-        // 실제로 받는 곳이 final_url 이다. (개발 51 부터는 표시용 `resource` 도 같은 값이다.)
+        // 실제로 받는 곳이 final_url 이다. (지금은는 표시용 `resource` 도 같은 값이다.)
         Some(id) => match erc8004::lookup(id).await {
             Ok(rec) => Some(erc8004::trust_from(
                 &rec,
@@ -623,11 +623,11 @@ pub async fn run_x402(
 
     // 5) GUI에 서명 요청 → 사람 승인 → 서명 페이로드 수신.
     // 조회가 최대 10초를 먹을 수 있어 3)의 확인이 낡았을 수 있다 → 쓰기 직전에 한 번 더 본다
-    // (코덱스 개발47 2차 P2). 승인할 UI 가 없는데 요청만 남기면 5분을 헛기다린다.
+    //. 승인할 UI 가 없는데 요청만 남기면 5분을 헛기다린다.
     if !payment::app_alive() {
         return Err(app_unavailable());
     }
-    // 🔴 **갈래**: 서버가 `eip3009-client-broadcast` 를 요구하면 우리가 직접 올린다(개발 64).
+    // 🔴 **갈래**: 서버가 `eip3009-client-broadcast` 를 요구하면 우리가 직접 올린다.
     let direct = req.method == TransferMethod::ClientBroadcast;
     // 직접 제출의 nonce 는 랜덤이 아니라 **서버 요구사항에서 규격대로 유도한 값**이다(arc_direct 머리말).
     // 승인 창을 띄우기 **전에** 계산해, 서버가 게시한 값과 어긋나면 사람을 부르지도 않는다 —
@@ -653,7 +653,7 @@ pub async fn run_x402(
         payment::APPROVAL_TIMEOUT.as_secs(),
         BROADCAST_TAIL_SECS + RECEIPT_WAIT.as_secs() + PROOF_TAIL_SECS,
     );
-    // 🔴 **이미 늦었으면 요청 파일을 쓰기 전에 멈춘다** (개발 65, 코덱스). 예전엔 이 검사가 파일을
+    // 🔴 **이미 늦었으면 요청 파일을 쓰기 전에 멈춘다**. 예전엔 이 검사가 파일을
     // 쓴 **뒤**에 있어서, 「아무것도 결제하지 않았다」고 답한 뒤에도 승인 창에 요청이 남았다 —
     // 사람이 그걸 승인하면 돈은 나가고 증거를 낼 호출은 이미 끝나 있다.
     if budget == Some(0) {
@@ -663,7 +663,7 @@ pub async fn run_x402(
         )
         .into());
     }
-    // 🔴 **옛 앱에는 새 방식을 보내지 않는다** (개발 64). 옛 앱은 모르는 kind 를 평범한 송금으로
+    // 🔴 **옛 앱에는 새 방식을 보내지 않는다**. 옛 앱은 모르는 kind 를 평범한 송금으로
     // 처리했다 — 돈은 나가고 서버는 그 전송을 결제로 알아보지 못한다. 앱이 하트비트에 적어 둔
     // 「내가 아는 방식」에 없으면 여기서 멈춘다(요청 파일을 쓰기 전).
     if direct && !payment::app_supports(crate::policy::KIND_X402_DIRECT) {
@@ -673,7 +673,7 @@ pub async fn run_x402(
         )
         .into());
     }
-    // 마감(approve_by)을 싣는 요청이면 그걸 지키는 앱이어야 한다(개발 76, 코덱스 2차 P1) — 0.4.x 앱은 직접 제출은 알아도 마감을
+    // 마감(approve_by)을 싣는 요청이면 그걸 지키는 앱이어야 한다 — 0.4.x 앱은 직접 제출은 알아도 마감을
     // 무시해, 마감 직전 승인이 꼬리를 다 먹고 증거가 만료 뒤에 닿을 수 있다.
     if direct && budget.is_some() && !payment::app_supports(crate::policy::CAP_APPROVE_BY) {
         return Err(ts!(
@@ -689,16 +689,16 @@ pub async fn run_x402(
         )
         .into());
     }
-    // 증거 재료를 남긴다(개발 66, 직접 제출만) — 영수증이 늦거나 이 프로세스가 죽어도 나중에 증거를
+    // 증거 재료를 남긴다(직접 제출만) — 영수증이 늦거나 이 프로세스가 죽어도 나중에 증거를
     // 다시 만들 수 있게. 서명 갈래는 남길 게 없다(서명은 GUI 결과에 실려 오고, 안 오면 아무것도 안 나갔다).
-    // 🔴 **요청을 내걸기 전에 쓰고, 못 쓰면 결제하지 않는다** (개발 78, 코덱스 1차 P0). 예전엔 요청 파일을 먼저 쓰고
+    // 🔴 **요청을 내걸기 전에 쓰고, 못 쓰면 결제하지 않는다**. 예전엔 요청 파일을 먼저 쓰고
     // 증거는 그 뒤에, 실패해도 무시했다 — 그 사이 이 프로세스가 죽거나 저장이 실패하면 자율 승인으로 돈은 나가는데
     // 챌린지·clientNonce 가 없어 `x402_resubmit` 으로도 콘텐츠를 못 받는다. 그래서 id 를 먼저 정해 증거부터 둔다.
     let preset_id = direct.then(payment::new_id);
     if let Some(id) = &preset_id {
         let dropped = body402.len() > payment::PROOF_BODY_CAP;
         // 챌린지가 본문에만 있는데 너무 커서 증거에 못 담으면 재제출이 그걸 다시 못 만든다 — 그런 결제는 시작하지 않는다
-        // (개발 79, 코덱스 1차 P1). 헤더(V2)에 챌린지가 있으면 본문을 버려도 잃는 게 없다.
+        //. 헤더(V2)에 챌린지가 있으면 본문을 버려도 잃는 게 없다.
         if dropped && pr_header.is_none() {
             return Err(tf!(
                 "판매자의 결제 요구가 너무 커서({} KB) 결제를 되살릴 기록에 담을 수 없어요. 아무것도 결제하지 않았습니다.",
@@ -724,7 +724,7 @@ pub async fn run_x402(
                 client_nonce: client_nonce.clone(),
                 seed: seed.clone(),
                 nonce: nonce.clone(),
-                // 재제출이 같은 method·headers·body 로 다시 보낸다(개발 77).
+                // 재제출이 같은 method·headers·body 로 다시 보낸다.
                 request: Some(request.to_stored()),
             },
         )
@@ -736,7 +736,7 @@ pub async fn run_x402(
             )
         })?;
     }
-    // 여기도 같은 규칙 — 요청에 실린 대조만 결과로 돌려준다(개발 47 부터 있던 어긋남).
+    // 여기도 같은 규칙 — 요청에 실린 대조만 결과로 돌려준다(지금은 있던 어긋남).
     let (id, agent) = if direct {
         payment::write_x402_direct_request(
             req.pay_to.trim(),
@@ -746,7 +746,7 @@ pub async fn run_x402(
             &nonce,
             agent,
             picked_chain,
-            // 승인 예산의 끝을 요청에 싣는다(개발 76) — 앱이 제출 직전에 다시 보고, 승인 창 카운트다운도 이걸 쓴다.
+            // 승인 예산의 끝을 요청에 싣는다 — 앱이 제출 직전에 다시 보고, 승인 창 카운트다운도 이걸 쓴다.
             budget,
             preset_id.clone(),
         )
@@ -766,10 +766,10 @@ pub async fn run_x402(
             picked_chain,
         )?
     };
-    // 🔴 **seed 모드면 승인 대기를 그 수명 안으로 줄인다** (개발 64 리뷰 P1). seed 는 서버가 수명을
+    // 🔴 **seed 모드면 승인 대기를 그 수명 안으로 줄인다**. seed 는 서버가 수명을
     // 박아 발급한 챌린지라(상대 구현 기본 300초), 5분을 꽉 채워 기다렸다 승인받으면 **브로드캐스트는
     // 성공하고 서버는 `seed_expired` 로 거절한다** — 돈만 나간다. 만료 전에 우리가 먼저 접으면
-    // 요청 파일이 사라지고, 그 뒤 사람이 승인 버튼을 눌러도 `begin_approval` 이 막는다(개발 63).
+    // 요청 파일이 사라지고, 그 뒤 사람이 승인 버튼을 눌러도 `begin_approval` 이 막는다.
     // 기본 모드(clientNonce)엔 수명이 없어 `None` — 예전 그대로 5분이다.
     let approval_wait = match budget {
         Some(secs) => std::time::Duration::from_secs(secs), // 0 은 위에서 요청을 쓰기 전에 걸렀다
@@ -779,7 +779,7 @@ pub async fn run_x402(
         Some(r) => r,
         // 아무것도 안 나갔다(요청은 await_result 가 거뒀다). 전송 중이었으면 여기가 아니라 "unknown" 이 온다.
         None => {
-            // 기다린 시간을 그대로 말한다(개발 76) — seed 모드는 5분보다 짧다.
+            // 기다린 시간을 그대로 말한다 — seed 모드는 5분보다 짧다.
             let secs = approval_wait.as_secs();
             return Err(if secs >= 60 && secs % 60 == 0 {
                 tf!(
@@ -796,7 +796,7 @@ pub async fn run_x402(
             });
         }
     };
-    // 🔴 **「불명」은 갈래마다 뜻이 다르다** (개발 66).
+    // 🔴 **「불명」은 갈래마다 뜻이 다르다**.
     // 서명 갈래: GUI 가 서명을 끝내기 전에 우리가 기다림을 접었다 → 서명은 **서버로 가지 않는다**(보낼
     // 사람이 우리뿐이다). 그러니 이건 「아무것도 안 나감」이다 — 불명으로 말하면 살 수 있는 걸 못 사게 막는다.
     // 직접 제출: 돈은 GUI 가 체인에 낸다 — 나갔을 수 있다. 아래에서 tx 가 있으면 영수증을 물어 가른다.
@@ -831,7 +831,7 @@ pub async fn run_x402(
     let mut direct_explorer = String::new();
     let sub = if direct {
         let tx = result.tx_hash.trim().to_string();
-        // 불명인데 tx 도 모른다 = GUI 가 전송을 끝내기 전에 우리가 기다림을 접었다(개발 66). 물어볼 해시가
+        // 불명인데 tx 도 모른다 = GUI 가 전송을 끝내기 전에 우리가 기다림을 접었다. 물어볼 해시가
         // 없으니 여기서 멈추고 「나갔을 수 있다」를 그대로 말한다.
         if tx.is_empty() && unknown {
             return Ok(X402Result {
@@ -855,7 +855,7 @@ pub async fn run_x402(
         // 익스플로러 링크는 **고를 때의 체인** 것으로 만든다 — 아래에서 보듯 지금 활성 체인은
         // 그사이 바뀌었을 수 있고, 그러면 남의 체인 링크를 사실처럼 보여 주게 된다.
         let explorer = format!("{picked_explorer}{tx}");
-        // 🔴 **승인 사이에 네트워크가 바뀌었으면 영수증을 묻지 않는다** (개발 64 코덱스 P1).
+        // 🔴 **승인 사이에 네트워크가 바뀌었으면 영수증을 묻지 않는다**.
         // 영수증 조회는 «지금 설정의 RPC» 를 쓴다 — 바뀐 체인에 물으면 우리 tx 가 없으니 영원히
         // `Pending` 이고, 그건 「안 나갔다」로 읽힐 수 있는 거짓이다. 돈은 고른 체인에서 이미 나갔다.
         if active_chain().chain_id != picked_chain {
@@ -946,11 +946,11 @@ pub async fn run_x402(
     })
 }
 
-/// 🔴 **증거 재제출** (개발 71 — 개발 64 「다음」 2번, 가장 값진 이월).
+/// 🔴 **증거 재제출**.
 ///
 /// 직접 제출(x402-direct)은 돈이 체인에서 나간 **뒤** 서버에 tx 를 증거로 낸다. 영수증이 늦거나(pending) 이 프로세스가
 /// 죽거나 서버가 응답을 못 하면(undelivered) 돈은 나갔는데 콘텐츠는 없다. 증거 재료(챌린지 원문·clientNonce·seed)는
-/// 개발 66 부터 `<id>.proof.json` 에 남는다 — 여기서 그걸 다시 읽어 **같은 증거**를 다시 낸다. 새 돈은 안 나간다.
+/// 지금은 `<id>.proof.json` 에 남는다 — 여기서 그걸 다시 읽어 **같은 증거**를 다시 낸다. 새 돈은 안 나간다.
 ///
 /// 순서: ① 기록이 그 tx 를 가리키는 증거를 찾는다 ② 같은 체인인지 ③ 영수증 — 채굴 성공일 때만 낸다(아직이면
 /// pending, 되돌려졌으면 reverted 로 돌려준다) ④ 챌린지를 다시 풀어 **남긴 nonce 가 재료와 맞는지** 확인 ⑤ 낸다.
@@ -1030,7 +1030,7 @@ pub async fn resubmit_x402(tx: &str) -> Result<X402Outcome, String> {
         },
     )?;
     let amount = x402::base_units_to_usdc(&req.amount)?;
-    // 결제한 그 요청을 다시 보낸다(개발 77). v1 기록은 GET 만 있던 때의 것이라 인자 없는 GET 이 맞고,
+    // 결제한 그 요청을 다시 보낸다. v1 기록은 GET 만 있던 때의 것이라 인자 없는 GET 이 맞고,
     // v2 부터는 요청이 반드시 실린다 — 없으면 무엇을 샀는지 모르니 내지 않는다.
     let request = match (&proof.request, proof.v) {
         (Some(r), _) => FetchRequest::from_stored(r)?,
@@ -1043,7 +1043,7 @@ pub async fn resubmit_x402(tx: &str) -> Result<X402Outcome, String> {
             .into())
         }
     };
-    // 재제출도 같은 규칙(개발 78, 코덱스 2차) — 결제 증거를 평문 http 로 내보내지 않는다.
+    // 재제출도 같은 규칙 — 결제 증거를 평문 http 로 내보내지 않는다.
     if !reqwest::Url::parse(&proof.url).is_ok_and(|u| payment_url_ok(&u)) {
         return Err(tf!(
             "이 주소는 암호화되지 않은 http 라 결제 증거를 보내지 않았어요: {}",
@@ -1067,7 +1067,7 @@ pub async fn resubmit_x402(tx: &str) -> Result<X402Outcome, String> {
     .await
 }
 
-/// 서명 갈래에서 판매자가 정산 증빙에 적은 tx 와 탐색기 링크(개발 79, 78 실결제에서 확인한 빈칸 — AI 가 결제 링크를
+/// 서명 갈래에서 판매자가 정산 증빙에 적은 tx 와 탐색기 링크(실결제에서 확인한 빈칸 — AI 가 결제 링크를
 /// 바로 못 보여 줬다). 지갑이 체인에서 확인한 값이 아니라 **판매자 주장**이다. 2xx·`success` 가 거짓이 아님·tx 해시 꼴일
 /// 때만 — 아무 문자열이나 링크로 만들면 판매자가 고른 주소로 사람을 보내게 된다. 직접 제출은 `tx` 가 이미 우리 것이라 빈 값.
 fn seller_settlement_link(
@@ -1090,24 +1090,24 @@ struct Delivery<'a> {
     sub: x402::Submission,
     /// 402 를 실제로 낸 최종 URL — 결제 헤더는 여기에만, 리다이렉트를 따라가지 않고 보낸다.
     url: &'a str,
-    /// 첫 요청과 같은 method·headers·body(개발 77) — 서명한 결제와 다른 걸 사지 않게.
+    /// 첫 요청과 같은 method·headers·body — 서명한 결제와 다른 걸 사지 않게.
     request: &'a FetchRequest,
     /// 서명 갈래의 인가(정산 기록을 nonce 로 잇는다). 직접 제출이면 None.
     signed: Option<x402::X402Payment>,
     /// 직접 제출이면 우리가 올린 tx 와 익스플로러 링크. 서명 갈래면 빈 값.
     direct_tx: String,
     direct_explorer: String,
-    /// 결제한 체인의 탐색기 tx 링크 앞부분 — 서명 갈래의 판매자 정산 tx 를 링크로 만들 때(개발 79).
+    /// 결제한 체인의 탐색기 tx 링크 앞부분 — 서명 갈래의 판매자 정산 tx 를 링크로 만들 때.
     explorer_prefix: &'static str,
-    /// 결제한 체인 — 정산 기록 파일을 고른다(개발 79). 응답을 기다리는 사이 활성 체인이 바뀔 수 있다.
+    /// 결제한 체인 — 정산 기록 파일을 고른다. 응답을 기다리는 사이 활성 체인이 바뀔 수 있다.
     chain_id: u64,
     amount: String,
     pay_to: String,
     resource: String,
 }
 
-/// 결제 제출물을 보내고 응답을 결과로 만든다 — `run_x402` 와 증거 재제출(`resubmit_x402`, 개발 71)이 **같은 함수**를
-/// 쓴다. 「돈이 나간 뒤 서버가 거절·무응답」을 가르는 판정이 여기 다 있다 — 두 벌로 두면 한쪽이 뒤처진다(개발 65 교훈).
+/// 결제 제출물을 보내고 응답을 결과로 만든다 — `run_x402` 와 증거 재제출(`resubmit_x402`)이 **같은 함수**를
+/// 쓴다. 「돈이 나간 뒤 서버가 거절·무응답」을 가르는 판정이 여기 다 있다 — 두 벌로 두면 한쪽이 뒤처진다.
 async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
     let Delivery {
         sub,
@@ -1128,7 +1128,7 @@ async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
     } else {
         http_client_no_redirect()?
     };
-    // 첫 요청과 **같은 조립 함수**로 만들고 결제 헤더만 얹는다(개발 77).
+    // 첫 요청과 **같은 조립 함수**로 만들고 결제 헤더만 얹는다.
     let mut builder = request
         .apply(&pay_client, url)
         .header(sub.header_name, &sub.value);
@@ -1139,7 +1139,7 @@ async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
         Ok(r) => r,
         Err(e) => {
             let msg = tf!("결제 재요청 실패: {e}", "The paid re-request failed: {e}");
-            // 🔴 **서명 갈래도 연결이 한 번 붙었으면 「안 냈다」가 아니다** (개발 66, 코덱스 P0).
+            // 🔴 **서명 갈래도 연결이 한 번 붙었으면 「안 냈다」가 아니다**.
             // 서명된 인가는 헤더에 실려 **이미 서버에 닿았을 수 있고**, 서버·페이실리테이터는 응답을 보내기 전에
             // 정산할 수 있다. 여기서 평범한 `Err` 를 돌리면 AI 는 다시 부르고 **새 nonce 로 두 번째 인가**를
             // 받는다 — 둘 다 정산될 수 있다. 연결 자체가 안 됐을 때(`is_connect`)만 확실히 아무것도 안 갔다.
@@ -1151,7 +1151,7 @@ async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
                     reason: "unknown".into(),
                 });
             }
-            // 🔴 **직접 제출이면 이 오류는 «결제 실패»가 아니다** (개발 64 코덱스 P1). 돈은 이미
+            // 🔴 **직접 제출이면 이 오류는 «결제 실패»가 아니다**. 돈은 이미
             // 체인에서 나갔고 서버만 그걸 모른다. 평범한 `Err` 로 돌리면 tx 가 응답에서 사라지고,
             // AI 는 「HTTP 가 실패했구나」로 읽어 같은 URL 을 다시 부른다 = **두 번째 결제**.
             // 앞서 고친 `settlement_failed` 는 **응답을 받은** 경우만 덮었다 — 여기가 나머지 반쪽이다.
@@ -1196,13 +1196,13 @@ async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
     let (settlement_tx, settlement_explorer) =
         seller_settlement_link(signed.is_some(), http_ok, &settlement, explorer_prefix);
 
-    // 🔴 서명 갈래에서 2xx 인데 정산 증빙이 `success:false` 라고 말하면 「정산 성공」이 아니다(개발 76, 코덱스 1차 P1) —
+    // 🔴 서명 갈래에서 2xx 인데 정산 증빙이 `success:false` 라고 말하면 「정산 성공」이 아니다 —
     // 예전엔 HTTP 2xx 만 보고 `payment:"confirmed"` 로 말했고, 같은 응답을 GUI 내역은 「정산 실패」로 적었다. 서명은 서버 손에
     // 있으니 나중에 정산될 수도 있다 → `ok=false` 로 두면 `payment_state` 가 「모름」으로 말한다. 직접 제출은 돈이 이미
     // 체인에 있어(영수증 성공) 서버의 정산 말과 무관하다.
     let ok = http_ok && !(direct_tx.is_empty() && x402::settlement_says_failed(&settlement));
 
-    // 🔴 **`settlement_failed` 는 두 갈래에서 정반대를 뜻한다** (개발 64 opus 리뷰 P1).
+    // 🔴 **`settlement_failed` 는 두 갈래에서 정반대를 뜻한다**.
     // 서명 갈래면 아무것도 안 나갔으니 재시도가 맞고, 직접 제출이면 **이미 나갔으니 재시도가
     // 이중 결제**다. 상대 서버는 거절을 **새 챌린지가 실린 402** 로 돌려주므로, 그 본문만 보면
     // AI 에겐 「결제가 안 됐고 여기 가격이 다시 있다」로 읽힌다. 말로 못박는 수밖에 없다.
@@ -1216,14 +1216,14 @@ async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
             ),
         )
     } else if body.save_failed {
-        // 결제 뒤 받은 파일을 못 남겼다(개발 79, 코덱스 1차) — 바이트는 사라졌고, 다시 받으려면 또 결제된다.
+        // 결제 뒤 받은 파일을 못 남겼다 — 바이트는 사라졌고, 다시 받으려면 또 결제된다.
         ts!(
             "결제한 응답을 파일로 저장하지 못했어요(저장 폴더 권한이나 디스크 공간). 다시 요청하면 또 결제돼요 — 사용자에게 알리고, 저장 문제를 고친 뒤에 다시 할지 물어보세요.",
             "The paid response couldn't be saved to a file (folder permission or disk space). Asking again pays again — tell the user and ask before retrying once saving is fixed."
         )
         .to_string()
     } else if body.incomplete {
-        // 결제는 됐거나 됐을 수 있는데 응답이 중간에 끊겼다(개발 77) — 다시 부르면 또 결제된다.
+        // 결제는 됐거나 됐을 수 있는데 응답이 중간에 끊겼다 — 다시 부르면 또 결제된다.
         ts!(
             "결제 뒤 응답을 끝까지 받지 못했어요(끊겼거나 크기 상한을 넘음). 다시 요청하면 또 결제될 수 있어요 — 남긴 부분이 있으면 body·saved_file 에 있어요. 사용자에게 알리세요.",
             "The response after payment didn't arrive in full (cut off, or over the size limit). Asking again may pay again — whatever was kept is in body / saved_file. Tell the user."
@@ -1253,7 +1253,7 @@ async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
 mod tests {
     use super::*;
 
-    /// 🔴 개발 78(코덱스 1차 P1): 결제는 https 또는 이 컴퓨터 안의 http 만.
+    /// 🔴 결제는 https 또는 이 컴퓨터 안의 http 만.
     #[test]
     fn payment_only_over_https_or_loopback() {
         let ok = |u: &str| payment_url_ok(&reqwest::Url::parse(u).unwrap());
@@ -1375,7 +1375,7 @@ mod tests {
         }
     }
 
-    /// 판매자 정산 tx 는 서명 갈래·2xx·성공·해시 꼴일 때만 링크가 된다(개발 79).
+    /// 판매자 정산 tx 는 서명 갈래·2xx·성공·해시 꼴일 때만 링크가 된다.
     #[test]
     fn seller_settlement_link_only_for_clean_success() {
         use base64::Engine;
@@ -1401,7 +1401,7 @@ mod tests {
         assert_eq!(seller_settlement_link(true, true, "!!", p), none);
     }
 
-    /// 🔴 개발 77 — **결제 재요청은 첫 요청과 같은 method·headers·body 로 나간다.** 사람이 승인한 결제는 그 요청에 대한
+    /// 🔴 **결제 재요청은 첫 요청과 같은 method·headers·body 로 나간다.** 사람이 승인한 결제는 그 요청에 대한
     /// 값이라, 재요청이 GET 으로 바뀌거나 body 가 빠지면 서명한 것과 다른 걸 산다. 첫 요청은 실제 `run_x402` 로,
     /// 재요청은 실제 `deliver` 로 보내 목 서버가 받은 바이트를 맞대 본다.
     #[tokio::test]
@@ -1504,7 +1504,7 @@ mod tests {
         );
     }
 
-    /// 결제 뒤 응답이 중간에 끊기면 받은 만큼을 남기고 「다시 부르면 또 결제된다」를 싣는다(개발 77 사전 점검 P1).
+    /// 결제 뒤 응답이 중간에 끊기면 받은 만큼을 남기고 「다시 부르면 또 결제된다」를 싣는다.
     #[tokio::test]
     async fn paid_response_cut_short_is_not_plain_success() {
         // Content-Length 는 100 인데 10 바이트만 보내고 닫는다.
@@ -1609,7 +1609,7 @@ mod tests {
         }
     }
 
-    /// 🔴 돈의 행방 세 갈래 (개발 66, 코덱스 #7) — 표 하나로 전부 박는다. MCP·CLI 가 이 판정 하나를 쓴다.
+    /// 🔴 돈의 행방 세 갈래 — 표 하나로 전부 박는다. MCP·CLI 가 이 판정 하나를 쓴다.
     #[test]
     fn payment_state_table() {
         let cases: Vec<(X402Outcome, &str)> = vec![

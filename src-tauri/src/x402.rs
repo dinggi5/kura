@@ -1,4 +1,4 @@
-// x402 EIP-3009 오프체인 서명 (Session 11).
+// x402 EIP-3009 오프체인 서명.
 //
 // x402의 "exact" 스킴은 온체인 transfer()가 아니라 EIP-3009 transferWithAuthorization 을
 // "오프체인 EIP-712 서명"만 한다. 실제 정산(온체인 제출·가스)은 페이실리테이터가 한다.
@@ -122,7 +122,7 @@ async fn sign_authorization(
 /// 송금과 동일하게 긴급 잠금·단일/일일 한도를 적용하고, 서명 시점에 누적 사용액에 기록한다.
 /// (활성 체인의 USDC 전용. network/asset 은 앱 설정과 동일하게 고정.)
 ///
-/// **`#[tauri::command]` 가 아니다**(개발 71, 코덱스 1차) — 프론트는 이걸 부른 적이 없는데 IPC 문으로 열려 있었고, 그 문은
+/// **`#[tauri::command]` 가 아니다** — 프론트는 이걸 부른 적이 없는데 IPC 문으로 열려 있었고, 그 문은
 /// 유효 시간(`valid_secs`)까지 받아 하루짜리 인가를 만들 수 있었다. 내역 확인(`confirm.rs`)은 모든 서명이
 /// `DEFAULT_VALID_SECS` 라고 보고 「만료」를 판정·환불하므로, 긴 인가가 섞이면 **쓰일 수 있는 인가의 한도를 돌려주게** 된다.
 /// 이제 시작점은 승인(`approve_payment`) 하나뿐이고 유효 시간은 늘 기본값이다.
@@ -132,7 +132,7 @@ pub(crate) async fn sign_x402_payment(
     amount_usdc: String,
 ) -> Result<X402Payment, String> {
     let password = Zeroizing::new(password);
-    // 진입 시 체인·계정을 한 번 고정 — 비번 복호화 사이에 설정이 바뀌어도 서명 도메인·내역이 진입 때 것(개발 71, 코덱스 1차).
+    // 진입 시 체인·계정을 한 번 고정 — 비번 복호화 사이에 설정이 바뀌어도 서명 도메인·내역이 진입 때 것.
     with_pinned_chain(
         active_chain().chain_id,
         with_pinned_account(
@@ -227,7 +227,7 @@ async fn do_sign_x402_inner(
 
     // 서명만 하므로 RPC/가스 불필요. 서명자는 호출자가 넘긴다(비번 래퍼 또는 자율 세션 키).
     // 서명 실패 시 예약한 사용액을 환불한다(예약한 날에만).
-    // 예약까지 오는 사이(한도 잠금 대기) 긴급 잠금이 켜졌으면 서명하지 않는다(개발 71, 코덱스 1차 P1 — 송금의 제출 직전 검사와 짝).
+    // 예약까지 오는 사이(한도 잠금 대기) 긴급 잠금이 켜졌으면 서명하지 않는다(송금의 제출 직전 검사와 짝).
     if read_lock() {
         refund_spend("USDC", value, reserved_day).await;
         log_attempt(
@@ -254,7 +254,7 @@ async fn do_sign_x402_inner(
     };
 
     // 서명 성공 → 내역 로그(status "signed", detail=nonce; 누적은 예약 단계에서 기록됨).
-    // 🔴 **못 적으면 서명을 내보내지 않는다** (개발 79, 코덱스 1차 P0 — 직접 송금의 「먼저 적기」와 짝). 내보낸 서명은 판매자가
+    // 🔴 **못 적으면 서명을 내보내지 않는다** (직접 송금의 「먼저 적기」와 짝). 내보낸 서명은 판매자가
     // 정산할 수 있는 돈인데, 기록이 없으면 다시 켠 뒤 중복 검사가 그 결제를 못 본다.
     //   `Err(None)`  = 줄이 없다 → 아무 데도 안 나간 서명이니 지금 환불.
     //   `Err(Some)` = 줄은 제자리 「정산 대기」 → 여기서 환불하지 않는다. 그 서명은 아무에게도 안 갔으니 유효시간(10분)이
@@ -280,7 +280,7 @@ async fn do_sign_x402_inner(
     Ok(payment)
 }
 
-/// 🔴 **x402 「직접 제출」 — 서명하고 그 자리에서 우리가 체인에 올린다** (개발 64, Arc).
+/// 🔴 **x402 「직접 제출」 — 서명하고 그 자리에서 우리가 체인에 올린다** (Arc).
 ///
 /// 표준 x402 는 서명만 하고 페이실리테이터가 올린다(가스도 그쪽). 가스가 곧 USDC 인 체인엔 그런
 /// 페이실리테이터가 없고, 대신 **구매자가 직접 올릴 수 있다** — 결제액과 가스가 같은 잔액에서
@@ -323,7 +323,7 @@ async fn do_x402_direct_inner(
     approve_by: u64,
 ) -> Result<String, SendError> {
     use crate::chain::IEIP3009;
-    // 줄을 기다리지 않는 제출(개발 75) — seed 만료가 있는 결제라 기다린 시간이 MCP 예산 밖이다(transfer.rs `broadcast_now`).
+    // 줄을 기다리지 않는 제출 — seed 만료가 있는 결제라 기다린 시간이 MCP 예산 밖이다(transfer.rs `broadcast_now`).
     use crate::transfer::{broadcast_now, settle_broadcast, Journal};
     use alloy::network::TransactionBuilder;
     use alloy::rpc::types::TransactionRequest;
@@ -429,8 +429,8 @@ async fn do_x402_direct_inner(
         .with_input(call.abi_encode());
     // 송금과 같은 모양으로 남긴다 — 사용자는 내역에서 «나간 돈»을 한 줄로 본다(서명만 한 x402 의
     // "signed" 와 다르다. 이건 이미 나간 전송이다). 받힘·실패·불명의 내역·한도 반영은 송금과
-    // **같은 함수**가 한다(개발 66).
-    // 🔴 **제출 직전에 마감을 본다** (개발 76, 코덱스 1차 P0). MCP 는 승인 대기를 seed 수명 안으로 줄였지만, 그건 「언제까지
+    // **같은 함수**가 한다.
+    // 🔴 **제출 직전에 마감을 본다**. MCP 는 승인 대기를 seed 수명 안으로 줄였지만, 그건 「언제까지
     // 승인 버튼을 누를 수 있나」일 뿐이다 — 마감 직전에 누르면 비번 키 유도·요청 정리에 몇 초가 더 들고, 그 뒤 채우기·제출·
     // 영수증·증거가 남은 꼬리를 넘겨 돈만 나가고 증거는 만료 뒤에 닿을 수 있었다. 인가는 서명했지만 아직 아무에게도
     // 안 냈으니(제출 전) 「안 나감」이 확실하다.
@@ -502,7 +502,7 @@ mod tests {
     use alloy::primitives::address;
     use alloy::providers::ProviderBuilder;
 
-    /// 제출 마감(개발 76): 0 = 없음, 마감 시각 그 초까지는 낸다, 지나면 안 낸다.
+    /// 제출 마감: 0 = 없음, 마감 시각 그 초까지는 낸다, 지나면 안 낸다.
     #[test]
     fn approve_by_deadline() {
         assert!(!past_approve_by(0, u64::MAX));
@@ -569,7 +569,7 @@ mod tests {
         assert_eq!(recovered, signer.address());
     }
 
-    /// 🔴 개발 64 — **주어진 nonce 로 서명한다**(랜덤이 아니다). 직접 제출에서 서버는 자기
+    /// 🔴 **주어진 nonce 로 서명한다**(랜덤이 아니다). 직접 제출에서 서버는 자기
     /// 요구사항으로 같은 nonce 를 다시 만들어 «이 tx 가 그 요청의 결제인가»를 판정한다. 여기가
     /// 랜덤으로 되돌아가면 모든 결제가 `nonce_mismatch` 로 거절된다 — 그런데 서명 자체는 성공하고
     /// 돈도 나가므로, **테스트가 없으면 실물에서만 드러난다**(그것도 돈을 쓴 뒤에).
@@ -635,17 +635,16 @@ mod tests {
         assert!(err.contains("nonce") || err.contains("결제 번호"), "{err}");
     }
 
-    /// 🔴 개발 64 — **우리가 직접 올릴 calldata 를 Arc 컨트랙트가 받아들이는가**(돈 0원).
+    /// 🔴 **우리가 직접 올릴 calldata 를 Arc 컨트랙트가 받아들이는가**(돈 0원).
     ///
-    /// 개발 50 의 시뮬레이션(x402-4)은 「서명이 정산될 수 있는가」를 금액 0 으로 물었다. 직접 제출은
+    /// 시뮬레이션(x402-4)은 「서명이 정산될 수 있는가」를 금액 0 으로 물었다. 직접 제출은
     /// 거기서 한 걸음 더 간다 — **우리가 만드는 트랜잭션 그 자체**(v/r/s 로 쪼갠 9인자 호출,
     /// 주어진 nonce)를 `eth_call` 로 태워 본다. 판정은 **revert 사유**다(상대 구현이 문서에 적어 둔
     /// 판별법과 같다):
     ///   · 서명이 맞으면 → `ERC20: transfer amount exceeds balance` (잔액 0 인 새 키니까 당연하다)
     ///     = **서명 검증을 통과했다**. 돈만 있으면 나간다는 뜻.
     ///   · 서명을 한 바이트 건드리면 → `FiatTokenV2: invalid signature`
-    /// 대조군이 없으면 위 실패가 「아무 서명이나 거기까지 간다」는 뜻일 수도 있어 증거가 못 된다
-    /// (개발 12 의 «통과하지만 아무것도 안 보는 검사» 방지).
+    /// 대조군이 없으면 위 실패가 「아무 서명이나 거기까지 간다」는 뜻일 수도 있어 증거가 못 된다.
     #[tokio::test]
     #[ignore = "네트워크 필요 — Arc 테스트넷에 eth_call 로 직접 제출 시뮬레이션"]
     async fn x402_direct_calldata_is_accepted_on_arc() {
@@ -715,14 +714,14 @@ mod tests {
         );
     }
 
-    /// 🔴 [x402-4] 개발 50 — **Arc 에서 우리 서명이 실제로 정산될까**를 체인에 직접 물어본다(돈 0원).
+    /// 🔴 [x402-4] **Arc 에서 우리 서명이 실제로 정산될까**를 체인에 직접 물어본다(돈 0원).
     ///
     /// 도메인 일치(x402-3)는 "봉투 주소가 맞다"까지고, 이건 **컨트랙트가 그 서명을 받아 실행까지
     /// 하는가**를 본다. 방법: 아무 키나 하나 만들어 x402 와 같은 경로로 EIP-3009 인가를 서명하고,
     /// `transferWithAuthorization` 에 실어 `eth_call` 로 **시뮬레이션**한다. eth_call 은 상태를 안 바꾸고
     /// 가스도 안 쓰므로 잔액 0인 새 키로 안전하다. 금액 0 이면 잔액 검사에 안 걸려 **서명 검증만**
     /// 통과 여부를 가른다 → 성공 = 페이실리테이터가 이 서명을 그대로 정산할 수 있다.
-    /// (개발 50 시점엔 Arc 용 페이실리테이터가 없어 진짜 왕복은 못 한다 — 우리 쪽 준비 완료의 증거다.)
+    ///
     #[tokio::test]
     #[ignore = "네트워크 필요 — Arc 테스트넷에 eth_call 로 정산 시뮬레이션"]
     // sol! 이 만드는 호출 함수는 인자가 9개다 — EIP-3009 시그니처가 원래 그렇다.
@@ -806,7 +805,7 @@ mod tests {
         );
 
         // 대조군 — 버전 한 글자만 틀린 도메인. 이게 없으면 위 성공이 "아무 서명이나 받는다"는
-        // 뜻일 수도 있어 증거가 못 된다(개발 12 의 «통과하지만 아무것도 안 보는 검사» 방지).
+        // 뜻일 수도 있어 증거가 못 된다.
         let wrong: Eip712Domain = eip712_domain! {
             name: chain.usdc_eip712_name,
             version: "1", // 실제는 "2"
@@ -833,7 +832,7 @@ mod tests {
         use crate::chain::{ARC_MAINNET, ARC_TESTNET, BASE_MAINNET, BASE_SEPOLIA};
         use alloy::sol_types::{eip712_domain, Eip712Domain};
 
-        // Arc 도 같이 본다 (개발 50, 메인넷은 개발 62). 이 테스트가 Arc 에서 통과한다 = **우리가 만드는 서명
+        // Arc 도 같이 본다 (메인넷 포함). 이 테스트가 Arc 에서 통과한다 = **우리가 만드는 서명
         // 도메인이 Arc USDC 컨트랙트가 기대하는 것과 바이트 단위로 같다** = 정산해 줄 서버만 나타나면 그대로 선다.
         for chain in [BASE_SEPOLIA, BASE_MAINNET, ARC_TESTNET, ARC_MAINNET] {
             let domain: Eip712Domain = eip712_domain! {

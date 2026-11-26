@@ -1,4 +1,4 @@
-// 긴급 잠금 (Session 8) — 켜지면 모든 송금·서명이 차단된다 (AI 폭주·키 노출 대비 비상 스위치).
+// 긴급 잠금 — 켜지면 모든 송금·서명이 차단된다 (AI 폭주·키 노출 대비 비상 스위치).
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -17,7 +17,7 @@ fn lock_path() -> Result<PathBuf, String> {
 }
 
 /// 긴급 잠금 상태를 읽는다. 파일이 없으면 "해제"(한 번도 안 켰다).
-/// 🔴 **있는데 못 읽거나 깨졌으면 "잠금"** (개발 70, 코덱스 1차) — 예전엔 "해제"로 봐서, 잠금을 켠 뒤 파일이 상하면
+/// 🔴 **있는데 못 읽거나 깨졌으면 "잠금"** — 예전엔 "해제"로 봐서, 잠금을 켠 뒤 파일이 상하면
 /// 비상 스위치가 조용히 풀렸다. 갇히지는 않는다: 해제 버튼(`set_locked(false)`)이 새 파일을 쓴다.
 pub(crate) fn read_lock() -> bool {
     lock_path().map(|p| lock_at(&p)).unwrap_or(true)
@@ -40,7 +40,7 @@ pub(crate) fn is_locked() -> bool {
 
 /// 긴급 잠금을 켜고 끈다. 켜져 있으면 send_eth/send_usdc가 즉시 거부한다.
 /// 켤 때는 자율 결제용 세션 키도 즉시 메모리에서 소멸시킨다(비상 스위치 = 자율 결제도 멈춤).
-/// 저장에 성공하면 메뉴바 아이콘도 잠금/해제 모양으로 바꾼다(개발 26).
+/// 저장에 성공하면 메뉴바 아이콘도 잠금/해제 모양으로 바꾼다.
 #[tauri::command]
 pub(crate) fn set_locked(
     app: tauri::AppHandle,
@@ -57,8 +57,7 @@ pub(crate) fn set_locked(
     Ok(())
 }
 
-/// 잠금 상태를 쓴다. 그 자리에 **파일이 아닌 것**(디렉터리 등)이 있으면 옆으로 치우고 쓴다(개발 71, 코덱스 개발 70
-/// 2차 P2) — 읽기는 그걸 「잠금」으로 보는데(닫힌 쪽 실패) 쓰기는 디렉터리 위로 rename 을 못 해, 해제 버튼이 영영
+/// 잠금 상태를 쓴다. 그 자리에 **파일이 아닌 것**(디렉터리 등)이 있으면 옆으로 치우고 쓴다 — 읽기는 그걸 「잠금」으로 보는데(닫힌 쪽 실패) 쓰기는 디렉터리 위로 rename 을 못 해, 해제 버튼이 영영
 /// 안 들었다. 치우지도 못하면 그대로 오류 — 잠금은 닫힌 채로 남는다.
 fn write_lock_at(path: &std::path::Path, locked: bool) -> Result<(), String> {
     if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
@@ -95,7 +94,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // 🔴 개발 71: 그 자리에 디렉터리가 있으면 읽기는 「잠금」, 해제(쓰기)는 그걸 치우고 된다.
+    // 🔴 그 자리에 디렉터리가 있으면 읽기는 「잠금」, 해제(쓰기)는 그걸 치우고 된다.
     #[test]
     fn directory_in_place_can_be_unlocked() {
         let dir = std::env::temp_dir().join(format!("kura-lockdir-{}", std::process::id()));

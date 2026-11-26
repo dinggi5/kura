@@ -1,4 +1,4 @@
-// OS 알림 (Session 15) — 자율 결제(비번 없이 승인)를 보호자에게 사후 통지한다.
+// OS 알림 — 자율 결제(비번 없이 승인)를 보호자에게 사후 통지한다.
 // 수동 승인(비번 입력)은 사람이 이미 봤으므로 알림 대상이 아니다.
 
 /// macOS 알림. tauri-plugin-notification(notify-rust)은 옛 NSUserNotificationCenter 를 쓰는데
@@ -35,7 +35,7 @@ fn applescript_escape(s: &str) -> String {
 
 /// 자율 승인 알림 문구 (title, body). 순수 함수 — 테스트용 분리.
 ///
-/// `hide_amount`(개발 46, 프라이버시): macOS 알림은 잠금 화면에도 뜨고 화면 공유·녹화에도
+/// `hide_amount`(프라이버시): macOS 알림은 잠금 화면에도 뜨고 화면 공유·녹화에도
 /// 잡힌다. 켜면 제목에서 금액을 뺀다("자율 결제"만). 대상(주소·리소스)은 body 에 남긴다 —
 /// 알림의 목적이 "돈이 어디로 나갔는지 사후 인지"라, 다 가리면 알림을 끄는 것과 같아진다.
 pub(crate) fn auto_pay_notice(
@@ -108,7 +108,7 @@ mod tests {
         assert_eq!(b, "송금 · 0x8b7ba5…0161");
     }
 
-    // 금액 숨기기(개발 46): 제목에서 금액·토큰이 빠지고, body(대상)는 그대로 남는다.
+    // 금액 숨기기: 제목에서 금액·토큰이 빠지고, body(대상)는 그대로 남는다.
     // 잠금 화면·화면 공유에 금액이 안 보이게 하는 옵션이라 제목만 본다.
     #[test]
     fn auto_pay_notice_hides_amount() {

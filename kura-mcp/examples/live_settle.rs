@@ -1,4 +1,4 @@
-// 실 x402 엔드포인트 라이브 정산 드라이버 (개발 12, Session 13).
+// 실 x402 엔드포인트 라이브 정산 드라이버.
 //
 // MCP 도구 x402_fetch 와 동일한 끝과 끝 루프를, Claude Code 재시작 없이 직접 돌리기 위한 예제.
 // IPC 파일(~/.jigap/)은 어느 프로세스가 써도 같으므로, 실행 중인 dev 앱(src-tauri, 무변경)이
@@ -43,8 +43,8 @@ async fn main() {
     let required = x402::parse_required(pr_header.as_deref(), &body402).expect("402 파싱 실패");
     let req = x402::pick_requirement(&required).expect("지원 결제 요구 선택 실패");
     let amount = x402::base_units_to_usdc(&req.amount).expect("금액 변환 실패");
-    // 표시는 **리다이렉트를 따라간 최종 URL** (개발 51 — 서버 주장값도, 원본 인자도 아니다).
-    // 본문을 소비하기 전에 잡아 둬야 한다(코덱스 3차 P2).
+    // 표시는 **리다이렉트를 따라간 최종 URL** (서버 주장값도, 원본 인자도 아니다).
+    // 본문을 소비하기 전에 잡아 둬야 한다.
     let resource = final_url.to_string();
     println!(
         "402 수신 (x402Version={})\n  scheme={} network={}\n  amount={amount} USDC → payTo={}\n  resource={resource}\n",
@@ -84,7 +84,7 @@ async fn main() {
     let result = match payment::await_result(&id, payment::APPROVAL_TIMEOUT).await {
         Some(r) => r,
         None => {
-            // 요청은 await_result 가 거뒀다(개발 66).
+            // 요청은 await_result 가 거뒀다.
             eprintln!("✗ 승인 시간 초과(5분).");
             std::process::exit(1);
         }

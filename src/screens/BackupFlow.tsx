@@ -58,7 +58,7 @@ export function BackupFlow({
   const [words, setWords] = useState<string[] | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [challenges, setChallenges] = useState<Challenge[] | null>(null);
-  // 가져온 지갑은 15~24단어일 수 있다(개발 81, 코덱스 1차 P3) — 복호화 전엔 모르니 그때만 「단어」로 부른다.
+  // 가져온 지갑은 15~24단어일 수 있다 — 복호화 전엔 모르니 그때만 「단어」로 부른다.
   const n = words?.length ?? 12;
 
   const reveal = useCallback(async (password: string) => {
@@ -197,7 +197,7 @@ export function BackupFlow({
               </button>
             </div>
 
-            {/* 클립보드 경로를 두지 않는다 (개발 46) — 복사 버튼은 물론 드래그 선택도 막는다
+            {/* 클립보드 경로를 두지 않는다 — 복사 버튼은 물론 드래그 선택도 막는다
                 (select-none 상시). 클립보드에 들어간 시드는 클립보드 매니저가 디스크에 평문으로
                 남기고, 유니버설 클립보드로 근처 아이폰·아이패드에 자동 전파된다 — "키는 이 맥을
                 안 떠난다"는 약속이 조용히 깨지는 경로라 경고가 아니라 경로 제거로 막는다. */}

@@ -1,13 +1,13 @@
 // ~/.jigap 파일을 읽는 **규칙의 정본** — GUI(src-tauri)와 MCP·CLI(kura-mcp)가 같은 소스 파일을
-// 컴파일한다 (개발 56).
+// 컴파일한다.
 //
 // 크레이트가 아니다. 두 크레이트의 lib.rs 가 `#[path = "../../shared/policy.rs"] mod policy;` 로
 // 이 파일을 제 모듈로 끌어들인다 → Cargo 의존성·워크스페이스 변화 0(「공유 크레이트를 만들지
-// 않는다 — Tauri 빌드 위험 0」 정책은 그대로), 그러나 정본은 하나다. 개발 52·54 에 생긴 「같은 파일을
+// 않는다 — Tauri 빌드 위험 0」 정책은 그대로), 그러나 정본은 하나다. 「같은 파일을
 // 두 곳(세 곳)에서 다르게 읽는」 뿌리를 여기서 뽑는다:
 //   - settings.json → 어느 체인인가 (chain.rs 의 단독 읽기 vs settings.rs 의 Settings 파싱, + MCP 사본)
-//   - settings.json → 사용자 지정 RPC (app 은 Settings 전체 파싱, MCP 는 rpc_url 단독 읽기 — 개발 57)
-//   - settings.json → ERC-8004 조회 스위치 (같은 구조, 개발 57)
+//   - settings.json → 사용자 지정 RPC (app 은 Settings 전체 파싱, MCP 는 rpc_url 단독 읽기)
+//   - settings.json → ERC-8004 조회 스위치 (같은 구조)
 //   - history 파일의 항목 형식 HistoryEntry (app 이 쓰고 MCP·CLI 가 읽는다 — 어긋나면 AI 가 내역을 못 본다)
 //   - AI·화면으로 나가는 문자열의 URL 가리기 redact_urls (키 유출 방지 — 두 벌이면 한쪽만 구멍 난다)
 //   - ~/.jigap 디렉터리 이름
@@ -28,11 +28,11 @@ use std::path::{Path, PathBuf};
 
 /// Base Sepolia (테스트넷) — 기본 체인. 데이터 파일이 접미사 없이 저장되는 「원본」 체인.
 pub const BASE_SEPOLIA_ID: u64 = 84_532;
-/// Base 메인넷 (실제 자금). 진짜 신규 설치의 기본(개발 39).
+/// Base 메인넷 (실제 자금). 진짜 신규 설치의 기본.
 pub const BASE_MAINNET_ID: u64 = 8453;
-/// Arc 테스트넷 (Circle L1, 개발 50).
+/// Arc 테스트넷 (Circle L1).
 pub const ARC_TESTNET_ID: u64 = 5_042_002;
-/// Arc 메인넷 (실제 자금, 개발 62). 2026-09-16 공개 — `eth_chainId` = 0x13b2 실응답.
+/// Arc 메인넷 (실제 자금). 2026-09-16 공개 — `eth_chainId` = 0x13b2 실응답.
 pub const ARC_MAINNET_ID: u64 = 5042;
 /// 두 크레이트가 아는 체인 전부 — settings.json 의 chain_id 가 이 밖이면 크레이트가 Base Sepolia 로 접는다.
 /// 체인을 추가하면 여기와 양쪽 ChainConfig 탐색에 같이 넣는다(각 크레이트 테스트가 짝을 검사한다).
@@ -65,11 +65,11 @@ pub fn wallet_exists_in(dir: &Path) -> bool {
 
 // ── settings.json → 체인 ────────────────────────────────────────────────────────────────────
 
-/// settings.json 을 읽은 결과의 세 갈래. 「없음」과 「있는데 못 읽음」이 다른 답을 내므로(개발 39 —
-/// 신규 기본이 메인넷이 된 순간부터) 읽기 실패를 한 덩이로 뭉치면 안 된다.
+/// settings.json 을 읽은 결과의 세 갈래. 「없음」과 「있는데 못 읽음」이 다른 답을 내므로(신규 기본이
+/// 메인넷이라) 읽기 실패를 한 덩이로 뭉치면 안 된다.
 #[derive(Debug, PartialEq)]
 pub enum SettingsFile {
-    /// 파일이 없다(첫 실행, 또는 저장을 눌러야만 파일이 생기던 개발 31 이전 설치).
+    /// 파일이 없다(첫 실행, 또는 저장을 눌러야만 파일이 생기던 예전 설치).
     Missing,
     /// 파일이 있는데 못 읽었다(권한 등) — 깨진 파일과 같이 보수적으로 다룬다.
     Unreadable,
@@ -90,7 +90,7 @@ impl SettingsFile {
 
 /// settings.json 에서 선택된 체인 ID 만 읽는 가벼운 뷰 — **다른 필드는 무시**한다. 한도 필드 하나가
 /// 깨진 파일도 chain_id 는 그대로 읽힌다. 돈이 나가는 쪽(서명·송금)이 이 판정을 쓰므로, 화면·설정
-/// (Settings 파싱)도 같은 판정을 따라야 한다(개발 52: 「연습용」 라벨에 메인넷 송금).
+/// (Settings 파싱)도 같은 판정을 따라야 한다(「연습용」 라벨에 메인넷 송금).
 #[derive(Deserialize)]
 struct ChainSel {
     chain_id: u64,
@@ -105,11 +105,11 @@ pub fn chain_id_in(text: &str) -> u64 {
         .unwrap_or(BASE_SEPOLIA_ID)
 }
 
-/// **사용자가 선택한 체인 ID — 유일한 판정.** 폴백은 넷으로 갈린다(개발 39 — 신규 기본이 메인넷이
+/// **사용자가 선택한 체인 ID — 유일한 판정.** 폴백은 넷으로 갈린다(신규 기본이 메인넷이
 /// 되면서 「없음」과 「못 읽음」이 다른 답이 됐다):
 /// - 파일 없음 + **지갑도 없음** = 진짜 신규 → 메인넷(신규 기본)
-/// - 파일 없음 + 지갑 있음 = 개발 31 이전 설치(저장을 눌러야만 settings.json 이 생겼다)
-///   → 테스트넷(그 시절 사용자를 조용히 실돈 체인으로 옮기지 않는다 — 코덱스 개발 39 P1)
+/// - 파일 없음 + 지갑 있음 = 예전 설치(저장을 눌러야만 settings.json 이 생겼다)
+///   → 테스트넷(그 시절 사용자를 조용히 실돈 체인으로 옮기지 않는다)
 /// - 있는데 못 읽음(권한·홈 못 정함) → 테스트넷(보수적)
 /// - 본문 → `chain_id_in` (정상이면 그 값, 깨졌거나 옛 파일이라 필드가 없으면 테스트넷)
 ///
@@ -128,16 +128,16 @@ pub fn chain_id_for(file: &SettingsFile, wallet_exists: impl FnOnce() -> bool) -
 /// settings.json 본문 → 사용자 지정 RPC(앞뒤 공백 제거). 없거나 비었거나 깨졌으면 빈 값 =
 /// 「활성 체인의 공식 RPC 를 따라간다」. ChainSel 과 같은 이유로 **다른 필드는 무시**한다 — 한도
 /// 필드 하나가 깨진 파일에서 GUI 는 Settings 파싱에 실패해 공식 RPC 로 접고 MCP 는 이 필드만 읽어
-/// 커스텀 RPC 를 쓰던 것(개발 51 하네스 실측·개발 56 대체 리뷰 P3)이 두 판정의 뿌리였다.
+/// 커스텀 RPC 를 쓰던 것(실측)이 두 판정의 뿌리였다.
 ///
-/// 🔴 **단, 파일의 `chain_id` 를 못 알아보면 지정 RPC 도 버린다**(코덱스 개발 57 1차 P1). 지정 RPC 는 파일이
+/// 🔴 **단, 파일의 `chain_id` 를 못 알아보면 지정 RPC 도 버린다**. 지정 RPC 는 파일이
 /// 말하는 체인의 엔드포인트다. chain_id 가 깨졌거나(타입 틀림·null·키 중복) 미지원 값이면 크레이트는
 /// 체인을 Base Sepolia 로 접는데, 그 RPC 가 메인넷 것이면 화면·한도는 「연습용」인 채 서명 provider 는
 /// 메인넷에 붙는다 — 서명자는 체인 ID 를 못박지 않고 RPC 가 답하는 값을 쓰므로 진짜 송금이 나간다.
 /// `pick_rpc` 의 `forced_other_chain` 과 같은 이유(딴 체인의 RPC 는 쓰지 않는다). 필드가 **없는** 옛 파일
-/// (개발 20 이전, Sepolia 뿐이던 시절)은 그 RPC 도 Sepolia 것이라 유지 — `chain_id_in` 도 같은 답(Sepolia).
+/// (예전, Sepolia 뿐이던 시절)은 그 RPC 도 Sepolia 것이라 유지 — `chain_id_in` 도 같은 답(Sepolia).
 ///
-/// 🔴 chain_id 는 **`chain_id_in` 과 같은 방식(serde 파생)** 으로 읽는다(코덱스 2차 P1). `serde_json::Value`
+/// 🔴 chain_id 는 **`chain_id_in` 과 같은 방식(serde 파생)** 으로 읽는다. `serde_json::Value`
 /// 로 읽으면 같은 키가 두 번 있을 때 마지막 값을 조용히 쓰는데 파생은 중복을 거부한다 —
 /// `{"chain_id":84532,"chain_id":8453,"rpc_url":메인넷}` 에서 체인은 Sepolia 로 접히고 RPC 만 메인넷이
 /// 살아남는 갈림이 생긴다. 파생끼리면 「체인을 못 읽는 파일 = RPC 도 못 읽는 파일」이 구조로 보장된다
@@ -189,7 +189,7 @@ pub fn rpc_url_for(file: &SettingsFile) -> String {
 ///
 /// `forced_other_chain` = 환경변수(`KURA_CHAIN_ID`, MCP·CLI 만)가 settings 와 **다른** 체인을
 /// 강제한 상태. 그때 settings 의 rpc_url 은 **딴 체인의 엔드포인트**다 — 그대로 쓰면 이 체인의
-/// 컨트랙트를 저쪽 체인에 물어 잔액이 `returned no data ("0x")` 로 죽는다(개발 48 실측 → 개발 49).
+/// 컨트랙트를 저쪽 체인에 물어 잔액이 `returned no data ("0x")` 로 죽는다(실측).
 /// 커스텀 RPC 를 조용히 버리는 셈이지만, 대안이 「조용히 안 되는 것」이라 이쪽이 낫다. GUI 에는
 /// 환경변수로 체인을 갈아타는 경로가 없으므로 항상 false 를 준다.
 pub fn pick_rpc(custom: &str, forced_other_chain: bool, default_rpc: &str) -> String {
@@ -202,7 +202,7 @@ pub fn pick_rpc(custom: &str, forced_other_chain: bool, default_rpc: &str) -> St
 
 // ── settings.json → ERC-8004 조회 스위치 ────────────────────────────────────────────────────────
 
-/// `agent_lookup` 한 필드만 읽는 뷰 — RPC 와 같은 구조(개발 57). **기본 켜짐**: 새 바깥 연결을 여는 게
+/// `agent_lookup` 한 필드만 읽는 뷰 — RPC 와 같은 구조. **기본 켜짐**: 새 바깥 연결을 여는 게
 /// 아니라 이미 잔액을 읽는 그 RPC 로 읽기 한 번을 더 하는 것이라, 끄는 쪽이 명시적 선택이다.
 #[derive(Deserialize)]
 struct LookupSel {
@@ -247,7 +247,7 @@ pub fn chain_file_name(chain_id: u64, stem: &str) -> String {
     }
 }
 
-/// **계정별로도** 분리하는 데이터 파일 이름(개발 54) — 지금은 내역(history)만. 체인 접미 뒤에 계정
+/// **계정별로도** 분리하는 데이터 파일 이름 — 지금은 내역(history)만. 체인 접미 뒤에 계정
 /// 접미를 덧붙인다: 계정 0 은 **기존 이름 그대로**(무손실), 그 외는 `-a{n}`("history-a2.json",
 /// "history-8453-a2.json"). 어긋나면 GUI 가 적은 내역을 AI 가 못 본다.
 pub fn account_file_name(chain_base: &str, index: u32) -> String {
@@ -259,7 +259,7 @@ pub fn account_file_name(chain_base: &str, index: u32) -> String {
 
 // ── wallet.enc → 계정 ───────────────────────────────────────────────────────────────────────
 
-/// 계정 하나(개발 54) — 같은 시드의 HD 파생 인덱스(m/44'/60'/0'/0/n) + 그 주소(공개정보, 평문) +
+/// 계정 하나 — 같은 시드의 HD 파생 인덱스(m/44'/60'/0'/0/n) + 그 주소(공개정보, 평문) +
 /// 사람이 붙인 라벨(빈 값 = 화면이 「계정 N」으로). wallet.enc 의 `accounts` 항목이자 MCP 상태의 항목.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Account {
@@ -316,29 +316,29 @@ pub struct HistoryEntry {
     /// 금액 (십진수 문자열).
     pub amount: String,
     /// "sent" | "blocked" | "failed" | "signed"(x402 서명·정산 대기) | "settled"(x402 정산됨) | "settle_failed"
-    /// | "unknown"(개발 66 — 서명한 tx 를 냈는데 체인이 받았는지 모름. 한도는 환불하지 않았다)
-    /// | "received"(개발 69 — 들어온 돈. history 파일엔 없고 읽을 때 입금 기록에서 섞는다. `to` = 보낸 주소).
+    /// | "unknown"(서명한 tx 를 냈는데 체인이 받았는지 모름. 한도는 환불하지 않았다)
+    /// | "received"(들어온 돈. history 파일엔 없고 읽을 때 입금 기록에서 섞는다. `to` = 보낸 주소).
     pub status: String,
     /// sent·unknown=tx 해시, blocked/failed=사유, signed=인가 nonce(정산 매칭용).
     pub detail: String,
-    /// x402 정산 tx 해시(페이실리테이터가 온체인 제출). 정산 전엔 빈 문자열. (Session 14)
+    /// x402 정산 tx 해시(페이실리테이터가 온체인 제출). 정산 전엔 빈 문자열.
     #[serde(default)]
     pub settle_tx: String,
-    /// 기록마다 고유한 번호 (개발 71). 보관 파일의 겹침 검사가 「모든 필드가 같은 두 기록」(같은 초·금액·사유)을
-    /// 하나로 보고 진짜 기록을 건너뛰던 틈(코덱스 개발 70 3차 P2)을 닫는다. 옛 기록은 빈 값.
+    /// 기록마다 고유한 번호. 보관 파일의 겹침 검사가 「모든 필드가 같은 두 기록」(같은 초·금액·사유)을
+    /// 하나로 보고 진짜 기록을 건너뛰던 틈을 닫는다. 옛 기록은 빈 값.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
-    /// 보낸 계정의 주소 = 이 기록의 주인 (개발 71, 코덱스 개발 70 1차 P1). 파일 이름은 체인·계정 **번호**로만
+    /// 보낸 계정의 주소 = 이 기록의 주인. 파일 이름은 체인·계정 **번호**로만
     /// 갈려서, 지갑 파일을 지우고 다른 시드를 가져오면 새 계정 0 이 옛 지갑의 기록을 제 것처럼 읽었다.
     /// 파일 형식(배열)은 그대로 두고 **기록마다** 싣는다 — 옛 MCP·CLI 는 모르는 필드를 무시하고 계속 읽는다.
     /// 읽는 쪽은 주인이 다른 기록을 뺀다(`read_sent_history`). 옛 기록은 빈 값 = 주인을 모름 → 보여 준다.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub from: String,
-    /// 체인에서 확정했는가 (개발 71) — GUI 가 영수증(sent·unknown)이나 `authorizationState`(signed)로 확인했다.
+    /// 체인에서 확정했는가 — GUI 가 영수증(sent·unknown)이나 `authorizationState`(signed)로 확인했다.
     /// 확인한 기록은 다시 묻지 않는다. 옛 기록·아직 못 본 기록은 false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checked: bool,
-    /// 이 결제가 한도를 예약한 날(UTC 일 번호, 개발 78 — 코덱스 1차 P1). 체인 확인이 「안 나갔다」로 확정해 환불할 때
+    /// 이 결제가 한도를 예약한 날(UTC 일 번호). 체인 확인이 「안 나갔다」로 확정해 환불할 때
     /// **이 날에만** 돌려준다. 예전엔 기록 시각으로 추정했다 — 자정 전에 예약한 송금이 제출 줄·절전으로 늦게 기록되면
     /// 다음 날 사용액을 깎아 한도를 더 쓰게 했다. 0 = 모름(옛 기록·예약 없는 기록) → 기록 시각 추정으로 물러선다.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
@@ -354,7 +354,7 @@ pub fn history_owned_by(e: &HistoryEntry, owner: &str) -> bool {
     e.from.is_empty() || owner.is_empty() || e.from.eq_ignore_ascii_case(owner)
 }
 
-/// history 파일이 품는 최신 기록 수 — 넘치면 오래된 것부터 **보관 파일로 옮긴다**(개발 70).
+/// history 파일이 품는 최신 기록 수 — 넘치면 오래된 것부터 **보관 파일로 옮긴다**.
 /// 예전엔 그냥 잘라 버렸다: 201번째 송금부터 가장 오래된 기록이 조용히 사라졌다.
 /// 본 파일을 이 크기로 묶어 두는 이유 = 송금마다 통째로 읽고 쓰는 파일이라(정산 반영도 1초마다 읽는다).
 pub const HISTORY_HOT_CAP: usize = 200;
@@ -368,8 +368,8 @@ pub fn history_archive_path(hot: &Path) -> PathBuf {
 
 /// 보관 파일의 기록(최신순). 없으면 빈 목록. 못 읽는 줄(덧붙이다 죽은 마지막 줄)은 건너뛴다.
 ///
-/// 🔴 **바이트로 읽는다** (개발 71) — 덧붙이다 끊겨 한글이 잘린 줄이 하나라도 있으면 `read_to_string` 이 통째로 실패해 보관된
-/// 기록 **전부**가 GUI·MCP·CLI 에서 사라져 보였다(개발 70 의 끝 읽기와 같은 병이 전체 읽기에도 있었다). 잘린 줄만 걸러진다.
+/// 🔴 **바이트로 읽는다** — 덧붙이다 끊겨 한글이 잘린 줄이 하나라도 있으면 `read_to_string` 이 통째로 실패해 보관된
+/// 기록 **전부**가 GUI·MCP·CLI 에서 사라져 보였다. 잘린 줄만 걸러진다.
 pub fn read_history_archive(path: &Path) -> Vec<HistoryEntry> {
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
@@ -403,7 +403,7 @@ pub fn read_sent_history(hot: &Path, want: usize, owner: &str) -> Vec<HistoryEnt
     list
 }
 
-// ── 입금 기록 (개발 69) ─────────────────────────────────────────────────────────────────────────
+// ── 입금 기록 ─────────────────────────────────────────────────────────────────────────
 
 /// 들어온 돈 1건 — GUI 의 입금 찾기(src-tauri/src/deposits.rs)가 쓰고, GUI 내역 화면·MCP·CLI 가 읽는다.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -423,7 +423,7 @@ pub struct Deposit {
     pub key: String,
 }
 
-/// 입금 기록 파일 — **주인 주소를 함께 싣는다**(코덱스 개발 69 1차 P1). 파일 이름은 체인·계정 번호로만
+/// 입금 기록 파일 — **주인 주소를 함께 싣는다**. 파일 이름은 체인·계정 번호로만
 /// 갈리므로, 지갑을 지우고 다른 시드를 가져오면 같은 이름의 옛 기록이 새 주소의 입금처럼 보인다.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct DepositLog {
@@ -433,7 +433,7 @@ pub struct DepositLog {
 }
 
 /// 입금 기록 파일을 읽는다 — 없으면 `Ok(None)`, **있는데 못 읽거나 깨졌으면 `Err`**.
-/// 둘을 가르는 이유(코덱스 개발 69 1차): 깨진 파일을 빈 목록으로 읽고 새 입금을 합쳐 쓰면 옛 기록이 지워지는데,
+/// 둘을 가르는 이유: 깨진 파일을 빈 목록으로 읽고 새 입금을 합쳐 쓰면 옛 기록이 지워지는데,
 /// 커서는 이미 그 구간을 지나 있어서 다시 찾지도 않는다.
 pub fn read_deposit_log(path: &Path) -> Result<Option<DepositLog>, String> {
     match std::fs::read_to_string(path) {
@@ -481,8 +481,8 @@ pub fn merge_received(mut list: Vec<HistoryEntry>, deposits: &[Deposit]) -> Vec<
 /// 커스텀 RPC 경로·쿼리엔 API 키가 들어가곤 한다(예: alchemy `…/v2/KEY`). alloy/reqwest 에러는
 /// URL 을 그대로 실어 나르므로 — 특히 MCP/CLI 결과·거래내역은 AI 채팅으로 나가 키가 LLM 에 샐 수 있다.
 /// **설정을 다시 읽지 않고 문자열에 보이는 URL 자체를 가린다** → 설정 변경·host 대소문자 정규화·
-/// ws/wss 등에 흔들리지 않는다(코덱스 리뷰 반영). URL 외 문자는 그대로 둔다.
-/// 개발 57 까지 두 크레이트에 같은 코드가 두 벌 있었다 — 한쪽만 고치면 다른 쪽으로 키가 샌다.
+/// ws/wss 등에 흔들리지 않는다. URL 외 문자는 그대로 둔다.
+/// 예전엔 두 크레이트에 같은 코드가 두 벌 있었다 — 한쪽만 고치면 다른 쪽으로 키가 샌다.
 pub fn redact_urls(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut cursor = 0;
@@ -491,7 +491,7 @@ pub fn redact_urls(input: &str) -> String {
         if let Some(start) = scheme_start(input, cursor, sep) {
             out.push_str(&input[cursor..start]);
             // 토큰 끝: 공백·제어문자 또는 URL 에 못 들어가는 문자("· <· >· `)에서 멈춘다.
-            // `)`·`,`·`'` 는 URL sub-delim 이라 종료자로 안 씀 — 그 뒤 키가 새지 않게 보수적으로(코덱스).
+            // `)`·`,`·`'` 는 URL sub-delim 이라 종료자로 안 씀 — 그 뒤 키가 새지 않게 보수적으로.
             let token = &input[start..];
             let end = token
                 .find(|c: char| {
@@ -531,18 +531,18 @@ fn scheme_start(s: &str, min: usize, sep: usize) -> Option<usize> {
     }
 }
 
-// ── 결제 방식(kind) (개발 71) ───────────────────────────────────────────────────────────────────
-// 요청 파일의 `kind` 값. 개발 64 부터 `"x402-direct"` 리터럴이 두 크레이트 여섯 곳에, 「옛 앱이 할 수 있던 것」 목록이
-// 두 벌 있었다(opus 개발 64 P3). 하나를 틀리게 고치면 새 MCP 가 옛 앱에 모르는 방식을 보낸다(그 앱은 송금으로 처리했다).
+// ── 결제 방식(kind) ───────────────────────────────────────────────────────────────────
+// 요청 파일의 `kind` 값. 지금은 `"x402-direct"` 리터럴이 두 크레이트 여섯 곳에, 「옛 앱이 할 수 있던 것」 목록이
+// 두 벌 있었다. 하나를 틀리게 고치면 새 MCP 가 옛 앱에 모르는 방식을 보낸다(그 앱은 송금으로 처리했다).
 
 /// 온체인 송금(기본 — 필드가 없던 옛 요청 파일도 이것).
 pub const KIND_TRANSFER: &str = "transfer";
 /// x402 서명만(정산은 페이실리테이터).
 pub const KIND_X402: &str = "x402";
-/// x402 인가를 지갑이 직접 체인에 올린다(개발 64, Arc).
+/// x402 인가를 지갑이 직접 체인에 올린다(Arc).
 pub const KIND_X402_DIRECT: &str = "x402-direct";
 
-/// 결제 방식이 아니라 **능력** 표식 (개발 76, 코덱스 2차 P1) — 앱이 요청의 `approve_by`(제출 마감)를 보고 지났으면 안 낸다.
+/// 결제 방식이 아니라 **능력** 표식 — 앱이 요청의 `approve_by`(제출 마감)를 보고 지났으면 안 낸다.
 /// 하트비트 `kinds` 목록에 같이 싣는다(새 칸을 만들면 옛 MCP·옛 앱 조합이 하나 더 생긴다). 이게 없는 앱(0.4.x)은 x402-direct 를
 /// 알지만 마감을 무시한다 → MCP 는 마감이 있는 요청을 그 앱에 보내지 않는다.
 pub const CAP_APPROVE_BY: &str = "approve-by";
@@ -563,11 +563,11 @@ pub fn kinds_supported() -> Vec<String> {
     ]
 }
 
-// ── 요청 파일 거두기 (개발 71) ──────────────────────────────────────────────────────────────────
+// ── 요청 파일 거두기 ──────────────────────────────────────────────────────────────────
 
 /// 요청 파일이 `id` 의 것일 때만 지운다 — 돌려주는 값 = 지웠는가.
 ///
-/// 🔴 예전엔 「읽어서 id 확인 → 지우기」 두 걸음이었다(MCP `cancel_request_at`, GUI `resolve_request` — 코덱스 개발 66 #7).
+/// 🔴 예전엔 「읽어서 id 확인 → 지우기」 두 걸음이었다(MCP `cancel_request_at`, GUI `resolve_request`).
 /// 그 사이에 GUI 가 내 요청을 끝내 지우고 **다른 AI 의 새 요청 B** 가 같은 이름으로 생기면, 두 번째 걸음이 B 를
 /// 지웠다 — B 의 승인 창이 사라지고 그 AI 는 5분을 기다린다(돈은 안 나가지만 결제가 조용히 막힌다).
 /// 이제 **먼저 떼어 온다**(rename — 원자적). 떼어 온 사본은 누구도 못 바꾸니 거기서 id 를 본다. 남의 것이면
@@ -596,17 +596,17 @@ pub fn remove_request_if_mine(path: &Path, id: &str) -> bool {
     mine
 }
 
-// ── 결제 시도 기록 `~/.jigap/approvals/` (개발 66) ─────────────────────────────────────────────
+// ── 결제 시도 기록 `~/.jigap/approvals/` ─────────────────────────────────────────────
 //
-// 🔴 **「결과 불명」을 프로세스 밖에 남기는 자리.** 개발 65 까지 GUI 의 「승인 진행 중」은 메모리
+// 🔴 **「결과 불명」을 프로세스 밖에 남기는 자리.** 예전엔 GUI 의 「승인 진행 중」은 메모리
 // (`APPROVALS_IN_FLIGHT`)에만 있었다. 그래서 MCP 가 승인 대기 5분을 채우면 — 사람이 막 비번을 넣어
 // GUI 가 **전송 중**이어도 — 요청을 거두고 「사용자가 응답하지 않았어요」라고 답했다. 돈은 나가고,
-// GUI 의 결과는 요청이 사라졌다고 버려지고, AI 는 재시도한다 = 이중 결제(개발 65 코덱스 #1).
+// GUI 의 결과는 요청이 사라졌다고 버려지고, AI 는 재시도한다 = 이중 결제.
 //
 // 요청 id 하나에 파일 둘. **파일마다 쓰는 쪽은 하나뿐이다**(두 프로세스가 같은 파일을 고치지 않는다):
 //   - `<id>.json`       — GUI 가 쓴다. 승인 처리의 상태(sending → done | failed | unknown)와 결과.
-//   - `<id>.proof.json` — MCP 가 쓴다. x402 직접 제출의 증거 재료(뒤늦게 서버에 낼 수 있게 — 개발 65
-//                          「다음」 2번의 형식. 읽는 쪽(재제출 경로)은 다음 세션이다).
+//   - `<id>.proof.json` — MCP 가 쓴다. x402 직접 제출의 증거 재료(뒤늦게 서버에 낼 수 있게 —
+//                          읽는 쪽은 재제출 경로).
 //
 // 순서 규약(경합을 닫는 것은 이 순서다 — 두 프로세스 사이엔 잠금이 없다):
 //   GUI  : 기록을 `sending` 으로 **먼저 쓰고** → 그다음 요청 파일이 아직 있는지 본다 → 있으면 진행.
@@ -630,8 +630,8 @@ pub const ATTEMPT_DONE: &str = "done";
 pub const ATTEMPT_FAILED: &str = "failed";
 /// 서명한 트랜잭션을 냈는데 **받혔는지 모른다**(응답 유실·시간 초과). tx 해시는 안다.
 pub const ATTEMPT_UNKNOWN: &str = "unknown";
-/// 자율 승인이 조건(세션 잠김·한도·신뢰 주소 등)에 걸려 **사람에게 넘겼다** — 아무것도 시작하지 않았다(개발 71).
-/// 예전엔 `failed`(detail `NEEDS_PASSWORD`)로 적혀 「실패」라는 거짓 이름을 달았다(개발 67 발견, P3). 뜻은 같다:
+/// 자율 승인이 조건(세션 잠김·한도·신뢰 주소 등)에 걸려 **사람에게 넘겼다** — 아무것도 시작하지 않았다.
+/// 예전엔 `failed`(detail `NEEDS_PASSWORD`)로 적혀 「실패」라는 거짓 이름을 달았다. 뜻은 같다:
 /// 다시 승인해도 되고, 시간 초과면 「아무것도 안 나감」. 이 값을 모르는 옛 MCP 도 `after_timeout` 의 `_` 갈래로 같은 답을 낸다.
 pub const ATTEMPT_HANDED: &str = "handed";
 
@@ -653,7 +653,7 @@ pub fn proof_path(dir: &Path, id: &str) -> Option<PathBuf> {
 }
 
 /// GUI 의 승인 처리 기록 1건 — `PaymentResult`(결과 파일)와 같은 필드를 싣는다. 결과 파일은 **한 칸뿐**이라
-/// 요청이 사라지면 GUI 가 결과를 안 쓴다(남의 결과를 덮지 않으려고, 개발 51). 이 기록은 id 마다 따로라
+/// 요청이 사라지면 GUI 가 결과를 안 쓴다(남의 결과를 덮지 않으려고). 이 기록은 id 마다 따로라
 /// 그 제약이 없다 — MCP 는 시간 초과 뒤에도 여기서 결말을 읽는다.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct AttemptRecord {
@@ -679,7 +679,7 @@ pub struct AttemptRecord {
     pub x402: Option<serde_json::Value>,
 }
 
-/// 결제 시도 기록을 읽는다 — **없음과 못 읽음을 가른다**(개발 73, 코덱스 1차 P1). 없으면 Ok(None), 있는데 못 읽거나
+/// 결제 시도 기록을 읽는다 — **없음과 못 읽음을 가른다**. 없으면 Ok(None), 있는데 못 읽거나
 /// 깨졌으면 Err. 둘 다 None 으로 접으면 `sending`·`done` 이던 기록이 깨졌을 때 「기록 없음 = 다시 승인해도 됨」·
 /// 「아무것도 안 나감」이 되어 같은 요청이 두 번 나갈 수 있었다. id 가 이상하면(경로를 못 만들면) 없음이다.
 pub fn read_attempt_at(dir: &Path, id: &str) -> Result<Option<AttemptRecord>, String> {
@@ -730,7 +730,7 @@ pub fn after_timeout(rec: Option<&AttemptRecord>) -> AfterTimeout {
     }
 }
 
-// ── 요청 임대 (개발 66, 코덱스 P0) ──────────────────────────────────────────────────────────
+// ── 요청 임대 ──────────────────────────────────────────────────────────
 //
 // MCP 가 승인을 기다리다 **SIGKILL 로 죽으면** `CancelOnDrop` 이 못 돌아 요청 파일이 남고, GUI 는 그걸
 // 5분+유예 동안 「살아 있는 요청」으로 보여줬다. 사람이 승인하면 돈은 나가는데 결과를 받을 상대가 없고,
@@ -759,7 +759,7 @@ pub fn attempt_prunable(age_secs: u64) -> bool {
 mod tests {
     use super::*;
 
-    /// 🔴 개발 71(코덱스 개발 66 #7): 내 것만 지우고, 남의 요청은 제자리에 그대로 둔다(내용·이름 모두).
+    /// 🔴 내 것만 지우고, 남의 요청은 제자리에 그대로 둔다(내용·이름 모두).
     #[test]
     fn remove_request_if_mine_leaves_others_alone() {
         let dir = std::env::temp_dir().join(format!("kura-req-{}", std::process::id()));
@@ -792,7 +792,7 @@ mod tests {
         }
     }
 
-    // 입금이 보낸 기록 사이에 시각순으로 끼고, 보낸 기록끼리의 순서는 그대로다(개발 69).
+    // 입금이 보낸 기록 사이에 시각순으로 끼고, 보낸 기록끼리의 순서는 그대로다.
     #[test]
     fn received_merges_by_time() {
         let sent = |ts: u64, tag: &str| HistoryEntry {
@@ -825,7 +825,7 @@ mod tests {
         assert_eq!(out[2].to, "0xFrom");
     }
 
-    // 🔴 입금 기록 읽기(코덱스 개발 69 1차): 없음 ≠ 깨짐, 주인이 다르면 안 보인다.
+    // 🔴 입금 기록 읽기: 없음 ≠ 깨짐, 주인이 다르면 안 보인다.
     #[test]
     fn deposit_log_missing_broken_and_foreign() {
         let dir = std::env::temp_dir().join(format!("kura-deplog-{}", std::process::id()));
@@ -899,7 +899,7 @@ mod tests {
         );
     }
 
-    // 코덱스 리뷰: host 대소문자 정규화·query 콤마 뒤 키·ws/wss 우회를 막아야 한다.
+    // host 대소문자 정규화·query 콤마 뒤 키·ws/wss 우회를 막아야 한다.
     #[test]
     fn redact_handles_case_subdelims_and_ws() {
         assert_eq!(
@@ -926,8 +926,8 @@ mod tests {
         );
     }
 
-    // settings.json 본문 → chain_id (개발 39). 깨진 JSON·필드 없는 옛 파일은 테스트넷으로 접는다.
-    // 🔴 다른 필드가 깨져도 chain_id 는 그대로 — 화면(Settings 파싱)도 이 답을 따라야 한다(개발 52).
+    // settings.json 본문 → chain_id. 깨진 JSON·필드 없는 옛 파일은 테스트넷으로 접는다.
+    // 🔴 다른 필드가 깨져도 chain_id 는 그대로 — 화면(Settings 파싱)도 이 답을 따라야 한다.
     #[test]
     fn chain_id_in_reads_only_chain_id() {
         assert_eq!(chain_id_in(r#"{"chain_id":8453}"#), BASE_MAINNET_ID);
@@ -937,7 +937,7 @@ mod tests {
         assert_eq!(chain_id_in(""), BASE_SEPOLIA_ID);
         // 타입 틀림(문자열) → 못 읽음 → 테스트넷.
         assert_eq!(chain_id_in(r#"{"chain_id":"8453"}"#), BASE_SEPOLIA_ID);
-        // 한도 필드가 빠졌거나 타입이 틀린 파일 — Settings 로는 못 읽지만 체인은 읽힌다(개발 51 하네스).
+        // 한도 필드가 빠졌거나 타입이 틀린 파일 — Settings 로는 못 읽지만 체인은 읽힌다(실측 하네스).
         assert_eq!(
             chain_id_in(r#"{"single_usdc":5,"chain_id":8453}"#),
             BASE_MAINNET_ID
@@ -951,7 +951,7 @@ mod tests {
         assert_eq!(chain_id_in(r#"{"chain_id":1}"#), 1);
     }
 
-    // 🔴 신규(파일 없음)와 깨진 파일(있는데 못 읽음)은 다른 답이어야 한다 (개발 39). 신규 기본이
+    // 🔴 신규(파일 없음)와 깨진 파일(있는데 못 읽음)은 다른 답이어야 한다. 신규 기본이
     // 메인넷이 된 순간 「깨졌으면 기본값」 경로는 테스트넷 사용자를 조용히 실돈 체인으로 옮기는 문이 된다.
     #[test]
     fn chain_id_for_splits_new_legacy_and_broken() {
@@ -960,7 +960,7 @@ mod tests {
             chain_id_for(&SettingsFile::Missing, || false),
             BASE_MAINNET_ID
         );
-        // 파일 없음 + 지갑 있음 = 개발 31 이전 설치 → 테스트넷(코덱스 개발 39 P1).
+        // 파일 없음 + 지갑 있음 = 예전 설치 → 테스트넷.
         assert_eq!(
             chain_id_for(&SettingsFile::Missing, || true),
             BASE_SEPOLIA_ID
@@ -983,7 +983,7 @@ mod tests {
     }
 
     // settings.json 본문 → rpc_url. 한도 필드가 깨져 Settings 로는 못 읽는 파일에서도 지정 RPC 는
-    // 그대로 — GUI(Settings 파싱)와 MCP(단독 읽기)가 같은 답을 내야 한다(개발 56 대체 리뷰 P3 → 개발 57).
+    // 그대로 — GUI(Settings 파싱)와 MCP(단독 읽기)가 같은 답을 내야 한다.
     #[test]
     fn rpc_url_in_reads_only_rpc_url() {
         assert_eq!(
@@ -1001,14 +1001,14 @@ mod tests {
         assert_eq!(rpc_url_in(""), "");
         // 타입 틀림 → 못 읽음 → 공식.
         assert_eq!(rpc_url_in(r#"{"rpc_url":7}"#), "");
-        // 개발 51 하네스의 그 파일 — single_usdc 가 빠져 Settings 파싱은 실패하지만 RPC 는 살아 있다.
+        // 실측 하네스의 그 파일 — single_usdc 가 빠져 Settings 파싱은 실패하지만 RPC 는 살아 있다.
         assert_eq!(
             rpc_url_in(
                 r#"{"daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05","chain_id":8453,"rpc_url":"http://127.0.0.1:8545"}"#
             ),
             "http://127.0.0.1:8545"
         );
-        // 🔴 chain_id 를 못 알아보는 파일은 지정 RPC 도 버린다(코덱스 개발 57 P1) — 체인은 Sepolia 로
+        // 🔴 chain_id 를 못 알아보는 파일은 지정 RPC 도 버린다 — 체인은 Sepolia 로
         // 접히는데 RPC 는 메인넷 것이면 「연습용」 화면 뒤에서 진짜 송금이 나간다.
         let custom = r#""rpc_url":"https://base-mainnet.example/v2/KEY""#;
         // 타입 틀림·null·미지원·음수 — 전부 「못 알아봄」.
@@ -1019,7 +1019,7 @@ mod tests {
         assert_eq!(rpc_url_in(&format!(r#"{{"chain_id":null,{custom}}}"#)), "");
         assert_eq!(rpc_url_in(&format!(r#"{{"chain_id":1,{custom}}}"#)), ""); // 미지원
         assert_eq!(rpc_url_in(&format!(r#"{{"chain_id":-1,{custom}}}"#)), "");
-        // 키 중복(코덱스 2차 P1)·실수 — Value 로 읽으면 마지막 값이 조용히 이기지만 파생은 거부한다.
+        // 키 중복·실수 — Value 로 읽으면 마지막 값이 조용히 이기지만 파생은 거부한다.
         assert_eq!(
             rpc_url_in(&format!(r#"{{"chain_id":84532,"chain_id":8453,{custom}}}"#)),
             ""
@@ -1056,7 +1056,7 @@ mod tests {
         );
     }
 
-    // 🔴 구조 계약(코덱스 개발 57 1·2차 P1): **지정 RPC 를 살린 파일이면 `chain_id_in` 이 알아본 체인**
+    // 🔴 구조 계약: **지정 RPC 를 살린 파일이면 `chain_id_in` 이 알아본 체인**
     // (지원 목록 안)이어야 한다. 한쪽만 못 읽는 파일이 하나라도 있으면 「연습용」 화면 뒤에서 메인넷
     // RPC 에 서명이 나갈 수 있다. 새 케이스는 여기에 보태라 — 두 함수가 서로 다른 파서를 쓰기 시작하면
     // 여기서 잡힌다.
@@ -1096,8 +1096,8 @@ mod tests {
         assert!(!rpc_url_in(&cases[0]).is_empty());
     }
 
-    // RPC 선택 (개발 49). 환경변수로 체인을 갈아탄 경우엔 settings 의 커스텀 RPC 를 버린다 —
-    // 그 URL 은 **딴 체인의 엔드포인트**라 그대로 쓰면 잔액 조회가 조용히 죽는다(개발 48 실측).
+    // RPC 선택. 환경변수로 체인을 갈아탄 경우엔 settings 의 커스텀 RPC 를 버린다 —
+    // 그 URL 은 **딴 체인의 엔드포인트**라 그대로 쓰면 잔액 조회가 조용히 죽는다(실측).
     #[test]
     fn pick_rpc_drops_custom_when_env_forces_other_chain() {
         let custom = "https://base-mainnet.example/v2/KEY";
@@ -1222,7 +1222,7 @@ mod tests {
         assert_eq!(pick_active(&list, 9).index, 0);
     }
 
-    // 🔴 결제 시도 기록 (개발 66) — 다시 승인해도 되는 건 「기록 없음」과 「확실한 실패」뿐.
+    // 🔴 결제 시도 기록 — 다시 승인해도 되는 건 「기록 없음」과 「확실한 실패」뿐.
     #[test]
     fn attempt_retry_and_timeout_rules() {
         let mk = |state: &str| AttemptRecord {
@@ -1240,7 +1240,7 @@ mod tests {
         };
         assert!(attempt_allows_retry(None));
         assert!(attempt_allows_retry(Some(&mk(ATTEMPT_FAILED))));
-        // 개발 71: 자율이 사람에게 넘긴 것 — 사람이 곧 승인할 수 있어야 하고, 시간 초과면 아무것도 안 나갔다.
+        // 자율이 사람에게 넘긴 것 — 사람이 곧 승인할 수 있어야 하고, 시간 초과면 아무것도 안 나갔다.
         assert!(attempt_allows_retry(Some(&mk(ATTEMPT_HANDED))));
         assert_eq!(
             after_timeout(Some(&mk(ATTEMPT_HANDED))),
@@ -1279,7 +1279,7 @@ mod tests {
     }
 
     // id 가 경로를 벗어나지 못한다.
-    /// 🔴 개발 73(코덱스 1차 P1): 결제 시도 기록은 「없음」과 「있는데 깨짐」을 가른다.
+    /// 🔴 결제 시도 기록은 「없음」과 「있는데 깨짐」을 가른다.
     #[test]
     fn read_attempt_separates_missing_from_broken() {
         let d = std::env::temp_dir().join(format!("kura-attempt-{}-{:?}", std::process::id(), std::thread::current().id()));

@@ -60,7 +60,7 @@ export function ReceiveCard({ address, onClose }: { address: string; onClose: ()
             {t(
               // 조사를 체인 이름 뒤에 붙이지 않는다 — 받침이 이름마다 갈려서(「Arc 테스트넷을」 /
               // 「Base Sepolia를」) 고정 조사는 늘 절반이 틀린다. 이름을 문장 끝으로 빼서 조사를
-              // 아예 안 타게 했다 (개발 49 「버전이에요」와 같은 처방).
+              // 아예 안 타게 했다.
               `주소가 복사돼요. 열리는 페이지에 붙여넣고 네트워크를 고르세요 — ${chain.name}.`,
               `Your address is copied. Paste it on the page that opens and pick ${chain.name}.`,
             )}
@@ -93,7 +93,7 @@ export function ReceiveCard({ address, onClose }: { address: string; onClose: ()
               </>,
             )}
           </p>
-          {/* 상장 거래소가 없는 체인(Arc 메인넷)은 위 안내만으론 채울 길이 없다 → 공식 브릿지 한 줄 (개발 63).
+          {/* 상장 거래소가 없는 체인(Arc 메인넷)은 위 안내만으론 채울 길이 없다 → 공식 브릿지 한 줄.
               Faucet 과 같은 동작: 주소를 복사해 두고 페이지를 연다. */}
           {chain.bridge && (
             <>

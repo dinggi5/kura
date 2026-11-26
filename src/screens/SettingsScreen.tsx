@@ -34,7 +34,7 @@ import { chooseLang, holdLangReload, lang, t, type Lang } from "@/lib/i18n";
 
 const RPC_CUSTOM = "__custom__";
 
-// Settings 의 boolean 필드만 — toggle() 이 실수로 문자열/숫자 필드를 뒤집지 못하게 좁힌다(코덱스 리뷰 low).
+// Settings 의 boolean 필드만 — toggle() 이 실수로 문자열/숫자 필드를 뒤집지 못하게 좁힌다.
 type BoolSettingKey =
   | "lock_on_blur"
   | "notify_auto"
@@ -45,7 +45,7 @@ type BoolSettingKey =
 // RPC 프리셋은 활성 체인에 따라 달라진다(공식·PublicNode URL이 체인별로 다름).
 // ①공식 ②로그 안 남긴다 표방하는 대체 공개 RPC ③직접 입력(본인 키/노드 = 진짜 프라이버시).
 // "공식"의 url 은 빈 값 = "활성 체인의 공식 RPC를 따라간다"(백엔드 effective_rpc 가 해석). 구체 URL 을
-// 저장하면 체인을 바꿔도 옛 RPC 에 고정되는 함정이 생긴다 (개발 18 코덱스 리뷰 #1).
+// 저장하면 체인을 바꿔도 옛 RPC 에 고정되는 함정이 생긴다.
 function rpcPresets(chain: ChainConfig): { label: string; url: string }[] {
   const presets = [{ label: t(`${chain.name} 공식`, `${chain.name} official`), url: "" }];
   // PublicNode 가 없는 체인(Arc)은 이 줄 자체를 안 만든다 — 없는 대체 RPC 를 있는 척 채우면
@@ -70,13 +70,13 @@ export function SettingsScreen({
 }: {
   current: Settings | null;
   spend: SpendView | null;
-  /** 업데이트 상태 (개발 31) — 지갑 화면과 같은 인스턴스를 쓴다. 화면을 여닫아도
+  /** 업데이트 상태 — 지갑 화면과 같은 인스턴스를 쓴다. 화면을 여닫아도
    *  확인 결과·다운로드 진행이 유지되게(여기서 훅을 새로 부르면 열 때마다 초기화된다). */
   update: UpdateHook;
   onClose: () => void;
 }) {
   const [s, setS] = useState<Settings | null>(current);
-  // 폼을 채운 원본 (개발 75, 코덱스 1차 P1) — 저장할 때 「이 창에서 바꾼 칸」만 골라내는 기준.
+  // 폼을 채운 원본 — 저장할 때 「이 창에서 바꾼 칸」만 골라내는 기준.
   // 창이 둘이면 다른 창이 그 사이 저장했을 수 있다. 예전처럼 폼 전체를 보내면, 손대지도 않은 자율 결제·한도·
   // 네트워크가 이 창이 열릴 때의 옛 값으로 **조용히 되돌아갔다**.
   const base = useRef<Settings | null>(current);
@@ -84,17 +84,17 @@ export function SettingsScreen({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   // 저장 안 한 폼 변경이 있는가 — 언어 전환이 창을 다시 읽어서 이 값들을 버리기 때문에 필요하다
-  // (코덱스 개발 42 P2: 한도를 낮추거나 테스트넷으로 바꿔 두고 언어를 누르면 그 변경이 사라졌다).
+  //.
   const [dirty, setDirty] = useState(false);
   // RPC 직접 입력 모드(프리셋에 없는 URL이면 처음부터 직접 입력으로). 프리셋은 체인별로 다르다.
   const [rpcCustom, setRpcCustom] = useState<boolean>(() => {
     const c = chainFromId(current?.chain_id);
     return !rpcPresets(c).some((p) => p.url === presetUrl(current?.rpc_url, c));
   });
-  // 화이트리스트 주소 목록 (Session 17) — null=로딩 중. 철회는 즉시 반영(저장 버튼과 무관).
+  // 화이트리스트 주소 목록 — null=로딩 중. 철회는 즉시 반영(저장 버튼과 무관).
   const [trusted, setTrusted] = useState<string[] | null>(null);
   const [showTrusted, setShowTrusted] = useState(false);
-  // 로그인 시 자동 시작 (Session 18) — OS 로그인 아이템 상태가 진실 원천이라 즉시 적용(저장 버튼과 무관).
+  // 로그인 시 자동 시작 — OS 로그인 아이템 상태가 진실 원천이라 즉시 적용(저장 버튼과 무관).
   const [autostart, setAutostart] = useState<boolean | null>(null);
   // 저장 성공 후 자동 닫기 타이머 — 언마운트/수동 닫기 때 정리해 옛 인스턴스 타이머가 부모를 다시 닫지 않게.
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -110,7 +110,7 @@ export function SettingsScreen({
       .catch(() => setAutostart(false));
   }, []);
 
-  // 언마운트 시 닫힘 표시 + 자동 닫기 타이머 정리(코덱스 리뷰 — 이중 onClose·늦은 setState 방지).
+  // 언마운트 시 닫힘 표시 + 자동 닫기 타이머 정리(이중 onClose·늦은 setState 방지).
   useEffect(
     () => () => {
       closed.current = true;
@@ -141,11 +141,11 @@ export function SettingsScreen({
 
   // 설정이 늦게 로드되면 동기화. rpcCustom 은 마운트 시 한 번만 초기화되므로(useState),
   // current 가 null 로 시작해 늦게 로드되는 경우 여기서 RPC 모드도 함께 재계산해야
-  // 커스텀 RPC 가 "직접 입력"으로 안 뜨는 문제를 막는다 (개발 18 코덱스 리뷰 P3).
-  // 저장 안 한 변경이 있는 동안엔 다른 창의 언어 변경이 이 창을 다시 읽지 않게(개발 75).
+  // 커스텀 RPC 가 "직접 입력"으로 안 뜨는 문제를 막는다.
+  // 저장 안 한 변경이 있는 동안엔 다른 창의 언어 변경이 이 창을 다시 읽지 않게.
   useEffect(() => (dirty ? holdLangReload() : undefined), [dirty]);
 
-  // 다른 창(개발 75)이 저장해 current 가 바뀌었고 이 폼은 손대지 않았다면 새 값으로 갈아 끼운다.
+  // 다른 창이 저장해 current 가 바뀌었고 이 폼은 손대지 않았다면 새 값으로 갈아 끼운다.
   useEffect(() => {
     if (current && s && !dirty && !busy && current !== base.current) {
       base.current = current;
@@ -182,8 +182,8 @@ export function SettingsScreen({
 
   // 체인 전환 — RPC "선택 종류"는 유지한다. 공식/PublicNode 는 체인별로 정의돼 있으니 새 체인 값으로
   // 매핑하고, 직접 입력한 커스텀 URL 만 새 체인 공식으로 되돌린다(커스텀은 보통 체인 전용 — 예: Alchemy
-  // 키에 base-sepolia/base-mainnet 이 박힘). 옛 체인 전용 RPC 가 새 체인에 남지 않게 한다는 개발 18
-  // 코덱스 리뷰 #1 의 취지는 그대로 유지(커스텀만 리셋, 프리셋은 안전하게 재매핑). 저장해야 적용.
+  // 키에 base-sepolia/base-mainnet 이 박힘). 옛 체인 전용 RPC 가 새 체인에 남지 않게 한다는
+  // 취지는 그대로 유지(커스텀만 리셋, 프리셋은 안전하게 재매핑). 저장해야 적용.
   function selectChain(id: number) {
     const next = chainFromId(id);
     setS((prev) => {
@@ -219,7 +219,7 @@ export function SettingsScreen({
       setDirty(false);
       // 저장 성공 → "저장됨"을 잠깐 보여준 뒤 메인 화면으로 자동 복귀(매번 닫기를 또 누르는 번거로움 제거).
       // busy 를 유지해 닫히는 동안 폼 전체(아래 fieldset)가 잠긴다 → 이 0.5초 사이 입력이 조용히
-      // 버려지는 일을 막는다(코덱스 리뷰 medium). onClose 는 부모가 설정을 다시 불러오게 한다.
+      // 버려지는 일을 막는다. onClose 는 부모가 설정을 다시 불러오게 한다.
       closeTimer.current = setTimeout(onClose, 500);
     } catch (e) {
       if (closed.current) return;
@@ -306,7 +306,7 @@ export function SettingsScreen({
               </div>
             </Section>
 
-            {/* 자율 결제 (Session 14) — 한도 이하 AI 결제를 비번 없이 자동 승인 */}
+            {/* 자율 결제 — 한도 이하 AI 결제를 비번 없이 자동 승인 */}
             <Section
               icon={<Zap size={13} className="text-[var(--color-accent)]" />}
               title={t("자율 결제", "Autopay")}
@@ -349,10 +349,10 @@ export function SettingsScreen({
                 </p>
               </div>
 
-              {/* 자율 결제 부속 토글·목록 — 낱개 카드 대신 구분선 리스트 하나로(개발 39 정리).
+              {/* 자율 결제 부속 토글·목록 — 낱개 카드 대신 구분선 리스트 하나로.
                   상자 안 상자가 다섯 겹 쌓이던 걸 한 컨테이너로 접어 시각 소음을 줄인다. */}
               <RowGroup>
-                {/* 자리비움 자동 잠금 (Session 14) */}
+                {/* 자리비움 자동 잠금 */}
                 <ToggleRow
                   title={t("자리 비우면 자동 잠금", "Lock when you step away")}
                   desc={t(
@@ -362,7 +362,7 @@ export function SettingsScreen({
                   checked={s.lock_on_blur}
                   onToggle={() => toggle("lock_on_blur")}
                 />
-                {/* 자율 결제 알림 (Session 15) — 비번 없이 나간 돈을 보호자가 사후 인지 */}
+                {/* 자율 결제 알림 — 비번 없이 나간 돈을 보호자가 사후 인지 */}
                 <ToggleRow
                   title={t("자율 결제 알림", "Autopay notifications")}
                   desc={t(
@@ -372,7 +372,7 @@ export function SettingsScreen({
                   checked={s.notify_auto}
                   onToggle={() => toggle("notify_auto")}
                 />
-                {/* 알림 금액 숨기기 (개발 46) — macOS 알림은 잠금 화면·화면 공유에도 뜬다.
+                {/* 알림 금액 숨기기 — macOS 알림은 잠금 화면·화면 공유에도 뜬다.
                     알림이 꺼져 있으면 의미 없는 토글이라 행 자체를 접는다. */}
                 {s.notify_auto && (
                   <ToggleRow
@@ -385,7 +385,7 @@ export function SettingsScreen({
                     onToggle={() => toggle("notify_hide_amount")}
                   />
                 )}
-                {/* 자율 결제 신뢰 주소 (Session 16) — 처음 보는 주소는 자율 대상에서 제외 */}
+                {/* 자율 결제 신뢰 주소 — 처음 보는 주소는 자율 대상에서 제외 */}
                 <ToggleRow
                   title={t("신뢰 주소에만 자율 결제", "Autopay to trusted addresses only")}
                   desc={t(
@@ -395,7 +395,7 @@ export function SettingsScreen({
                   checked={s.auto_trusted_only}
                   onToggle={() => toggle("auto_trusted_only")}
                 />
-                {/* 신뢰 주소 목록 (Session 17) — 목록은 모달로 (많아지면 설정이 길어지니) */}
+                {/* 신뢰 주소 목록 — 목록은 모달로 (많아지면 설정이 길어지니) */}
                 <div className="flex items-center justify-between px-4 py-3.5">
                   <div className="min-w-0 pr-3">
                     <p className="text-[13px] tracking-tight">{t("신뢰 주소", "Trusted addresses")}</p>
@@ -422,9 +422,9 @@ export function SettingsScreen({
               </RowGroup>
             </Section>
 
-            {/* 네트워크 (개발 20) — 메인넷 ↔ 테스트넷 런타임 전환. 개발 39부터 메인넷이
+            {/* 네트워크 — 메인넷 ↔ 테스트넷 런타임 전환. 지금은 메인넷이
                 왼쪽·기본(CHAINS 순서). 메인넷 선택 시엔 실돈 경고를 콜아웃으로 올려 위계를 준다.
-                개발 62 부터 넷 — 420px 창에 네 칸을 한 줄로 두면 «Base Sepolia» 가 접혀서 2×2
+                지금은 넷 — 420px 창에 네 칸을 한 줄로 두면 «Base Sepolia» 가 접혀서 2×2
                 (윗줄 실제 자금 · 아랫줄 연습용, 열은 같은 체인 계열). */}
             <Section
               icon={<Network size={13} className="text-[var(--color-accent)]" />}
@@ -465,7 +465,7 @@ export function SettingsScreen({
                   {t("바꾼 뒤 저장을 누르면 적용돼요.", "Press save to apply the change.")}
                 </p>
               ) : (
-                // 실돈 경고는 문장 한 줄이 아니라 콜아웃 — 일상 설정과 위험 설정의 시각 위계 분리(개발 39).
+                // 실돈 경고는 문장 한 줄이 아니라 콜아웃 — 일상 설정과 위험 설정의 시각 위계 분리.
                 <div className="mt-2.5 rounded-[var(--radius-card)] border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5">
                   <p className="text-[11px] leading-relaxed text-amber-600 dark:text-amber-500">
                     {chain.nativeIsUsdc
@@ -481,8 +481,8 @@ export function SettingsScreen({
                   </p>
                 </div>
               )}
-              {/* Arc 직접 제출의 위험 (개발 68, 사장 결정 09-24) — 가스가 곧 USDC 인 체인에서만 지갑이 x402 를
-                  직접 올린다(x402.rs 가 native_is_usdc 로 거른다). 문구는 사장 확정본(구조 + 수수료, 러프하게).
+              {/* Arc 직접 제출의 위험 — 가스가 곧 USDC 인 체인에서만 지갑이 x402 를
+                  직접 올린다(x402.rs 가 native_is_usdc 로 거른다). 문구는 구조와 수수료만 러프하게.
                   경고가 아니라 사실이라 콜아웃 없이 흐린 글씨로. */}
               {chain.nativeIsUsdc && (
                 <p className="mt-2.5 text-[11px] leading-relaxed text-[var(--color-ink-300)]">
@@ -493,7 +493,7 @@ export function SettingsScreen({
                 </p>
               )}
 
-              {/* ERC-8004 신원 조회 (개발 47) — 레지스트리가 배포된 체인에서만 보여준다.
+              {/* ERC-8004 신원 조회 — 레지스트리가 배포된 체인에서만 보여준다.
                   네트워크 섹션에 두는 이유: 하는 일이 "이 체인의 레지스트리를 읽는 것"이고,
                   체인을 바꾸면 있고 없고가 갈리는 설정이라 선택 바로 아래가 제자리다. */}
               {chain.erc8004 && (
@@ -511,7 +511,7 @@ export function SettingsScreen({
               )}
             </Section>
 
-            {/* RPC 서버 (Session 14) — 프라이버시: 공개 RPC는 내 IP↔지갑을 볼 수 있음 */}
+            {/* RPC 서버 — 프라이버시: 공개 RPC는 내 IP↔지갑을 볼 수 있음 */}
             <Section
               icon={<Globe size={13} className="text-[var(--color-accent)]" />}
               title={t("RPC 서버", "RPC server")}
@@ -555,7 +555,7 @@ export function SettingsScreen({
               )}
             </Section>
 
-            {/* 앱 (Session 18) — 상시 구동: 창을 닫아도 백그라운드에서 결제 요청을 받는다 */}
+            {/* 앱 — 상시 구동: 창을 닫아도 백그라운드에서 결제 요청을 받는다 */}
             <Section
               icon={<Power size={13} className="text-[var(--color-accent)]" />}
               title={t("앱", "App")}
@@ -597,7 +597,7 @@ export function SettingsScreen({
         {/* 정보 — 읽기 전용이라 fieldset(저장 중 잠금) 밖에 두고, 설정 로드가 실패해도 보이게
             조건 분기 바깥에 둔다. 버전·소스 링크는 "이 앱이 뭘 하는지 직접 확인할 통로"라
             설정이 안 열리는 상황일수록 오히려 더 필요하다. */}
-        {/* 폴백 false = 신규 기본(개발 39). 실제 값은 백엔드 설정이 로드되면 그걸 따른다. */}
+        {/* 폴백 false = 신규 기본. 실제 값은 백엔드 설정이 로드되면 그걸 따른다. */}
         <AboutSection update={update} autoCheck={current?.auto_check_update ?? false} />
       </div>
 
@@ -642,7 +642,7 @@ function Section({
   );
 }
 
-/** 정보 섹션 (개발 27) — 버전 + "직접 감사할 수 있다"는 신뢰 프레이밍 + 소스 링크.
+/** 정보 섹션 — 버전 + "직접 감사할 수 있다"는 신뢰 프레이밍 + 소스 링크.
  *  키를 맡기는 앱이라 "믿어달라"가 아니라 "직접 읽어보라"가 유일하게 정직한 근거 —
  *  그래서 묻힌 링크가 아니라 설정 하단의 제 카드로 둔다. */
 function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCheck: boolean }) {
@@ -661,7 +661,7 @@ function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCheck: bo
     };
   }, []);
 
-  // 설정이 늦게 로드되면 동기화 (RPC 모드가 같은 이유로 하는 것과 같은 결 — 개발 18 P3).
+  // 설정이 늦게 로드되면 동기화 (RPC 모드가 같은 이유로 하는 것과 같은 결).
   // 이 화면이 열려 있는 동안 current 는 안 바뀌므로(get_settings 는 마운트·닫기에서만 돈다)
   // 낙관적 토글을 되돌리지 않는다.
   useEffect(() => setAutoCheckOn(autoCheck), [autoCheck]);
@@ -687,16 +687,16 @@ function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCheck: bo
 
       <UpdateBlock update={update} autoCheckOn={autoCheckOn} onToggleAutoCheck={toggleAutoCheck} />
 
-      {/* 개발 29에서 현재형으로 복원 — 저장소가 실제로 공개됐다. 다시 비공개로 돌리는 일이
+      {/* 현재형 — 저장소가 실제로 공개돼 있다. 다시 비공개로 돌리는 일이
           생기면 이 문장부터 미래형으로 되돌릴 것. 신뢰의 근거로 내세운 문장이라, 사실과
-          어긋나면 뒤에 단서를 붙이는 걸로는 못 고친다(개발 27 코덱스 2라운드 지적). */}
+          어긋나면 뒤에 단서를 붙이는 걸로는 못 고친다. */}
       <p className="mt-3 text-[13px] leading-relaxed text-[var(--color-ink-500)]">
         {t(
           "Kura는 소스 코드가 MIT 라이선스로 공개돼 있어요. 열쇠와 돈을 다루는 코드를 직접 읽어 확인하고, 직접 빌드해서 쓸 수 있어요.",
           "Kura's source is public under the MIT license. You can read the code that handles your key and your money, and build it yourself.",
         )}
       </p>
-      {/* 저장(로컬)과 전송(RPC)을 나눠 쓴 건 개발 27 판단 그대로. 개발 29 에서 한 겹 더 —
+      {/* 저장(로컬)과 전송(RPC)을 나눠 쓴 데 한 겹 더 —
           "내역이 ~/.jigap 에만 있다"가 "내 거래가 비공개다"로 읽히면 안 된다. 보낸 거래는
           공개 체인에 영구히 남는다. 지갑에서 이 오해는 값이 비싸다. */}
       <p className="mt-1.5 text-[11px] leading-snug text-[var(--color-ink-300)]">
@@ -735,7 +735,7 @@ function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCheck: bo
   );
 }
 
-/** 화이트리스트 주소 목록 모달 (Session 17) — 주소가 많아져도 설정 화면이 안 길어지게 분리. */
+/** 화이트리스트 주소 목록 모달 — 주소가 많아져도 설정 화면이 안 길어지게 분리. */
 function TrustedAddrsModal({
   addrs,
   onRevoke,
@@ -847,7 +847,7 @@ function TrustedAddrsModal({
   );
 }
 
-/** 업데이트 블록 (개발 31) — 정보 카드 안.
+/** 업데이트 블록 — 정보 카드 안.
  *
  *  여기가 **설치 승인 화면**이다. 지갑에 새 코드를 넣는 일이라, 버전과 릴리스 노트를
  *  보여준 뒤 사람이 누를 때만 설치된다(update.rs 가 같은 정책을 백엔드에서 강제한다).
@@ -988,7 +988,7 @@ function fmtBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** 관련 행들을 하나의 카드로 묶는 구분선 리스트 (개발 39 정리 — 토스/Apple 설정 관용구).
+/** 관련 행들을 하나의 카드로 묶는 구분선 리스트.
  *  행마다 테두리 상자를 두르지 않고, 컨테이너 하나 + 헤어라인 구분선으로 접는다. */
 function RowGroup({ children }: { children: ReactNode }) {
   return (
@@ -1026,7 +1026,7 @@ function ToggleRow({
   );
 }
 
-/** 언어 선택 행 (개발 42) — 고른 즉시 저장하고 창을 새 언어로 다시 읽는다.
+/** 언어 선택 행 — 고른 즉시 저장하고 창을 새 언어로 다시 읽는다.
  *
  *  "저장하고 닫기"에 묶지 않는다: 언어는 폼 값이 아니라 앱 관리 필드고(자동 시작·업데이트
  *  확인과 같은 결), 저장 버튼을 누르기 전까지 옛 언어로 남아 있으면 뭘 고른 건지 알 수 없다.
@@ -1098,7 +1098,7 @@ function LanguageRow({ dirty }: { dirty: boolean }) {
   );
 }
 
-/** 단위가 붙는 숫자 입력 — 단위를 필드 안 오른쪽에 고정해 표기·정렬을 통일한다(개발 39 정리).
+/** 단위가 붙는 숫자 입력 — 단위를 필드 안 오른쪽에 고정해 표기·정렬을 통일한다.
  *  전엔 라벨에 "(USDC)" "(분)" 처럼 괄호로 섞여 붙어 있었다. */
 function UnitInput({
   label,
@@ -1157,7 +1157,7 @@ function LimitGroup({
       <div className="flex items-center justify-between">
         <span className="text-[13px] tracking-tight">{token}</span>
         <span className="text-[11px] text-[var(--color-ink-300)] num">
-          {/* USDC(frac 2)는 정확한 값 — 0.045 를 「0.05 사용」으로 반올림하면 한도 계산과 어긋나 보인다(개발 82) */}
+          {/* USDC(frac 2)는 정확한 값 — 0.045 를 「0.05 사용」으로 반올림하면 한도 계산과 어긋나 보인다 */}
           {t(`오늘 ${used} 사용`, `${used} used today`)}
         </span>
       </div>

@@ -1,5 +1,5 @@
-// 거래 내역 화면 — 모든 송금/서명 시도(성공·차단·실패·정산)와 들어온 돈(개발 69)을 최신순으로.
-// 큰 창을 넓게 펴면(768px 이상, 개발 75) 같은 기록을 표로 — 날짜는 「3시간 전」 대신 실제 시각, 주소는 줄이지 않는다.
+// 거래 내역 화면 — 모든 송금/서명 시도(성공·차단·실패·정산)와 들어온 돈을 최신순으로.
+// 큰 창을 넓게 펴면(768px 이상) 같은 기록을 표로 — 날짜는 「3시간 전」 대신 실제 시각, 주소는 줄이지 않는다.
 // 넓은 화면에서 내역을 여는 이유가 대개 「그 건이 언제, 어디로」를 맞춰 보는 것이라서.
 
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -104,7 +104,7 @@ export function HistoryScreen({
 }
 
 const HISTORY_META: Record<string, { icon: React.ReactNode; ring: string; label: string; labelColor: string }> = {
-  // 들어온 돈(개발 69) — 보낸 것과 방향만 다르다. 색은 같은 강조색, 화살표로 가른다.
+  // 들어온 돈 — 보낸 것과 방향만 다르다. 색은 같은 강조색, 화살표로 가른다.
   received: { icon: <ArrowDownLeft size={15} />, ring: "bg-[var(--color-accent)]/10 text-[var(--color-accent)]", label: t("받음", "Received"), labelColor: "" },
   sent: { icon: <ArrowUpRight size={15} />, ring: "bg-[var(--color-accent)]/10 text-[var(--color-accent)]", label: t("보냄", "Sent"), labelColor: "" },
   settled: { icon: <Check size={15} />, ring: "bg-[var(--color-accent)]/10 text-[var(--color-accent)]", label: t("정산됨", "Settled"), labelColor: "" },
@@ -112,16 +112,16 @@ const HISTORY_META: Record<string, { icon: React.ReactNode; ring: string; label:
   blocked: { icon: <Ban size={15} />, ring: "bg-amber-500/10 text-amber-600 dark:text-amber-500", label: t("차단됨", "Blocked"), labelColor: "text-amber-600 dark:text-amber-500" },
   failed: { icon: <AlertTriangle size={15} />, ring: "bg-red-500/10 text-red-600 dark:text-red-500", label: t("실패", "Failed"), labelColor: "text-red-500/80" },
   settle_failed: { icon: <AlertTriangle size={15} />, ring: "bg-red-500/10 text-red-600 dark:text-red-500", label: t("정산 실패", "Settlement failed"), labelColor: "text-red-500/80" },
-  // 서명한 tx 를 냈는데 체인이 받았는지 모름(개발 66) — 나갔을 수 있다. 실패(빨강)가 아니라 확인이 필요한 상태.
+  // 서명한 tx 를 냈는데 체인이 받았는지 모름 — 나갔을 수 있다. 실패(빨강)가 아니라 확인이 필요한 상태.
   unknown: { icon: <AlertTriangle size={15} />, ring: "bg-amber-500/10 text-amber-600 dark:text-amber-500", label: t("확인 필요", "Unconfirmed"), labelColor: "text-amber-600 dark:text-amber-500" },
-  // 지갑이 체인에서 결말을 확인한 둘(개발 71) — 돈은 안 나갔다(되돌려짐은 가스만). 오늘 한도도 돌려받았다.
+  // 지갑이 체인에서 결말을 확인한 둘 — 돈은 안 나갔다(되돌려짐은 가스만). 오늘 한도도 돌려받았다.
   reverted: { icon: <Undo2 size={15} />, ring: "bg-[var(--color-ink-500)]/10 text-[var(--color-ink-500)] dark:text-[#B5AFA2]", label: t("되돌려짐", "Reverted"), labelColor: "text-[var(--color-ink-300)]" },
   expired: { icon: <Clock size={15} />, ring: "bg-[var(--color-ink-500)]/10 text-[var(--color-ink-500)] dark:text-[#B5AFA2]", label: t("만료 · 안 나감", "Expired · not paid"), labelColor: "text-[var(--color-ink-300)]" },
 };
 
-/** 금액 — USDC 는 반올림하지 않는다(개발 82): 2자리로 줄이면 0.045 x402 결제가 「0.05」로, 0.007 이 「0.01」로
+/** 금액 — USDC 는 반올림하지 않는다: 2자리로 줄이면 0.045 x402 결제가 「0.05」로, 0.007 이 「0.01」로
  *  보여 다른 금액으로 읽힌다. USDC 는 소수 6자리가 끝이라 정확한 값도 짧다. ETH 는 18자리라 5자리로 줄이되,
- *  0 이 아닌 금액이 「0」으로 보이면 원래 값 그대로(코덱스 개발 69 1차). */
+ *  0 이 아닌 금액이 「0」으로 보이면 원래 값 그대로. */
 function amountText(entry: HistoryEntry): string {
   if (entry.token !== "ETH") return fmtExact(entry.amount);
   const short = fmtAmount(entry.amount, 5);
@@ -161,7 +161,7 @@ function fmtWhen(ts: number): string {
   });
 }
 
-/** 상태 글자 — 탐색기 링크가 있으면 글자 자체가 링크다(개발 73). 목록·표 공용. */
+/** 상태 글자 — 탐색기 링크가 있으면 글자 자체가 링크다. 목록·표 공용. */
 function StatusLabel({ entry }: { entry: HistoryEntry }) {
   const chain = useChain();
   const { meta, linkTx, hasLink } = rowFacts(entry);

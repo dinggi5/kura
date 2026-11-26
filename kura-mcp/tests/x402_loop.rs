@@ -1,4 +1,4 @@
-// x402 전체 HTTP 루프 통합 테스트 (개발 11, Session 12 / V2 추가 개발 12, Session 13).
+// x402 전체 HTTP 루프 통합 테스트 (V1·V2).
 //
 // 로컬 목 x402 서버를 띄우고, 실제 reqwest 로 끝과 끝을 검증한다:
 //   GET → 402(결제 요구) → [지갑이 서명] → 결제 헤더로 재요청 → 목 서버가 EIP-3009 서명을
@@ -9,7 +9,7 @@
 //   V2: 요구=payment-required 헤더, network="eip155:84532", amount, 최상위 resource + solana 옵션,
 //       제출=PAYMENT-SIGNATURE({x402Version,resource,accepted,payload}), 정산=PAYMENT-RESPONSE
 // 우리 파서/조립기(build_submission)가 양쪽과 맞물리는지 결정적으로 증명한다. (실 www.x402.org V2
-// 정산은 개발 12에서 온체인 status 0x1 로 별도 라이브 검증함.)
+// 정산은 온체인 status 0x1 로 별도 라이브 검증함.)
 //
 // GUI/IPC(사람 승인)만 빠진 형태다 — 서명이 진짜 USDC(Base Sepolia) 도메인으로 만들어지므로 실제
 // 페이실리테이터 정산과 동등하다(서명 검증 통과 = 온체인에서도 통과).
@@ -408,6 +408,6 @@ async fn live_real_endpoint_v2_parse() {
     let req = x402::pick_requirement(&required).expect("eip155:84532 USDC 요구 선택");
     assert_eq!(req.network, "eip155:84532");
     let amount = x402::base_units_to_usdc(&req.amount).unwrap();
-    // 리소스 URL 은 **우리가 요청한 URL** 이다(개발 51) — 서버가 402 에 적어 보낸 주장값이 아니다.
+    // 리소스 URL 은 **우리가 요청한 URL** 이다 — 서버가 402 에 적어 보낸 주장값이 아니다.
     println!("LIVE V2 ✓  amount={amount} USDC  payTo={}  resource={url}", req.pay_to);
 }

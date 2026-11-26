@@ -1,8 +1,8 @@
 // 앱 루트 — 지갑 상태(생성/마이그레이션/정상)에 따라 첫 화면을 고른다.
 //
-// 파일 지도 (개발 17 구조 분리 — 동작 무변경):
+// 파일 지도:
 //   lib/types.ts      백엔드와 주고받는 공유 타입
-//   lib/i18n.ts       화면 언어(한국어·영어) — t(ko, en) (개발 42)
+//   lib/i18n.ts       화면 언어(한국어·영어) — t(ko, en)
 //   lib/format.ts     표시용 포맷 헬퍼 + 상수
 //   lib/useCopy.ts    클립보드 복사 훅
 //   components/ui.tsx 셸/카드/버튼 스타일 + 작은 공용 컴포넌트
@@ -20,7 +20,7 @@ import { isWindow, markWindowKind } from "@/lib/win";
 import { useSync } from "@/lib/sync";
 import "./App.css";
 
-// 첫 프레임 전에 — 팝오버와 큰 창(개발 75)은 겉모양이 다르다.
+// 첫 프레임 전에 — 팝오버와 큰 창은 겉모양이 다르다.
 markWindowKind();
 
 /** 큰 창의 맨 위 띠 — 제목 막대를 숨겼으니(신호등만 남김) 여기를 잡고 창을 옮긴다. 두 번 누르면 확대.
@@ -56,7 +56,7 @@ function AppView() {
     void initLang();
   }, []);
 
-  // ⌘W = 창 닫기(= 숨기기). 개발 58 — 실물에서 이 키가 아무 일도 안 하는 걸 발견했다.
+  // ⌘W = 창 닫기(= 숨기기). 실물에서 이 키가 아무 일도 안 하는 걸 발견했다.
   // macOS 는 ⌘W 를 앱 메뉴의 「닫기」로 보내는데 이 창은 테두리가 없어(decorations: false)
   // AppKit 이 그 항목을 비활성화한다 → 러스트의 CloseRequested 핸들러까지 오지 않는다.
   // 그래서 웹뷰에서 직접 받아 같은 종착지(tray::hide_by_user)로 보낸다.
@@ -73,7 +73,7 @@ function AppView() {
 
   useEffect(loadStatus, [loadStatus]);
 
-  // 다른 창(개발 75)에서 계정을 바꾸거나 백업을 마치거나 언어를 바꿨으면 이 창도 따라간다.
+  // 다른 창에서 계정을 바꾸거나 백업을 마치거나 언어를 바꿨으면 이 창도 따라간다.
   // 처음 읽기와 달리 실패는 조용히 — 멀쩡히 떠 있는 지갑 화면을 오류 화면으로 바꿀 이유가 없다.
   useSync(() => {
     void initLang();
@@ -114,7 +114,7 @@ function AppView() {
       <SetupScreen
         status={status!}
         onDone={(address, backedUp) =>
-          // 방금 만든(가져온) 지갑은 계정 0 하나다 (개발 54).
+          // 방금 만든(가져온) 지갑은 계정 0 하나다.
           setStatus({
             state: "encrypted",
             address,

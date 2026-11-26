@@ -1,29 +1,29 @@
-// 입금 기록 (개발 69) — 이 주소로 **들어온** 돈을 체인에서 찾아 내역에 남긴다.
+// 입금 기록 — 이 주소로 **들어온** 돈을 체인에서 찾아 내역에 남긴다.
 //
 // 여태 내역은 우리가 보낸 것(송금·서명 시도)뿐이었다. 들어온 돈은 잔액에만 반영되고 기록이 없어서,
 // 「언제 누구에게서 얼마」를 볼 수 없었다(0.5.0 세금용 내보내기의 선행 조건).
 //
 // **데이터 출처는 이미 쓰는 RPC 하나뿐이다.** 익스플로러 API(Blockscout 등)는 과거를 한 번에 주지만
-// 제3자에게 주소를 한 번 더 알리고, 체인마다 있다 없다 한다(개발 69 실측: Arc 메인넷 익스플로러 API = 403).
+// 제3자에게 주소를 한 번 더 알리고, 체인마다 있다 없다 한다(실측: Arc 메인넷 익스플로러 API = 403).
 // 공개 RPC 로 되는 두 갈래:
 //
-// ① **토큰 입금 = Transfer 로그** (`eth_getLogs`, to = 나). 공개 RPC 의 조회 범위 상한(개발 69 실측):
+// ① **토큰 입금 = Transfer 로그** (`eth_getLogs`, to = 나). 공개 RPC 의 조회 범위 상한(실측):
 //    Base 메인넷 2,000 블록 · Base Sepolia 1,000 · Arc 9,999. 넘으면 에러 → 청크를 반으로 줄여 다시.
 //    - Base: USDC 컨트랙트의 로그(6dp).
-//    - 🔴 Arc: USDC 가 네이티브라 **`0xff…fe` 미러의 로그(18dp)만** 본다. 실측(개발 69, Arc 테스트넷):
+//    - 🔴 Arc: USDC 가 네이티브라 **`0xff…fe` 미러의 로그(18dp)만** 본다. 실측(Arc 테스트넷):
 //      ERC-20 transfer 는 로그를 둘 낸다(`0x3600…` 6dp + 미러 18dp) · **네이티브 value 송금은 미러 하나뿐**.
 //      `0x3600…` 만 보면 거래소 출금 같은 네이티브 입금을 통째로 놓치고, 둘 다 보면 같은 돈을 두 번 센다.
 // ② **ETH 입금(Base 가스용) = 로그가 없다.** 대신 논스로 가른 잔액 이분 탐색:
 //    블록 a·b 사이에 내 논스가 그대로면 내가 보낸 거래가 없다 → 그 사이 ETH 는 **늘기만** 한다.
 //    그러니 잔액까지 같으면 입금 0 이 확정이고, 다르면 반으로 쪼개 한 블록까지 내려간다. 그 블록의 거래 중
 //    to = 나 인 것이 입금이다(해시·보낸 사람까지 나온다). 컨트랙트가 보낸 내부 전송은 거래 목록에 없어서
-//    금액만 남는다. 공개 Base RPC 가 90일 전 상태까지 답하는 것을 확인했다(개발 69: mainnet·sepolia 둘 다).
+//    금액만 남는다. 공개 Base RPC 가 90일 전 상태까지 답하는 것을 확인했다(mainnet·sepolia 둘 다).
 //
-// 범위: 활성 체인 × 활성 계정. 앞으로(새 블록)는 계속, 뒤로는 **90일**까지(사장 확정 09-26) 한 번 채운다.
+// 범위: 활성 체인 × 활성 계정. 앞으로(새 블록)는 계속, 뒤로는 **90일**까지 한 번 채운다.
 // 어디까지 봤는지는 `deposit_scan*.json` 에 남겨 앱을 껐다 켜도 이어 간다. 기록은 키로 중복을 막아서
 // 같은 구간을 두 번 훑어도 두 번 적히지 않는다 — 그래서 커서는 **기록을 쓴 뒤에** 옮긴다.
 //
-// 알고 남기는 것(DEVLOG 개발 69):
+// 알고 남기는 것:
 // - 내가 거래를 낸 **바로 그 블록**에 컨트랙트가 보낸 ETH(내부 전송)는 못 잡는다 — 논스가 바뀐 블록에선
 //   잔액 차이가 내 지출과 섞여서, 거래 목록에 보이는 직접 입금만 센다.
 // - 0 원 Transfer 는 버린다(주소 오염 공격의 전형). 아주 작은 금액은 그대로 남긴다(x402 소액 수입일 수 있다).
@@ -47,7 +47,7 @@ const ARC_NATIVE_MIRROR: Address = address!("0xfffffffffffffffffffffffffffffffff
 const TRANSFER_TOPIC: B256 =
     alloy::primitives::b256!("0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef");
 
-/// 뒤로 채우는 깊이(사장 확정, 개발 69).
+/// 뒤로 채우는 깊이.
 const BACKFILL_SECS: u64 = 90 * 24 * 60 * 60;
 /// 맨 끝 블록은 뒤집힐 수 있다 — 이만큼 뒤까지만 본다(Base 2초 × 3 = 6초. Arc 는 즉시 확정이라 무해).
 const CONFIRMATIONS: u64 = 3;
@@ -55,7 +55,7 @@ const CONFIRMATIONS: u64 = 3;
 const ETH_WINDOW: u64 = 43_200;
 /// 한 번 돌 때 쓰는 시간 상한 — 넘으면 다음 차례로 넘긴다(커서는 끝난 청크까지만 옮긴다).
 const TICK_BUDGET: Duration = Duration::from_secs(20);
-/// RPC 호출 사이 최소 간격의 바닥값. 🔴 고정값으로는 안 된다(개발 69 실측): Arc 테스트넷 공개 RPC 가
+/// RPC 호출 사이 최소 간격의 바닥값. 🔴 고정값으로는 안 된다(실측): Arc 테스트넷 공개 RPC 가
 /// 80ms 간격의 `eth_getLogs` 에 2초 만에 429 를 냈는데, `eth_blockNumber` 는 100ms 간격 60번에도 멀쩡했다 —
 /// 제한이 호출 수가 아니라 **호출 무게**에 걸린다. Base 메인넷은 100ms 간격 `eth_getLogs` 30번에 429 가 0건.
 /// 그래서 간격을 **체인마다** 배운다: 429 를 받으면 두 배(최대 2초), 20번 연달아 무사하면 3/4 로 줄인다.
@@ -89,7 +89,7 @@ fn is_rate_limited(e: &str) -> bool {
     e.contains("429") || e.contains("rate limit") || e.contains("too many requests")
 }
 
-// 입금 기록엔 상한이 없다(개발 70, 코덱스 1차 P1). 한때 5,000건에서 잘랐는데, 커서는 그 구간을 이미 지나 있어
+// 입금 기록엔 상한이 없다. 한때 5,000건에서 잘랐는데, 커서는 그 구간을 이미 지나 있어
 // 잘린 입금은 다시 찾지도 않았다 = 조용한 유실. 한 건이 250바이트 안팎이라 5만 건이어도 12MB 다. 0 원 잡음은 애초에
 // 안 적는다(`deposit_from_log`). 소액 잡음 공격은 건마다 수수료가 드는 일이라 그 값으로 막는다.
 
@@ -175,11 +175,11 @@ fn aside_path(dp: &std::path::Path, address: &str) -> PathBuf {
 /// 기록 파일의 주인을 `address` 로 맞추고 그 주소의 기록을 돌려준다.
 /// - 주인이 같으면 그대로.
 /// - 다른 주소의 기록(지갑을 지우고 다른 시드를 가져왔다)이면 **그 주소의 보관 파일에 합쳐** 옆으로 치운다
-///   (🔴 코덱스 개발 69 2차: 이름만 바꿔 치우면 A→B→A→B 에서 A 의 옛 보관분을 덮어써 잃었다).
+///   (🔴 이름만 바꿔 치우면 A→B→A→B 에서 A 의 옛 보관분을 덮어써 잃었다).
 /// - 이 주소의 보관 파일이 있으면 되찾는다(A→B→A 에서 A 의 90일 넘은 기록이 돌아온다).
 ///
 /// 🔴 파일을 못 읽으면 **에러로 멈춘다** — 빈 목록으로 읽고 합쳐 쓰면 옛 기록이 지워지고, 커서는 그 구간을
-/// 이미 지나 다시 찾지도 않는다(코덱스 개발 69 1차).
+/// 이미 지나 다시 찾지도 않는다.
 fn claim_owner(dp: &PathBuf, address: &str) -> Result<Vec<Deposit>, String> {
     let mut items = match policy::read_deposit_log(dp)? {
         Some(log) if log.address.eq_ignore_ascii_case(address) => return Ok(log.items),
@@ -477,14 +477,14 @@ impl<P: Provider> EthView for Rpc<P> {
             .and_then(hex_u64)
             .ok_or_else(|| format!("블록 {n} 시각 없음"))?;
         let mut out = Vec::new();
-        // 응답이 모자라면 「입금 없음」이 아니라 오류다(개발 73, 코덱스 1차 P2) — 빈 것으로 넘기면 커서가 지나가 그 입금을 영영 못 찾는다.
+        // 응답이 모자라면 「입금 없음」이 아니라 오류다 — 빈 것으로 넘기면 커서가 지나가 그 입금을 영영 못 찾는다.
         let txs = v
             .get("transactions")
             .and_then(|t| t.as_array())
             .ok_or_else(|| format!("블록 {n} 거래 목록 없음"))?;
         for tx in txs {
             // 거래 객체여야 하고(해시 문자열만 오면 full 요청이 무시된 것), `to` 는 null(컨트랙트 생성)만 정상 —
-            // 빠졌거나 못 읽는 주소는 모름이다(코덱스 2차 P2). 건너뛰면 그 블록의 입금을 영영 놓친다.
+            // 빠졌거나 못 읽는 주소는 모름이다. 건너뛰면 그 블록의 입금을 영영 놓친다.
             if !tx.is_object() {
                 return Err(format!("블록 {n} 거래가 객체가 아님"));
             }
@@ -546,7 +546,7 @@ impl<P: Provider> EthView for Rpc<P> {
     }
 }
 
-/// 조회 범위 초과 에러인가 — 공급자마다 문구가 다르다(개발 69 실측:
+/// 조회 범위 초과 에러인가 — 공급자마다 문구가 다르다(실측:
 /// Base 「eth_getLogs is limited to a 2,000 range」, Arc 「requested range too large」).
 fn is_range_error(e: &str) -> bool {
     // 「limit」 만으로 잡으면 초당 제한(rate limit)을 범위 초과로 읽고 청크를 1 까지 깎는다.
@@ -649,7 +649,7 @@ async fn scan_with(
 
     // 기록 파일의 주인을 **매 차례** 맞춘다 — 새 입금이 없어도 옛 주소의 기록이 화면에 남지 않고, 돌아온 주소는
     // 보관분을 바로 되찾게. 주인이 같으면 파일 하나 읽고 끝난다.
-    // 🔴 한때 아래 「커서 새로 만들기」 안에서만 불렀다(코덱스 개발 69 3차 P2) — 주소를 바꾼 차례에 바닥 블록 찾기나
+    // 🔴 한때 아래 「커서 새로 만들기」 안에서만 불렀다 — 주소를 바꾼 차례에 바닥 블록 찾기나
     // 커서 저장이 실패하고 곧장 원래 주소로 돌아오면, 커서는 이미 원래 주소의 것이라 다시 안 불려 보관분을 못 되찾았다.
     claim_owner(&dp, &address)?;
     let mut st: ScanState = read_json(&sp);
@@ -692,7 +692,7 @@ async fn scan_with(
     };
 
     // 앞으로(새 입금)를 두 갈래 다 먼저 끝내고, 그다음 뒤로 채운다 — 90일 채우기가 새 입금을 막지 않게.
-    // 두 갈래는 **한 걸음씩 번갈아** 간다. 🔴 개발 69 실측: 갈래마다 따로 돌렸더니 로그 뒤로 채우기가 매번 시간
+    // 두 갈래는 **한 걸음씩 번갈아** 간다. 🔴 실측: 갈래마다 따로 돌렸더니 로그 뒤로 채우기가 매번 시간
     // 예산을 다 써서, Base 메인넷에서 9분 동안 로그는 23만 블록을 거슬러 갔는데 ETH 커서는 한 칸도 안 움직였다.
     for forward_only in [true, false] {
         loop {
@@ -905,7 +905,7 @@ mod tests {
         }
     }
 
-    // 같은 구간을 두 번 훑어도 두 번 안 적힌다(커서를 기록 뒤에 옮기는 근거) · 최신순 · 자르지 않는다(개발 70).
+    // 같은 구간을 두 번 훑어도 두 번 안 적힌다(커서를 기록 뒤에 옮기는 근거) · 최신순 · 자르지 않는다.
     #[test]
     fn merge_dedupes_sorts_and_keeps_all() {
         let (list, n) = merge_deposits(
@@ -925,7 +925,7 @@ mod tests {
         assert_eq!((all.len(), n3), (6_003, 6_000)); // 예전 상한 5,000 을 넘어도 전부
     }
 
-    // 🔴 기록 쓰기(코덱스 개발 69 1차): 깨진 파일은 덮지 않고 에러, 남의 주소 기록은 옆으로 치우고 새로 시작.
+    // 🔴 기록 쓰기: 깨진 파일은 덮지 않고 에러, 남의 주소 기록은 옆으로 치우고 새로 시작.
     #[test]
     fn store_found_refuses_broken_and_sets_aside_foreign() {
         let dir = std::env::temp_dir().join(format!("kura-store-{}", std::process::id()));
@@ -953,7 +953,7 @@ mod tests {
         let aside = dir.join("deposits-8453.0xold.json");
         assert_eq!(policy::deposits_of(&aside, "0xOld").len(), 1);
 
-        // 🔴 A→B→A→B (코덱스 2차): 돌아온 주소는 보관분을 되찾고, 다시 치울 때 옛 보관분을 덮어쓰지 않는다.
+        // 🔴 A→B→A→B: 돌아온 주소는 보관분을 되찾고, 다시 치울 때 옛 보관분을 덮어쓰지 않는다.
         assert_eq!(
             store_found(&dp, "0xOld", vec![dep("new-old", 4)]).unwrap(),
             1
@@ -1107,8 +1107,8 @@ mod tests {
         }
     }
 
-    /// 실체인 대조(개발 69) — 네트워크가 필요해 `--ignored` 로만 돈다. 실지갑 파일은 안 건드린다.
-    /// 표본은 개발 69 에 공개 RPC 로 찾은 남의 거래다(금액·블록·해시를 영수증에서 옮겨 적었다).
+    /// 실체인 대조 — 네트워크가 필요해 `--ignored` 로만 돈다. 실지갑 파일은 안 건드린다.
+    /// 표본은 공개 RPC 로 찾은 남의 거래다(금액·블록·해시를 영수증에서 옮겨 적었다).
     /// `cargo test deposits_live -- --ignored`
     #[tokio::test]
     #[ignore]
@@ -1142,7 +1142,7 @@ mod tests {
         );
         assert_eq!(hit[0].amount, "0.00057697247943057");
 
-        // ③ Arc 테스트넷: 개발 65 의 x402 직접 제출(0xfc59…) — 받는 쪽에 0.01 USDC 가 **한 번만** 잡힌다
+        // ③ Arc 테스트넷: x402 직접 제출(0xfc59…) — 받는 쪽에 0.01 USDC 가 **한 번만** 잡힌다
         //    (그 거래는 `0x3600…` 과 미러에 로그를 하나씩 냈다. 미러만 보니 하나).
         let payee = address!("0x039b1e021c0b4b62df22bf380fcadf34bf1f7778");
         let mut r = live("https://rpc.testnet.arc.network", payee).await;
@@ -1253,7 +1253,7 @@ mod tests {
         assert!(is_range_error("requested range too large"));
         assert!(!is_range_error("connection refused"));
         assert!(!is_range_error("rate limit exceeded"));
-        // 개발 69 실측 문구(Arc 테스트넷).
+        // 실측 문구(Arc 테스트넷).
         assert!(is_rate_limited(
             r#"HTTP error 429 with body: {"jsonrpc":"2.0","id":10,"error":{"code":-32005,"message":"rate limit exceeded"}}"#
         ));

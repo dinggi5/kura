@@ -1,4 +1,4 @@
-// 인앱 업데이트 상태 훅 (개발 31).
+// 인앱 업데이트 상태 훅.
 //
 // 정책은 전부 러스트(update.rs)에 있다 — 여기는 화면에 붙이는 얇은 껍데기다.
 // 특히 **설치를 자동으로 부르지 않는다**: check 는 시작할 때 자동으로 돌지만,
@@ -30,7 +30,7 @@ export type UpdateHook = {
 
 export function useUpdate(): UpdateHook {
   const [info, setInfo] = useState<UpdateInfo | null>(null);
-  // 설치는 화면에 보인 버전으로 묶는다(개발 75) — 백엔드의 후보는 앱에 하나라 다른 창이 바꿔 둘 수 있다.
+  // 설치는 화면에 보인 버전으로 묶는다 — 백엔드의 후보는 앱에 하나라 다른 창이 바꿔 둘 수 있다.
   const shownVersion = useRef<string | null>(null);
   shownVersion.current = info?.version ?? null;
   const [checking, setChecking] = useState(false);

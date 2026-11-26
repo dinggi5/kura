@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kura-mcp 크레이트의 두 바이너리를 Tauri 사이드카(externalBin)로 넣을 자리에 놓는다 (개발 34).
+# kura-mcp 크레이트의 두 바이너리를 Tauri 사이드카(externalBin)로 넣을 자리에 놓는다.
 #
 #   ./scripts/build-sidecars.sh                     호스트 아키텍처만
 #   ./scripts/build-sidecars.sh aarch64-apple-darwin x86_64-apple-darwin
@@ -42,17 +42,17 @@ fi
 #
 # 왜 굳이 건너뛰나: 이 스크립트는 tauri.conf.json 의 beforeBuildCommand 에서도 불린다.
 # 즉 release.sh 의 **자격증명이 실린 빌드 안에서** 한 번 더 불린다는 뜻이고, 거기서 cargo 가
-# 새로 돌면 업데이트 서명 개인키·애플 앱 암호를 kura-mcp 의존성 빌드 스크립트까지 물려받는다
-# (개발 30 보류 P1 이 그대로 넓어진다). release.sh 는 자격증명을 싣기 **전에** 이 스크립트를
+# 새로 돌면 업데이트 서명 개인키·애플 앱 암호를 kura-mcp 의존성 빌드 스크립트까지 물려받는다.
+# 그래서 release.sh 는 자격증명을 싣기 **전에** 이 스크립트를
 # 직접 부르고, 그때 만들어 둔 산출물 덕에 빌드 안쪽 호출은 아무것도 안 하고 끝난다.
 SRC_NEWEST=""
 while IFS= read -r f; do
   [[ -z "$SRC_NEWEST" || "$f" -nt "$SRC_NEWEST" ]] && SRC_NEWEST="$f"
-# 스크립트 자신도 소스다(코덱스 개발35 3차와 같은 급): 빌드 방식(BINS·플래그)이 바뀌어도
+# 스크립트 자신도 소스다: 빌드 방식(BINS·플래그)이 바뀌어도
 # 크레이트 소스 mtime 은 그대로라 옛 산출물이 "최신"으로 통과한다.
-# shared/ 도 소스다(개발 56): kura-mcp 는 `#[path]` 로 shared/policy.rs 를 제 모듈로 컴파일한다.
+# shared/ 도 소스다: kura-mcp 는 `#[path]` 로 shared/policy.rs 를 제 모듈로 컴파일한다.
 # 여기를 빼면 policy.rs 만 고친 커밋에서 옛 사이드카가 "최신"으로 통과해 — 이 파일이 없애려던
-# 바로 그 「GUI 와 사이드카가 같은 파일을 다르게 읽는」 상태가 릴리스에 실린다(대체 리뷰 P1).
+# 바로 그 「GUI 와 사이드카가 같은 파일을 다르게 읽는」 상태가 릴리스에 실린다.
 done < <(find kura-mcp/src shared kura-mcp/Cargo.toml kura-mcp/Cargo.lock scripts/build-sidecars.sh -type f)
 [[ -n "$SRC_NEWEST" ]] || die "kura-mcp 소스를 찾지 못했다 (리포 루트에서 도는 게 맞는지 확인)"
 
@@ -94,7 +94,7 @@ for t in "${TARGETS[@]}"; do
   info "빌드 $t"
   # 호스트와 같은 타깃이면 --target 을 안 붙인다. 붙이면 cargo 가 target/<트리플>/ 아래에
   # 의존성 트리를 **한 벌 더** 만든다(alloy·aws-lc 까지 다시 컴파일 = 수 GB).
-  # 개발 34 에서 실제로 이것 때문에 디스크가 찼다.
+  # 실제로 이것 때문에 디스크가 찼다.
   TARGET_ARGS=()
   REL_DIR="kura-mcp/target/release"
   if [[ "$t" != "$(rustc -vV | awk '/^host:/{print $2}')" ]]; then

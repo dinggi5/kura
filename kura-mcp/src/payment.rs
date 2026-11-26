@@ -1,4 +1,4 @@
-// 결제 요청 IPC (개발 9, Session 10) — MCP가 결제를 "요청"하고 GUI 승인을 기다린다.
+// 결제 요청 IPC — MCP가 결제를 "요청"하고 GUI 승인을 기다린다.
 //
 // 비번은 절대 여기로 들어오지 않는다. MCP는 ~/.jigap에 요청 파일만 쓰고, 실제 서명·전송은
 // GUI 앱(src-tauri)이 한다. 흐름:
@@ -19,9 +19,9 @@ const ALIVE_SECS: u64 = 10;
 /// 사용자 승인 대기 최대 시간(초). GUI 팝업 카운트다운과 일치(5분).
 pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// 🔴 **승인 대기가 끝났는데 GUI 가 아직 전송 중일 때 더 기다리는 상한** (개발 66).
+/// 🔴 **승인 대기가 끝났는데 GUI 가 아직 전송 중일 때 더 기다리는 상한**.
 ///
-/// GUI 의 전송은 개발 66 부터 단계마다 상한이 있다(채우기 30 + 제출 30 + 되묻기 10 + 재제출 30 ≈ 100초,
+/// GUI 의 전송은 지금은 단계마다 상한이 있다(채우기 30 + 제출 30 + 되묻기 10 + 재제출 30 ≈ 100초,
 /// 여기에 비번 복호화·자율 경로의 잔액 조회 몇 초). 그 합을 덮는 값이다. 이걸 넘기면 「모른다」로 답한다 —
 /// 「응답 없음」이 아니다(사람은 이미 승인했고 돈이 나가는 중일 수 있다).
 pub const LATE_SEND_WAIT: Duration = Duration::from_secs(150);
@@ -36,7 +36,7 @@ pub struct PaymentRequest {
     pub memo: String,
     pub created: u64,
     /// "transfer"(온체인 송금, 기본) | "x402"(EIP-3009 오프체인 서명) |
-    /// "x402-direct"(EIP-3009 인가를 **우리가 직접 체인에 올린다** — 개발 64, Arc).
+    /// "x402-direct"(EIP-3009 인가를 **우리가 직접 체인에 올린다**, Arc).
     /// 기존 요청 파일 호환을 위해 default = "transfer".
     #[serde(default = "default_kind")]
     pub kind: String,
@@ -50,26 +50,26 @@ pub struct PaymentRequest {
     /// x402일 때 결제 대상 리소스 URL (사용자가 팝업에서 본다). transfer면 빈 문자열.
     #[serde(default)]
     pub resource: String,
-    /// 요청 생성 시점의 활성 체인 ID — GUI가 승인 시 현재 체인과 다르면 거부한다(코덱스 개발20 #2).
+    /// 요청 생성 시점의 활성 체인 ID — GUI가 승인 시 현재 체인과 다르면 거부한다.
     #[serde(default)]
     pub chain_id: u64,
-    /// 요청 생성 시점의 **활성 계정** (개발 54) — 파생 인덱스 + 주소. GUI 가 승인 시 지금 계정과
+    /// 요청 생성 시점의 **활성 계정** — 파생 인덱스 + 주소. GUI 가 승인 시 지금 계정과
     /// 대조해 다르면 거부하고, 같으면 승인 작업 전체를 이 계정으로 고정한다(chain_id 와 같은 처방).
     #[serde(default)]
     pub account: u32,
     #[serde(default)]
     pub from: String,
-    /// ERC-8004 대조 결과 (개발 47). AI 가 에이전트 번호를 함께 준 x402 결제에서만 채워진다 —
+    /// ERC-8004 대조 결과. AI 가 에이전트 번호를 함께 준 x402 결제에서만 채워진다 —
     /// 없으면 승인 창은 예전 그대로다(**말할 사실이 있을 때만 한 줄이 붙는다**).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentTrust>,
-    /// **임대를 갱신하는 요청인가** (개발 66, 코덱스 P0). 새 MCP 는 기다리는 동안 요청 파일의 수정 시각을
+    /// **임대를 갱신하는 요청인가**. 새 MCP 는 기다리는 동안 요청 파일의 수정 시각을
     /// 주기적으로 갱신한다 — 멈추면(프로세스가 SIGKILL 로 죽어 `CancelOnDrop` 도 못 돈 경우) GUI 는
     /// `REQUEST_LEASE_SECS` 뒤부터 그 요청을 보여주지도 승인하지도 않는다. 옛 MCP 의 요청엔 이 필드가
     /// 없다(false) → 예전 규칙(5분+유예) 그대로다.
     #[serde(default)]
     pub lease: bool,
-    /// **이 시각(유닉스 초)이 지나면 앱이 제출하지 않는다** (개발 76, 코덱스 1차 P0) — seed 모드 x402 직접 제출에서
+    /// **이 시각(유닉스 초)이 지나면 앱이 제출하지 않는다** — seed 모드 x402 직접 제출에서
     /// 승인 대기 예산(`approval_budget_secs`)의 끝. 앱 `ipc::PaymentRequest::approve_by` 와 같은 칸. 0 = 없음.
     #[serde(default)]
     pub approve_by: u64,
@@ -92,7 +92,7 @@ pub struct PaymentResult {
 }
 
 impl PaymentResult {
-    /// GUI 의 결제 시도 기록(개발 66)에서 결과를 되살린다 — 요청을 거둔 뒤라 결과 파일이 안 온 경우.
+    /// GUI 의 결제 시도 기록에서 결과를 되살린다 — 요청을 거둔 뒤라 결과 파일이 안 온 경우.
     fn from_record(r: crate::policy::AttemptRecord) -> Self {
         PaymentResult {
             id: r.id,
@@ -122,13 +122,13 @@ impl PaymentResult {
 #[derive(Deserialize)]
 struct Heartbeat {
     ts: u64,
-    /// **승인 창을 실제로 띄울 수 있나** (개발 51). GUI 의 러스트 스레드는 프로세스가 살아 있는
+    /// **승인 창을 실제로 띄울 수 있나**. GUI 의 러스트 스레드는 프로세스가 살아 있는
     /// 한 하트비트를 찍으므로, WebView 만 죽으면 「살아 있다」고 말하면서 창은 안 뜬다.
     /// 그쪽이 창을 여러 번 깨워 보고도 안 되면 이 값을 false 로 내린다 → 즉시 정직하게 거절한다.
     /// 없으면 true (이 필드가 없던 옛 앱과의 호환 — 예전과 똑같이 동작).
     #[serde(default = "ui_ok_default")]
     ui_ok: bool,
-    /// **앱이 처리할 수 있는 결제 방식** (개발 64). 새 방식을 옛 앱에 보내지 않으려고 본다 —
+    /// **앱이 처리할 수 있는 결제 방식**. 새 방식을 옛 앱에 보내지 않으려고 본다 —
     /// 옛 앱은 모르는 kind 를 **평범한 송금으로 처리**했다(돈은 나가고 결제는 성립하지 않는다).
     /// 필드가 없으면 그 시절 앱이므로 송금·x402 서명 둘만 할 수 있는 것으로 본다.
     #[serde(default = "kinds_default")]
@@ -159,7 +159,7 @@ fn mcp_alive_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join("mcp_alive.json"))
 }
 
-/// 정산 기록은 **결제한 체인**의 파일에 — 응답을 기다리는 사이 사용자가 체인을 바꿔도 지금 체인으로 가지 않게(개발 79, 코덱스 1차 P2).
+/// 정산 기록은 **결제한 체인**의 파일에 — 응답을 기다리는 사이 사용자가 체인을 바꿔도 지금 체인으로 가지 않게.
 fn settlements_path(chain_id: u64) -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join(crate::policy::chain_file_name(chain_id, "x402_settlements")))
 }
@@ -172,7 +172,7 @@ struct Settlement {
     success: bool,
 }
 
-/// 원자 쓰기의 임시 파일 경로 — **작성자마다 다르다** (개발 66, 코덱스 P0).
+/// 원자 쓰기의 임시 파일 경로 — **작성자마다 다르다**.
 ///
 /// 예전엔 `path.with_extension("tmp")` 하나를 모두가 같이 썼다. 같은 파일을 두 작성자가 동시에 쓰면
 /// (예: 세션 잠금 해제의 KDF 업그레이드와 계정 이름 바꾸기가 둘 다 wallet.enc 를) 그 한 임시 파일을 번갈아
@@ -234,7 +234,7 @@ fn write_file_private(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
 /// nonce = 서명 인가의 nonce(GUI 내역 detail 과 매칭). 비밀 아님(공개 결제 증빙).
 pub fn record_settlement(chain_id: u64, nonce: &str, tx: &str, success: bool) -> Result<(), String> {
     let path = settlements_path(chain_id)?;
-    // 🔴 **읽기-덧붙이기-쓰기를 프로세스 사이에서 한 줄로** (개발 66, 코덱스 2차 P1). AI 클라이언트마다 MCP
+    // 🔴 **읽기-덧붙이기-쓰기를 프로세스 사이에서 한 줄로**. AI 클라이언트마다 MCP
     // 프로세스가 따로 떠서 두 결제가 거의 같이 정산되면, 둘 다 같은 목록을 읽고 나중에 쓴 쪽이 먼저 쓴 정산을
     // 지운다 — 그 내역은 영영 「정산 대기」다. 잠금 파일에 OS 배타 잠금(flock)을 건다; 프로세스가 죽으면 풀린다.
     let lock_path = path.with_extension("lock");
@@ -255,7 +255,7 @@ pub fn record_settlement(chain_id: u64, nonce: &str, tx: &str, success: bool) ->
             "Couldn't lock the settlement record: {e}"
         )
     })?;
-    // 있는데 못 읽는 파일은 빈 목록으로 덮지 않는다(개발 73, 코덱스 1차 P2) — GUI 가 아직 안 가져간 정산(nonce·tx)이 사라진다.
+    // 있는데 못 읽는 파일은 빈 목록으로 덮지 않는다 — GUI 가 아직 안 가져간 정산(nonce·tx)이 사라진다.
     // 옆으로 치워 바이트를 남기고 새로 시작한다(서명의 결말은 GUI 체인 확인이 따로 찾는다). 치우지도 못하면 기록을 포기한다.
     let mut list: Vec<Settlement> = match fs::read_to_string(&path) {
         Ok(text) => match serde_json::from_str(&text) {
@@ -328,7 +328,7 @@ fn is_fresh(now: u64, beat: u64) -> bool {
 
 /// GUI 앱이 최근에 살아있었는지. 결제 요청을 띄울 사람이 있는지 확인용.
 /// 「살아 있다」 = 프로세스가 있다가 아니라 **여기서 사람이 승인까지 할 수 있다** → 화면이
-/// 죽은 상태(`ui_ok:false`)는 살아 있는 걸로 치지 않는다(개발 51).
+/// 죽은 상태(`ui_ok:false`)는 살아 있는 걸로 치지 않는다.
 pub fn app_alive() -> bool {
     read_heartbeat().is_some_and(|h| h.ui_ok)
 }
@@ -342,7 +342,7 @@ fn read_heartbeat() -> Option<Heartbeat> {
     is_fresh(now_secs(), h.ts).then_some(h)
 }
 
-/// **지금 켜져 있는 앱이 이 결제 방식을 아는가** (개발 64). 모르면 요청을 아예 쓰지 않는다 —
+/// **지금 켜져 있는 앱이 이 결제 방식을 아는가**. 모르면 요청을 아예 쓰지 않는다 —
 /// 옛 앱에 `x402-direct` 를 보내면 그쪽은 그걸 평범한 송금으로 처리한다(서버가 알아볼 수 없는
 /// 전송이 나가고 돈만 없어진다). 하트비트가 없으면(앱 꺼짐) false — 그 경우는 호출자가 이미
 /// `app_alive()` 로 갈라 안내한다.
@@ -350,13 +350,13 @@ pub fn app_supports(kind: &str) -> bool {
     read_heartbeat().is_some_and(|h| h.kinds.iter().any(|k| k == kind))
 }
 
-/// 앱은 떠 있는데 **화면(WebView)이 죽어** 승인 창을 못 띄우는 상태인가 (개발 51).
+/// 앱은 떠 있는데 **화면(WebView)이 죽어** 승인 창을 못 띄우는 상태인가.
 /// 「앱을 켜세요」와 「앱을 다시 시작하세요」는 사용자가 할 일이 다르므로 갈라서 안내한다.
 pub fn ui_stalled() -> bool {
     read_heartbeat().is_some_and(|h| !h.ui_ok)
 }
 
-/// 이 실행 파일이 든 앱 번들 — `…/Kura.app/Contents/MacOS/kura-mcp` 면 `…/Kura.app` (개발 74).
+/// 이 실행 파일이 든 앱 번들 — `…/Kura.app/Contents/MacOS/kura-mcp` 면 `…/Kura.app`.
 /// 번들 밖(dev 의 `target/debug`, 손으로 옮긴 바이너리)이면 None — 깨울 앱을 모른다.
 fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
@@ -372,7 +372,7 @@ fn bundle_of(exe: &Path) -> Option<PathBuf> {
 /// 하트비트를 찍는다(WebView 를 기다리지 않는다) — 콜드 스타트가 몇 초면 끝나니 넉넉히 잡은 값이다.
 const WAKE_WAIT: Duration = Duration::from_secs(20);
 
-/// 🔴 **승인할 앱이 꺼져 있으면 깨운다** (개발 74 「깔면 늘 붙어 있다」).
+/// 🔴 **승인할 앱이 꺼져 있으면 깨운다**.
 ///
 /// MCP 엔 상주 연결이 없다 — Claude 가 켤 때 우리를 띄운다. 그런데 결제는 앱(승인 창)이 있어야 한다.
 /// 예전엔 앱이 꺼져 있으면 「앱을 켠 뒤 다시 시도하세요」로 끝났고, 사람은 Kura 를 켜고 AI 에게 다시
@@ -438,7 +438,7 @@ pub fn new_id() -> String {
 }
 
 /// 온체인 송금 요청을 파일에 쓴다 (kind="transfer"). 반환된 id로 결과를 매칭한다.
-/// `agent` = ERC-8004 대조 결과(개발 51, 번호를 준 경우에만). `resource` 는 빈 문자열 —
+/// `agent` = ERC-8004 대조 결과(번호를 준 경우에만). `resource` 는 빈 문자열 —
 /// 송금엔 요청 URL 이라는 게 없어 도메인 대조가 성립하지 않는다(승인 창도 그렇게 읽는다).
 pub fn write_request_agent(
     token: &str,
@@ -486,7 +486,7 @@ pub fn write_x402_request(
     .map(|(id, agent, _)| (id, agent))
 }
 
-/// x402 **직접 제출** 요청 (개발 64) — 서명만 받는 게 아니라 **온체인 전송까지** GUI 에 맡긴다.
+/// x402 **직접 제출** 요청 — 서명만 받는 게 아니라 **온체인 전송까지** GUI 에 맡긴다.
 /// GUI 는 이 kind 를 송금과 같은 것으로 다룬다(가스 여유분·내역 "sent"·tx 해시 반환).
 #[allow(clippy::too_many_arguments)]
 pub fn write_x402_direct_request(
@@ -521,8 +521,8 @@ pub fn write_x402_direct_request(
 /// 반환: (요청 id, **실제로 요청에 실린** 대조 결과). 두 번째 값을 돌려주는 이유 —
 /// 아래 체인 필터가 대조를 버릴 수 있는데, 호출자가 필터 전 값을 그대로 응답에 실으면
 /// **승인 창에도 안 뜨고 자율 차단에도 안 쓰인 대조**를 AI 에게 사실처럼 말하게 된다
-/// (코덱스 개발51 1차 P2). 요청에 실린 것과 응답에 실리는 것이 같아야 한다.
-/// 세 번째 값 = **각인한 체인**의 탐색기 주소 앞부분(개발 72 코덱스 2차 P2) — 호출자가 따로 활성 체인을 읽으면
+///. 요청에 실린 것과 응답에 실리는 것이 같아야 한다.
+/// 세 번째 값 = **각인한 체인**의 탐색기 주소 앞부분 — 호출자가 따로 활성 체인을 읽으면
 /// 그 사이 네트워크 전환으로 각인과 링크가 갈린다.
 fn write_request_kind(
     token: &str,
@@ -551,7 +551,7 @@ fn write_request_kind(
     )
 }
 
-/// `preset_id` = 호출자가 미리 정한 요청 id(개발 78) — 직접 제출은 증거를 요청보다 먼저 써야 해서 id 가 먼저 필요하다.
+/// `preset_id` = 호출자가 미리 정한 요청 id — 직접 제출은 증거를 요청보다 먼저 써야 해서 id 가 먼저 필요하다.
 #[allow(clippy::too_many_arguments)]
 fn write_request_kind_id(
     preset_id: Option<String>,
@@ -569,7 +569,7 @@ fn write_request_kind_id(
     let id = preset_id.unwrap_or_else(new_id);
     let chain = crate::chain::active_chain();
     let chain_id = chain.chain_id;
-    // 🔴 x402 는 **요구를 고른 체인**과 지금 각인할 체인이 같아야 한다(개발 73, 코덱스 1차 P1) — 각인하는 값과 대조하는 값이
+    // 🔴 x402 는 **요구를 고른 체인**과 지금 각인할 체인이 같아야 한다 — 각인하는 값과 대조하는 값이
     // 같은 한 번의 읽기다. 호출자가 따로 대조하고 여기서 다시 읽으면, 그 사이 전환된 체인이 각인되어 테스트넷 요구가
     // 메인넷 요청으로 나갈 수 있었다(Arc 두 체인은 USDC 주소가 같아 GUI 검사도 통과한다).
     if pin.is_some_and(|p| p != chain_id) {
@@ -579,13 +579,13 @@ fn write_request_kind_id(
         )
         .into());
     }
-    // 활성 계정 각인 (개발 54). 여기서 못 읽으면(지갑 파일 없음·깨짐) 요청을 만들지 않는다 —
+    // 활성 계정 각인. 여기서 못 읽으면(지갑 파일 없음·깨짐) 요청을 만들지 않는다 —
     // 어느 계정에서 나갈지 모르는 결제를 사람 앞에 띄우지 않는다.
     let account = crate::wallet::active_account()?;
     // 조회 시점과 요청 각인 시점 사이(조회 상한 10초)에 사용자가 네트워크를 바꿨을 수 있다.
     // 다른 체인에서 읽은 대조를 이번 체인 결제에 붙이면, GUI 는 request.chain_id 만 검사하므로
     // **옛 체인 사실이 이번 결제의 사실인 양** 표시되고 자율 차단 판단에까지 쓰인다
-    // (코덱스 개발47 3차 P2). 그런 대조는 버린다 — 줄이 안 붙을 뿐 결제는 그대로 간다.
+    //. 그런 대조는 버린다 — 줄이 안 붙을 뿐 결제는 그대로 간다.
     let agent = agent.filter(|a| a.chain_id == chain_id);
     let req = PaymentRequest {
         id: id.clone(),
@@ -598,7 +598,7 @@ fn write_request_kind_id(
         nonce: nonce.to_string(),
         resource: resource.to_string(),
         chain_id,               // 요청 시점 활성 체인 각인(승인 시 GUI가 대조)
-        account: account.index, // 요청 시점 활성 계정 각인(승인 시 GUI가 대조, 개발 54)
+        account: account.index, // 요청 시점 활성 계정 각인(승인 시 GUI가 대조)
         from: account.address,
         agent: agent.clone(),
         lease: true,
@@ -626,7 +626,7 @@ fn write_request_kind_id(
 /// 이미 존재하면(다른 요청이 대기 중) AlreadyExists → 사용자에게 안내.
 fn claim_request_file(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
-    // 🔴 **다 쓴 뒤에 등록한다**(개발 73, 코덱스 1차 P2). 예전엔 자리(create_new)를 먼저 잡고 그 안에 썼다 — 쓰는 도중
+    // 🔴 **다 쓴 뒤에 등록한다**. 예전엔 자리(create_new)를 먼저 잡고 그 안에 썼다 — 쓰는 도중
     // 강제 종료되면 반쪽 파일이 자리에 남아, MCP 는 「대기 중」이라 새 요청을 계속 거절하고 GUI 는 못 읽어 안 치웠다.
     // 이제 옆의 임시 파일에 다 쓰고 `hard_link` 로 자리에 건다 — 링크는 자리가 차 있으면 실패하니(O_EXCL 과 같다)
     // single-flight 는 그대로이고, 자리에 놓이는 건 언제나 완성된 파일이다.
@@ -674,29 +674,29 @@ fn claim_request_file(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
 /// (`~/.jigap`)을 건드리게 되므로** 여기를 갈라 두고 테스트는 임시 폴더를 넘긴다
 /// (`claim_request_file` 과 같은 이음매). 파일 안의 id 가 내 것일 때만 지운다.
 ///
-/// 확인과 삭제를 한 걸음으로(`policy::remove_request_if_mine`, 개발 71) — 둘 사이에 남의 새 요청이 들어와도 안 지운다.
+/// 확인과 삭제를 한 걸음으로(`policy::remove_request_if_mine`) — 둘 사이에 남의 새 요청이 들어와도 안 지운다.
 fn cancel_request_at(path: &Path, id: &str) {
     crate::policy::remove_request_if_mine(path, id);
 }
 
-/// 대기 중에 이 프로세스가 사라지면 내 요청을 거둔다 (개발 59 에 넣었다 되돌리고, 개발 63 에 복원).
+/// 대기 중에 이 프로세스가 사라지면 내 요청을 거둔다.
 ///
 /// AI 클라이언트(Claude 등)가 승인 대기 중에 죽으면 stdin 이 닫혀 MCP 서버도 따라 죽는다
-/// (개발 59 실측: 1초 안에). 그때 요청 파일을 그냥 두면 **기다리는 사람이 아무도 없는 승인 창**이
+/// (실측: 1초 안에). 그때 요청 파일을 그냥 두면 **기다리는 사람이 아무도 없는 승인 창**이
 /// 최대 6분(GUI `is_stale` 의 5분 + 유예 60초) 화면에 남는다. 사용자가 그걸 승인하면 돈은 나가는데
 /// 결과를 받을 상대가 없고, 다시 켠 AI 는 「아까 결제가 실패했다」고 알고 있어 한 번 더 요청한다
-/// → 이중 결제(개발 51 과 같은 모양). 요청을 거두면 승인 창이 곧바로 닫히고(GUI 의 `live_request()`
+/// → 이중 결제. 요청을 거두면 승인 창이 곧바로 닫히고(GUI 의 `live_request()`
 /// 가 파일에서 파생된다) 아무 일도 안 난다.
 ///
 /// 시간 초과 때 `await_result` 가 하는 것과 **같은 함수**를 부른다 — `cancel_request_at` 은 파일 안의 id 가
 /// 내 것일 때만 지우므로 남의 요청은 건드리지 않는다.
 ///
-/// **거두기가 못 하는 일과, 그래도 안전한 이유** (개발 59 코덱스 2차 P1 → 개발 63 에서 닫음):
+/// **거두기가 못 하는 일과, 그래도 안전한 이유**:
 /// GUI 가 이미 `begin_approval` 을 지나 서명·전송 중이면 이 삭제는 그 결제를 멈추지 못한다 —
 /// 돈은 나가고 GUI 의 `resolve_request` 는 요청이 사라진 걸 보고 결과를 조용히 버린다(죽은
 /// 클라이언트는 어느 쪽이든 결과를 못 받는다). 문제는 그 사이 슬롯이 비어 **새 요청 B 가
-/// 생길 수 있다**는 것이었다(전송은 RPC 가 느리면 30초까지). 개발 59 엔 GUI 가 B 의 승인을
-/// A 와 겹쳐 시작할 수 있어 자율 승인이면 사람 없이 두 건이 나갔다 → 되돌렸다. 개발 63 부터
+/// 생길 수 있다**는 것이었다(전송은 RPC 가 느리면 30초까지). 예전엔 GUI 가 B 의 승인을
+/// A 와 겹쳐 시작할 수 있어 자율 승인이면 사람 없이 두 건이 나갔다 → 되돌렸다. 지금은
 /// GUI 의 `begin_approval` 이 **진행 중인 승인이 있으면 두 번째 승인을 거절**하므로(ipc.rs),
 /// B 는 A 가 끝날 때까지 자율로도 수동으로도 시작되지 않는다.
 ///
@@ -705,8 +705,8 @@ fn cancel_request_at(path: &Path, id: &str) {
 ///
 /// SIGKILL 로 이 프로세스가 죽으면 Drop 은 안 돈다 — 그건 원래도 그랬고 막을 방법이 없다.
 /// 그렇게 남은 고아 요청은 `has_pending()` 이 **존재만** 보므로 그 뒤 모든 결제를 막는데,
-/// 개발 63 부터 **GUI 의 감시 스레드가 승인 창 시간(5분+유예)을 넘긴 요청 파일을 지운다**
-/// (`src-tauri/src/ipc.rs` watchdog). 개발 63 이전엔 그 청소가 어디에도 없어서 — `is_stale`
+/// 지금은 **GUI 의 감시 스레드가 승인 창 시간(5분+유예)을 넘긴 요청 파일을 지운다**
+/// (`src-tauri/src/ipc.rs` watchdog). 예전엔 그 청소가 어디에도 없어서 — `is_stale`
 /// 은 보여줄지 말지를 거르기만 한다 — 터미널에서 손으로 지우는 수밖에 없었다.
 struct CancelOnDrop<'a> {
     id: &'a str,
@@ -727,7 +727,7 @@ impl Drop for CancelOnDrop<'_> {
 
 /// 결과를 timeout까지 폴링한다. 오면 Some(소비 후 파일 정리), 끝내 아무것도 안 나갔으면 None.
 ///
-/// 🔴 **시간 초과 = 「응답 없음」이 아니다** (개발 66, 개발 65 코덱스 #1). 사람이 5분이 끝나 갈 무렵
+/// 🔴 **시간 초과 = 「응답 없음」이 아니다**. 사람이 5분이 끝나 갈 무렵
 /// 비번을 넣으면 GUI 는 전송 중인데, 예전엔 여기서 요청을 거두고 None 을 돌려 「사용자가 응답하지
 /// 않았어요」가 나갔다 — 돈은 나가고 AI 는 재시도한다. 이제 시간이 다 되면:
 ///   ① 요청을 **먼저** 거두고(더는 새 승인이 시작되지 않는다) ② GUI 의 결제 시도 기록을 읽는다.
@@ -769,7 +769,7 @@ async fn await_result_in(
         if elapsed >= timeout {
             break;
         }
-        // 임대 갱신(개발 66) — 「아직 기다리고 있다」를 GUI 에 알린다. 이 프로세스가 SIGKILL 로 죽으면 갱신이
+        // 임대 갱신 — 「아직 기다리고 있다」를 GUI 에 알린다. 이 프로세스가 SIGKILL 로 죽으면 갱신이
         // 멎고, GUI 는 곧 그 요청을 승인하지 못하게 된다(`policy::lease_lapsed`).
         let since_touch = SystemTime::now()
             .duration_since(last_touch)
@@ -783,7 +783,7 @@ async fn await_result_in(
     // ① 거두기 — 여기서부터 GUI 는 이 요청의 새 승인을 시작하지 못한다.
     cancel_request_at(&req_path, id);
     guard.armed = false;
-    // 어느 갈래로 끝났는지 남긴다(개발 71 — 개발 67 이 실물에서 이 갈래를 탔는지 못 가렸다). stdout 은 MCP 프로토콜이라 stderr.
+    // 어느 갈래로 끝났는지 남긴다. stdout 은 MCP 프로토콜이라 stderr.
     eprintln!("[kura] 요청 {id}: 승인 대기 시간이 다 됐다 — 거두고 결제 시도 기록을 본다");
     // ② 기록 읽기. 거두기 직전에 결과가 들어왔을 수도 있으니 결과 파일도 같이 본다.
     let late_start = SystemTime::now();
@@ -792,7 +792,7 @@ async fn await_result_in(
             eprintln!("[kura] 요청 {id}: 거두기 직전에 온 결과 파일로 끝남");
             return Some(r);
         }
-        // 기록이 있는데 못 읽으면 「아무것도 안 나감」이 아니라 「아직 처리 중」으로 본다(개발 73, 코덱스 1차 P1) —
+        // 기록이 있는데 못 읽으면 「아무것도 안 나감」이 아니라 「아직 처리 중」으로 본다 —
         // 깨진 게 `sending`·`done` 이었을 수 있다. 끝내 못 읽으면 늦은 대기 끝에 불명으로 답한다.
         let (rec, verdict) = match crate::policy::read_attempt_at(dir, id) {
             Ok(rec) => {
@@ -849,20 +849,20 @@ fn take_result(path: &Path, id: &str) -> Option<PaymentResult> {
     Some(r)
 }
 
-/// GUI 가 쓴 결제 시도 기록(개발 66). 없거나 못 읽으면 None — **찾기 전용**(재제출의 tx 대조). 시간 초과 뒤 결말을
-/// 정하는 곳은 `policy::read_attempt_at` 으로 「못 읽음」을 따로 받는다(개발 73).
+/// GUI 가 쓴 결제 시도 기록. 없거나 못 읽으면 None — **찾기 전용**(재제출의 tx 대조). 시간 초과 뒤 결말을
+/// 정하는 곳은 `policy::read_attempt_at` 으로 「못 읽음」을 따로 받는다.
 fn read_attempt(dir: &Path, id: &str) -> Option<crate::policy::AttemptRecord> {
     crate::policy::read_attempt_at(dir, id).ok().flatten()
 }
 
-/// x402 직접 제출의 **증거 재료**를 남긴다 (개발 66 — 형식만, 읽는 쪽은 다음 세션의 재제출 경로).
+/// x402 직접 제출의 **증거 재료**를 남긴다 (읽는 쪽은 재제출 경로).
 ///
 /// 영수증이 늦거나 MCP 가 중간에 죽으면 그 결제의 증거 재료(clientNonce·seed·챌린지)가 이 호출의
 /// 메모리와 함께 사라졌다 — tx 해시만으로는 서버가 nonce 를 다시 만들 수 없어 **나중에 채굴이 끝나도
-/// 콘텐츠를 받을 길이 없었다**(개발 64 코덱스 P1). 요청 id 로 묶어 GUI 의 결제 시도 기록 옆에 둔다 —
+/// 콘텐츠를 받을 길이 없었다**. 요청 id 로 묶어 GUI 의 결제 시도 기록 옆에 둔다 —
 /// 그쪽이 tx 해시를, 이쪽이 증거 재료를 갖고 있어 둘을 합치면 제출물을 다시 만들 수 있다.
 ///
-/// 비밀은 없다(모두 서버와 체인에 공개되는 값이다). **실패하면 결제를 시작하지 않는다**(개발 78, 코덱스 1차 P0) —
+/// 비밀은 없다(모두 서버와 체인에 공개되는 값이다). **실패하면 결제를 시작하지 않는다** —
 /// 이 기록 없이 나간 직접 제출은 영수증이 늦으면 콘텐츠를 되찾을 길이 없다. 그래서 요청을 내걸기 **전에** 쓴다.
 pub fn write_proof(id: &str, proof: &ProofRecord) -> Result<(), String> {
     let path = crate::policy::proof_path(&jigap_dir()?, id).ok_or_else(|| {
@@ -875,7 +875,7 @@ pub fn write_proof(id: &str, proof: &ProofRecord) -> Result<(), String> {
     write_atomic_durable(&path, json.as_bytes())
 }
 
-/// `write_atomic` + 파일과 디렉터리를 디스크까지 내린다 (개발 79, 코덱스 1차 P1) — 증거는 결제 **전**에 쓰는 유일한 복구 재료라,
+/// `write_atomic` + 파일과 디렉터리를 디스크까지 내린다 — 증거는 결제 **전**에 쓰는 유일한 복구 재료라,
 /// 전원이 나가 사라지면 돈과 tx 는 남고 clientNonce·챌린지만 없는 상태가 된다. 어느 단계든 실패하면 실패다(결제를 시작하지 않는다).
 fn write_atomic_durable(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or(ts!(
@@ -893,7 +893,7 @@ fn write_atomic_durable(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
     write_file_private(&tmp, bytes)?;
     let saved = |e: std::io::Error| tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}");
     let synced = fs::File::open(&tmp).and_then(|f| f.sync_all());
-    // 테스트 전용 실패 주입(개발 80) — 파일 동기화 실패 갈래를 밟는다.
+    // 테스트 전용 실패 주입 — 파일 동기화 실패 갈래를 밟는다.
     #[cfg(test)]
     let synced = if FAIL_SYNC.with(|c| c.replace(false)) {
         Err(std::io::Error::other("주입된 실패"))
@@ -911,7 +911,7 @@ fn write_atomic_durable(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 thread_local!(static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 
-/// 요청을 못 낸 직접 제출의 증거를 치운다(개발 78) — 요청 없는 증거는 재제출이 어차피 안 쓰지만(시도 기록이 없다) 쌓이지 않게.
+/// 요청을 못 낸 직접 제출의 증거를 치운다 — 요청 없는 증거는 재제출이 어차피 안 쓰지만(시도 기록이 없다) 쌓이지 않게.
 pub fn remove_proof(id: &str) {
     if let Some(p) = jigap_dir()
         .ok()
@@ -921,7 +921,7 @@ pub fn remove_proof(id: &str) {
     }
 }
 
-/// tx 해시로 증거 재료를 찾는다 (개발 71 — 재제출). GUI 의 결제 시도 기록(`<id>.json`)이 그 tx 를 가리키는 요청의
+/// tx 해시로 증거 재료를 찾는다 (재제출). GUI 의 결제 시도 기록(`<id>.json`)이 그 tx 를 가리키는 요청의
 /// `<id>.proof.json` 만 돌려준다 — 증거 파일만 보고 tx 를 믿으면 **남의 tx 로 우리 증거를** 내게 된다.
 pub fn find_proof_by_tx(tx: &str) -> Option<ProofRecord> {
     find_proof_in(&jigap_dir().ok()?, tx)
@@ -977,7 +977,7 @@ pub struct ProofRecord {
     #[serde(default)]
     pub seed: Option<String>,
     pub nonce: String,
-    /// 결제한 요청의 method·headers·body (개발 77, `v: 2` 부터). v1 기록엔 없다 — 그땐 인자 없는 GET 뿐이었다.
+    /// 결제한 요청의 method·headers·body (`v: 2` 부터). v1 기록엔 없다 — 그땐 인자 없는 GET 뿐이었다.
     #[serde(default)]
     pub request: Option<crate::fetch::StoredRequest>,
 }
@@ -990,7 +990,7 @@ pub const PROOF_BODY_CAP: usize = 64 * 1024;
 mod tests {
     use super::*;
 
-    /// 개발 80: 증거 파일을 디스크까지 못 내리면 실패이고, 임시 파일도 증거도 남지 않는다(호출자는 결제를 시작하지 않는다).
+    /// 증거 파일을 디스크까지 못 내리면 실패이고, 임시 파일도 증거도 남지 않는다(호출자는 결제를 시작하지 않는다).
     #[test]
     fn durable_proof_sync_failure_leaves_nothing() {
         let dir = std::env::temp_dir().join(format!("kura-proof-sync-{}", std::process::id()));
@@ -1003,7 +1003,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 개발 74: 깨울 앱은 **우리가 든 번들**뿐이다. 번들 밖(dev·옮긴 바이너리)이면 아무것도 안 깨운다 —
+    /// 깨울 앱은 **우리가 든 번들**뿐이다. 번들 밖(dev·옮긴 바이너리)이면 아무것도 안 깨운다 —
     /// 엉뚱한 설치본을 띄우면 화면과 실제로 승인하는 앱이 갈린다.
     #[test]
     fn bundle_of_only_inside_an_app_bundle() {
@@ -1021,7 +1021,7 @@ mod tests {
         assert_eq!(bundle_of(Path::new("/kura-mcp")), None);
     }
 
-    /// 🔴 개발 73(코덱스 1차 P1): 요구를 고른 체인과 지금 체인이 다르면 요청을 **쓰기 전에** 멈춘다.
+    /// 🔴 요구를 고른 체인과 지금 체인이 다르면 요청을 **쓰기 전에** 멈춘다.
     /// 어떤 실제 체인도 id 0 이 아니라 활성 체인이 무엇이든 어긋난다 — 파일을 안 건드리고 돌아온다.
     #[test]
     fn x402_request_refuses_when_chain_moved() {
@@ -1030,7 +1030,7 @@ mod tests {
         assert!(err.contains("네트워크") || err.contains("network"), "{err}");
     }
 
-    /// 🔴 개발 71 — 재제출은 **GUI 기록이 그 tx 를 가리키는** 요청의 증거만 찾는다. 증거 파일만 있고 기록의 tx 가
+    /// 🔴 재제출은 **GUI 기록이 그 tx 를 가리키는** 요청의 증거만 찾는다. 증거 파일만 있고 기록의 tx 가
     /// 다르면(남의 tx) 못 찾는다.
     #[test]
     fn proof_is_found_only_through_the_attempt_record() {
@@ -1070,7 +1070,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 🔴 개발 64 — **옛 앱의 하트비트엔 `kinds` 가 없다.** 그때 새 방식을 「지원한다」로 읽으면
+    /// 🔴 **옛 앱의 하트비트엔 `kinds` 가 없다.** 그때 새 방식을 「지원한다」로 읽으면
     /// 옛 앱에 `x402-direct` 요청이 가고, 그 앱은 그것을 **평범한 송금으로** 처리한다(돈은 나가고
     /// 결제는 성립하지 않는다). 기본값은 그 시절 앱이 실제로 할 수 있던 둘뿐이어야 한다.
     #[test]
@@ -1115,7 +1115,7 @@ mod tests {
         assert_eq!(back.kind, "transfer");
     }
 
-    /// 🔴 옛 앱이 쓴 하트비트에는 `ui_ok` 가 없다 → **true 로 읽혀야** 한다 (개발 51).
+    /// 🔴 옛 앱이 쓴 하트비트에는 `ui_ok` 가 없다 → **true 로 읽혀야** 한다.
     /// 기본값을 빠뜨리면 serde 가 false 로 채워 **모든 결제가 「화면이 죽었다」로 거절**된다 —
     /// 앱만 업데이트가 늦어도 지갑이 통째로 먹통이 되는 자리라 테스트로 못박는다.
     #[test]
@@ -1126,7 +1126,7 @@ mod tests {
         assert!(!h.ui_ok);
     }
 
-    /// 기존(Session 10) 요청 파일은 kind/resource 가 없다 → default 로 채워져야 한다(무손실 호환).
+    /// 기존 요청 파일은 kind/resource 가 없다 → default 로 채워져야 한다(무손실 호환).
     #[test]
     fn legacy_request_defaults_to_transfer() {
         let json = r#"{"id":"1","token":"USDC","to":"0xabc","amount":"1","memo":"","created":1}"#;
@@ -1184,7 +1184,7 @@ mod tests {
     }
 
     /// 다른 체인에서 읽은 대조는 요청에 실리지 않는다 — 조회 도중 사용자가 네트워크를
-    /// 바꾼 경우, 옛 체인의 사실이 이번 체인 결제의 사실인 양 보이면 안 된다(3차 P2).
+    /// 바꾼 경우, 옛 체인의 사실이 이번 체인 결제의 사실인 양 보이면 안 된다.
     /// (테스트 환경의 활성 체인은 Base Sepolia 로 고정된다 — chain.rs 의 cfg(test).)
     #[test]
     fn agent_from_another_chain_is_dropped() {
@@ -1236,7 +1236,7 @@ mod tests {
         // 처리 후(파일 제거) 다시 획득 가능.
         let _ = fs::remove_file(&path);
         assert!(claim_request_file(&path, b"third").is_ok());
-        // 🔴 개발 73: 임시 파일이 남지 않는다(성공·거절 모두) — 자리엔 완성된 파일 하나뿐.
+        // 🔴 임시 파일이 남지 않는다(성공·거절 모두) — 자리엔 완성된 파일 하나뿐.
         assert!(claim_request_file(&path, b"fourth").is_err());
         let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left.len(), 1, "{left:?}");
@@ -1265,7 +1265,7 @@ mod tests {
         fs::write(path, serde_json::to_string(&r).unwrap()).unwrap();
     }
 
-    /// 🔴 거두기는 **내 요청일 때만** 지운다 (개발 59·63). 남의 요청을 지우면 그쪽의
+    /// 🔴 거두기는 **내 요청일 때만** 지운다. 남의 요청을 지우면 그쪽의
     /// single-flight 슬롯이 깨져 겹친 결제가 생긴다.
     #[test]
     fn cancel_only_removes_my_request() {
@@ -1283,7 +1283,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 🔴 **대기 중에 future 가 버려지면 요청을 거둔다** (`CancelOnDrop`, 개발 63 복원).
+    /// 🔴 **대기 중에 future 가 버려지면 요청을 거둔다** (`CancelOnDrop`).
     /// 클라이언트가 죽으면 런타임이 내려가며 이 future 가 버려지는데, 그때 요청 파일이 남으면
     /// 「아무도 안 기다리는 승인 창」이 뜬다. 결과를 받았거나 시간 초과로 정상 반환한 경우엔
     /// **거두면 안 된다**(그 뒷정리는 호출자 몫이고, 결과를 받은 요청은 이미 남의 것일 수 있다).
@@ -1318,7 +1318,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // ── 개발 66: 시간 초과 뒤의 결말 ─────────────────────────────────────────────────────────
+    // ── 시간 초과 뒤의 결말 ─────────────────────────────────────────────────────────
 
     fn tmp_dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("kura-mcp-late-{tag}-{}", std::process::id()));
@@ -1370,7 +1370,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 🔴 **개발 65 코덱스 #1** — 5분이 끝날 무렵 사람이 승인해 GUI 가 전송 중이면, 「응답 없음」이
+    /// 🔴 **늦은 승인** — 5분이 끝날 무렵 사람이 승인해 GUI 가 전송 중이면, 「응답 없음」이
     /// 아니라 **전송이 끝나기를 기다렸다가 그 결말**을 돌려준다. 요청을 거둔 뒤라 GUI 는 결과 파일을
     /// 안 쓴다(남의 결과를 덮지 않으려고) — 결말은 기록에서 온다.
     #[tokio::test]
@@ -1410,7 +1410,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 🔴 개발 73(코덱스 1차 P1): 시도 기록이 깨져 있으면 「아무것도 안 나감」이 아니라 불명 — 깨진 게 sending·done 이었을 수 있다.
+    /// 🔴 시도 기록이 깨져 있으면 「아무것도 안 나감」이 아니라 불명 — 깨진 게 sending·done 이었을 수 있다.
     #[tokio::test]
     async fn broken_attempt_after_timeout_is_unknown() {
         let dir = tmp_dir("broken-attempt");

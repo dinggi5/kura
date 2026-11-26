@@ -1,4 +1,4 @@
-// 온체인 송금 + 잔액 조회 (Session 3~6).
+// 온체인 송금 + 잔액 조회.
 // do_send_* 코어(서명자 인자)와 비번 래퍼를 분리 — 자율 승인 경로(session)가 코어를 공유한다.
 // 코어가 긴급 잠금·단일/일일 한도·내역·누적 기록을 모두 적용한다.
 
@@ -28,7 +28,7 @@ use alloy::sol_types::SolCall;
 
 /// 잔액 — 보기 좋게 다듬기 전의 십진수 문자열.
 ///
-/// `eth` = **네이티브(가스) 토큰 잔액. 그게 USDC 와 다른 자산인 체인에서만 있다** (개발 50).
+/// `eth` = **네이티브(가스) 토큰 잔액. 그게 USDC 와 다른 자산인 체인에서만 있다**.
 /// Arc 처럼 네이티브가 곧 USDC 인 체인에선 아예 내보내지 않는다 — 같은 잔액을 18dp 뷰로 한 번 더
 /// 담으면 화면이든 AI 든 **같은 돈을 두 번 세기** 때문이다. "보내 놓고 안 보여주기"가 아니라
 /// 애초에 안 만드는 쪽을 골랐다(빠뜨리기 쉬운 곳을 구조로 없앤다).
@@ -56,7 +56,7 @@ pub(crate) fn humanize_chain_error(raw: &str, token: &str) -> String {
         .into();
     }
     // 가스(또는 ETH 송금액) 부족 — 트랜잭션을 낼 가스 토큰이 모자람(토큰 인자와 무관 — 가스 토큰의 문제다).
-    // 🔴 가스가 곧 USDC 인 체인(Arc)에선 「ETH가 부족해요」가 틀린 말이다(개발 66, 실물 RPC 하네스에서 발견) —
+    // 🔴 가스가 곧 USDC 인 체인(Arc)에선 「ETH가 부족해요」가 틀린 말이다(실물 RPC 하네스에서 발견) —
     // 사용자는 가진 적도 없는 ETH 를 사러 간다.
     if low.contains("insufficient funds") {
         if active_chain().native_is_usdc {
@@ -113,7 +113,7 @@ pub(crate) fn humanize_chain_error(raw: &str, token: &str) -> String {
     }
 }
 
-/// RPC 가 답한 체인 id 가 고른 체인과 같은가 — 다르면 사람이 읽는 오류 (개발 74 코덱스 1차 P1).
+/// RPC 가 답한 체인 id 가 고른 체인과 같은가 — 다르면 사람이 읽는 오류.
 fn rpc_chain_matches(got: u64, want: u64) -> Result<(), String> {
     if got == want {
         return Ok(());
@@ -147,7 +147,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
     // 쓸 데가 없고, RPC 왕복도 하나 준다.
     let chain = active_chain();
     let usdc_contract = IERC20::new(chain.usdc_address, &provider);
-    // 🔴 지정 RPC 가 **다른 체인**이면 잔액을 내지 않는다(개발 74 코덱스 1차 P1). Arc 테스트넷·메인넷은 USDC 주소가
+    // 🔴 지정 RPC 가 **다른 체인**이면 잔액을 내지 않는다. Arc 테스트넷·메인넷은 USDC 주소가
     // 같아(0x3600…) 테스트넷을 고르고 메인넷 RPC 를 적으면 조회가 「성공」하며 남의 체인 잔액을 이 체인 것으로 보인다.
     // 입금 찾기(deposits)·체인 확인(confirm)은 이미 이 대조를 한다 — 잔액만 빠져 있었다. 왕복은 병렬이라 늘지 않는다.
     let (_, wei, raw): ((), Option<U256>, U256) = tokio::try_join!(
@@ -231,12 +231,12 @@ pub(crate) fn parse_to_addr(to: &str) -> Result<Address, String> {
     })
 }
 
-// ---------- 전송: 「확실히 안 나감」과 「나갔는지 모름」을 가른다 (개발 66) ----------
+// ---------- 전송: 「확실히 안 나감」과 「나갔는지 모름」을 가른다 ----------
 //
-// 개발 65 까지 송금 세 갈래(ETH·USDC·x402 직접 제출)는 `.send()` 하나로 채우기·서명·제출을 한꺼번에
+// 예전엔 송금 세 갈래(ETH·USDC·x402 직접 제출)는 `.send()` 하나로 채우기·서명·제출을 한꺼번에
 // 했고, 오류가 나면 전부 「안 나갔다」로 보고 한도를 환불하고 "failed" 로 적었다. 그런데 오류가
 // **제출 뒤**에 났다면 — RPC 가 tx 를 받아 퍼뜨린 뒤 응답만 유실됐다면 — 돈은 나갔다. 그걸 실패라고
-// 말하면 사람은 다시 누르고 AI 는 다시 요청한다. 새 nonce 로 **한 번 더** 나간다(개발 64 코덱스 P1).
+// 말하면 사람은 다시 누르고 AI 는 다시 요청한다. 새 nonce 로 **한 번 더** 나간다.
 //
 // 그래서 둘로 나눈다. ① 채우기·서명(여기까지의 실패는 확실히 안 나감) ② 제출. 서명이 끝난 순간
 // **tx 해시를 이미 안다** — 제출 결과를 모르면 그 해시를 들고 「불명」으로 돌려준다.
@@ -245,7 +245,7 @@ pub(crate) fn parse_to_addr(to: &str) -> Result<Address, String> {
 
 /// 채우기(nonce·가스·수수료 조회 + 서명) 상한. 여기서 멈추면 아무것도 안 나갔다 → 확실한 실패.
 const FILL_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-/// 제출(eth_sendRawTransaction) 상한. 🔴 이걸 넘기면 「실패」가 아니라 「불명」이다 — 개발 51 이 이 자리에
+/// 제출(eth_sendRawTransaction) 상한. 🔴 이걸 넘기면 「실패」가 아니라 「불명」이다 — 예전에 이 자리에
 /// 상한을 **못** 걸었던 이유(상한 = 실패로 둔갑)가 불명 상태가 생기면서 사라졌다.
 const SEND_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// 불명일 때 해시 되묻기 상한.
@@ -315,7 +315,7 @@ fn classify_send_error(e: &alloy::providers::transport::TransportError) -> SendF
             if m.contains("already known") || m.contains("alreadyknown") || known_tx_word(&m) {
                 SendFault::AlreadyKnown
             } else if p.code == -32603 || ambiguous_error_text(&m) {
-                // 🔴 오류 응답이라고 다 「노드가 읽고 거절」은 아니다(개발 76, 코덱스 1차 P0). 중계(게이트웨이·RPC 업체)가
+                // 🔴 오류 응답이라고 다 「노드가 읽고 거절」은 아니다. 중계(게이트웨이·RPC 업체)가
                 // 뒤 노드에 넘긴 뒤 시간 초과·내부 오류를 JSON-RPC 오류로 감싸 돌려줄 수 있다 — 그땐 tx 가 들어갔을 수 있다.
                 // 「안 나감」으로 치면 한도를 환불하고 카드가 다시 보내기를 열어 둔다(이중 송금).
                 SendFault::Unknown
@@ -326,7 +326,7 @@ fn classify_send_error(e: &alloy::providers::transport::TransportError) -> SendF
         RpcError::SerError(_) | RpcError::LocalUsageError(_) | RpcError::UnsupportedFeature(_) => {
             SendFault::Rejected
         }
-        // 408(요청 시간 초과)·499(상대가 끊음)는 이미 뒤로 넘어갔을 수 있다 — 모름(개발 76).
+        // 408(요청 시간 초과)·499(상대가 끊음)는 이미 뒤로 넘어갔을 수 있다 — 모름.
         RpcError::Transport(TransportErrorKind::HttpError(h))
             if (400..500).contains(&h.status) && h.status != 408 && h.status != 499 =>
         {
@@ -336,7 +336,7 @@ fn classify_send_error(e: &alloy::providers::transport::TransportError) -> SendF
     }
 }
 
-/// besu 의 "Known transaction" — **낱말로만** (개발 80, 코덱스 1차 P1). 그냥 포함으로 보면 "unknown transaction type"
+/// besu 의 "Known transaction" — **낱말로만**. 그냥 포함으로 보면 "unknown transaction type"
 /// (안 받은 tx)이 「이미 받음 = 나갔다」가 됐다.
 fn known_tx_word(m: &str) -> bool {
     m.match_indices("known transaction")
@@ -361,7 +361,7 @@ fn ambiguous_error_text(m: &str) -> bool {
 /// 트랜잭션을 채워 서명하고 제출한다. 반환: 확실히 받혔으면 해시, 아니면 `SendError`.
 ///
 /// 호출자는 `Box::pin` 으로 부른다 — alloy 제공자의 채우기 future 가 깊어서, 승인 경로(체인·계정 고정이
-/// 몇 겹 둘러싼)에 그대로 넣으면 컴파일러의 타입 깊이 한도를 넘는다(개발 66 실측).
+/// 몇 겹 둘러싼)에 그대로 넣으면 컴파일러의 타입 깊이 한도를 넘는다(실측).
 ///
 /// 한도 환불·내역 기록은 **호출자**가 한다(갈래마다 내역 문구가 다르다) — 이 함수는 판정만 정확히 돌려준다.
 /// `token` = 오류 문구 문맥(`humanize_chain_error`).
@@ -370,7 +370,7 @@ pub(crate) async fn broadcast(
     tx: TransactionRequest,
     journal: &Journal,
 ) -> Result<String, SendError> {
-    // 🔴 **앱 안의 제출은 한 줄로 선다** (개발 75, 코덱스 1차 P1). nonce 는 채우기 때 노드의 「대기 포함 다음 번호」를
+    // 🔴 **앱 안의 제출은 한 줄로 선다**. nonce 는 채우기 때 노드의 「대기 포함 다음 번호」를
     // 묻는다 — 두 송금이 동시에 채우면 **같은 번호**를 받고, 하나는 거절되거나 다른 하나를 덮어쓴다(덮인 쪽은 내역에
     // 「보냄」으로 남는다). 창이 둘이 되면서 두 창의 보내기, 또는 보내기와 결제 승인이 겹치기 쉬워졌다.
     // 첫 제출이 끝난 뒤 다음이 채우면 노드가 앞 tx 를 대기열에 넣은 뒤라 번호가 갈린다. 계정·체인이 달라도 같이
@@ -384,7 +384,7 @@ pub(crate) async fn broadcast(
     .await
 }
 
-/// 한 건의 제출을 내역에 잇는 끈 (개발 76, 코덱스 1차 P0) — 서명 직후·제출 직전에 「확인 필요」+해시로 먼저 적고
+/// 한 건의 제출을 내역에 잇는 끈 — 서명 직후·제출 직전에 「확인 필요」+해시로 먼저 적고
 /// (`signed`), 결말이 나오면 그 줄을 고친다(`finish`). 앱이 그 사이 꺼져도 해시가 실린 줄이 남아 체인 확인이 결말을 찾는다.
 /// 서명 전에 끝난 실패(잔액·RPC 연결 등)는 먼저 적은 줄이 없어 예전처럼 새 줄을 적는다.
 pub(crate) struct Journal {
@@ -394,13 +394,13 @@ pub(crate) struct Journal {
     reserved_day: u64,
     /// false = 내역을 안 건드린다(실 RPC 를 부르는 무시된 테스트용).
     record: bool,
-    /// true = 먼저 적은 뒤 그 해시를 지금 승인의 결제 시도 기록에도 적는다(x402 직접 제출 — 재제출이 그걸로 증거를 찾는다, 개발 79).
+    /// true = 먼저 적은 뒤 그 해시를 지금 승인의 결제 시도 기록에도 적는다(x402 직접 제출 — 재제출이 그걸로 증거를 찾는다).
     note_attempt: bool,
     id: std::sync::Mutex<Option<String>>,
 }
 
 impl Journal {
-    /// `reserved_day` = 이 송금이 한도를 예약한 날(`reserve_spend` 의 반환) — 먼저 적는 줄에 실어 환불이 그 날에만 가게(개발 78).
+    /// `reserved_day` = 이 송금이 한도를 예약한 날(`reserve_spend` 의 반환) — 먼저 적는 줄에 실어 환불이 그 날에만 가게.
     pub(crate) fn new(token: &str, to: &str, amt: &str, reserved_day: u64) -> Self {
         Journal {
             token: token.into(),
@@ -434,7 +434,7 @@ impl Journal {
         if !self.record {
             return true;
         }
-        // 디스크까지 못 내렸어도 줄이 제자리에 있으면 그 id 를 쥔다 — 제출하지 않고 `finish("failed")` 가 그 줄을 마무리한다(개발 78).
+        // 디스크까지 못 내렸어도 줄이 제자리에 있으면 그 id 를 쥔다 — 제출하지 않고 `finish("failed")` 가 그 줄을 마무리한다.
         let (id, ok) = match crate::history::log_pending(
             &self.token,
             &self.to,
@@ -446,7 +446,7 @@ impl Journal {
             Err(id) => (id, false),
         };
         *self.id.lock().unwrap_or_else(|e| e.into_inner()) = id;
-        // 재제출 연결을 못 적으면 제출하지 않는다(개발 79 2차) — false 면 `finish("failed")` 가 먼저 적은 줄을 마무리하고 환불한다.
+        // 재제출 연결을 못 적으면 제출하지 않는다 — false 면 `finish("failed")` 가 먼저 적은 줄을 마무리하고 환불한다.
         if ok && self.note_attempt {
             return crate::ipc::note_inflight_tx(hash);
         }
@@ -471,7 +471,7 @@ impl Journal {
 static SUBMIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// `broadcast` 와 같되 **줄을 기다리지 않는다** — 앞에 다른 제출이 있으면 아무것도 안 하고 확실한 실패로 끝낸다
-/// (개발 75, 코덱스 2차 P0). x402 직접 제출이 쓴다: 그 결제엔 seed 만료가 있고, MCP 는 승인 뒤 채우기·제출·영수증·증거
+///. x402 직접 제출이 쓴다: 그 결제엔 seed 만료가 있고, MCP 는 승인 뒤 채우기·제출·영수증·증거
 /// 시간만 남겨 둔다(kura-mcp `BROADCAST_TAIL_SECS`). 줄에서 기다린 시간은 그 계산에 없다 — 기다렸다 나가면 돈은
 /// 나가고 증거는 만료 뒤에 도착할 수 있다. 서명 전에 멈추니 「안 나감」이 확실하고, AI 는 새 챌린지로 다시 하면 된다.
 pub(crate) async fn broadcast_now(
@@ -508,7 +508,7 @@ fn locked_before_submit() -> SendError {
 /// `broadcast` 의 속알맹이 — RPC 주소를 받는다. 테스트가 **가짜 RPC**(응답을 일부러 끊는)로 불명 갈래를
 /// 밟으려고 갈라 뒀다 — 실제 노드로는 「받았는데 응답만 유실」을 만들 수 없다.
 ///
-/// `locked` = 긴급 잠금을 묻는 함수 — **채우기(RPC 왕복, 최대 30초)가 끝난 뒤 제출 직전에 한 번 더** 본다(개발 71, 코덱스 1차 P1).
+/// `locked` = 긴급 잠금을 묻는 함수 — **채우기(RPC 왕복, 최대 30초)가 끝난 뒤 제출 직전에 한 번 더** 본다.
 /// 진입 때 검사만 있으면 그 사이 사용자가 켠 비상 스위치가 이미 출발한 송금을 못 막았다. 테스트는 실지갑 잠금 파일을
 /// 안 보게 이음매로 받는다.
 async fn broadcast_via(
@@ -522,7 +522,7 @@ async fn broadcast_via(
     use alloy::network::eip2718::Encodable2718;
 
     // 제공자를 여기서 만든다 — 구체 타입이어야 채우기(`fill`)를 따로 부를 수 있다. (예전의
-    // `signing_provider` 는 `impl Provider` 를 돌려줘 `.send()` 한 방밖에 못 했다 — 개발 66 에 지웠다.)
+    // `signing_provider` 는 `impl Provider` 를 돌려줘 `.send()` 한 방밖에 못 했다 — 지웠다.)
     let provider = ProviderBuilder::new()
         .wallet(EthereumWallet::from(signer.clone()))
         .connect(rpc)
@@ -537,7 +537,7 @@ async fn broadcast_via(
     let humanize =
         |e: &dyn std::fmt::Display| humanize_chain_error(&redact_urls(&e.to_string()), token);
 
-    // 🔴 **체인 ID 는 우리가 정한다** (개발 66, 코덱스 P0). 비워 두면 alloy 가 **RPC 에 물어** 채우고 그 값으로
+    // 🔴 **체인 ID 는 우리가 정한다**. 비워 두면 alloy 가 **RPC 에 물어** 채우고 그 값으로
     // 서명한다 — 설정은 테스트넷인데 사용자 RPC 주소가 메인넷이면 **메인넷용 서명**이 나가 진짜 돈이 움직인다.
     // 선택한 체인으로 못박으면(EIP-155) 엉뚱한 체인의 노드는 이 tx 를 받지 않는다(확실한 실패로 끝난다).
     let mut tx = tx;
@@ -572,8 +572,8 @@ async fn broadcast_via(
     if locked() {
         return Err(locked_before_submit());
     }
-    // 제출 직전 — 이 뒤로는 「나갔을 수 있다」. 해시를 먼저 내역에 남긴다(`Journal`, 개발 76). 못 남겼으면 내지 않는다
-    // (코덱스 2차 P1) — 적지 못한 채 내면 앱이 꺼질 때 해시가 사라지는 바로 그 구멍이 남는다.
+    // 제출 직전 — 이 뒤로는 「나갔을 수 있다」. 해시를 먼저 내역에 남긴다(`Journal`). 못 남겼으면 내지 않는다
+    // — 적지 못한 채 내면 앱이 꺼질 때 해시가 사라지는 바로 그 구멍이 남는다.
     if !on_signed(&hash) {
         return Err(SendError::Failed(
             ts!(
@@ -583,7 +583,7 @@ async fn broadcast_via(
             .into(),
         ));
     }
-    // 기록(파일 잠금·디스크)을 기다리는 사이 켠 긴급 잠금도 첫 제출을 막는다(코덱스 2차 P1).
+    // 기록(파일 잠금·디스크)을 기다리는 사이 켠 긴급 잠금도 첫 제출을 막는다.
     if locked() {
         return Err(locked_before_submit());
     }
@@ -608,7 +608,7 @@ async fn broadcast_via(
     {
         return Ok(hash);
     }
-    // 다시 내기 직전에도 긴급 잠금을 본다(개발 73, 코덱스 1차 P1) — 첫 제출이 노드에 안 닿았고 그 사이 사람이 잠갔으면,
+    // 다시 내기 직전에도 긴급 잠금을 본다 — 첫 제출이 노드에 안 닿았고 그 사이 사람이 잠갔으면,
     // 이 재제출이 「처음으로 나가는」 제출이 된다. 첫 제출이 닿았을 수 있으니 결말은 실패가 아니라 불명이다.
     if locked() {
         return Err(SendError::Unknown {
@@ -635,7 +635,7 @@ pub(crate) fn unknown_send_message(hash: &str, why: &str) -> String {
     )
 }
 
-/// 화면의 보내기(수동 송금)가 지금 체인으로 나가는 중인 수 (개발 74 코덱스 1차 P0).
+/// 화면의 보내기(수동 송금)가 지금 체인으로 나가는 중인 수.
 ///
 /// 업데이트 설치는 재시작으로 끝난다. 예전엔 설치가 MCP 요청 파일만 봤다 — 화면에서 직접 보낸 송금이 RPC 응답을
 /// 기다리는 사이 설정에서 업데이트를 누르면 앱이 죽어, 체인엔 나갔는데 내역·해시가 안 남는다. 사람은 실패로 알고
@@ -667,7 +667,7 @@ impl Drop for ManualSend {
     }
 }
 
-/// 화면이 보고 있던 체인·계정이 지금도 활성인가 (개발 75, 코덱스 1차 P0).
+/// 화면이 보고 있던 체인·계정이 지금도 활성인가.
 ///
 /// 창이 둘이 되면서 생긴 갈래: 한 창의 보내기 확인 화면(테스트넷)을 둔 채 다른 창에서 메인넷으로 바꾸면,
 /// 예전 명령은 체인을 안 받아 **지금 활성인 체인**으로 보냈다 — 연습용으로 고른 금액이 진짜 돈으로 나간다.
@@ -690,7 +690,7 @@ fn ensure_seen_target(chain_id: u64, account: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// 화면의 보내기(`send_eth`/`send_usdc`)가 프론트로 넘기는 오류 (개발 76, 개발 75 코덱스 3차 P1).
+/// 화면의 보내기(`send_eth`/`send_usdc`)가 프론트로 넘기는 오류.
 ///
 /// 예전엔 문자열 하나였다 — 「불명」도 「실패」와 같은 모양이라 보내기 카드가 비번 확인 단계로 돌아가며 busy 가 풀렸고,
 /// 그 사이 다른 창에서 체인·계정을 바꿔 두었으면 카드가 스스로 닫혀 해시와 「다시 보내지 마세요」가 사라졌다.
@@ -743,10 +743,10 @@ pub(crate) async fn send_eth(
     let _sending = ManualSend::begin()?;
     ensure_seen_target(chain_id, account)?;
     let password = Zeroizing::new(password);
-    // 진입 시 계정을 한 번 고정 (개발 54) — 비번 검증·서명·내역이 모두 같은 계정을 본다.
-    // 체인도 진입 때 고정(개발 71, 코덱스 1차) — 비번 복호화 사이 설정에서 체인을 바꾸면 안쪽 do_* 가 **바뀐** 체인을
+    // 진입 시 계정을 한 번 고정 — 비번 검증·서명·내역이 모두 같은 계정을 본다.
+    // 체인도 진입 때 고정 — 비번 복호화 사이 설정에서 체인을 바꾸면 안쪽 do_* 가 **바뀐** 체인을
     // 고정했다(승인 경로는 approve_payment 가 이미 바깥에서 고정한다 — 그땐 같은 값이라 무해).
-    // 고정하는 값은 **화면이 확인한 값**이다(개발 75) — 바로 위에서 지금 값과 같다는 걸 봤다.
+    // 고정하는 값은 **화면이 확인한 값**이다 — 바로 위에서 지금 값과 같다는 걸 봤다.
     with_pinned_chain(
         chain_id,
         with_pinned_account(account, send_eth_pinned(password, to, amount_eth)),
@@ -755,7 +755,7 @@ pub(crate) async fn send_eth(
     .map_err(ManualSendError::from)
 }
 
-/// `send_eth` 와 같되 **실패의 종류를 보존한다**(개발 66) — 결제 승인(`approve_payment`)이 쓴다.
+/// `send_eth` 와 같되 **실패의 종류를 보존한다** — 결제 승인(`approve_payment`)이 쓴다.
 /// 화면의 보내기 버튼은 문자열 오류만 받지만, 승인 흐름은 「불명」을 결과로 MCP 에 넘겨야 한다.
 pub(crate) async fn send_eth_checked(
     password: String,
@@ -763,7 +763,7 @@ pub(crate) async fn send_eth_checked(
     amount_eth: String,
 ) -> Result<String, SendError> {
     let password = Zeroizing::new(password);
-    // 체인도 진입 때 고정(개발 71, 코덱스 1차) — 비번 복호화 사이 설정에서 체인을 바꾸면 안쪽 do_* 가 **바뀐** 체인을
+    // 체인도 진입 때 고정 — 비번 복호화 사이 설정에서 체인을 바꾸면 안쪽 do_* 가 **바뀐** 체인을
     // 고정했다(승인 경로는 approve_payment 가 이미 바깥에서 고정한다 — 그땐 같은 값이라 무해).
     with_pinned_chain(
         active_chain().chain_id,
@@ -818,7 +818,7 @@ async fn do_send_eth_inner(
     amount_eth: String,
 ) -> Result<String, SendError> {
     let amt = amount_eth.trim();
-    // 🔴 네이티브가 곧 USDC 인 체인(Arc)에선 네이티브 송금 경로를 닫는다 (개발 50).
+    // 🔴 네이티브가 곧 USDC 인 체인(Arc)에선 네이티브 송금 경로를 닫는다.
     // 여기서 보내는 "1"은 1 ETH 가 아니라 **1 USDC 를 18dp 로** 옮기는 것이라, 6dp 로 세는 한도·
     // 오늘 사용액·내역과 전부 어긋난다(같은 돈이 두 장부에 다르게 남는다). 같은 일을 USDC 송금이
     // 이미 정확히 해 주므로 막는 게 기능 상실이 아니다.
@@ -886,8 +886,7 @@ async fn do_send_eth_inner(
     Ok(hash)
 }
 
-/// 제출 결과를 내역·한도에 반영한다 — 송금 세 갈래(ETH·USDC·x402 직접 제출)가 **이 함수 하나**를 쓴다
-/// (개발 64·65 의 교훈: 같은 규칙을 갈래마다 두면 한쪽이 뒤처진다).
+/// 제출 결과를 내역·한도에 반영한다 — 송금 세 갈래(ETH·USDC·x402 직접 제출)가 **이 함수 하나**를 쓴다.
 ///   받힘 → 내역 "sent" + 해시(누적 사용액은 예약 단계에서 이미 기록됨)
 ///   확실한 실패 → 한도 환불 + 내역 "failed"
 ///   불명 → 🔴 **환불하지 않는다**(나갔을 수 있다 — 한도를 되돌리면 한도 밖으로 한 번 더 나갈 길이 된다)
@@ -936,7 +935,7 @@ pub(crate) async fn send_usdc(
     let _sending = ManualSend::begin()?;
     ensure_seen_target(chain_id, account)?;
     let password = Zeroizing::new(password);
-    // 진입 시 계정·체인 고정 — send_eth 와 같은 이유. 고정하는 값은 화면이 확인한 값(개발 75).
+    // 진입 시 계정·체인 고정 — send_eth 와 같은 이유. 고정하는 값은 화면이 확인한 값.
     with_pinned_chain(
         chain_id,
         with_pinned_account(account, send_usdc_pinned(password, to, amount_usdc)),
@@ -945,7 +944,7 @@ pub(crate) async fn send_usdc(
     .map_err(ManualSendError::from)
 }
 
-/// `send_usdc` 와 같되 **실패의 종류를 보존한다**(개발 66) — 결제 승인(`approve_payment`)이 쓴다.
+/// `send_usdc` 와 같되 **실패의 종류를 보존한다** — 결제 승인(`approve_payment`)이 쓴다.
 /// 화면의 보내기 버튼은 문자열 오류만 받지만, 승인 흐름은 「불명」을 결과로 MCP 에 넘겨야 한다.
 pub(crate) async fn send_usdc_checked(
     password: String,
@@ -953,7 +952,7 @@ pub(crate) async fn send_usdc_checked(
     amount_usdc: String,
 ) -> Result<String, SendError> {
     let password = Zeroizing::new(password);
-    // 체인도 진입 때 고정(개발 71, 코덱스 1차) — 비번 복호화 사이 설정에서 체인을 바꾸면 안쪽 do_* 가 **바뀐** 체인을
+    // 체인도 진입 때 고정 — 비번 복호화 사이 설정에서 체인을 바꾸면 안쪽 do_* 가 **바뀐** 체인을
     // 고정했다(승인 경로는 approve_payment 가 이미 바깥에서 고정한다 — 그땐 같은 값이라 무해).
     with_pinned_chain(
         active_chain().chain_id,
@@ -1070,7 +1069,7 @@ async fn do_send_usdc_inner(
 mod tests {
     use super::*;
 
-    /// 개발 74 코덱스 1차 P1: 지정 RPC 의 체인이 고른 체인과 다르면 잔액을 내지 않는다(Arc 테스트넷·메인넷은 USDC 주소가 같다).
+    /// 지정 RPC 의 체인이 고른 체인과 다르면 잔액을 내지 않는다(Arc 테스트넷·메인넷은 USDC 주소가 같다).
     #[test]
     fn balance_refuses_other_chain_rpc() {
         assert!(rpc_chain_matches(5042002, 5042002).is_ok());
@@ -1096,7 +1095,7 @@ mod tests {
         assert_eq!(data.len(), 68);
     }
 
-    /// 🔴 **제출 오류의 판정** (개발 66, 개발 64 「다음」 3번) — 노드가 읽고 거절한 것만 「안 나감」이다.
+    /// 🔴 **제출 오류의 판정** — 노드가 읽고 거절한 것만 「안 나감」이다.
     /// 연결·5xx·해석 실패는 「모름」 — 예전엔 이것도 전부 「안 나감」이라 한도를 환불하고 다시 보낼 수 있었다.
     #[test]
     fn send_errors_split_rejected_from_unknown() {
@@ -1115,7 +1114,7 @@ mod tests {
             classify_send_error(&resp("insufficient funds for gas * price + value")),
             SendFault::Rejected
         );
-        // 중계가 감싼 시간 초과·내부 오류 — 뒤 노드에 넘어갔을 수 있다 = 모름(개발 76, 코덱스 1차 P0).
+        // 중계가 감싼 시간 초과·내부 오류 — 뒤 노드에 넘어갔을 수 있다 = 모름.
         for m in ["request timed out", "upstream request timeout", "service unavailable", "Internal error"] {
             assert_eq!(classify_send_error(&resp(m)), SendFault::Unknown, "{m}");
         }
@@ -1135,7 +1134,7 @@ mod tests {
                 "{m}"
             );
         }
-        // 낱말 안에 든 "known transaction" 은 아니다 — 안 받은 tx 다(개발 80).
+        // 낱말 안에 든 "known transaction" 은 아니다 — 안 받은 tx 다.
         for m in ["unknown transaction type", "Unknown transaction"] {
             assert_eq!(classify_send_error(&resp(m)), SendFault::Rejected, "{m}");
         }
@@ -1156,7 +1155,7 @@ mod tests {
         assert_eq!(classify_send_error(&RpcError::NullResp), SendFault::Unknown);
     }
 
-    // ── 가짜 RPC: 「받았는데 응답만 유실」을 만든다 (개발 66) ─────────────────────────────────
+    // ── 가짜 RPC: 「받았는데 응답만 유실」을 만든다 ─────────────────────────────────
     //
     // 실제 노드로는 불명 갈래를 못 밟는다. std 스레드 하나로 JSON-RPC 를 흉내 내고, 제출
     // (eth_sendRawTransaction)에만 대본대로 반응한다: 연결을 그냥 끊기 / HTTP 오류 / JSON-RPC 오류 / 성공.
@@ -1293,7 +1292,7 @@ mod tests {
         assert_same_raw(&f, &hash, 2);
     }
 
-    /// 🔴 개발 71(코덱스 1차 P1): 채우기 뒤 제출 직전에 긴급 잠금이 켜져 있으면 **아무것도 안 낸다** — 확실한 실패.
+    /// 🔴 채우기 뒤 제출 직전에 긴급 잠금이 켜져 있으면 **아무것도 안 낸다** — 확실한 실패.
     #[tokio::test]
     async fn lock_turned_on_before_submit_sends_nothing() {
         let f = fake_rpc(vec![Act::Ok]);
@@ -1310,7 +1309,7 @@ mod tests {
     async fn lost_twice_is_unknown_with_the_hash() {
         let f = fake_rpc(vec![Act::Drop, Act::Drop]);
         let signer = PrivateKeySigner::random();
-        // 제출 전에 해시를 넘겨받는다(개발 76 `Journal`) — 응답이 영영 안 와도 내역엔 이 해시가 먼저 남는다.
+        // 제출 전에 해시를 넘겨받는다 — 응답이 영영 안 와도 내역엔 이 해시가 먼저 남는다.
         let journaled = std::sync::Mutex::new(None::<String>);
         let sent = broadcast_via(&f.url, &signer, native_tx(), "USDC", || false, |h| {
             *journaled.lock().unwrap() = Some(h.to_string());
@@ -1338,8 +1337,8 @@ mod tests {
         assert_same_raw(&f, &hash, 2);
     }
 
-    /// 🔴 개발 73(코덱스 1차 P1): 첫 제출이 모름(5xx)이고 그 사이 긴급 잠금이 켜지면 **다시 내지 않는다** — 결말은 불명.
-    /// 잠금 확인은 첫 제출 전 두 번(내역에 먼저 적기 앞뒤, 개발 76 — 풀림) → 재제출 직전 한 번(잠김) 순서로 불린다.
+    /// 🔴 첫 제출이 모름(5xx)이고 그 사이 긴급 잠금이 켜지면 **다시 내지 않는다** — 결말은 불명.
+    /// 잠금 확인은 첫 제출 전 두 번(내역에 먼저 적기 앞뒤 — 풀림) → 재제출 직전 한 번(잠김) 순서로 불린다.
     #[tokio::test]
     async fn lock_between_submits_stops_the_resubmit() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1356,7 +1355,7 @@ mod tests {
         assert_eq!(f.raws.lock().unwrap().len(), 1, "재제출하면 안 된다");
     }
 
-    /// 🔴 개발 76(코덱스 2차 P1): 내역에 먼저 적는 사이 켠 긴급 잠금 → 첫 제출도 안 한다. 못 적으면 역시 안 낸다.
+    /// 🔴 내역에 먼저 적는 사이 켠 긴급 잠금 → 첫 제출도 안 한다. 못 적으면 역시 안 낸다.
     #[tokio::test]
     async fn lock_during_journal_or_journal_failure_sends_nothing() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1385,7 +1384,7 @@ mod tests {
         assert_eq!(f.raws.lock().unwrap().len(), 1);
     }
 
-    /// 🔴 RPC 가 다른 체인을 말해도 서명은 **선택한 체인**으로 한다(개발 66, 코덱스 P0). 가짜 RPC 는 Arc 테스트넷
+    /// 🔴 RPC 가 다른 체인을 말해도 서명은 **선택한 체인**으로 한다. 가짜 RPC 는 Arc 테스트넷
     /// (0x4cf2c2)이라고 답하고, 활성 체인은 Base Sepolia 로 고정한다 → 서명된 tx 의 체인 ID 는 84532 여야 한다.
     #[tokio::test]
     async fn signs_for_the_selected_chain_not_the_rpcs() {
@@ -1416,7 +1415,7 @@ mod tests {
         assert_same_raw(&f, &hash, 1);
     }
 
-    /// 🔴 **실물 RPC 로 새 전송 함수를 밟는다 — 돈 0원** (개발 66). 잔액 0인 새 키라 체인은 반드시 거절한다.
+    /// 🔴 **실물 RPC 로 새 전송 함수를 밟는다 — 돈 0원**. 잔액 0인 새 키라 체인은 반드시 거절한다.
     /// 판정이 「확실한 실패」로 나와야 한다: ① USDC 송금은 **채우기(가스 추정)** 에서 revert 로 막히고
     /// ② 0원 네이티브 전송은 채우기·서명을 **통과해** 해시까지 만든 뒤 **제출**에서 「가스 부족」으로 막힌다
     /// — 즉 ②는 fill → 서명 → 해시 → eth_sendRawTransaction → JSON-RPC 오류 판정까지 한 줄을 다 지난다.
@@ -1455,7 +1454,7 @@ mod tests {
         .await;
     }
 
-    /// 가스 부족 문구는 **가스 토큰**을 말한다 — Arc 에선 USDC(개발 66).
+    /// 가스 부족 문구는 **가스 토큰**을 말한다 — Arc 에선 USDC.
     #[tokio::test]
     async fn insufficient_gas_names_the_gas_token() {
         let raw = "insufficient funds for gas * price + value: have 0 want 1";
@@ -1479,7 +1478,7 @@ mod tests {
         assert!(m.contains("0xabc") && m.contains("다시 보내기 전에"), "{m}");
     }
 
-    /// 화면 송금 오류는 불명과 실패를 **모양으로** 가른다(개발 76) — 프론트는 `unknownHash` 가 있을 때만
+    /// 화면 송금 오류는 불명과 실패를 **모양으로** 가른다 — 프론트는 `unknownHash` 가 있을 때만
     /// 결과 화면에 머문다. 이름이 바뀌면(snake_case 등) 프론트가 불명을 실패로 읽어 카드가 닫힐 수 있다.
     #[test]
     fn manual_send_error_shape_splits_unknown_from_failed() {
@@ -1508,7 +1507,7 @@ mod tests {
     }
 
     // 날것 revert 에러를 사람이 읽을 수 있는 한국어로 매핑하고, hex data 노이즈를 떼어낸다.
-    // 체인을 고정한다(개발 68) — 가스 부족 문구가 활성 체인에 따라 갈려서(개발 66), 사장 설정이 Arc 면
+    // 체인을 고정한다 — 가스 부족 문구가 활성 체인에 따라 갈려서, 개발 기기 설정이 Arc 면
     // 이 테스트가 깨져 release.sh 를 멈췄다.
     #[tokio::test]
     async fn humanize_maps_common_chain_errors() {
@@ -1554,7 +1553,7 @@ mod tests {
         );
     }
 
-    /// 🔴 개발 50 — **Arc 의 네이티브 잔액과 ERC-20 잔액이 "같은 돈"인지** 체인에 확인한다.
+    /// 🔴 **Arc 의 네이티브 잔액과 ERC-20 잔액이 "같은 돈"인지** 체인에 확인한다.
     ///
     /// Arc UI 결정(가스 줄 감춤·ETH 탭 제거·네이티브 송금 차단)이 통째로 이 사실 하나 위에 서 있다.
     /// 만약 둘이 **다른 자산**이라면 우리는 진짜 가스 잔액을 숨겨 사용자가 송금을 못 하게 만든 셈이다.
@@ -1566,7 +1565,7 @@ mod tests {
     #[ignore = "네트워크 필요 (Arc 테스트넷·메인넷 공개 RPC)"]
     async fn arc_native_and_erc20_are_the_same_money() {
         use crate::chain::{ARC_MAINNET, ARC_TESTNET};
-        // 메인넷도 같은 질문이다(개발 62) — UI 결정이 체인 하나가 아니라 «Arc 라는 설계» 위에 서 있으니
+        // 메인넷도 같은 질문이다 — UI 결정이 체인 하나가 아니라 «Arc 라는 설계» 위에 서 있으니
         // 두 체인 모두에서 성립해야 한다.
         for chain in [ARC_TESTNET, ARC_MAINNET] {
             arc_same_money_on(chain).await;

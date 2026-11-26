@@ -1,4 +1,4 @@
-// x402_fetch 가 보내는 요청과 받은 응답 (개발 77).
+// x402_fetch 가 보내는 요청과 받은 응답.
 //
 // 요청: method·headers·JSON body 를 한 덩이(`FetchRequest`)로 만든다. **첫 요청과 결제 헤더를 실은 재요청이 같은
 // 덩이를 쓴다** — 사람이 승인한 결제는 「이 요청」에 대한 값이라, 재요청이 다른 method·body 로 나가면 서명한 것과
@@ -240,7 +240,7 @@ impl FetchRequest {
     }
 }
 
-/// 증거 기록에 남는 요청(재제출이 같은 요청을 다시 보낼 수 있게, 개발 77).
+/// 증거 기록에 남는 요청(재제출이 같은 요청을 다시 보낼 수 있게).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct StoredRequest {
     pub method: String,
@@ -269,10 +269,10 @@ pub struct FetchedBody {
     pub bytes: usize,
     /// 파일로 저장했으면 그 경로. 빈 값 = 저장 안 함.
     pub saved_file: String,
-    /// 저장이 기다림 상한(`SAVE_WAIT`) 안에 안 끝났을 때 **쓰고 있던 경로**(개발 79, 78 코덱스 1차 P2-6).
+    /// 저장이 기다림 상한(`SAVE_WAIT`) 안에 안 끝났을 때 **쓰고 있던 경로**.
     /// 결과가 먼저 나가도 파일은 뒤에 여기 생긴다 — 이게 없으면 뒤늦게 저장된 파일을 아무도 못 찾는다.
     pub saving_file: String,
-    /// 남겨야 할 내용(바이너리 전체·잘린 글자의 전체)을 파일로 못 남겼다(개발 79, 코덱스 1차) — 받은 바이트는 이 호출과 함께
+    /// 남겨야 할 내용(바이너리 전체·잘린 글자의 전체)을 파일로 못 남겼다 — 받은 바이트는 이 호출과 함께
     /// 사라진다. 결제 뒤라면 다시 받으려면 또 결제해야 하니 `deliver` 가 알림을 붙인다.
     pub save_failed: bool,
     /// 작은 이미지면 MCP image content 로 붙일 원본.
@@ -360,7 +360,7 @@ fn download_dirs() -> Vec<PathBuf> {
     dirs_out
 }
 
-/// 지금 쓰려는 경로를 밖에 알리는 자리 — 저장이 늦어 결과를 먼저 낼 때 그 경로를 말하려고(개발 79).
+/// 지금 쓰려는 경로를 밖에 알리는 자리 — 저장이 늦어 결과를 먼저 낼 때 그 경로를 말하려고.
 type Trying = std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>;
 
 /// 새 파일을 만들어 쓴다(덮어쓰지 않는다). 첫 폴더가 막히면(권한 등) 다음 폴더로.
@@ -411,7 +411,7 @@ fn write_new(dir: &Path, path: &Path, bytes: &[u8]) -> Result<PathBuf, WriteErr>
     std::fs::create_dir_all(dir).map_err(|e| WriteErr::Other(e.to_string()))?;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
-    // 받은 콘텐츠는 이 사용자만 읽는다 — **만들 때부터** 0600(개발 78, 코덱스 1차 P2). 다 쓴 뒤에 좁히면 그 사이 연
+    // 받은 콘텐츠는 이 사용자만 읽는다 — **만들 때부터** 0600. 다 쓴 뒤에 좁히면 그 사이 연
     // 다른 계정의 핸들은 좁힌 뒤에도 읽힌다.
     #[cfg(unix)]
     {
@@ -516,7 +516,7 @@ pub async fn read_response(resp: reqwest::Response) -> FetchedBody {
                 len,
                 trying.lock().ok().and_then(|g| g.clone()),
             );
-            // 상한에서 끊긴 응답이면 저장이 늦어도 재결제 경고는 그대로 가야 한다(개발 82, 코덱스 1차 P2).
+            // 상한에서 끊긴 응답이면 저장이 늦어도 재결제 경고는 그대로 가야 한다.
             b.incomplete = truncated;
             b
         }
@@ -532,7 +532,7 @@ pub async fn read_response(resp: reqwest::Response) -> FetchedBody {
 }
 
 /// 저장이 `SAVE_WAIT` 안에 안 끝났을 때의 결과. 쓰던 경로를 알면 「끝나면 여기 생긴다」를 말하고
-/// `saving_file` 에 싣는다 — 저장 작업은 멈추지 않고 뒤에서 계속 돈다(개발 79).
+/// `saving_file` 에 싣는다 — 저장 작업은 멈추지 않고 뒤에서 계속 돈다.
 fn late_save_body(content_type: String, len: usize, trying: Option<PathBuf>) -> FetchedBody {
     let Some(path) = trying else {
         return FetchedBody {
@@ -636,7 +636,7 @@ fn classify_tracked(
             saving_file: String::new(),
             save_failed,
             image: None,
-            // 상한에서 끊긴 응답은 다 받은 게 아니다(개발 81, 코덱스 1차 P1) — 결제 결과에 재결제 경고가 붙게 한다.
+            // 상한에서 끊긴 응답은 다 받은 게 아니다 — 결제 결과에 재결제 경고가 붙게 한다.
             incomplete: truncated,
         };
     }
@@ -811,7 +811,7 @@ mod tests {
         f(&dir)
     }
 
-    /// 저장이 늦으면 쓰던 경로를 `saving_file` 과 글자에 싣는다(개발 79). 경로를 모르면 예전 말 그대로.
+    /// 저장이 늦으면 쓰던 경로를 `saving_file` 과 글자에 싣는다. 경로를 모르면 예전 말 그대로.
     #[test]
     fn late_save_reports_the_path_being_written() {
         with_dir(|dir| {
@@ -865,7 +865,7 @@ mod tests {
     fn truncated_binary_is_not_saved() {
         let b = classify("image/png".into(), vec![1, 2, 3], true);
         assert!(b.saved_file.is_empty() && b.image.is_none());
-        // 못 받은 콘텐츠는 「불완전」이어야 결제 결과에 재결제 경고가 붙는다(개발 81).
+        // 못 받은 콘텐츠는 「불완전」이어야 결제 결과에 재결제 경고가 붙는다.
         assert!(b.incomplete);
     }
 

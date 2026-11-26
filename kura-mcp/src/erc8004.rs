@@ -1,16 +1,16 @@
-// ERC-8004(Trustless Agents) **읽기 전용** 조회 (개발 47).
+// ERC-8004(Trustless Agents) **읽기 전용** 조회.
 //
 // 무엇을 하나: AI 가 "이 서비스는 에이전트 #123 이다"라고 알려주면, 지갑이 **온체인 레지스트리를
 // 직접 읽어** 그 번호의 등록 지갑·기재 도메인을 가져와 실제 받는 주소·결제 리소스와 **대조**한다.
 // 그 결과(사실)를 결제 요청에 실어 보내면 승인 창이 한 줄로 보여준다.
 //
-// 왜 이 방향인가 (착수 시 실측으로 뒤집힌 설계 — 개발 47):
+// 왜 이 방향인가 (착수 시 실측으로 뒤집힌 설계):
 //   배포된 IdentityRegistry v2 에는 **주소 → 에이전트 역조회가 없다**(getAgentWallet 은 정방향뿐,
 //   agentWallet 을 담은 MetadataSet 이벤트도 indexed 토픽이 아니다). 우회로인 이벤트 스캔도
 //   공개 RPC 가 eth_getLogs 를 1만 블록으로 끊어 승인 경로에선 불가능하다. 그래서 "받는 주소만
 //   보고 자동 판별"은 원리상 불가 → **주장은 AI 가, 검증은 지갑이** 하는 구조로 뒤집었다.
 //
-// 지키는 선 (사장 확정):
+// 지키는 선:
 //   - **온체인 읽기만.** 웹 fetch 는 하지 않는다 — tokenURI 가 http(s) 면 그 **호스트만** 읽고
 //     문서를 가져오지 않는다. data: URI 면 등록 JSON 이 온체인에 통째로 들어 있으므로 그대로 파싱한다.
 //   - **판정하지 않는다.** "검증됨"·"안전" 같은 말을 만들지 않는다. 등록은 무허가라 누구나
@@ -45,7 +45,7 @@ const MAX_SERVICE_DOMAINS: usize = 16;
 
 /// 조회 전체에 거는 상한. **결제 흐름 앞에 끼는 선택 기능**이라 느린 RPC 가 결제를 무한정
 /// 붙잡으면 안 된다 — alloy 기본 HTTP 클라이언트엔 요청 타임아웃이 없어서, 연결은 되고
-/// eth_call 이 멎는 RPC 를 만나면 그대로 매달린다(코덱스 개발47 1차 P1).
+/// eth_call 이 멎는 RPC 를 만나면 그대로 매달린다.
 /// 넘기면 조회만 포기하고 결제는 그대로 진행된다(줄이 안 붙을 뿐).
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -81,7 +81,7 @@ pub struct AgentRecord {
     /// 등록 문서가 밝힌 **서비스 호스트 전부**(주장값). 대조는 이 목록 전체와 한다 —
     /// 등록엔 web·mcp·a2a 가 각각 다른 호스트로 올라오고(web=example.com,
     /// x402=api.example.com), 대표 하나만 보면 **정상 결제가 「다름」으로 찍힌다**
-    /// (코덱스 개발47 3차 P2). 헛경고는 이제 자율 결제까지 막으므로 값이 비싸다.
+    ///. 헛경고는 이제 자율 결제까지 막으므로 값이 비싸다.
     /// 트레이드오프: 규격 참조용 링크(github.com 등)까지 들어와 일치 판정이 묽어질 수
     /// 있다 — 다만 그건 "그 호스트로 실제 결제가 갈 때"만 성립해 실익이 없다.
     pub service_domains: Vec<String>,
@@ -105,7 +105,7 @@ pub struct AgentTrust {
     pub wallet_check: String,
     pub uri_domain: String,
     /// **실제로 결제 헤더를 보내는 URL** 의 호스트. 서버가 402 본문에 적어 보낸 주장값이
-    /// 아니다 — 그걸 쓰면 공격자의 주장을 레지스트리와 맞춰 보는 꼴이 된다(2차 P1).
+    /// 아니다 — 그걸 쓰면 공격자의 주장을 레지스트리와 맞춰 보는 꼴이 된다.
     pub resource_domain: String,
     pub domain_check: String,
     /// `None` = 못 읽음(0 과 구별 — AgentRecord 쪽 주석 참고).
@@ -113,7 +113,7 @@ pub struct AgentTrust {
 }
 
 /// 사용자가 ERC-8004 조회를 켜 뒀는가 — 판정은 `policy::agent_lookup_for`(GUI `read_settings` 와 같은
-/// 함수, 개발 57). **기본 켜짐**: 새 바깥 연결이 아니라 이미 잔액을 읽는 그 RPC 로 읽기 한 번을 더 하는
+/// 함수). **기본 켜짐**: 새 바깥 연결이 아니라 이미 잔액을 읽는 그 RPC 로 읽기 한 번을 더 하는
 /// 것이라 끄는 쪽이 명시적 선택이다. 파일이 없거나 못 읽으면 켜짐(기능이 조용히 사라지는 것보다 낫다).
 pub fn lookup_enabled() -> bool {
     let Ok(dir) = jigap_dir() else {
@@ -203,7 +203,7 @@ fn decode_data_uri(uri: &str) -> Option<String> {
     if !meta.to_ascii_lowercase().contains(";base64") {
         // base64 가 아니면 본문은 **퍼센트 인코딩**이다(RFC 2397). 예전엔 원문을 그대로 돌려줘서
         // `data:application/json,%7B...%7D` 같은 등록 문서가 JSON 파싱에 실패했고, 도메인이
-        // 「모름」으로 떨어져 승인 창에 대조 줄이 안 붙었다(개발 47 이월).
+        // 「모름」으로 떨어져 승인 창에 대조 줄이 안 붙었다.
         return String::from_utf8(percent_decode(payload)).ok();
     }
     let cleaned: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
@@ -257,7 +257,7 @@ fn service_domains_from_registration(json: &str) -> Vec<String> {
 ///   뿐이지 에이전트의 서비스 도메인이 아니다(실측: 여러 에이전트가
 ///   `marketplace.olas.network/...` 에 문서를 올려 둔다). 문서를 웹으로 가져오지 않기로
 ///   한 이상 서비스 도메인은 알 수 없다 → **모름으로 남긴다**. 저장소 호스트를 도메인이라
-///   우기면 정상 결제가 「다름」으로 찍힌다(코덱스 개발47 3차 P2).
+///   우기면 정상 결제가 「다름」으로 찍힌다.
 /// - 그 외(ipfs: 등) — 빈 목록.
 pub fn domains_from_token_uri(uri: &str) -> Vec<String> {
     let s = uri.trim();
@@ -369,7 +369,7 @@ async fn lookup_inner(agent_id: u64) -> Result<AgentRecord, String> {
             )
         })?;
 
-    // 🔴 지정 RPC 가 고른 체인에 붙어 있는지 먼저 본다(개발 76, 코덱스 1차 P1). Base·Arc 메인넷은 레지스트리 주소가 같아,
+    // 🔴 지정 RPC 가 고른 체인에 붙어 있는지 먼저 본다. Base·Arc 메인넷은 레지스트리 주소가 같아,
     // Arc 를 고르고 Base RPC 를 적으면 조회가 「성공」하며 Base 의 기록을 Arc 의 사실로 승인 창·자율 차단에 넘겼다.
     let got = alloy::providers::Provider::get_chain_id(&provider).await.map_err(|e| {
         tf!(
@@ -433,7 +433,7 @@ async fn lookup_inner(agent_id: u64) -> Result<AgentRecord, String> {
         }
     );
 
-    // ⚠️ 일시적 RPC 실패를 **빈 값으로 접지 않는다**(코덱스 개발47 1차 P1). 접으면
+    // ⚠️ 일시적 RPC 실패를 **빈 값으로 접지 않는다**. 접으면
     // "등록 지갑 없음"·"도메인 모름"이라는 **사실처럼 보이는 거짓**이 승인 창에 뜨고,
     // 하필 그게 주소 불일치 경고를 덮어버린다. 등록된 에이전트라면 이 둘은 revert 하지
     // 않으므로(미설정은 0x0 을 돌려준다 — Sepolia #1 실측), 여기서의 에러 = 통신 실패다.
@@ -501,7 +501,7 @@ mod tests {
 
     /// http(s) tokenURI 의 호스트는 **문서가 놓인 곳**이지 에이전트의 서비스 도메인이 아니다.
     /// 실측: 여러 에이전트가 marketplace.olas.network 에 문서를 올려 둔다 — 그걸 도메인이라
-    /// 우기면 그 마켓플레이스에서 산 정상 결제가 전부 「다름」이 된다(3차 P2).
+    /// 우기면 그 마켓플레이스에서 산 정상 결제가 전부 「다름」이 된다.
     #[test]
     fn https_token_uri_yields_no_claimed_domain() {
         assert!(
@@ -536,7 +536,7 @@ mod tests {
     }
 
     /// 실제 결제가 가는 곳은 web 이 아니라 x402/mcp 엔드포인트인 경우가 흔하다 —
-    /// 대표 하나만 보면 정상 결제가 「다름」으로 찍히므로 **목록 전체**와 대조한다(3차 P2).
+    /// 대표 하나만 보면 정상 결제가 「다름」으로 찍히므로 **목록 전체**와 대조한다.
     #[test]
     fn trust_matches_any_registered_endpoint() {
         let json = r#"{"services":[{"name":"web","endpoint":"https://example.com"},
@@ -559,7 +559,7 @@ mod tests {
         );
     }
 
-    /// 직접 송금(`request_payment --agent N`, 개발 51)엔 **요청 URL 이 없다** → 도메인 대조는
+    /// 직접 송금(`request_payment --agent N`)엔 **요청 URL 이 없다** → 도메인 대조는
     /// 성립하지 않고(unknown), 남는 신호는 「받는 주소 ↔ 등록 지갑」 하나다.
     /// 값이 있는 쪽은 **불일치**다 — 일치는 안전의 증거가 아니다(등록은 무허가).
     #[test]
@@ -586,7 +586,7 @@ mod tests {
         assert_eq!(name_from_token_uri(&uri).as_deref(), Some("x"));
     }
 
-    /// base64 가 아닌 `data:` URI 는 **퍼센트 인코딩**이다 (개발 47 이월).
+    /// base64 가 아닌 `data:` URI 는 **퍼센트 인코딩**이다.
     /// 안 풀면 JSON 파싱이 실패해 도메인이 통째로 「모름」이 된다.
     #[test]
     fn percent_encoded_data_uri_is_decoded() {
@@ -713,7 +713,7 @@ mod tests {
     /// (테스트는 사용자의 settings.json 을 안 따르지만, 환경변수는 그보다 우선한다).
     ///   KURA_CHAIN_ID=8453 cargo test -p kura-mcp -- --ignored --nocapture
     ///
-    /// 대상: Base 메인넷 #1 = "ClawNews" (개발 47 착수 실측). 등록 지갑이 owner 와 같고,
+    /// 대상: Base 메인넷 #1 = "ClawNews" (착수 실측). 등록 지갑이 owner 와 같고,
     /// tokenURI 가 data: URI 라 **웹 접속 없이** 등록 JSON 에서 도메인이 나온다.
     #[tokio::test]
     #[ignore = "네트워크 필요 — Base 메인넷 레지스트리 실조회"]

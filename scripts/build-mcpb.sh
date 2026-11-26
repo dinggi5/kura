@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Claude 데스크톱 확장(.mcpb) 만들기 (개발 34).
+# Claude 데스크톱 확장(.mcpb) 만들기.
 #
 #   ./scripts/build-mcpb.sh              → src-tauri/target/mcpb/kura-<버전>.mcpb
 #
@@ -7,7 +7,7 @@
 # 런처는 설치된 Kura.app 안의 서명·공증된 kura-mcp 를 서명 확인 후 exec 한다.
 # 그래서 이 산출물은 서명·공증 대상이 아니다 — 아래 "맥오 금지" 게이트가 그 전제를 지킨다.
 #
-# 개발 35: 같은 파일을 src-tauri/resources/kura.mcpb 로도 복사한다 — 앱 Resources 에
+# 같은 파일을 src-tauri/resources/kura.mcpb 로도 복사한다 — 앱 Resources 에
 # 동봉돼 "AI 연결" 화면의 'Claude 데스크톱에 연결' 버튼이 이 파일을 연다. 그래서 이
 # 스크립트는 tauri.conf.json 의 beforeBuild/DevCommand 에서도 불리고, 사이드카 스크립트와
 # 같은 신선도 검사 + STRICT 게이트를 갖는다(자격증명 실린 빌드 안에서 npx 가 새로 돌지 않게).
@@ -30,20 +30,20 @@ command -v npx >/dev/null || die "npx 가 없다 (Node 필요)"
 
 VERSION_CONF="$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
 VERSION_MCPB="$(python3 -c 'import json;print(json.load(open("mcpb/manifest.json"))["version"])')"
-# 🔴 버전을 보는 다섯째 파일이다(개발 32 의 네 곳 + 여기). 갈리면 사용자가 받은 확장이
+# 🔴 버전을 보는 다섯째 파일이다. 갈리면 사용자가 받은 확장이
 # 어느 앱 버전을 위한 건지 알 수 없게 된다. release.sh 사전 점검에도 같은 검사가 있다.
 [[ "$VERSION_CONF" == "$VERSION_MCPB" ]] || die \
   "버전 불일치 — tauri.conf.json=$VERSION_CONF / mcpb/manifest.json=$VERSION_MCPB"
 
 MCPB_FILE="$OUT_DIR/kura-$VERSION_CONF.mcpb"
-# 앱 Resources 동봉본(개발 35). tauri.conf.json bundle.resources 가 이 고정 이름을 집는다.
+# 앱 Resources 동봉본. tauri.conf.json bundle.resources 가 이 고정 이름을 집는다.
 RESOURCE_FILE="src-tauri/resources/kura.mcpb"
 
 # ── 신선도 검사 (사이드카 스크립트와 같은 이유) ─────────────────────────────
 # 이 스크립트는 beforeBuild/DevCommand 에서도 불린다. release.sh 는 자격증명을 싣기
 # **전에** 직접 부르고, 빌드 안쪽 호출은 여기서 아무것도 안 하고 끝나야 한다 —
 # 자격증명 실린 환경에서 npx(임의 노드 코드)가 새로 돌지 않게.
-# 이 스크립트 자신과 package-lock.json 도 소스다(코덱스 개발35 3차): 패킹 방식이나
+# 이 스크립트 자신과 package-lock.json 도 소스다: 패킹 방식이나
 # mcpb 패커 버전이 바뀌어도 입력 파일들 mtime 은 그대로라 옛 산출물이 "최신"으로 통과한다.
 SOURCES=("$SRC_DIR/manifest.json" "$SRC_DIR/server/kura-mcp" \
   "src-tauri/icons/icon.png" "src-tauri/tauri.conf.json" \

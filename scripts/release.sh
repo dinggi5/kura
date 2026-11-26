@@ -7,13 +7,13 @@
 #   ./scripts/release.sh --no-notarize   서명만 (공증 자격증명 없이 파이프라인 점검용)
 #   ./scripts/release.sh --plain-dmg     DMG 안 아이콘 배치 생략 (Finder 권한 없는 환경)
 #   ./scripts/release.sh --skip-tests    테스트 건너뛰기 (권장하지 않음)
-#   ./scripts/release.sh --publish       빌드·검증이 통과하면 그대로 배포까지 (개발 33)
+#   ./scripts/release.sh --publish       빌드·검증이 통과하면 그대로 배포까지
 #                                        태그 → 릴리스 업로드 → 업로드본 재검증 → 캐스크 갱신·푸시
 #   ./scripts/release.sh --publish --yes 배포 직전 확인 프롬프트를 생략
 #   ./scripts/release.sh --publish --replace-assets
 #                                        이미 올라간 자산을 이번 빌드로 덮어쓴다 (재실행 복구용)
 #   ./scripts/release.sh --resume-publish
-#                                        빌드·공증은 건너뛰고 **지난 빌드 산출물로 배포 단계만** 다시 (개발 71)
+#                                        빌드·공증은 건너뛰고 **지난 빌드 산출물로 배포 단계만** 다시
 #                                        — 발행이 네트워크 오류로 중간에 끊겼을 때. 산출물이 이 커밋·버전의
 #                                        것인지 지문(sha256)으로 전부 대조한 뒤에만 간다.
 #
@@ -48,7 +48,7 @@ die()  { printf '\n\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 # 풀면 둘 다 2번째 줄이 base64 blob 이고, 그 blob 의 레이아웃은
 #   공개키 = 2바이트 알고리즘 + 8바이트 키ID + 32바이트 키
 #   서명   = 2바이트 알고리즘 + 8바이트 키ID + 64바이트 서명
-# 이라 키 ID 위치(2~9번째 바이트)가 같다. 실물 키로 왕복 확인함(개발 31).
+# 이라 키 ID 위치(2~9번째 바이트)가 같다. 실물 키로 왕복 확인함.
 #
 # ⚠️ 이건 서명이 **누구 키로 만들어졌는지**만 본다 — 서명이 수학적으로 맞는지는 검증하지
 # 않는다(그건 minisign 바이너리가 따로 필요하다). 잡으려는 건 "키를 안 넣었거나 다른 키로
@@ -141,7 +141,7 @@ CRED_API_KEY_PATH="${APPLE_API_KEY_PATH:-}"
 CRED_APPLE_ID="${APPLE_ID:-}"
 CRED_PASSWORD="${APPLE_PASSWORD:-}"
 CRED_TEAM_ID="${APPLE_TEAM_ID:-}"
-# 업데이트 서명 키(개발 31)도 같은 이유로 환경에서 뺀다. 오히려 이쪽이 더 아프다 —
+# 업데이트 서명 키도 같은 이유로 환경에서 뺀다. 오히려 이쪽이 더 아프다 —
 # 애플 자격증명이 새면 "내 이름으로 서명된 앱"이지만, 이 키가 새면 **이미 깔린 지갑들에
 # 임의 코드를 밀어넣을 수 있다**. cargo test·tsc·npm 의존성 스크립트에까지 물려줄 이유가 없다.
 CRED_UPDATER_KEY="${TAURI_SIGNING_PRIVATE_KEY:-}"
@@ -283,7 +283,7 @@ else
   warn "--no-notarize: 서명만 한다. 이 결과물은 남에게 주면 Gatekeeper 가 막는다"
 fi
 
-# ── 배포 준비 점검 (--publish, 개발 33) ─────────────────────────────────────
+# ── 배포 준비 점검 (--publish) ─────────────────────────────────────
 # 배포에 필요한 것들은 **빌드 전에** 다 확인한다. 빌드·공증이 10분 넘게 걸리는데,
 # 그걸 다 태운 뒤 "gh 로그인이 없다"로 멈추면 사람이 손으로 이어 붙이게 되고
 # 그 순간 이 스크립트가 지켜 주던 순서(태그=빌드한 커밋 등)가 사라진다.
@@ -305,7 +305,7 @@ if [[ $PUBLISH -eq 1 ]]; then
   gh auth status >/dev/null 2>&1 || die "gh 로그인이 안 돼 있다:  gh auth login"
   command -v curl >/dev/null || die "curl 이 없다 (업로드본 재검증에 쓴다)"
   command -v brew >/dev/null || die "brew 가 없다 — 캐스크를 갱신할 수 없다"
-  # brew 가 클론해 둔 tap 리포를 직접 고친다(개발 32 에서 손으로 하던 그대로).
+  # brew 가 클론해 둔 tap 리포를 직접 고친다.
   TAP_DIR="$(brew --repository dinggi5/homebrew-tap 2>/dev/null || true)"
   [[ -n "$TAP_DIR" && -d "$TAP_DIR/.git" ]] || die \
     "Homebrew tap 이 안 깔려 있다:  brew tap dinggi5/tap"
@@ -377,13 +377,13 @@ if [[ $PUBLISH -eq 1 ]]; then
   info "배포 준비 확인됨 (gh 로그인 · origin/tap 원격 확인 · 엔드포인트 일치)"
 fi
 
-# ── 업데이트 서명 (개발 31) ─────────────────────────────────────────────────
+# ── 업데이트 서명 ─────────────────────────────────────────────────
 # 인앱 업데이트는 minisign 서명이 맞아야만 설치된다(플러그인이 강제, 끌 수 없음).
 #
 # 여기서 막는 실패는 전부 **조용하다**. 공개키가 자리표시자든 서명 키가 딴것이든,
 # 빌드·코드서명·공증·DMG 설치까지 전부 멀쩡히 통과한다. 어긋난 게 드러나는 건 그 다음
 # 버전을 사용자가 설치하려는 순간이고, 그때는 이미 배포가 끝난 뒤다.
-# **개발 30 "검증 안 되는 약속은 문서가 아니라 게이트로" 의 같은 자리다.**
+# **검증 안 되는 약속은 문서가 아니라 게이트로 둔다.**
 UPDATER_PUBKEY="$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json")).get("plugins",{}).get("updater",{}).get("pubkey",""))')"
 [[ -n "$UPDATER_PUBKEY" ]] || die \
   "tauri.conf.json 에 plugins.updater.pubkey 가 없다. 업데이트 서명 키를 만들 것 (docs/RELEASE.md '업데이트 서명 키')"
@@ -429,9 +429,9 @@ VERSION_PKG="$(python3 -c 'import json;print(json.load(open("package.json"))["ve
 VERSION_CARGO="$(crate_version src-tauri/Cargo.toml)"
 # kura-mcp 도 같은 태그에서 나가고, `kura --version` 이 제 크레이트 버전을 그대로 찍는다
 # (kura-mcp/src/bin/kura.rs 의 CARGO_PKG_VERSION). 여기가 갈리면 사용자가 "내가 어느
-# 소스를 돌리고 있나"를 확인할 근거가 틀어진다 — 개발 32 에서 실제로 놓칠 뻔했다.
+# 소스를 돌리고 있나"를 확인할 근거가 틀어진다 — 실제로 놓칠 뻔했다.
 VERSION_MCP="$(crate_version kura-mcp/Cargo.toml)"
-# 다섯째(개발 34): Claude 데스크톱 확장의 manifest. 사용자가 받은 확장이 어느 앱 버전을
+# 다섯째: Claude 데스크톱 확장의 manifest. 사용자가 받은 확장이 어느 앱 버전을
 # 위한 건지 여기서만 드러난다 — 앱과 갈리면 확장 목록에 옛 번호가 그대로 남는다.
 VERSION_MCPB="$(python3 -c 'import json;print(json.load(open("mcpb/manifest.json"))["version"])')"
 # 여섯째: package-lock.json 의 최상위 버전. npm 은 여길 자동으로 안 올려 줘서
@@ -516,8 +516,8 @@ if git rev-parse -q --verify "refs/tags/$VERSION_TAG" >/dev/null; then
   info "태그 $VERSION_TAG = HEAD (트리 깨끗)"
 fi
 
-# ── 이어 배포 (--resume-publish, 개발 71) ──────────────────────────────────
-# 개발 68 실전: `--publish` 가 DMG 공증 업로드 타임아웃 → 태그 뒤 DNS 실패로 두 번 끊겼고, 매번 **처음부터 15분**을
+# ── 이어 배포 (--resume-publish) ──────────────────────────────────
+# 실전: `--publish` 가 DMG 공증 업로드 타임아웃 → 태그 뒤 DNS 실패로 두 번 끊겼고, 매번 **처음부터 15분**을
 # 다시 빌드했다. 배포 단계(8)는 이미 「돼 있으면 건너뛴다」로 짜여 있어 이어 돌리기만 하면 되는데, 빌드가 그 앞을 막았다.
 # 여기서는 2~7 을 건너뛰고 지난 빌드가 남긴 지문 파일(7 의 끝에서 쓴다)로 산출물을 되살린다. 🔴 **지문이 하나라도
 # 안 맞으면 멈춘다** — 다른 커밋·다른 버전·그 뒤 손댄 파일로 배포하는 게 이 옵션이 만들 수 있는 유일한 사고다.
@@ -552,7 +552,7 @@ else
 # ── 2. 테스트 ───────────────────────────────────────────────────────────────
 if [[ $RUN_TESTS -eq 1 ]]; then
   step "테스트"
-  # 🔴 신규 체크아웃 방어(코덱스 개발35 2차 P1): src-tauri 의 tauri_build 는
+  # 🔴 신규 체크아웃 방어: src-tauri 의 tauri_build 는
   # bundle 설정이 가리키는 산출물(externalBin 사이드카, resources 의 kura.mcpb)이
   # 없으면 **컴파일 자체를** 실패시킨다. 둘 다 생성물이라(gitignore) 리포엔 없다 —
   # cargo test 전에 만들어 둔다. 어차피 3단계 빌드 전에도 같은 스크립트가 도는데,
@@ -595,10 +595,10 @@ if [[ $UNIVERSAL -eq 1 ]]; then
   APP_BIN="src-tauri/target/universal-apple-darwin/release/kura"
 fi
 
-# 사이드카(kura-mcp · kura-cli)를 **자격증명을 싣기 전에** 만든다 (개발 34).
+# 사이드카(kura-mcp · kura-cli)를 **자격증명을 싣기 전에** 만든다.
 # tauri.conf.json 의 beforeBuildCommand 도 같은 스크립트를 부르지만, 그때는 이미 최신이라
 # cargo 가 아예 안 돈다. 🔴 순서가 뒤집히면 업데이트 서명 개인키·애플 앱 암호가
-# kura-mcp 의존성들의 build.rs 까지 상속된다(개발 30 보류 P1 이 그만큼 넓어진다).
+# kura-mcp 의존성들의 build.rs 까지 상속된다.
 # 아래 KURA_SIDECARS_STRICT=1 이 그 순서를 게이트로 굳힌다 — 빌드 안에서 만들어야 할
 # 상태가 되면 거기서 멈춘다.
 if [[ $UNIVERSAL -eq 1 ]]; then
@@ -607,14 +607,14 @@ else
   ./scripts/build-sidecars.sh || die "사이드카 빌드 실패"
 fi
 
-# 확장(.mcpb)도 **자격증명을 싣기 전에** 만든다 (개발 35). 앱 Resources 에 동봉되므로
+# 확장(.mcpb)도 **자격증명을 싣기 전에** 만든다. 앱 Resources 에 동봉되므로
 # Tauri 빌드 전에 있어야 하고(beforeBuildCommand 의 npm run mcpb 는 STRICT 게이트로
 # "이미 최신"만 확인한다), 안에 실행 파일이 없어서(런처 셸 + manifest) 앱보다 먼저
 # 만들어도 가리킬 대상이 어긋나지 않는다 — 런처는 빌드 산출물이 아니라 **설치된**
 # Kura.app 을 서명 확인 후 exec 한다.
 ./scripts/build-mcpb.sh || die "확장(.mcpb) 빌드 실패"
 
-# ── 자격증명 격리 (개발 44 — 개발 30 보류 P1, 코덱스가 P0 으로 올린 것) ──────
+# ── 자격증명 격리 ──────
 # 빌드를 두 번으로 쪼갠다. 자격증명은 **B 에만** 실린다.
 #
 #   A) tauri build --no-bundle   컴파일 전부. beforeBuildCommand(npm run sidecars ·
@@ -656,12 +656,12 @@ fi
 if [[ $PLAIN_DMG -eq 1 ]]; then
   BUNDLE_ENV+=("CI=true")   # bundle_dmg.sh 의 Finder 단계를 건너뛰게 하는 Tauri 쪽 스위치
 fi
-# 업데이트 서명 키(개발 31). 번들러가 .app.tar.gz 를 만들면서 직접 서명하므로 번들 단계에
+# 업데이트 서명 키. 번들러가 .app.tar.gz 를 만들면서 직접 서명하므로 번들 단계에
 # 넘길 수밖에 없다 — 넘기는 범위를 이 한 단계로 좁힌 게 위 격리다.
 #
 # 🔴 번들러가 읽는 변수는 `TAURI_SIGNING_PRIVATE_KEY` **하나뿐**이다.
 # `TAURI_SIGNING_PRIVATE_KEY_PATH` 는 `tauri signer sign` 하위명령 전용이라 빌드에서는
-# 조용히 무시된다 — 개발 31 시험 배포에서 실물로 걸렸다(공개키는 있는데 개인키가 없다며
+# 조용히 무시된다 — 시험 배포에서 실물로 걸렸다(공개키는 있는데 개인키가 없다며
 # 빌드가 죽었고, 그 전까지 사전 점검은 전부 통과했다). 이름이 비슷해서 같은 것으로 착각했다.
 #
 # 그래서 파일을 읽어 **내용**을 싣는다. 경로를 넣으면 될 수도 있지만("failed to read private
@@ -721,7 +721,7 @@ info "하드닝 런타임 켜짐"
 # 와 SECURITY.md 는 받는 사람에게 **특정 값**을 확인하라고 시킨다(팀 74ZAMXKVXN, 번들 ID
 # com.dinggi5.kura). 다른 팀 인증서와 그 팀 자격증명이 환경에 들어와 있으면 지금 검사는
 # 전부 통과하는데 사용자 쪽 확인은 실패한다 → 문서가 약속하는 값을 여기서 그대로 검사한다.
-# (개발 26 "검증 안 되는 약속은 문서가 아니라 게이트로 둔다"와 같은 계열)
+#
 EXPECT_TEAM_ID="74ZAMXKVXN"
 EXPECT_BUNDLE_ID="com.dinggi5.kura"
 APP_TEAM="$(sed -n 's/^TeamIdentifier=//p' <<<"$APP_SIG" | head -1)"
@@ -751,10 +751,10 @@ else
 fi
 info "신원 확인: 팀 $APP_TEAM · $APP_IDENT · $APP_VERSION · $APP_ARCHS"
 
-# ── 4-a. 사이드카 검증 (개발 34) ────────────────────────────────────────────
+# ── 4-a. 사이드카 검증 ────────────────────────────────────────────
 # 앱 안에 들어간 kura-mcp · kura-cli 는 **남에게 주는 실행 파일**이다. 앱 본체와 같은 잣대를
 # 대지 않으면, MCP 를 붙이는 순간에만 드러나는 사고가 배포까지 그대로 나간다.
-# (여기가 개발 34 의 존재 이유다 — 지금까진 앱만 받은 사람은 MCP 를 아예 못 붙였다.)
+# (여기가 존재 이유다 — 지금까진 앱만 받은 사람은 MCP 를 아예 못 붙였다.)
 step "사이드카 검증"
 
 for pair in "kura-mcp:MCP 서버" "kura-cli:CLI"; do
@@ -802,7 +802,7 @@ read -r SC_NAME SC_VERSION <<<"$SC_INFO"
   "앱 안의 MCP 서버가 $SC_VERSION 을 찍는다 (빌드 버전 $VERSION_CONF). 사이드카가 옛 빌드다"
 info "MCP 핸드셰이크 응답: $SC_NAME $SC_VERSION"
 
-# 동봉 확장(개발 35): "AI 연결" 화면의 'Claude 데스크톱에 연결'이 여는 파일이다.
+# 동봉 확장: "AI 연결" 화면의 'Claude 데스크톱에 연결'이 여는 파일이다.
 # 없으면 그 버튼만 조용히 죽고, 원본과 다르면 릴리스 본문의 sha256 으로 검증이 안 된다.
 APP_MCPB="$APP_PATH/Contents/Resources/kura.mcpb"
 [[ -f "$APP_MCPB" ]] || die \
@@ -837,9 +837,9 @@ if [[ $NOTARIZE -eq 1 ]]; then
     || die "Gatekeeper 가 앱을 거부했다 — 위 사유 참고"
 fi
 
-# ── 4-b. 업데이트 산출물 검증 (개발 31) ─────────────────────────────────────
+# ── 4-b. 업데이트 산출물 검증 ─────────────────────────────────────
 # 위에서 검증한 건 DMG 로 나가는 앱이다. **인앱 업데이트로 나가는 건 이 tar 다** —
-# 다른 파일이고, 아무도 안 열어 봤다. 개발 30 이 "산출물 신원을 아무도 안 봤다"로
+# 다른 파일이고, 아무도 안 열어 봤다. "산출물 신원을 아무도 안 봤다"로
 # 한 대 맞은 자리라, 새로 생긴 산출물에는 처음부터 같은 잣대를 댄다.
 step "업데이트 산출물 검증"
 
@@ -869,7 +869,7 @@ info "업데이트 서명 키 ID 일치 ($SIG_KEYID)"
 #    번들러가 tar 를 공증 전에 말아 버리면, 안에 든 앱은 서명은 됐지만 공증 티켓이 없다.
 #    그러면 업데이트로 설치된 앱은 오프라인에서 Gatekeeper 에 걸린다 — DMG 만 봐서는
 #    절대 안 보이는 실패다. "그럴 리 없다"고 적는 대신 열어서 본다.
-#    (tar 왕복이 서명·티켓을 보존하는 것은 개발 31 에서 실물로 확인했다.)
+#    (tar 왕복이 서명·티켓을 보존하는 것은 실물로 확인했다.)
 UPDATER_DIR="$(mktemp -d)"
 tar -xzf "$UPDATER_TAR" -C "$UPDATER_DIR" || die "업데이트 tar 를 풀지 못했다: $UPDATER_TAR"
 UPDATER_APP="$UPDATER_DIR/Kura.app"
@@ -943,7 +943,7 @@ if [[ $NOTARIZE -eq 1 ]]; then
   #
   # 🔴 갓 만든 파일에는 com.apple.quarantine 이 없다. 브라우저로 받은 파일에는 붙어 있고,
   # **경고 창을 띄우는 건 그 딱지**다. 그래서 그냥 물어보면 "받는 사람 상태"가 아니다 —
-  # 개발 28 이 손으로 딱지를 붙여 재현했던 그 검사를 여기 굳혀 둔다 (개발 44).
+  # 손으로 딱지를 붙여 재현했던 그 검사를 여기 굳혀 둔다.
   # 다른 맥에서 실제로 열어보는 것의 대역이다(그건 여전히 안 해 본 항목).
   #
   # 딱지는 **사본**에 붙인다. 내보낼 DMG 에 직접 붙였다가 그 사이에 죽으면, 딱지가 붙은
@@ -968,7 +968,7 @@ if [[ $NOTARIZE -eq 1 ]]; then
   info "Gatekeeper 재현 통과 (quarantine 붙인 사본 · source=Notarized Developer ID)"
 fi
 
-# ── 6. latest.json (개발 31) ────────────────────────────────────────────────
+# ── 6. latest.json ────────────────────────────────────────────────
 # 앱이 물어보는 곳은 releases/latest/download/latest.json 하나다. 손으로 쓰면 버전·URL·
 # 서명 중 하나가 틀려도 아무 증상 없이 넘어가고, 사용자 쪽 업데이트만 조용히 안 된다
 # → 방금 검증한 산출물에서 그대로 만들어 낸다.
@@ -1019,8 +1019,8 @@ pathlib.Path(os.environ["LATEST_JSON"]).write_text(
 PY
 info "$LATEST_JSON ($(IFS=,; echo "${UPDATER_TARGETS[*]}"))"
 
-# ── 6-b. Claude 데스크톱 확장 .mcpb (개발 34→35) ────────────────────────────
-# 개발 35 부터 확장은 빌드 **전에** 만든다(위 사이드카 옆) — 앱 Resources 동봉 때문.
+# ── 6-b. Claude 데스크톱 확장 .mcpb ────────────────────────────
+# 지금은 확장은 빌드 **전에** 만든다(위 사이드카 옆) — 앱 Resources 동봉 때문.
 # 여기서는 존재만 확인하고, 릴리스 자산과 앱 동봉본이 같은 바이트인지 대조한다.
 # 같아야 릴리스 본문의 sha256 하나로 받은 파일·앱 안 파일을 다 검증할 수 있다.
 step "Claude 데스크톱 확장"
@@ -1069,9 +1069,9 @@ MCPB_SHA256="$(shasum -a 256 "$MCPB_PATH" | awk '{print $1}')"
 # 태그는 "방금 검증한 그 커밋"에 찍혀야 한다. 사람이 나중에 손으로 `git tag v0.1.1` 을
 # 치면 그때의 HEAD 에 붙어서, 빌드한 커밋과 조용히 어긋날 수 있다 → 커밋을 박아서 준다.
 #
-# 🔴 `--tags` 를 쓰지 않는다(개발 30 에서 실제로 사고가 났다). 그 플래그는 로컬 태그를
-# 전부 밀어서, 공개할 생각이 없던 태그(개발 29 가 남긴 스쿼시 전 원본 히스토리
-# pre-squash-dev29 등)까지 태그가 가리키는 커밋 전체와 함께 공개 리포로 올라간다.
+# 🔴 `--tags` 를 쓰지 않는다. 그 플래그는 로컬 태그를
+# 전부 밀어서, 공개할 생각이 없던 로컬 태그(스쿼시 전 원본 히스토리
+# 등)까지 태그가 가리키는 커밋 전체와 함께 공개 리포로 올라간다.
 # 원격 태그를 지워도 이미 올라간 객체는 한동안 SHA 로 접근 가능하다 → 애초에 안 민다.
 # 릴리스에 필요한 건 방금 찍은 버전 태그 하나뿐이므로 그것만 이름으로 지정한다.
 if [[ $IS_DIRTY -eq 1 ]]; then
@@ -1107,7 +1107,7 @@ else
     fi
   fi
   if ! git rev-parse -q --verify "refs/tags/$VERSION_TAG" >/dev/null; then
-    # 🔴 `--tags` 를 쓰지 않는다(개발 30 에서 실제 사고). 그 플래그는 로컬 태그를 전부 밀어서,
+    # 🔴 `--tags` 를 쓰지 않는다. 그 플래그는 로컬 태그를 전부 밀어서,
     # 공개할 생각이 없던 태그(스쿼시 전 원본 히스토리 등)까지 그 커밋 전체와 함께 올라간다.
     # 원격 태그를 지워도 이미 올라간 객체는 한동안 SHA 로 접근 가능하다 → 애초에 안 민다.
     cat <<EOF
@@ -1135,7 +1135,7 @@ EOF
   fi
 fi
 
-# 이어 배포(--resume-publish)가 쓸 지문 — 공증까지 한 깨끗한 빌드만(개발 71). 경로와 sha256 을 전부 박아 둔다.
+# 이어 배포(--resume-publish)가 쓸 지문 — 공증까지 한 깨끗한 빌드만. 경로와 sha256 을 전부 박아 둔다.
 if [[ $IS_DIRTY -eq 0 && $NOTARIZE -eq 1 && $UNIVERSAL -eq 0 ]]; then
   {
     printf 'M_GIT=%q\n' "$(git rev-parse HEAD)"
@@ -1152,8 +1152,8 @@ fi # ← --resume-publish 가 아닐 때의 2~7 끝
 
 RELEASE_OK=1   # 여기까지 왔으면 산출물을 남긴다 (cleanup 이 이름을 안 바꾼다)
 
-# ── 8. 배포 (--publish, 개발 33) ────────────────────────────────────────────
-# 개발 32 까지는 여기서 찍어 준 명령을 사람이 붙여넣었다. **스크립트가 정확한 명령을
+# ── 8. 배포 (--publish) ────────────────────────────────────────────
+# 예전엔는 여기서 찍어 준 명령을 사람이 붙여넣었다. **스크립트가 정확한 명령을
 # 이미 알고 있다는 것 자체가** 자동화해도 된다는 근거다(그 명령들이 그대로 성공했다).
 #
 # 자동화해도 사람이 계속 하는 것 셋: (1) 버전 올리기 (2) 릴리스 노트 쓰기
@@ -1161,7 +1161,7 @@ RELEASE_OK=1   # 여기까지 왔으면 산출물을 남긴다 (cleanup 이 이�
 #
 # 🔴 이 단계를 GitHub Actions 로 옮기지 않는다. Developer ID 인증서와 **업데이트 서명
 # 개인키**를 CI 시크릿에 올려야 하는데, 그 키가 새면 이미 깔린 지갑에 임의 코드를
-# 밀어넣을 수 있다. 키는 이 맥을 안 떠난다 (DEVLOG 개발 33).
+# 밀어넣을 수 있다. 키는 이 맥을 안 떠난다.
 #
 # 되돌릴 수 없는 단계(태그 푸시·릴리스 생성·tap 푸시) 앞에 확인을 한 번 받고, 각 단계는
 # 이미 돼 있으면 건너뛴다 — 중간에 실패해도 같은 명령을 다시 돌릴 수 있어야 한다.
@@ -1224,7 +1224,7 @@ EOF
       "원격 태그 $VERSION_TAG 가 다른 커밋($REMOTE_TAG_SHA)을 가리킨다. 덮어쓰지 않는다 — 버전을 올려서 새로 낼 것"
     info "원격 태그 $VERSION_TAG 이미 있음 (같은 커밋)"
   else
-    # 🔴 --tags 를 쓰지 않는다(개발 30 사고). 태그 하나만 이름으로 민다.
+    # 🔴 --tags 를 쓰지 않는다. 태그 하나만 이름으로 민다.
     git push origin "$VERSION_TAG" || die "태그 푸시 실패"
     info "태그 푸시됨"
   fi
@@ -1266,7 +1266,7 @@ EOF
         info "덮어씀: $n"
       done
       # 자산을 이번 빌드로 갈아엎었으면 본문의 sha256 두 줄도 이번 빌드 값이어야 한다.
-      # 안 그러면 이 플래그가 남긴 "검증 정보"가 곧바로 낡은 거짓이 된다 (2차 리뷰 P2).
+      # 안 그러면 이 플래그가 남긴 "검증 정보"가 곧바로 낡은 거짓이 된다.
       gh release edit "$VERSION_TAG" --repo "$GH_REPO_SLUG" --notes-file "$RELEASE_BODY" || die \
         "릴리스 본문 갱신 실패 — 페이지의 sha256 이 옛 빌드 값으로 남아 있다. 손으로 고칠 것:
        gh release edit $VERSION_TAG --repo $GH_REPO_SLUG --notes-file \"$RELEASE_BODY\""
@@ -1395,7 +1395,7 @@ def one(pattern, repl, what):
 one(r'^(\s*version\s+")[^"]*(")$', lambda m: m.group(1) + version + m.group(2), "version")
 one(r'^(\s*sha256\s+")[^"]*(")$', lambda m: m.group(1) + sha + m.group(2), "sha256")
 
-# auto_updates 는 0.1.2 부터 넣는다 (개발 31 결정, docs/RELEASE.md).
+# auto_updates 는 0.1.2 부터 넣는다 (docs/RELEASE.md).
 # 0.1.1 캐스크에 같이 넣으면 brew 가 0.1.0 → 0.1.1 업그레이드를 건너뛰는데, 0.1.0 에는
 # 인앱 업데이트가 없어서 그 사용자들은 어느 경로로도 새 버전을 못 받는다.
 # 손으로 넣기로 하면 "다음 배포 때 넣자"가 그대로 잊힌다 → 게이트로 둔다.
@@ -1454,9 +1454,9 @@ PY
     info "tap 의 안 밀린 커밋 $TAP_AHEAD_END 개를 밀었다"
   fi
 
-  # 8-5. tap CI (개발 44) --------------------------------------------------
-  # 캐스크를 밀면 tap 에서 brew test-bot 이 돈다. 개발 36·40 은 **빨간 채로 지나가서**
-  # 나중에 메일로 알았고, 개발 43 은 손으로 `gh run watch` 를 쳐서 봤다. 손으로 하는 건
+  # 8-5. tap CI --------------------------------------------------
+  # 캐스크를 밀면 tap 에서 brew test-bot 이 돈다. **빨간 채로 지나가서**
+  # 나중에 메일로 알았고, 손으로 `gh run watch` 를 쳐서 봤다. 손으로 하는 건
   # 잊으니 여기에 붙인다.
   #
   # 🔴 실패해도 die 하지 않는다. 여기까지 왔으면 태그·릴리스·캐스크가 **이미 다 나갔다** —
@@ -1490,7 +1490,7 @@ PY
         else
           # watch 가 0 아닌 값을 내는 이유는 둘이다: 런이 실패로 끝났거나, watch 자체가
           # (네트워크·checks:read 권한) 죽었거나. 후자를 "빨강"이라 부르면 멀쩡한 배포에
-          # 거짓 경보를 단다 (코덱스 1차 P2) → GitHub 에 결론을 직접 물어보고,
+          # 거짓 경보를 단다 → GitHub 에 결론을 직접 물어보고,
           # **GitHub 이 실패라고 말할 때만** 빨강이라 쓴다.
           TAP_URL="https://github.com/$TAP_REPO_SLUG/actions/runs/$TAP_RUN"
           TAP_CONCL="$(gh run view "$TAP_RUN" --repo "$TAP_REPO_SLUG" \
@@ -1518,7 +1518,7 @@ PY
   캐스크   brew upgrade --cask kura   (새로 깔 사람은 brew install --cask dinggi5/tap/kura)
   tap CI   $TAP_CI
 
-  다음 단계 (개발 37): MCP 공식 레지스트리에 이 버전을 발행할 것
+  다음 단계: MCP 공식 레지스트리에 이 버전을 발행할 것
     ./scripts/publish-registry.sh    (server.json 갱신분은 커밋)
 
   남은 확인은 사람이 하는 게 낫다:

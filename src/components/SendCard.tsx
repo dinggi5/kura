@@ -51,25 +51,25 @@ export function SendCard({
   settings: Settings | null;
   spend: SpendView | null;
   /** 이 화면이 보고 있는 계정 번호 — 체인과 함께 보내기 명령에 실어, 그 사이 다른 창에서 바뀌었으면
-   *  백엔드가 거절한다(개발 75, transfer.rs `ensure_seen_target`). */
+   *  백엔드가 거절한다(transfer.rs `ensure_seen_target`). */
   account: number;
-  /** 보내는 중·결과 화면인가 — 부모가 계정 전환 때 이 카드를 내리지 않게(개발 75). */
+  /** 보내는 중·결과 화면인가 — 부모가 계정 전환 때 이 카드를 내리지 않게. */
   onBusy: (busy: boolean) => void;
   onClose: () => void;
   onSent: () => void;
 }) {
   const chain = useChain();
-  // 🔴 이 카드가 열릴 때의 체인·계정 (개발 75, 코덱스 2차 P1). 보내기 명령엔 **지금** 값이 아니라 이 값을 싣는다 —
+  // 🔴 이 카드가 열릴 때의 체인·계정. 보내기 명령엔 **지금** 값이 아니라 이 값을 싣는다 —
   // 다른 창에서 네트워크를 바꾸면 useChain() 은 새 체인을 돌려주는데, 그걸 실으면 백엔드 대조(ensure_seen_target)를
   // 통과해 테스트넷에서 입력한 금액이 메인넷으로 나간다. 바뀌었으면: 입력·확인 중이면 카드를 닫고, 보내는 중·결과
   // 화면이면 그대로 둔다(결과를 못 보면 다시 보낸다 — 이미 연 값으로 고정돼 나가는 중이다).
-  // 체인 설정 통째도 연 때 값으로 — 결과 화면의 익스플로러 링크가 다른 창에서 바꾼 체인을 가리키지 않게(개발 75 3차 P2).
+  // 체인 설정 통째도 연 때 값으로 — 결과 화면의 익스플로러 링크가 다른 창에서 바꾼 체인을 가리키지 않게.
   const seen = useRef({ chainId: chain.id, account, chain });
   const [step, setStep] = useState<SendStep>("form");
-  // 확인·보내는 중·결과 화면에선 다른 창의 언어 변경이 이 창을 다시 읽지 않게(개발 75) — 보내는 중에 다시 읽으면
+  // 확인·보내는 중·결과 화면에선 다른 창의 언어 변경이 이 창을 다시 읽지 않게 — 보내는 중에 다시 읽으면
   // 결과(해시·「불명」 경고)를 못 보고 다시 보내게 된다.
   useEffect(() => (step === "form" ? undefined : holdLangReload()), [step]);
-  // 「불명」 결과도 busy — 사람이 닫을 때까지 카드가 남아야 해시와 「다시 보내지 마세요」를 본다(개발 76).
+  // 「불명」 결과도 busy — 사람이 닫을 때까지 카드가 남아야 해시와 「다시 보내지 마세요」를 본다.
   const busy = step === "sending" || step === "done" || step === "unknown";
   useEffect(() => {
     onBusy(busy);
@@ -117,7 +117,7 @@ export function SendCard({
     (singleUnlimited || amountNum <= single);
   const toOk = isAddressLike(to);
   // 가스가 곧 USDC 인 체인(Arc)에선 **보낼 금액과 가스가 같은 잔액에서 나간다** → 잔액 전부를
-  // 보내면 가스를 못 내 체인에서 실패한다(코덱스 개발 50 P2). 그래서 여유분을 뺀 금액까지만 허용한다.
+  // 보내면 가스를 못 내 체인에서 실패한다. 그래서 여유분을 뺀 금액까지만 허용한다.
   // Base 는 가스가 별도 ETH 라 여유분이 0 = 예전과 동일.
   const reserve = chain.gasReserveUsdc ?? 0;
   const spendable =
@@ -160,7 +160,7 @@ export function SendCard({
       const f = asSendFail(e);
       setPw("");
       if (f.unknownHash) {
-        // 🔴 확인 단계로 돌려보내지 않는다(개발 75 코덱스 3차 P1) — 그러면 busy 가 풀려, 다른 창에서 체인·계정을
+        // 🔴 확인 단계로 돌려보내지 않는다 — 그러면 busy 가 풀려, 다른 창에서 체인·계정을
         // 바꿔 두었을 때 카드가 스스로 닫히고 해시가 사라진다. 그리고 「보내기」 버튼이 다시 눌릴 자리에 놓인다.
         setTxHash(f.unknownHash);
         setStep("unknown");

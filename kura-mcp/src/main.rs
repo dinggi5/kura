@@ -1,15 +1,15 @@
 // Kura MCP 어댑터.
 //
 // AI 에이전트(Claude Code 등)가 stdio MCP로 로컬 지갑을 다룬다.
-// 읽기 도구 3개 — 비번 불필요, 읽기 전용 (개발 8, Session 9):
+// 읽기 도구 3개 — 비번 불필요, 읽기 전용:
 //   - get_wallet_status : 지갑 상태 + 주소
 //   - get_balances      : ETH(가스) + USDC(결제) 잔액
 //   - get_history       : 최근 거래 내역
 // 결제 도구 2개 — 사람 승인 필요:
-//   - request_payment   : 송금을 "요청" (개발 9, Session 10). GUI 팝업 → 비번 승인 → 온체인 전송.
-//   - x402_fetch        : x402 유료 리소스를 가져온다 (개발 11, Session 12). 402 → 서명 승인 → 재요청.
-//   - x402_resubmit     : 지갑이 직접 올린 x402 결제의 증거를 다시 낸다 (개발 71). 새 돈은 안 나간다.
-// 신원 조회 1개 — 읽기 전용, 온체인만 (개발 47):
+//   - request_payment   : 송금을 "요청". GUI 팝업 → 비번 승인 → 온체인 전송.
+//   - x402_fetch        : x402 유료 리소스를 가져온다. 402 → 서명 승인 → 재요청.
+//   - x402_resubmit     : 지갑이 직접 올린 x402 결제의 증거를 다시 낸다. 새 돈은 안 나간다.
+// 신원 조회 1개 — 읽기 전용, 온체인만:
 //   - lookup_agent      : ERC-8004 레지스트리에서 에이전트 번호의 등록 지갑·기재 도메인을 읽는다.
 //
 // 핵심 보안: 비번은 절대 MCP/채팅에 노출되지 않는다. MCP는 결제를 "요청"만 하고, 서명·전송은
@@ -34,7 +34,7 @@ struct WalletServer {
     tool_router: ToolRouter<WalletServer>,
 }
 
-// 선택 인자의 스키마에서 **null 흔적을 걷어낸다** (`plain_optional`, 개발 61).
+// 선택 인자의 스키마에서 **null 흔적을 걷어낸다** (`plain_optional`).
 //
 // 이유: `rmcp 0.16` 은 도구 스키마를 만들 때 `schemars::transform::AddNullable` 을 건다
 // (`handler/server/common.rs`). 그 변환은 `Option<u64>` 가 만든 `"type": ["integer","null"]`
@@ -42,7 +42,7 @@ struct WalletServer {
 //     { "type": "integer", "nullable": true, "default": null }
 // 인데 `nullable` 은 JSON Schema 2020-12 에 없는 키라 모르는 클라이언트는 그냥 무시한다.
 // 그러면 「정수인데 기본값이 null」 이라는 **스스로 모순된 스키마**만 남고, 엄격한 클라이언트는
-// 그 필드를 필수처럼 다룬다 — 개발 61 실측(Claude Code): `agent_id` 를 빼고 `request_payment` 를
+// 그 필드를 필수처럼 다룬다 — 실측(Claude Code): `agent_id` 를 빼고 `request_payment` 를
 // 부르면 `expected "nonoptional", received undefined` 로 **호출 자체가 튕겼다**. 에이전트 번호를
 // 모르는 평범한 결제(대다수)가 첫 시도에 실패한다는 뜻이다.
 //
@@ -51,10 +51,9 @@ struct WalletServer {
 //
 // 🔴 **`Option<T>` 를 스키마에서 감추지 말 것** — 「빠져도 된다」의 근거가 그 타입이다. schemars 는
 // `Option` 필드를 알아서 `required` 에서 빼고, serde 는 키가 없으면 `None` 으로 읽는다. 둘 다
-// `#[serde(default)]` 없이도 그렇다(개발 61 에서 속성을 떼고 실측). 여기 붙어 있는 그 속성은
+// `#[serde(default)]` 없이도 그렇다. 여기 붙어 있는 그 속성은
 // 예전부터 있던 것이고 동작을 바꾸지 않는다 — 없다고 필수가 되지 않는다.
-// 처음엔 `#[schemars(with = "T")]` 로 갔다가 **선택 인자가 전부 필수로 올라갔다**(코덱스 개발 61 P2 가
-// 주석의 원인 설명을 바로잡아 준 자리). `with` 는 schemars 에게 「이건 `Option` 이 아니다」라고
+// 처음엔 `#[schemars(with = "T")]` 로 갔다가 **선택 인자가 전부 필수로 올라갔다**. `with` 는 schemars 에게 「이건 `Option` 이 아니다」라고
 // 말하는 것이라, required 판정까지 같이 뒤집는다. **모양만 고치고 싶을 땐 `transform` 을 쓴다.**
 // 🔴 선택 인자를 새로 넣을 땐 `#[schemars(transform = plain_optional)]` 을 빠뜨리지 말 것 —
 // 없으면 조용히 옛(모순된) 모양으로 돌아간다. `optional_args_are_plain_in_generated_schema` 가 잡는다.
@@ -187,7 +186,7 @@ fn json_result<T: serde::Serialize>(value: &T) -> Result<CallToolResult, McpErro
     Ok(CallToolResult::success(vec![Content::text(text)]))
 }
 
-/// 받은 응답이 작은 이미지면 MCP image content 로 덧붙인다(개발 77) — 파일 경로는 JSON 의 `saved_file` 에 있다.
+/// 받은 응답이 작은 이미지면 MCP image content 로 덧붙인다 — 파일 경로는 JSON 의 `saved_file` 에 있다.
 fn with_image(
     mut result: CallToolResult,
     outcome: &flow::X402Outcome,
@@ -362,7 +361,7 @@ impl WalletServer {
             agent,
             agent_note,
         } = out;
-        // 모양은 flow 가 한 곳에서 만든다 — CLI(`kura x402 --json`)와 같은 JSON 이다(개발 66).
+        // 모양은 flow 가 한 곳에서 만든다 — CLI(`kura x402 --json`)와 같은 JSON 이다.
         let mut body = outcome.to_json();
         // 대조 결과는 사람(승인 창)과 AI 가 같이 본다 — 여기선 사실만, 판정은 없다.
         if let Some(a) = agent {
@@ -518,7 +517,7 @@ mod tests {
     use super::{AgentArgs, HistoryArgs, PayArgs, ResubmitArgs, X402Args};
     use rmcp::handler::server::common::schema_for_type;
 
-    /// 선택 인자가 「스스로 모순된 스키마」로 나가지 않는지 — 개발 61 의 회귀 검사.
+    /// 선택 인자가 「스스로 모순된 스키마」로 나가지 않는지 — 회귀 검사.
     ///
     /// 🔴 **rmcp 의 생성기를 그대로 부른다**(`schema_for_type`). 우리가 schemars 를 직접 돌려
     /// 흉내 내면 rmcp 가 변환(`AddNullable`)을 바꿔도 이 검사는 초록으로 남는다 — 정작 클라이언트가
@@ -552,11 +551,11 @@ mod tests {
             // 금지 대상은 **null 기본값**이지 기본값 자체가 아니다 — `plain_optional` 도 null 이
             // 아닌 진짜 기본값(`#[serde(default = "...")]`)은 일부러 남긴다. 여기서 전부 막으면
             // 나중에 올바른 기본값을 넣은 사람이 **맞는 스키마를 두고 검사에 쫓겨** 지우게 된다
-            // (코덱스 개발 61 P2).
+            //.
             assert!(
                 !p.get("default").is_some_and(serde_json::Value::is_null),
                 "{tool}.{field}: default 가 null 이다 — 타입엔 null 이 없는데 기본값이 null 이면 \
-                 엄격한 클라이언트가 이 필드를 필수로 다룬다(개발 61)"
+                 엄격한 클라이언트가 이 필드를 필수로 다룬다"
             );
             assert!(
                 p.get("nullable").is_none(),
@@ -583,7 +582,7 @@ mod tests {
         assert_optional_is_plain::<AgentArgs>("lookup_agent", &["pay_to", "resource"]);
     }
 
-    /// 받는 쪽 계약 — 선택 인자는 **키가 없어도 null 이 와도** 받는다 (개발 61).
+    /// 받는 쪽 계약 — 선택 인자는 **키가 없어도 null 이 와도** 받는다.
     ///
     /// 🔴 스키마에서 `#[serde(default)]` 를 떼는 근거가 이 검사다. serde 는 `Option<T>` 필드를
     /// 특별 취급해 **키가 없으면 `None`** 으로 읽으므로 그 속성 없이도 동작이 같다 — 여기서
@@ -624,7 +623,7 @@ mod tests {
     }
 
     /// 필수 인자는 반대로 **계속 필수여야** 한다 — 위 검사가 「전부 선택」으로 만들어 통과하는
-    /// 헛검사가 되지 않게 대조군을 둔다(잔디잔디 개발 34 의 「아무것도 안 보는 검사」 교훈).
+    /// 헛검사가 되지 않게 대조군을 둔다(아무것도 안 보는 검사 방지).
     #[test]
     fn required_args_stay_required() {
         for (tool, schema, want) in [
