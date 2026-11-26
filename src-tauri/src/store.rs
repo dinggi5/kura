@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// ~/.jigap 디렉터리 경로. 이름은 `policy::JIGAP_DIR_NAME`(MCP 와 같은 상수, 개발 57).
+/// ~/.jigap 디렉터리 경로. 이름은 `policy::JIGAP_DIR_NAME`(MCP 와 같은 상수).
 pub(crate) fn jigap_dir() -> Result<PathBuf, String> {
     #[cfg(test)]
     if let Some(dir) = test_dir::get() {
@@ -21,7 +21,7 @@ pub(crate) fn jigap_dir() -> Result<PathBuf, String> {
     Ok(policy::jigap_dir_in(&home))
 }
 
-/// 데이터 폴더당 앱 하나 (개발 73, 코덱스 1차 P1). 승인·한도 장부·내역·지갑 파일의 잠금은 전부 **프로세스 안** `Mutex` 라,
+/// 데이터 폴더당 앱 하나. 승인·한도 장부·내역·지갑 파일의 잠금은 전부 **프로세스 안** `Mutex` 라,
 /// 같은 폴더를 쓰는 앱이 둘 뜨면(DMG 사본 + 설치본, 자동 시작 + 손으로 연 것) 둘 다 「첫 승인」으로 보고 같은 요청을
 /// 두 번 보내거나 장부를 서로 덮을 수 있었다. 폴더의 잠금 파일을 OS 잠금(flock)으로 쥐고, 프로세스가 끝나면 OS 가 푼다.
 static APP_LOCK: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
@@ -96,7 +96,7 @@ pub(crate) fn current_day() -> u64 {
         .unwrap_or(0)
 }
 
-/// 원자 쓰기의 임시 파일 경로 — **작성자마다 다르다** (개발 66, 코덱스 P0).
+/// 원자 쓰기의 임시 파일 경로 — **작성자마다 다르다**.
 ///
 /// 예전엔 `path.with_extension("tmp")` 하나를 모두가 같이 썼다. 같은 파일을 두 작성자가 동시에 쓰면
 /// (예: 세션 잠금 해제의 KDF 업그레이드와 계정 이름 바꾸기가 둘 다 wallet.enc 를) 그 한 임시 파일을 번갈아
@@ -145,18 +145,18 @@ pub(crate) enum DurableError {
     NotDurable(String),
 }
 
-/// `write_atomic` + **전원이 나가도 남는다** (개발 71, 코덱스 1차): 교체 전에 파일을, 교체 뒤에 디렉터리를 디스크까지 내린다.
+/// `write_atomic` + **전원이 나가도 남는다**: 교체 전에 파일을, 교체 뒤에 디렉터리를 디스크까지 내린다.
 /// 돈이 나가기 **전**에 써야 하는 기록(한도 예약)에만 쓴다 — 예약을 쓰고 tx 를 낸 직후 전원이 나가면 체인엔 송금이 남는데
 /// 장부는 예약 전으로 돌아가 한도를 한 번 더 쓸 수 있었다. macOS 의 `sync_all` 은 F_FULLFSYNC(수~수십 ms)라 2초마다 쓰는
 /// 하트비트 같은 곳엔 넣지 않는다.
 ///
-/// 디렉터리 동기화 실패는 `NotDurable` 로 따로 돌려준다(개발 71 코덱스 2·3차) — 성공으로 치면 전원 장애 때 예약이 사라지고(3차 P1),
-/// 그냥 실패로 치면 새 장부는 이미 제자리라 결제 없이 한도만 깎인다(2차 P2). 호출자가 예전 내용으로 되돌리고 거절한다.
+/// 디렉터리 동기화 실패는 `NotDurable` 로 따로 돌려준다 — 성공으로 치면 전원 장애 때 예약이 사라지고,
+/// 그냥 실패로 치면 새 장부는 이미 제자리라 결제 없이 한도만 깎인다. 호출자가 예전 내용으로 되돌리고 거절한다.
 pub(crate) fn write_atomic_durable(path: &PathBuf, bytes: &[u8]) -> Result<(), DurableError> {
     write_durable(path, bytes, true)
 }
 
-/// `write_atomic_durable` 과 같되 **이미 있으면 실패한다** (개발 80, 코덱스 1차 P0) — 새 지갑(만들기·가져오기·평문 이전)만 쓴다.
+/// `write_atomic_durable` 과 같되 **이미 있으면 실패한다** — 새 지갑(만들기·가져오기·평문 이전)만 쓴다.
 /// 「없나 보고 쓰기」는 프로세스 안 잠금만 지켜서, 앱 잠금을 못 쥔 앱 둘이 동시에 만들면 나중 것이 먼저 만든 시드를 덮었다.
 /// rename 대신 하드링크로 내건다 — 링크는 자리에 무엇이 있으면 실패하므로 확인과 쓰기가 한 걸음이다.
 pub(crate) fn create_durable(path: &PathBuf, bytes: &[u8]) -> Result<(), DurableError> {
@@ -218,8 +218,8 @@ fn write_durable(path: &PathBuf, bytes: &[u8], replace: bool) -> Result<(), Dura
     })
 }
 
-/// 테스트 전용 지갑 폴더 (개발 82) — `jigap_dir()` 이 실지갑(`~/.jigap`) 대신 임시 폴더를 가리키게 한다. 예전엔 경로가 고정이라
-/// 결제 시도 기록·wallet.enc 를 읽고 쓰는 갈래(거부·감시·재제출 연결·지갑 저장 실패)를 단위 테스트로 못 밟았다(개발 79·80 이월).
+/// 테스트 전용 지갑 폴더 — `jigap_dir()` 이 실지갑(`~/.jigap`) 대신 임시 폴더를 가리키게 한다. 예전엔 경로가 고정이라
+/// 결제 시도 기록·wallet.enc 를 읽고 쓰는 갈래(거부·감시·재제출 연결·지갑 저장 실패)를 단위 테스트로 못 밟았다.
 /// `fault` 와 같이 스레드마다 따로라 병렬 테스트끼리 섞이지 않는다 — 다른 스레드로 넘어간 코드는 덮어쓰기를 못 본다(실지갑을 본다).
 /// 그래서 이걸 쓰는 테스트는 동기 코드만 부른다. 가드가 떨어지면 폴더를 지우고 덮어쓰기를 푼다.
 #[cfg(test)]
@@ -254,7 +254,7 @@ pub(crate) mod test_dir {
     }
 }
 
-/// 테스트 전용 실패 주입 (개발 80) — 디스크가 실제로 실패하는 갈래(꽉 참·디렉터리 fsync 실패)를 밟는다.
+/// 테스트 전용 실패 주입 — 디스크가 실제로 실패하는 갈래(꽉 참·디렉터리 fsync 실패)를 밟는다.
 /// 스레드마다 따로라 병렬 테스트끼리 섞이지 않고, 한 번 쓰면 풀린다.
 #[cfg(test)]
 pub(crate) mod fault {
@@ -314,7 +314,7 @@ pub(crate) fn write_json<T: Serialize>(path: PathBuf, value: &T) -> Result<(), S
 mod tests {
     use super::*;
 
-    /// 🔴 개발 73(코덱스 1차 P1): 잠금을 쥔 동안 두 번째는 Busy, 첫째가 놓으면(프로세스 끝) 잡힌다.
+    /// 🔴 잠금을 쥔 동안 두 번째는 Busy, 첫째가 놓으면(프로세스 끝) 잡힌다.
     #[test]
     fn second_app_lock_is_busy_until_the_first_lets_go() {
         let dir = std::env::temp_dir().join(format!("kura-applock-{}", std::process::id()));
@@ -330,7 +330,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 🔴 **동시에 같은 파일을 원자 쓰기해도 결과는 둘 중 하나의 온전한 내용이어야 한다** (개발 66, 코덱스 P0).
+    /// 🔴 **동시에 같은 파일을 원자 쓰기해도 결과는 둘 중 하나의 온전한 내용이어야 한다**.
     /// 예전엔 임시 파일 이름이 대상마다 하나(`wallet.tmp`)라, 두 작성자가 그 한 파일을 번갈아 truncate·쓰기
     /// 하다 **섞인 내용을 rename** 할 수 있었다 — wallet.enc 면 키 유실이다.
     #[test]
@@ -360,7 +360,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // 새 지갑 쓰기: 있던 파일을 덮지 않는다 (개발 80).
+    // 새 지갑 쓰기: 있던 파일을 덮지 않는다.
     #[test]
     fn create_durable_never_replaces() {
         let dir = std::env::temp_dir().join(format!("kura-create-{}", std::process::id()));
@@ -383,7 +383,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "one");
         write_atomic(&path, b"two").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
-        // rename 후 임시 파일 없음(이름이 작성자마다 달라 디렉터리를 훑는다 — 개발 66).
+        // rename 후 임시 파일 없음(이름이 작성자마다 달라 디렉터리를 훑는다).
         let leftovers = fs::read_dir(&dir)
             .unwrap()
             .flatten()

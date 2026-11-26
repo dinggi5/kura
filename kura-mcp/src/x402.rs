@@ -1,4 +1,4 @@
-// x402 HTTP 결제 루프 (개발 11, Session 12 / V2 호환 개발 12, Session 13).
+// x402 HTTP 결제 루프 (V1·V2 호환).
 //
 // x402 = HTTP 402 Payment Required 위에 올린 결제 프로토콜. 흐름:
 //   1. 리소스 GET → 서버가 402 + 결제 요구(accepts[]: 얼마를 누구에게 어느 토큰으로) 반환
@@ -9,7 +9,7 @@
 //
 // 비밀은 여기 없다. 서명은 GUI 프로세스만(payment IPC), MCP는 HTTP·헤더 조립만 한다.
 //
-// V1 ↔ V2 차이 (실 www.x402.org 는 V2 — 개발 12에서 라이브 정산 검증 완료):
+// V1 ↔ V2 차이 (실 www.x402.org 는 V2 — 라이브 정산 검증 완료):
 //   - 결제 요구 위치:  V1 = 응답 본문(JSON)        / V2 = `payment-required` 헤더(base64 JSON)
 //   - 버전 필드:       V1 = x402Version:1          / V2 = x402Version:2
 //   - 네트워크 표기:   V1 = "base-sepolia"         / V2 = "eip155:84532" (CAIP-2)
@@ -65,7 +65,7 @@ pub struct PaymentRequired {
 pub enum TransferMethod {
     /// 표준 `exact` — 우리는 서명만, 제출·가스는 페이실리테이터. 필드가 없으면 이것(기존 동작).
     Facilitator,
-    /// `eip3009-client-broadcast` — **우리가 직접 올리고 우리 USDC 로 가스를 낸다**(개발 64).
+    /// `eip3009-client-broadcast` — **우리가 직접 올리고 우리 USDC 로 가스를 낸다**.
     /// 가스가 곧 결제자산인 체인(Arc)에서만 성립한다.
     ClientBroadcast,
 }
@@ -82,7 +82,7 @@ pub struct Requirement {
     pub asset: String,
     /// 누가 올리는가. 갈래가 여기서 갈린다.
     pub method: TransferMethod,
-    /// `extra.resource` — **nonce 계산 전용**(표시용 URL 이 아니다, 개발 51).
+    /// `extra.resource` — **nonce 계산 전용**(표시용 URL 이 아니다).
     pub extra_resource: String,
     /// seed 모드 서버가 준 seed(있으면 그 모드).
     pub seed: Option<String>,
@@ -128,7 +128,7 @@ fn network_supported(raw: &str, chain: &crate::chain::ChainConfig) -> bool {
         || n.eq_ignore_ascii_case(chain.x402_network_caip2)
 }
 
-/// **서버가 지정한 서명 도메인이 우리가 실제로 서명할 도메인과 같은가** (개발 50).
+/// **서버가 지정한 서명 도메인이 우리가 실제로 서명할 도메인과 같은가**.
 ///
 /// x402 요구의 `extra` 는 "이 EIP-712 도메인에 서명하라"는 지시다. 우리는 언제나 **활성 체인의
 /// USDC(EIP-3009) 도메인**에만 서명하는데, 지금까지는 scheme·network·asset 세 개만 보고 골라서
@@ -136,7 +136,7 @@ fn network_supported(raw: &str, chain: &crate::chain::ChainConfig) -> bool {
 /// 비번을 넣은 뒤, 서버가 검증에 실패해 조용히 거절된다 — 최악의 실패 모드(돈은 안 나가지만 사용자는
 /// 왜 안 되는지 모른다).
 ///
-/// 실물 예 (개발 50, Circle Gateway 테스트넷 페이실리테이터 `/v1/x402/supported` 실응답):
+/// 실물 예 (Circle Gateway 테스트넷 페이실리테이터 `/v1/x402/supported` 실응답):
 /// Arc·Base Sepolia 등에서 `scheme:"exact"`, 우리와 **같은 USDC 주소**로 제시하면서
 /// `extra:{name:"GatewayWalletBatched", version:"1", verifyingContract:"0x0077…19b9"}` 를 준다.
 /// 앞의 세 필드만 보면 정확히 통과하는 요구다 → 이 가드가 없으면 그대로 잘못 서명한다.
@@ -172,7 +172,7 @@ fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-/// **이 요구를 누가 온체인에 올리는가** (개발 64). `extra.assetTransferMethod` 를 본다.
+/// **이 요구를 누가 온체인에 올리는가**. `extra.assetTransferMethod` 를 본다.
 ///
 /// - 필드 없음 → `Facilitator` (여태 우리가 해 온 것. 대부분의 서버가 여기).
 /// - `eip3009-client-broadcast` → `ClientBroadcast` (우리가 직접 올린다).
@@ -180,8 +180,8 @@ fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 ///
 /// 마지막 갈래가 이 함수의 존재 이유다. 모르는 방식을 「어차피 exact 니까」 하고 집어 들면,
 /// 사람이 승인 창까지 보고 비번을 넣은 뒤 서버가 우리 헤더를 못 읽어 조용히 거절한다 —
-/// 개발 50 이 `extra` 도메인 가드로 막았던 바로 그 실패 모드가 **다른 필드로** 다시 열린다.
-/// 실제로 개발 64 직전까지 우리는 `eip3009-client-broadcast` 요구(stockwaves.net 실물)를 그대로
+/// `extra` 도메인 가드로 막았던 바로 그 실패 모드가 **다른 필드로** 다시 열린다.
+/// 실제로 한동안 우리는 `eip3009-client-broadcast` 요구(stockwaves.net 실물)를 그대로
 /// 골라 서명하고 있었다: 돈은 안 나가지만 일일 한도는 깎이고 내역엔 "signed" 가 남았다.
 /// (`native_is_usdc` 를 인자로 받는 이유: 이 판정은 체인마다 답이 달라야 하는데, 단위 테스트는
 /// 활성 체인이 Base Sepolia 로 고정돼 있어 «Arc 에선 고른다» 를 검사할 길이 없다. 순수 함수로
@@ -238,7 +238,7 @@ pub fn pick_requirement(pr: &PaymentRequired) -> Result<Requirement, String> {
     pick_requirement_for(pr, &active_chain())
 }
 
-/// `pick_requirement` 를 **정한 체인으로** (개발 73, 코덱스 1차 P1) — 결제 흐름은 체인을 한 번 읽어 고르기부터 요청 각인까지
+/// `pick_requirement` 를 **정한 체인으로** — 결제 흐름은 체인을 한 번 읽어 고르기부터 요청 각인까지
 /// 그 값 하나로 간다. 고르는 안에서 활성 체인을 다시 읽으면, 고른 뒤에 읽은 체인과 갈릴 틈이 생긴다.
 pub fn pick_requirement_for(pr: &PaymentRequired, chain: &crate::chain::ChainConfig) -> Result<Requirement, String> {
     let usdc_lower = chain.usdc_address.to_string().to_lowercase();
@@ -260,7 +260,7 @@ pub fn pick_requirement_for(pr: &PaymentRequired, chain: &crate::chain::ChainCon
                     .or_else(|| str_field(entry, "maxAmountRequired"))
                     .unwrap_or("")
                     .to_string();
-                // 🔴 직접 제출은 **`amount` 필드가 있어야만** 고른다 (개발 64 리뷰 P3). nonce 는
+                // 🔴 직접 제출은 **`amount` 필드가 있어야만** 고른다. nonce 는
                 // 서버가 검증 때 `requirements.amount` 로 다시 만드는데, 우리가 V1 의
                 // `maxAmountRequired` 로 계산하면 **그 값이 서로 다르다** — 돈은 나가고 서버는
                 // 「이 결제가 아니다」로 거절한다. 서명 갈래는 예전처럼 폴백을 쓴다(돈이 안 나간다).
@@ -412,7 +412,7 @@ impl PaymentRequired {
         });
         // `resource` 는 **있을 때만** 싣는다 — 챌린지에 없으면 키를 통째로 뺀다(상대 구현의
         // `toPaymentHeader` 와 같은 규칙). 명시적 `null` 은 「선택 필드가 없음」과 다른 값이라,
-        // 스키마를 엄격히 보는 서버에선 타입 불일치로 튕길 수 있다(코드 리뷰 P2).
+        // 스키마를 엄격히 보는 서버에선 타입 불일치로 튕길 수 있다.
         if let Some(resource) = self.raw.get("resource") {
             if !resource.is_null() {
                 body["resource"] = resource.clone();
@@ -472,12 +472,12 @@ pub fn parse_settlement(b64: &str) -> Option<(String, bool)> {
     Some((tx, success))
 }
 
-/// `0x` + 16진 64자인가 — 판매자가 준 정산 tx 를 탐색기 링크로 만들어도 되는 꼴인지(개발 79).
+/// `0x` + 16진 64자인가 — 판매자가 준 정산 tx 를 탐색기 링크로 만들어도 되는 꼴인지.
 pub fn is_tx_hash(s: &str) -> bool {
     s.len() == 66 && s.starts_with("0x") && s[2..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// 정산 증빙 헤더가 **명시적으로 실패**(`success:false`)를 말하나 — tx 칸이 비어 있어도 본다 (개발 76, 코덱스 1차 P1).
+/// 정산 증빙 헤더가 **명시적으로 실패**(`success:false`)를 말하나 — tx 칸이 비어 있어도 본다.
 /// `parse_settlement` 은 tx 가 없으면 None 이라 이 말을 놓친다. 못 읽는 헤더는 false(말한 게 없다).
 pub fn settlement_says_failed(b64: &str) -> bool {
     B64.decode(b64.trim())
@@ -487,7 +487,7 @@ pub fn settlement_says_failed(b64: &str) -> bool {
         == Some(false)
 }
 
-/// 서명한 인가를 실은 재요청이 **응답 없이** 끝났을 때의 안내 (개발 66). 서버에 닿았는지 모른다 —
+/// 서명한 인가를 실은 재요청이 **응답 없이** 끝났을 때의 안내. 서버에 닿았는지 모른다 —
 /// 닿았다면 페이실리테이터가 정산했을 수 있다. 「다시 부르면 새 인가가 하나 더 나간다」가 핵심이다.
 pub fn signed_unknown_notice(err: &str) -> String {
     tf!(
@@ -502,7 +502,7 @@ pub fn signed_unknown_notice(err: &str) -> String {
 mod tests {
     use super::*;
 
-    /// 탐색기 링크로 만들 수 있는 tx 해시 꼴만 통과(개발 79).
+    /// 탐색기 링크로 만들 수 있는 tx 해시 꼴만 통과.
     #[test]
     fn tx_hash_shape() {
         let h = format!("0x{}", "aB".repeat(32));
@@ -514,7 +514,7 @@ mod tests {
         assert!(!is_tx_hash("https://evil.example/0x00"));
     }
 
-    /// 정산 증빙의 명시적 실패는 tx 칸이 비어도 읽는다(개발 76) — 못 읽는 헤더·성공·말 없음은 false.
+    /// 정산 증빙의 명시적 실패는 tx 칸이 비어도 읽는다 — 못 읽는 헤더·성공·말 없음은 false.
     #[test]
     fn settlement_failure_is_read_without_tx() {
         let enc = |j: &str| B64.encode(j);
@@ -526,7 +526,7 @@ mod tests {
         assert!(!settlement_says_failed("%%%"));
     }
 
-    /// V1 응답 본문 (Session 12 형태): 본문 JSON + base-sepolia + maxAmountRequired + 요구별 resource.
+    /// V1 응답 본문 (초기 형태): 본문 JSON + base-sepolia + maxAmountRequired + 요구별 resource.
     fn sample_v1_body() -> &'static str {
         r#"{
           "x402Version": 1,
@@ -581,7 +581,7 @@ mod tests {
         serde_json::from_slice(&B64.decode(value).unwrap()).unwrap()
     }
 
-    /// 🔴 개발 50 — **서버가 지정한 서명 도메인이 우리 것과 다르면 고르지 않는다.**
+    /// 🔴 **서버가 지정한 서명 도메인이 우리 것과 다르면 고르지 않는다.**
     /// 표본은 Circle Gateway 테스트넷 페이실리테이터의 실응답 형태다(`/v1/x402/supported`):
     /// scheme·network·asset 은 우리와 정확히 같고 `extra` 만 GatewayWallet 도메인을 가리킨다.
     /// 가드가 없으면 사람이 비번까지 넣은 뒤 서버가 조용히 거절한다.
@@ -606,13 +606,13 @@ mod tests {
         assert!(err.contains("GatewayWalletBatched"), "{err}");
     }
 
-    /// 🔴 개발 64 — **`assetTransferMethod` 를 모르면 고르지 않는다(닫히는 쪽으로 실패).**
+    /// 🔴 **`assetTransferMethod` 를 모르면 고르지 않는다(닫히는 쪽으로 실패).**
     ///
-    /// 표본은 stockwaves.net 의 실제 402 챌린지 모양이다(개발 64 에서 받아 확인). scheme·network·
-    /// asset·extra 도메인이 **전부 우리와 같다** — 개발 50 가드는 그대로 통과한다. 다른 것은
+    /// 표본은 stockwaves.net 의 실제 402 챌린지 모양이다. scheme·network·
+    /// asset·extra 도메인이 **전부 우리와 같다** — `extra` 도메인 가드는 그대로 통과한다. 다른 것은
     /// `assetTransferMethod` 하나뿐이고, 그 하나가 「누가 온체인에 올리나」를 통째로 바꾼다.
     /// 이 가드가 없으면 사람이 비번을 넣어 서명한 뒤 서버가 그 헤더를 못 읽는다(돈은 안 나가고
-    /// 일일 한도만 깎인다) — 개발 64 직전까지 실제로 그 상태였다.
+    /// 일일 한도만 깎인다) — 실제로 한동안 그 상태였다.
     #[test]
     fn unknown_transfer_method_is_not_picked() {
         let body = r#"{"x402Version":2,"accepts":[
@@ -673,7 +673,7 @@ mod tests {
         );
     }
 
-    /// 🔴 개발 64 리뷰 — 직접 제출 요구가 **V1 금액 필드만** 갖고 있으면 고르지 않는다.
+    /// 🔴 직접 제출 요구가 **V1 금액 필드만** 갖고 있으면 고르지 않는다.
     /// 서버는 검증 때 `requirements.amount` 로 nonce 를 다시 만드는데 우리가 `maxAmountRequired`
     /// 로 계산하면 값이 갈린다 → **돈은 나가고 서버는 「이 결제가 아니다」**. 서명 갈래는 폴백을
     /// 그대로 쓴다(거절당해도 돈이 안 나간다) — 그 회귀가 안 나게 같이 문다.
@@ -764,7 +764,7 @@ mod tests {
         assert_eq!(req.amount, "10000");
         assert_eq!(req.pay_to, "0x1111111111111111111111111111111111111111");
         assert_eq!(pr.description(&req), "프리미엄 데이터");
-        // 요구의 `resource` 문자열은 **읽지 않는다**(개발 51) — 승인 창에 보이는 URL 은 우리가
+        // 요구의 `resource` 문자열은 **읽지 않는다** — 승인 창에 보이는 URL 은 우리가
         // 실제로 요청한 최종 URL 이다. 서버 주장값을 표시에 쓰면 신뢰 도메인 사칭이 된다.
     }
 
@@ -844,9 +844,9 @@ mod tests {
         assert_eq!(base_units_to_usdc("0").unwrap(), "0");
     }
 
-    /// 🔴 개발 64 — 직접 제출 헤더는 챌린지에 `resource` 가 **없으면 키를 뺀다**(명시적 null 금지).
+    /// 🔴 직접 제출 헤더는 챌린지에 `resource` 가 **없으면 키를 뺀다**(명시적 null 금지).
     /// 상대 구현의 `toPaymentHeader` 와 같은 규칙이다 — 「선택 필드가 없음」과 「값이 null」은 다른
-    /// 값이라, 스키마를 엄격히 보는 서버에선 후자가 타입 불일치로 튕긴다(코드 리뷰 P2).
+    /// 값이라, 스키마를 엄격히 보는 서버에선 후자가 타입 불일치로 튕긴다.
     #[test]
     fn direct_submission_omits_absent_resource() {
         use crate::arc_direct::DirectProof;
@@ -871,7 +871,7 @@ mod tests {
         assert_eq!(v["payload"]["transaction"], "0xTX");
         assert_eq!(v["x402Version"], 2);
 
-        // 서버가 `"resource": null` 을 **명시적으로** 보낸 경우도 키를 뺀다(2차 리뷰 P3 — 코드는
+        // 서버가 `"resource": null` 을 **명시적으로** 보낸 경우도 키를 뺀다(코드는
         // 맞는데 검사가 없었다. 「없음」과 「null」을 다르게 다루는 게 이 함수의 요점이라 둘 다 문다).
         let explicit_null = r#"{"x402Version":2,"resource":null,"accepts":[
           {"scheme":"exact","network":"base-sepolia","amount":"10000",
@@ -934,14 +934,14 @@ mod tests {
     }
 }
 
-/// 🔴 **교차 구현 하네스** (개발 64) — 상대 구현(kaditang/x402-arc)이 만든 진짜 402 챌린지를 읽어
+/// 🔴 **교차 구현 하네스** — 상대 구현(kaditang/x402-arc)이 만든 진짜 402 챌린지를 읽어
 /// **우리가 낼 제출 헤더**를 만들어 파일로 내보낸다. 그 헤더를 상대 구현의 검증기(`ArcLocalFacilitator`)에
 /// 그대로 먹여 통과하는지 보는 것이 이 하네스의 목적이다.
 ///
 /// 왜 테스트로 두나: 여기서 도는 것이 **실제 경로 그 자체**여야 의미가 있다 — `pick_requirement` →
 /// `Requirement::binding` → `arc_direct::fresh_nonce` → `build_direct_submission` 는 flow.rs 가 부르는
 /// 함수와 한 글자도 다르지 않다(HTTP·GUI 만 빠진다). 테스트가 판정을 베껴 쓰면 「초록인데 실물은
-/// 다른 값」이 된다(개발 63).
+/// 다른 값」이 된다.
 ///
 /// 실행: `HARNESS_DIR=… KURA_CHAIN_ID=5042002 cargo test --ignored direct_submission_for_harness`
 #[cfg(test)]

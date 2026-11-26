@@ -1,4 +1,4 @@
-// 인앱 자동 업데이트 (개발 31) — 검사·다운로드·설치.
+// 인앱 자동 업데이트 — 검사·다운로드·설치.
 //
 // 왜 지갑에 자동 업데이트를 넣는가: 0.1.0 사용자는 보안 수정판이 나와도 직접 DMG 를 다시
 // 받아 덮어쓰는 수밖에 없다. 실제로는 대부분 안 한다 → 고친 취약점이 사용자에게 안 닿는다.
@@ -103,7 +103,7 @@ pub(crate) async fn check_update(
     }
 }
 
-/// 설치가 「되돌릴 수 없는 구간」에 들어갔다 — 최종 확인을 통과한 뒤 재시작까지 (개발 74 코덱스 1차 P0).
+/// 설치가 「되돌릴 수 없는 구간」에 들어갔다 — 최종 확인을 통과한 뒤 재시작까지.
 /// 수동 송금·승인은 이 값이 서 있으면 시작하지 않는다.
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
@@ -112,7 +112,7 @@ pub(crate) fn installing() -> bool {
 }
 
 /// 돈이 나가는 중이거나 나갈 차례인 게 있으면 그 이유. 설치는 재시작으로 끝나므로 이 동안엔 안 깐다.
-/// 예전엔 MCP 요청 파일만 봤다 — 화면에서 직접 보낸 송금과 진행 중인 승인이 빠져 있었다(개발 74 코덱스 1차 P0).
+/// 예전엔 MCP 요청 파일만 봤다 — 화면에서 직접 보낸 송금과 진행 중인 승인이 빠져 있었다.
 fn money_busy() -> Option<&'static str> {
     if crate::ipc::has_pending() || crate::ipc::approval_in_flight() {
         return Some(ts!(
@@ -149,7 +149,7 @@ pub(crate) async fn install_update(
         let mut slot = state.0.lock().map_err(|_| {
             ts!("업데이트 상태가 깨졌어요", "The update state is broken").to_string()
         })?;
-        // 화면이 보여 준 버전과 담긴 후보가 같을 때만 (개발 75, 코덱스 1차 P2). 후보는 앱에 하나인데 창은 둘이라,
+        // 화면이 보여 준 버전과 담긴 후보가 같을 때만. 후보는 앱에 하나인데 창은 둘이라,
         // 다른 창이 그 사이 다시 확인해 더 새 버전(또는 빈 칸)으로 바꿔 놨을 수 있다 — 노트를 읽고 누른 버전이 승인이다.
         if let (Some(want), Some(have)) = (version.as_deref(), slot.as_ref()) {
             if have.version != want {
@@ -171,7 +171,7 @@ pub(crate) async fn install_update(
 
     // 받기와 깔기를 **나눠서** 한다. `download_and_install` 한 방이면 위의 대기 검사와
     // 재시작 사이에 다운로드(수십 초)가 통째로 들어가는데, 그 사이 MCP 가 올린 결제 요청은
-    // 검사에 안 걸린 채로 재시작에 휩쓸린다(코덱스 P1). 받아 놓고 다시 확인한 뒤 깐다.
+    // 검사에 안 걸린 채로 재시작에 휩쓸린다. 받아 놓고 다시 확인한 뒤 깐다.
     let progress_app = app.clone();
     let mut downloaded: u64 = 0;
     let bytes = match update

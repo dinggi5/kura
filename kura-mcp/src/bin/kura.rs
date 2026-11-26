@@ -1,4 +1,4 @@
-// Kura CLI 어댑터 (개발 22) — 터미널/스크립트에서 로컬 지갑을 다룬다.
+// Kura CLI 어댑터 — 터미널/스크립트에서 로컬 지갑을 다룬다.
 //
 // 코어 설계 `[Rust 코어] ← MCP / CLI / App Intents` 의 CLI 자리. MCP 서버(main.rs)와 **같은 lib**
 // (kura_mcp::{wallet, flow, payment, chain})을 공유하므로 결제·보안 로직이 한 벌이다(분기 없음).
@@ -229,7 +229,7 @@ async fn cmd_status(cli: &Cli) -> Result<(), String> {
     println!("{}", tf!("지갑      {state}", "Wallet    {state}"));
     if let Some(addr) = &s.address {
         println!("{}", tf!("주소      {addr}", "Address   {addr}"));
-        // 계정이 둘 이상일 때만 어느 계정인지 말한다 (개발 54) — 하나뿐이면 말할 게 없다.
+        // 계정이 둘 이상일 때만 어느 계정인지 말한다 — 하나뿐이면 말할 게 없다.
         if s.accounts.len() > 1 {
             let label = s
                 .accounts
@@ -306,7 +306,7 @@ async fn cmd_balance(cli: &Cli) -> Result<(), String> {
 }
 
 async fn cmd_history(cli: &Cli) -> Result<(), String> {
-    // 상한 없음 — 200건을 넘친 기록도 보관 파일에 남는다(개발 70, 예전엔 200 으로 클램프했다).
+    // 상한 없음 — 200건을 넘친 기록도 보관 파일에 남는다(예전엔 200 으로 클램프했다).
     let limit = match cli.opts.get("limit") {
         Some(v) => v.parse::<usize>().map_err(|_| {
             tf!(
@@ -336,7 +336,7 @@ async fn cmd_history(cli: &Cli) -> Result<(), String> {
         } else {
             &e.detail
         };
-        // 받음(개발 69)은 상대가 보낸 사람이라 화살표가 반대다. 컨트랙트 내부 전송이면 보낸 주소를 모른다.
+        // 받음은 상대가 보낸 사람이라 화살표가 반대다. 컨트랙트 내부 전송이면 보낸 주소를 모른다.
         let counterpart = if e.status == "received" {
             if e.to.is_empty() {
                 format!("← {}", ts!("컨트랙트", "a contract"))
@@ -384,12 +384,12 @@ async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> {
     let memo = cli.opts.get("memo").map(String::as_str).unwrap_or("");
     let agent_id = agent_opt(cli)?;
 
-    // 「기다리는 중」은 **요청이 실제로 나간 뒤** 찍는다(개발 50 이월). 예전엔 이 줄이 먼저라,
+    // 「기다리는 중」은 **요청이 실제로 나간 뒤** 찍는다. 예전엔 이 줄이 먼저라,
     // 토큰이 틀렸거나 앱이 꺼져 있어 요청이 나가지도 않았는데 기다린다고 말했다.
     let quiet = cli.json;
     let out = flow::run_payment(token, to, amount, memo, agent_id, || {
         if !quiet {
-            // 🔴 `println!` 을 쓰면 안 된다 (코덱스 개발51 2차 P2). 이 콜백은 **요청 파일을 이미
+            // 🔴 `println!` 을 쓰면 안 된다. 이 콜백은 **요청 파일을 이미
             // 만든 뒤**에 불린다 — stdout 이 닫혀 있으면(`kura pay … | head -1`) println! 이
             // 패닉하고, 그 되감기가 await_result·cancel_request 를 건너뛰어 **요청 파일이 고아로
             // 남는다**. MCP 의 `has_pending()` 은 파일 존재만 보므로 그 뒤 모든 결제가 막힌다.
@@ -442,7 +442,7 @@ async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> {
                 "{}",
                 ts!("✗ 사용자가 거부했어요.", "✗ The user rejected it.")
             ),
-            // 🔴 나갔는지 모른다(개발 66) — 「실패」로 찍으면 사람이 다시 보낸다. tx 를 먼저 보여 준다.
+            // 🔴 나갔는지 모른다 — 「실패」로 찍으면 사람이 다시 보낸다. tx 를 먼저 보여 준다.
             "unknown" => {
                 eprintln!(
                     "{}",
@@ -492,7 +492,7 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
     let memo = cli.opts.get("memo").map(String::as_str);
     // --agent N: 상대의 ERC-8004 번호(선택). 주면 온체인 기록과 대조해 사실 한 줄을 덧붙인다.
     let agent_id = agent_opt(cli)?;
-    // --method / --data (개발 77). 못 읽으면 아무것도 보내기 전에 멈춘다.
+    // --method / --data. 못 읽으면 아무것도 보내기 전에 멈춘다.
     let data = match cli.opts.get("data") {
         Some(d) => Some(serde_json::from_str::<serde_json::Value>(d).map_err(|e| {
             tf!(
@@ -569,7 +569,7 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
                     );
                 }
             }
-            // 🔴 돈은 나갔는데 콘텐츠를 못 받은 갈래(개발 64, 직접 제출). 「거부됨」과 붙여 놓으면
+            // 🔴 돈은 나갔는데 콘텐츠를 못 받은 갈래(직접 제출). 「거부됨」과 붙여 놓으면
             // 사람이 «안 나갔구나» 로 읽는다 — tx 를 먼저 보여 준다.
             X402Outcome::PaidNoContent {
                 tx,
@@ -649,7 +649,7 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
                         println!("{}", tf!("  링크    {explorer}", "  link      {explorer}"));
                     }
                 }
-                // 서명 갈래: 판매자가 증빙에 적은 정산 tx(개발 79) — 지갑이 확인한 값이 아니라 그렇게 적는다.
+                // 서명 갈래: 판매자가 증빙에 적은 정산 tx — 지갑이 확인한 값이 아니라 그렇게 적는다.
                 if !settlement_tx.is_empty() {
                     println!(
                         "{}",
@@ -685,7 +685,7 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
 }
 
 /// X402Outcome → MCP 와 동일한 JSON 형태(스크립트가 두 어댑터를 같게 다루게).
-/// ERC-8004 대조를 사람이 읽을 한 줄로 (개발 47). **판정하지 않는다** — 일치/다름/모름만.
+/// ERC-8004 대조를 사람이 읽을 한 줄로. **판정하지 않는다** — 일치/다름/모름만.
 fn agent_line(a: &AgentTrust) -> String {
     if !a.registered {
         return tf!(
@@ -745,7 +745,7 @@ fn x402_json(out: &X402Outcome, agent: Option<&AgentTrust>, agent_note: &str) ->
 }
 
 fn x402_outcome_json(out: &X402Outcome) -> serde_json::Value {
-    out.to_json() // MCP 와 같은 모양 — 한 곳(flow)에서 만든다(개발 66).
+    out.to_json() // MCP 와 같은 모양 — 한 곳(flow)에서 만든다.
 }
 
 // ── 표시 헬퍼 (순수 함수 — 테스트됨) ────────────────────────────────────────
@@ -789,7 +789,7 @@ fn status_label(status: &str, lang: Lang) -> &str {
         "settle_failed" => ("정산실패", "settlement failed"),
         "unknown" => ("확인 필요", "unconfirmed"),
         "received" => ("받음", "received"),
-        // 개발 71 — 지갑 앱이 체인에서 결말을 확인한 뒤 적는 둘.
+        // 지갑 앱이 체인에서 결말을 확인한 뒤 적는 둘.
         "reverted" => ("되돌려짐", "reverted"),
         "expired" => ("만료(안 나감)", "expired (not paid)"),
         // 모르는 코드는 그대로 — 새 status 가 생겨도 원문이 보이는 편이 낫다(옛 status_ko 와 같다).
@@ -863,7 +863,7 @@ fn rel_time(now: u64, ts: u64, lang: Lang) -> String {
 mod tests {
     use super::*;
 
-    /// 🔴 개발 64 — **`reverted` 와 `pending` 은 반대말이다.** revert 는 체인이 거절해 결제액이
+    /// 🔴 **`reverted` 와 `pending` 은 반대말이다.** revert 는 체인이 거절해 결제액이
     /// 그대로 있는 것(가스만 나갔다)이고, pending 은 나갔는데 확인을 못 한 것이다. 둘을 같은
     /// `paid` 로 내보내면 한쪽이 반드시 거짓말이 된다 — 안 나간 걸 「나갔다」 하면 살 수 있는 걸
     /// 못 사게 막고, 나간 걸 「안 나갔다」 하면 자동화가 두 번 결제한다.
@@ -881,7 +881,7 @@ mod tests {
         let reverted = x402_outcome_json(&mk("reverted"));
         assert_eq!(reverted["paid"], false);
         assert_eq!(reverted["status"], "reverted");
-        // 🔴 「증거를 보내지도 못했다」도 **돈은 나간 것**이다(개발 64 코덱스 P1). revert 만 예외다.
+        // 🔴 「증거를 보내지도 못했다」도 **돈은 나간 것**이다. revert 만 예외다.
         let undelivered = x402_outcome_json(&mk("undelivered"));
         assert_eq!(undelivered["paid"], true);
         assert_eq!(undelivered["tx"], "0xTX");
@@ -967,7 +967,7 @@ mod tests {
     }
 
     /// `--agent` 는 값을 받는 옵션이다 — VALUE_OPTS 에 없으면 두 형태 모두 "알 수 없는 옵션"
-    /// 으로 튕겨서, 사용법에 적어 둔 명령이 통째로 죽는다(코덱스 개발47 1차 P1 — 실제로 죽어 있었다).
+    /// 으로 튕겨서, 사용법에 적어 둔 명령이 통째로 죽는다(실제로 죽어 있었다).
     #[test]
     fn parse_agent_option_both_forms() {
         for a in [
@@ -1045,7 +1045,7 @@ mod tests {
         assert_eq!(rel_time(10_000, 2_800, Lang::Ko), "2시간 전"); // 7200초
         assert_eq!(rel_time(200_000, 27_200, Lang::Ko), "2일 전"); // 172800초
         assert_eq!(rel_time(1000, 2000, Lang::Ko), "방금"); // 미래(시계 역전)도 방금
-                                                            // 영어도 같은 경계로 갈린다 (개발 42).
+                                                            // 영어도 같은 경계로 갈린다.
         assert_eq!(rel_time(1000, 1000, Lang::En), "just now");
         assert_eq!(rel_time(1000, 880, Lang::En), "2m ago");
         assert_eq!(rel_time(10_000, 2_800, Lang::En), "2h ago");

@@ -1,6 +1,6 @@
 // 첫 실행 환영 투어 — 지갑 생성 직후 1회. 페이지형(컨셉→충전→AI연결→안전→시작).
 // 충전·안전 페이지 콘텐츠는 helpContent.tsx 의 HELP_SECTIONS 를 재사용한다(도움말과 한 벌).
-// AI 연결 페이지만 읽을거리가 아니라 **그 자리에서 연결하는** 단계다(개발 74 — ConnectStep).
+// AI 연결 페이지만 읽을거리가 아니라 **그 자리에서 연결하는** 단계다(ConnectStep).
 
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -73,7 +73,7 @@ function StepRow({
   );
 }
 
-/** 「Claude 와 연결할까요?」 — 지갑을 만든 직후 한 번 묻는 자리 (개발 74 「깔면 늘 붙어 있다」).
+/** 「Claude 와 연결할까요?」 — 지갑을 만든 직후 한 번 묻는 자리.
  *
  *  전엔 투어가 연결 **방법**만 읽어 주고, 실제 연결은 사람이 「AI 연결」 화면을 스스로 찾아가야 했다.
  *  여기서는 이 맥에서 찾은 것만 줄로 보여 주고(못 찾은 건 아예 안 그린다), 「연결하기」 한 번에 끝낸다.
@@ -126,7 +126,7 @@ function ConnectStep({ onSettled }: { onSettled: () => void }) {
   const tempNoPath = status.temp_location && !status.mcp_path;
   const codeDone = status.cli_registered;
   const codeShown = codeDone || (!!status.cli_path && !tempNoPath);
-  // 깔려 있어도 Claude 설정에서 꺼 뒀으면 Claude 를 켜도 우리를 안 띄운다 — 「돼 있어요」가 아니다(코덱스 개발74 1차 P2).
+  // 깔려 있어도 Claude 설정에서 꺼 뒀으면 Claude 를 켜도 우리를 안 띄운다 — 「돼 있어요」가 아니다.
   // 다시 설치 창을 여는 건 답이 아니라(켜고 끄는 건 Claude 쪽 스위치) 할 일을 적는다.
   const desktopOff = status.desktop_ext_installed && status.desktop_ext_disabled;
   const desktopDone = status.desktop_ext_installed && !status.desktop_ext_disabled;

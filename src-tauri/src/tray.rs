@@ -1,4 +1,4 @@
-// 메뉴바 상주 (개발 26) — 트레이 아이콘 + 팝오버 창 제어.
+// 메뉴바 상주 — 트레이 아이콘 + 팝오버 창 제어.
 //
 // 설계 결정:
 //   · 도크 아이콘은 그대로 둔다(ActivationPolicy 를 Accessory 로 바꾸지 않음). 결제 승인 팝업을
@@ -7,7 +7,7 @@
 //   · 팝오버 위치는 TrayIcon::rect() 로 직접 계산한다 → 위치 플러그인 의존성 0.
 //   · 승인 대기 중에는 blur 로 창을 숨기지 않는다(hold). 비번 입력 중 다른 창을 클릭해 팝오버가
 //     사라지면 승인 자체를 못 하게 되기 때문.
-//   · 단 **사용자가 일부러 닫는 건 존중한다**(개발 53) — 트레이 클릭·Cmd+W 는 승인 대기 중에도
+//   · 단 **사용자가 일부러 닫는 건 존중한다** — 트레이 클릭·Cmd+W 는 승인 대기 중에도
 //     창을 숨긴다(승인 전에 브라우저를 잠깐 봐야 할 때가 있다). 그 요청에 한해 「닫아 둠」을
 //     기억해 감시 스레드가 다시 띄우지 않고, 만료 직전 한 번만 되살린다(REMIND_SECS).
 //     blur 는 여전히 닫기가 아니다 — 다른 창을 클릭하는 건 「잠깐 저쪽」이지 「치워」가 아니다.
@@ -47,10 +47,10 @@ const REOPEN_GUARD: Duration = Duration::from_millis(250);
 const ICON_NORMAL: &[u8] = include_bytes!("../icons/tray-normal.png");
 const ICON_LOCKED: &[u8] = include_bytes!("../icons/tray-locked.png");
 
-/// 닫아 둔 승인 창을 만료 이만큼 전에 한 번 되살린다(초). 개발 53.
+/// 닫아 둔 승인 창을 만료 이만큼 전에 한 번 되살린다(초).
 ///
 /// 사용자가 닫은 건 「지금 말고」지 「영영」이 아니다 — 그런데 MCP 는 5분이 지나면 요청을 거둬
-/// 가고, 닫힌 채로는 그 사실을 알 길이 없다(개발 49 가 막으려던 «조용한 실패» 그대로).
+/// 가고, 닫힌 채로는 그 사실을 알 길이 없다.
 /// 그래서 한 번, 비번을 넣기에 충분한 시간을 남기고 되살린다. 다시 닫으면 그걸로 끝이다.
 /// 5분 자체를 늘리지 않는 이유: 그 값은 두 크레이트(앱·사이드카)의 파일 계약이자 승인 창
 /// 카운트다운이자 AI 클라이언트 쪽 도구 타임아웃과도 맞물려 있다.
@@ -61,7 +61,7 @@ pub(crate) const REMIND_SECS: u64 = 60;
 pub(crate) struct PopoverState {
     /// blur 로 자동으로 숨긴 시각 (REOPEN_GUARD 참고).
     last_auto_hide: Mutex<Option<Instant>>,
-    /// 사용자가 **일부러 닫아 둔** 승인 요청의 id (개발 53). 요청 id 단위라 다음 요청은
+    /// 사용자가 **일부러 닫아 둔** 승인 요청의 id. 요청 id 단위라 다음 요청은
     /// 평소대로 창을 깨운다. 어떤 경로로든 창이 다시 뜨면(`show`) 지운다 — 그 뒤 또 닫으면
     /// 그때 다시 기록된다.
     dismissed: Mutex<Option<String>>,
@@ -69,7 +69,7 @@ pub(crate) struct PopoverState {
     reminded: Mutex<Option<String>>,
 }
 
-/// 사용자가 닫아 둔 요청인가 (개발 53).
+/// 사용자가 닫아 둔 요청인가.
 pub(crate) fn user_dismissed<R: Runtime>(app: &AppHandle<R>, req_id: &str) -> bool {
     app.state::<PopoverState>()
         .dismissed
@@ -156,7 +156,7 @@ pub(crate) fn sync_always_on_top<R: Runtime>(app: &AppHandle<R>) {
 
 /// 사용자가 **명시적으로** 창을 닫는다(트레이 토글·Cmd+W). 실제로 숨겼으면 true.
 ///
-/// 개발 53 전엔 승인 대기 중이면 숨기지 않고 앞으로만 가져왔다(치우면 5분 타임아웃을 놓치니까).
+/// 예전엔 승인 대기 중이면 숨기지 않고 앞으로만 가져왔다(치우면 5분 타임아웃을 놓치니까).
 /// 지금은 숨기되 **그 요청을 「닫아 둠」으로 적는다** — 감시 스레드가 잠든 프론트를 깨우는
 /// 경로(ipc::watchdog)와 프론트의 raise_main_window 가 이 표식을 보고 다시 띄우지 않는다.
 /// 만료 직전 한 번 되살리는 건 감시 스레드 몫(REMIND_SECS).
@@ -383,7 +383,7 @@ pub(crate) fn show<R: Runtime>(app: &AppHandle<R>) {
     let _ = win.unminimize();
     let _ = win.show();
     let _ = win.set_focus();
-    // 어떤 경로로든 창이 다시 떴다 = 「닫아 둠」은 끝났다(개발 53). 트레이·독·메뉴 '열기'·
+    // 어떤 경로로든 창이 다시 떴다 = 「닫아 둠」은 끝났다. 트레이·독·메뉴 '열기'·
     // 만료 직전 되살리기 전부. 여기서 지우지 않으면 되살린 창을 사용자가 그대로 두고 승인해도
     // 표식이 남아, 같은 id 가 아닌 한 해가 없긴 하지만 상태가 사실과 어긋난 채 남는다.
     if let Ok(mut g) = app.state::<PopoverState>().dismissed.lock() {
@@ -407,7 +407,7 @@ fn toggle<R: Runtime>(app: &AppHandle<R>) {
     }
 
     if win.is_visible().unwrap_or(false) {
-        // 승인 대기 중이면 포커스를 따지지 않고 닫는다(개발 53). 이때 창은 항상-위라 「뒤에
+        // 승인 대기 중이면 포커스를 따지지 않고 닫는다. 이때 창은 항상-위라 「뒤에
         // 있어서 앞으로」가 성립하지 않고, 트레이 클릭이 먼저 blur 를 일으켜 is_focused 가
         // 이미 false 일 수 있다(on_blur 는 hold 라 숨기지도, 재열림 가드를 걸지도 않는다) —
         // 그래서 예전엔 승인 창을 트레이로 눌러도 «앞으로 가져오기»만 되고 안 닫혔다.
@@ -473,7 +473,7 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         None::<&str>,
     )?;
-    // 보통 맥 창으로 (개발 75) — 내역·설정을 넓게 볼 때.
+    // 보통 맥 창으로 — 내역·설정을 넓게 볼 때.
     let window_i = MenuItem::with_id(
         app,
         "window",
@@ -485,7 +485,7 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Menu::with_items(app, &[&open_i, &window_i, &quit_i])
 }
 
-/// 언어를 바꾼 뒤 메뉴바의 글자를 새 언어로 갈아 끼운다 (개발 42).
+/// 언어를 바꾼 뒤 메뉴바의 글자를 새 언어로 갈아 끼운다.
 /// 실패해도 조용히 넘어간다 — 메뉴 글자 하나 때문에 언어 변경 자체를 실패로 돌릴 이유가 없다.
 pub(crate) fn retitle<R: Runtime>(app: &AppHandle<R>) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
@@ -545,7 +545,7 @@ mod tests {
         popover_origin(tray, W, H, SCREEN, WORK, 1.0).expect("작업 영역을 아는 한 위치가 나온다")
     }
 
-    // ---------- 닫아 둔 승인 창 (개발 53) ----------
+    // ---------- 닫아 둔 승인 창 ----------
 
     // 닫아 둔 요청이 아니면 평소 규칙 — 다른 id 도, 아무것도 안 닫았을 때도.
     #[test]
@@ -581,7 +581,7 @@ mod tests {
 
     // 가로는 트레이 아이콘 가운데, 세로는 메뉴바 바로 아래에 "딱 붙는다".
     // 기댓값을 TRAY_GAP 이 아니라 리터럴로 둔다 — 상수를 상수로 검증하면 값을 4·6 으로
-    // 되돌려도 통과해서 "붙인다"는 요구사항을 전혀 못 지킨다(코덱스 지적).
+    // 되돌려도 통과해서 "붙인다"는 요구사항을 전혀 못 지킨다.
     #[test]
     fn sits_flush_under_menubar() {
         let (x, y) = origin(Some((700.0, 0.0, 24.0, 24.0)));
@@ -691,7 +691,7 @@ mod tests {
     }
 
     // 🔴 작업 영역이 창보다 낮으면 **줄인다** — 안 줄이면 팝오버 하단의 승인 버튼이
-    // 화면 밖에 남아 결제가 그대로 타임아웃된다(코덱스 High).
+    // 화면 밖에 남아 결제가 그대로 타임아웃된다.
     #[test]
     fn shrinks_to_fit_short_work_area() {
         let h = fit_height(H, Some(500.0), 1.0);

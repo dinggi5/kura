@@ -1,4 +1,4 @@
-# GitHub 언어 통계는 제품 코드만 — Rust + TypeScript (개발 80: 짜투리 CSS·Shell·HTML 정리)
+# GitHub 언어 통계는 제품 코드만 — Rust + TypeScript
 # 배포 스크립트
 scripts/* linguist-vendored
 # MCP 확장의 셸 런처(앱 안 kura-mcp 를 exec 할 뿐)
@@ -8,6 +8,3 @@ docs/** linguist-documentation
 # 앱 껍데기 HTML·CSS(몇 줄)
 index.html linguist-detectable=false
 *.css linguist-detectable=false
-
-# 홍보 캐러셀·캡처 하네스 (개발 81)
-promo/** linguist-documentation

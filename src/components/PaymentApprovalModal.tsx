@@ -48,12 +48,12 @@ export function PaymentApprovalModal({
   locked: boolean;
   // 메인 화면이 이미 폴링 중인 잔액 — 사전 검사용(없으면 검사 생략, 백엔드가 최종 방어).
   balances: Balances | null;
-  /** 지갑의 계정 목록 (개발 54) — 요청이 각인한 `from` 을 이름으로 바꿔 보여준다. */
+  /** 지갑의 계정 목록 — 요청이 각인한 `from` 을 이름으로 바꿔 보여준다. */
   accounts: Account[];
   onResolved: () => void;
 }) {
   const chain = useChain();
-  // 어느 계정에서 나가는 결제인지 (개발 54). 요청이 각인한 주소가 지갑 계정 중 하나면 그 이름,
+  // 어느 계정에서 나가는 결제인지. 요청이 각인한 주소가 지갑 계정 중 하나면 그 이름,
   // 아니면(다른 지갑·손상) 주소만 — 백엔드가 승인 시 거부하니 여기선 사실만 보여준다.
   const fromAccount = request.from
     ? accounts.find((a) => a.address.toLowerCase() === request.from!.toLowerCase()) ?? null
@@ -78,7 +78,7 @@ export function PaymentApprovalModal({
       .catch(() => setTrusted(null));
   }, [request.to]);
 
-  // 같은 곳으로 같은 금액이 방금(10분 안) 나갔는가 (개발 71) — 자율 결제가 이 창으로 넘어온 흔한 이유이고,
+  // 같은 곳으로 같은 금액이 방금(10분 안) 나갔는가 — 자율 결제가 이 창으로 넘어온 흔한 이유이고,
   // AI 가 응답을 놓치고 다시 요청한 중복 결제를 사람이 알아보는 유일한 자리다. 몇 초 전인지, 없으면 null.
   const [repeatSecs, setRepeatSecs] = useState<number | null>(null);
   useEffect(() => {
@@ -91,7 +91,7 @@ export function PaymentApprovalModal({
       .catch(() => setRepeatSecs(null));
   }, [request.token, request.to, request.amount]);
 
-  // x402 는 두 갈래다 (개발 64):
+  // x402 는 두 갈래다:
   //  · "x402"        = 서명만. 온체인 제출·가스는 페이실리테이터 몫 → 우리 잔액에서 가스가 안 나간다.
   //  · "x402-direct" = **우리가 직접 올린다**(가스가 곧 USDC 인 체인). 결제액 + 가스가 우리 잔액에서 나간다.
   // 표시(제목·리소스 URL)는 둘이 같고, **잔액 검사만 갈린다** — 그게 실제로 다른 유일한 사실이다.
@@ -115,11 +115,11 @@ export function PaymentApprovalModal({
   const haveUnits = haveStr != null ? toBaseUnits(haveStr, decimals) : null;
   // 가스가 곧 USDC 인 체인(Arc)에선 **보낼 금액과 가스가 같은 잔액에서 나간다** → 잔액을 딱 맞게
   // 보내면 가스를 못 내 체인에서 실패한다. 보내기 화면은 이미 여유분을 빼는데(SendCard) 승인 창은
-  // 안 빼서, MCP `request_payment` 로 온 「잔액 전부」가 이 검사만 통과하고 실패했다(개발 50 이월).
+  // 안 빼서, MCP `request_payment` 로 온 「잔액 전부」가 이 검사만 통과하고 실패했다.
   //
   // **서명만 하는 x402 엔 안 건다** — 온체인 제출·가스가 페이실리테이터 몫이라 우리 가스가 안 나간다.
   // 여기에 여유분을 걸면 낼 수 있는 결제를 막는다. 🔴 반대로 **직접 제출(x402-direct)엔 건다**
-  // (개발 64) — 그 갈래는 우리가 올리므로 송금과 똑같이 가스가 이 잔액에서 나간다.
+  // — 그 갈래는 우리가 올리므로 송금과 똑같이 가스가 이 잔액에서 나간다.
   const reserveUnits =
     isX402Sign || request.token === "ETH"
       ? 0n
@@ -197,7 +197,7 @@ export function PaymentApprovalModal({
           {chain.name}
           {!chain.testnet && t(" · 실제 자금", " · real funds")}
         </div>
-        {/* 어느 계정에서 나가는지 (개발 54) — 계정이 둘 이상일 때만 말한다(하나면 말할 게 없다).
+        {/* 어느 계정에서 나가는지 — 계정이 둘 이상일 때만 말한다(하나면 말할 게 없다).
             각인된 주소가 이 지갑 계정이 아니면 주소를 그대로 보인다 — 승인은 어차피 백엔드가 막는다. */}
         {request.from && (multiAccount || !fromAccount) && (
           <p className="mt-1 flex items-center gap-1 text-[11px] text-[var(--color-ink-300)]">
@@ -237,7 +237,7 @@ export function PaymentApprovalModal({
             <ArrowUpRight size={12} />
             {shortenAddress(request.to)}
           </p>
-          {/* 신뢰 여부 (Session 16) — 보호자가 승인 판단에 쓰는 핵심 신호 */}
+          {/* 신뢰 여부 — 보호자가 승인 판단에 쓰는 핵심 신호 */}
           {trusted === true && (
             <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--color-ink-300)]">
               <ShieldCheck size={11} />
@@ -259,10 +259,10 @@ export function PaymentApprovalModal({
               )}
             </p>
           )}
-          {/* ERC-8004 대조 (개발 47) — AI 가 에이전트 번호를 준 결제에만 붙는다.
+          {/* ERC-8004 대조 — AI 가 에이전트 번호를 준 결제에만 붙는다.
               번호가 없으면 아무것도 안 붙고 창은 예전 그대로다: 말할 사실이 있을 때만 말한다. */}
           {request.agent && <AgentTrustLines agent={request.agent} />}
-          {/* 🔴 이 줄은 **이 결제가 어떻게 나가는가**를 말한다 — x402 라고 다 같지 않다(개발 64).
+          {/* 🔴 이 줄은 **이 결제가 어떻게 나가는가**를 말한다 — x402 라고 다 같지 않다.
               서명 갈래는 우리 가스가 안 나가고, 직접 제출 갈래는 지갑이 그 자리에서 올린다.
               한 승인 화면에 「가스 없음」과 「수수료도 이 잔액에서 나가요」가 같이 뜨면 사람이 무엇을
               믿어야 할지 모른다 — 말은 한 자리에서 한 번만 한다. */}
@@ -411,7 +411,7 @@ function comparison(agent: AgentTrust): { warn: boolean; text: string } {
   return { warn: false, text: t("대조할 값 없음", "nothing to compare") };
 }
 
-/** 온체인 기록 대조 (개발 47). 조용한 결과는 **한 줄**, 어긋난 결과만 경고 줄을 하나 더 쓴다.
+/** 온체인 기록 대조. 조용한 결과는 **한 줄**, 어긋난 결과만 경고 줄을 하나 더 쓴다.
  *
  *  일부러 뺀 것 둘 —
  *  ① 등록 문서의 자기신고 **이름**: 사람 눈앞에 이름을 크게 띄우는 순간 그게 사칭의 통로가 된다
@@ -436,12 +436,12 @@ function AgentTrustLines({ agent }: { agent: AgentTrust }) {
   }
 
   const cmp = comparison(agent);
-  // 🔴 **대조가 실제로 일어났을 때만** 기재 도메인을 보여준다 (코덱스 개발51 4차 P1).
+  // 🔴 **대조가 실제로 일어났을 때만** 기재 도메인을 보여준다.
   // `uri_domain` 은 등록 문서가 놓인 호스트 = **등록자가 고른 문자열**이다. 등록은 무허가라
   // 누구나 `coinbase.com` 짜리 문서를 올려 두고 자기 지갑을 등록할 수 있다. 직접 송금엔
   // 대조할 URL 이 없어(`resource_domain` 이 빈 값) 아무것도 안 맞춰 봤는데, 그 이름을 승인 창에
   // 띄우면 「온체인 기재 · #42 · coinbase.com · 주소 일치」가 되어 **사칭의 통로**가 된다.
-  // 같은 이유로 이름(declared_name)을 안 쓰기로 한 개발 47 결정과 한 줄기다.
+  // 같은 이유로 이름(declared_name)을 안 쓰기로 한 결정과 한 줄기다.
   // (CLI 의 agent_line 엔 같은 규칙을 넣어 뒀는데 창에는 빠져 있었다.)
   const domainCompared = agent.domain_check === "match" || agent.domain_check === "differs";
   return (

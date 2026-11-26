@@ -30,9 +30,9 @@ export function BalanceCard({
   return (
     <motion.section {...enter} className={cn(cardBase, "px-8 py-10")}>
       <div className="flex items-center justify-between">
-        {/* 개발 54 는 여기(「총 잔액」 라벨 자리)에 계정 칩을 뒀지만, 11px 회색이라 «라벨»로
-            읽혀 아무도 누를 생각을 안 했다(개발 59 실사용). 계정은 화면 맨 위 헤더로 옮겼고
-            여기는 비운다 — 라벨을 다시 채우는 건 개발 54 가 「숫자가 잔액인 건 자명하다」고
+        {/* 예전엔 여기(「총 잔액」 라벨 자리)에 계정 칩을 뒀지만, 11px 회색이라 «라벨»로
+            읽혀 아무도 누를 생각을 안 했다(실사용). 계정은 화면 맨 위 헤더로 옮겼고
+            여기는 비운다 — 라벨을 다시 채우는 건 「숫자가 잔액인 건 자명하다」고
             뺀 것을 되돌리는 일이라 하지 않는다. */}
         <span aria-hidden />
         <button

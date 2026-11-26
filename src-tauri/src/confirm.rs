@@ -1,17 +1,17 @@
-// 내역의 결말을 체인에서 확인한다 (개발 71 — 개발 64·66 「다음」 이월 셋을 한 틀로).
+// 내역의 결말을 체인에서 확인한다.
 //
 // 내역은 **보낸 순간** 적힌다. 그 뒤에 체인에서 벌어진 일은 여태 아무도 되돌아보지 않았다:
-//   · "sent"     — 제출은 받혔는데 체인에서 **되돌려졌을(revert)** 수 있다. 그래도 내역은 「보냄」, 오늘 한도는 깎인 채였다
-//                  (개발 64 opus·코덱스 공통 이월). 되돌려진 결제는 돈이 안 나갔다(가스만) — 한도를 돌려줘야 맞다.
-//   · "unknown"  — 제출이 받혔는지 모른 채 끝났다(개발 66). 나중에 영수증이 생겨도 「확인 필요」로 영영 남았다.
+//   · "sent"     — 제출은 받혔는데 체인에서 **되돌려졌을(revert)** 수 있다. 그래도 내역은 「보냄」, 오늘 한도는 깎인 채였다.
+//                  되돌려진 결제는 돈이 안 나갔다(가스만) — 한도를 돌려줘야 맞다.
+//   · "unknown"  — 제출이 받혔는지 모른 채 끝났다. 나중에 영수증이 생겨도 「확인 필요」로 영영 남았다.
 //   · "signed"   — x402 서명만 하고 정산은 페이실리테이터 몫인데, 정산 결과가 MCP 로 안 돌아오면(응답 유실·MCP 가 죽음)
 //                  「정산 대기」로 영영 남았고 한도도 깎인 채였다. 인가의 유효 시간이 지난 뒤 `authorizationState` 를
-//                  체인에 물으면 **쓰였는지 아닌지가 확정**된다(개발 66 「다음」 4번).
+//                  체인에 물으면 **쓰였는지 아닌지가 확정**된다.
 //
 // 🔴 **판단은 GUI 가 체인에서 직접 본 것으로만 한다.** MCP 가 「revert 했다」고 말하는 걸 믿고 한도를 돌려주면 그게
-// 한도 우회 구멍이 된다(개발 64 코덱스). 여기서 묻는 RPC 는 사용자가 정한 그 RPC 이고, 체인 ID 부터 대조한다.
+// 한도 우회 구멍이 된다. 여기서 묻는 RPC 는 사용자가 정한 그 RPC 이고, 체인 ID 부터 대조한다.
 //
-// 한도 환불은 결말 쓰기와 **따로**, 장부에서 기록마다 한 번이다(`refund_pass` → `limits::refund_once`, 개발 71 코덱스 2·3차) —
+// 한도 환불은 결말 쓰기와 **따로**, 장부에서 기록마다 한 번이다(`refund_pass` → `limits::refund_once`) —
 // 결말이 사본 둘에 걸쳐 원자적으로 안 써져도 두 번 주지도, 영영 안 주지도 않는다.
 
 use alloy::primitives::{Address, B256};
@@ -46,7 +46,7 @@ fn rotate_take<T>(mut list: Vec<T>, offset: usize, n: usize) -> Vec<T> {
 const LOOKBACK_SECS: u64 = 7 * 86_400;
 /// 보낸 직후엔 아직 채굴 전이다 — 이만큼 지난 뒤부터 영수증을 묻는다.
 const MINE_GRACE_SECS: u64 = 15;
-/// x402 서명의 유효 시간 — 모든 서명이 이 값이다(개발 71 에 `valid_secs` 인자를 없애 못박았다 — 긴 인가를 「만료」로 오판해 환불하지 않게).
+/// x402 서명의 유효 시간 — 모든 서명이 이 값이다.
 const SIGN_VALID_SECS: u64 = crate::x402::DEFAULT_VALID_SECS;
 /// 유효 시간이 끝난 뒤 더 기다리는 여유 — RPC 노드가 몇 블록 늦어도 「안 쓰였다」로 잘못 읽지 않게.
 const SIGN_EXPIRY_MARGIN_SECS: u64 = 300;
@@ -84,8 +84,8 @@ fn ask_for(e: &HistoryEntry, now: u64) -> Option<Ask> {
         "sent" | "unknown" if now - e.ts >= MINE_GRACE_SECS => {
             e.detail.parse().ok().map(Ask::Receipt)
         }
-        // 「정산 실패」도 묻는다(개발 73, 코덱스 1차 P1) — 서버가 실패라고 해도 서명은 유효 시간 동안 살아 있어 누가 정산할 수 있다.
-        // 「정산됨」도 묻는다(개발 80, 코덱스 1차 P1) — 판매자의 말일 뿐이라, 안 쓰인 서명이 영영 「정산됨」으로 남을 수 있었다.
+        // 「정산 실패」도 묻는다 — 서버가 실패라고 해도 서명은 유효 시간 동안 살아 있어 누가 정산할 수 있다.
+        // 「정산됨」도 묻는다 — 판매자의 말일 뿐이라, 안 쓰인 서명이 영영 「정산됨」으로 남을 수 있었다.
         "signed" | "settle_failed" | "settled" if now - e.ts > SIGN_VALID_SECS + SIGN_EXPIRY_MARGIN_SECS => {
             e.detail.parse().ok().map(Ask::AuthUsed)
         }
@@ -120,7 +120,7 @@ pub(crate) fn apply_verdict(e: &mut HistoryEntry, v: Verdict) -> (bool, bool) {
     }
     e.status = verdict_status(v).into();
     e.checked = true;
-    // 체인이 「안 쓰였다」고 했으면 판매자가 준 정산 tx 는 거짓이다 — 링크로 남기지 않는다(개발 80).
+    // 체인이 「안 쓰였다」고 했으면 판매자가 준 정산 tx 는 거짓이다 — 링크로 남기지 않는다.
     if v == Verdict::AuthExpired {
         e.settle_tx.clear();
     }
@@ -135,7 +135,7 @@ fn refund_day(ts: u64, now: u64) -> Option<u64> {
     (day == now / 86_400 && ts.saturating_sub(300) / 86_400 == day).then_some(day)
 }
 
-/// 이 서명이 **체인 시각으로** 이 시각을 넘긴 블록에서만 「안 쓰였다 = 만료」를 확정한다 (개발 73, 코덱스 1차 P1).
+/// 이 서명이 **체인 시각으로** 이 시각을 넘긴 블록에서만 「안 쓰였다 = 만료」를 확정한다.
 /// `validBefore` = 서명 시각 + 유효 시간이고 서명 시각 ≤ 기록 시각이라, 기록 시각 + 유효 시간 + 여유는 그보다 늦다.
 /// 내 시계만 보면 시계가 앞서거나 RPC 가 뒤처졌을 때 아직 쓰일 수 있는 서명을 「안 나감」으로 적고 한도를 돌려줬다.
 fn auth_deadline(e: &HistoryEntry) -> u64 {
@@ -203,9 +203,9 @@ async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
             }
         }
     }
-    // 후보는 **전부** 모은다(코덱스 2차 P2 — 상한을 두면 그 앞쪽이 끝내 안 풀릴 때 뒤가 순환에 못 든다). 최근 일주일의
+    // 후보는 **전부** 모은다(상한을 두면 그 앞쪽이 끝내 안 풀릴 때 뒤가 순환에 못 든다). 최근 일주일의
     // 미확정 기록뿐이라 많아야 몇백 건이다.
-    // 한 차례에 묻는 건 MAX_PER_TICK 건 — 시작 자리를 차례마다 돌린다(개발 73, 코덱스 1차 P2). 늘 앞에서부터 고르면 영수증이
+    // 한 차례에 묻는 건 MAX_PER_TICK 건 — 시작 자리를 차례마다 돌린다. 늘 앞에서부터 고르면 영수증이
     // 끝내 안 나오는 앞쪽 12건이 매번 자리를 차지해 뒤쪽 기록은 영영 확인되지 않았다(환불도 없이).
     let jobs = rotate_take(jobs, next_offset(), MAX_PER_TICK);
     // 환불은 RPC 없이 장부만 본다 — 체인 확인보다 먼저, 매 차례(지난 차례에 결말만 적고 못 준 것까지).
@@ -270,7 +270,7 @@ async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
                 }
             }
         };
-        // 환불은 여기서 하지 않는다 — 아래 `refund_pass` 가 장부에서 기록마다 한 번으로 한다(개발 71 코덱스 3차).
+        // 환불은 여기서 하지 않는다 — 아래 `refund_pass` 가 장부에서 기록마다 한 번으로 한다.
         match crate::history::apply_confirmation(job.index, &job.entry, verdict) {
             Ok(true) => fixed += 1,
             Ok(false) => {}
@@ -281,7 +281,7 @@ async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
     Ok(refunded + fixed + refund_pass(&accounts, now).await)
 }
 
-/// 이 기록의 환불 열쇠 — 고유 id, 옛 기록(개발 71 이전)은 시각·해시.
+/// 이 기록의 환불 열쇠 — 고유 id, 옛 기록(예전)은 시각·해시.
 fn refund_key(e: &HistoryEntry) -> String {
     if e.id.is_empty() {
         format!("{}:{}", e.ts, e.detail)
@@ -294,7 +294,7 @@ fn refund_key(e: &HistoryEntry) -> String {
 fn refund_due(e: &HistoryEntry, now: u64) -> Option<u64> {
     (e.checked && matches!(e.status.as_str(), "reverted" | "expired"))
         .then(|| {
-            // 예약한 날이 적혀 있으면 그 날만(개발 78) — 오늘이 아니면 그 날 장부는 이미 새로 시작했다.
+            // 예약한 날이 적혀 있으면 그 날만 — 오늘이 아니면 그 날 장부는 이미 새로 시작했다.
             if e.reserved_day != 0 {
                 (e.reserved_day == now / 86_400).then_some(e.reserved_day)
             } else {
@@ -306,8 +306,8 @@ fn refund_due(e: &HistoryEntry, now: u64) -> Option<u64> {
 
 /// 확정된 「안 나간 결제」의 한도를 돌려준다 — **기록 하나당 한 번**(`limits::refund_once` 가 장부에 열쇠를 적는다).
 ///
-/// 🔴 환불을 결말 쓰기에서 떼어 낸 이유(코덱스 개발 71 3차 P1): 결말은 사본 둘(본 파일·보관 파일)에 적히는데 두 쓰기는 원자적이지
-/// 않다. 「적는 데 성공했을 때 환불」이면 한쪽만 써진 실패에서 **영영 안 주거나**(3차) **두 번 줬다**(2차). 이제 결말이 적힌 사본이
+/// 🔴 환불을 결말 쓰기에서 떼어 낸 이유: 결말은 사본 둘(본 파일·보관 파일)에 적히는데 두 쓰기는 원자적이지
+/// 않다. 「적는 데 성공했을 때 환불」이면 한쪽만 써진 실패에서 **영영 안 주거나** **두 번 줬다**. 이제 결말이 적힌 사본이
 /// 하나라도 보이면 차례마다 여기서 장부에 묻는다 — 이미 준 열쇠면 아무 일도 없다. 내역을 쓰고 환불 전에 죽어도 다음 차례에 준다.
 async fn refund_pass(accounts: &[crate::policy::Account], now: u64) -> usize {
     let mut n = 0;
@@ -391,7 +391,7 @@ mod tests {
             Some(Ask::AuthUsed(h))
         );
         assert_eq!(ask_for(&rec(expired + 2, "signed", HASH), now), None); // 아직 쓰일 수 있다
-        // 🔴 개발 73: 서버가 「정산 실패」라고 한 서명도 체인에서 묻는다 — 서명은 살아 있다. 개발 80: 「정산됨」도.
+        // 🔴 서버가 「정산 실패」라고 한 서명도 체인에서 묻는다 — 서명은 살아 있다. 「정산됨」도.
         for st in ["settle_failed", "settled"] {
             assert_eq!(ask_for(&rec(expired, st, HASH), now), Some(Ask::AuthUsed(h)), "{st}");
         }
@@ -411,7 +411,7 @@ mod tests {
         assert_eq!(ask_for(&rec(now + 60, "sent", HASH), now), None); // 미래 시각
     }
 
-    // 🔴 개발 73(코덱스 1차 P1): 만료는 **체인 블록 시각**이 기록 시각 + 유효 + 여유를 넘긴 뒤에만.
+    // 🔴 만료는 **체인 블록 시각**이 기록 시각 + 유효 + 여유를 넘긴 뒤에만.
     #[test]
     fn expiry_judged_by_chain_time() {
         let e = rec(1_000, "signed", HASH);
@@ -421,7 +421,7 @@ mod tests {
         assert!(auth_settled_by(d + 1, &e));
     }
 
-    // 🔴 개발 73(코덱스 1차 P2): 차례마다 시작 자리를 돌려, 앞쪽이 끝내 안 풀려도 뒤쪽이 언젠가 확인된다.
+    // 🔴 차례마다 시작 자리를 돌려, 앞쪽이 끝내 안 풀려도 뒤쪽이 언젠가 확인된다.
     #[test]
     fn rotation_reaches_every_candidate() {
         let list: Vec<u32> = (0..30).collect();
@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(apply_verdict(&mut e, Verdict::AuthExpired), (true, true));
         assert_eq!(e.status, "expired");
 
-        // 🔴 개발 73: 「정산 실패」도 체인 결말로 바뀐다.
+        // 🔴 「정산 실패」도 체인 결말로 바뀐다.
         let mut e = rec(0, "settle_failed", HASH);
         assert_eq!(apply_verdict(&mut e, Verdict::AuthUsed), (true, false));
         assert_eq!(e.status, "settled");
@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(apply_verdict(&mut e, Verdict::AuthExpired), (true, true));
         assert_eq!(e.status, "expired");
 
-        // 🔴 개발 80(코덱스 1차 P1): 「정산됨」은 판매자의 말이다 — 유효 시간이 지난 블록에서 안 쓰였으면 만료로 바꾸고
+        // 🔴 「정산됨」은 판매자의 말이다 — 유효 시간이 지난 블록에서 안 쓰였으면 만료로 바꾸고
         // 한도를 돌려주며 판매자의 정산 tx 는 지운다. 쓰였으면 그대로 「정산됨」에 확인 표시만.
         let mut e = rec(0, "settled", HASH);
         e.settle_tx = "0xfake".into();
@@ -476,7 +476,7 @@ mod tests {
         assert_eq!(apply_verdict(&mut e, Verdict::Mined), (false, false));
     }
 
-    // 🔴 개발 71(코덱스 3차): 환불 대상은 체인 확인이 「안 나갔다」로 확정한 오늘 기록뿐. 열쇠는 id, 옛 기록은 시각·해시.
+    // 🔴 환불 대상은 체인 확인이 「안 나갔다」로 확정한 오늘 기록뿐. 열쇠는 id, 옛 기록은 시각·해시.
     #[test]
     fn refund_due_only_for_confirmed_unpaid_today() {
         let now = 20_000 * 86_400 + 43_200;
@@ -498,7 +498,7 @@ mod tests {
         assert_eq!(refund_key(&e), "abc");
     }
 
-    /// 🔴 개발 78(코덱스 1차 P1): 자정 전에 예약하고 다음 날 00:06 에 기록된 송금이 되돌려지면 — 예전엔 기록 시각으로
+    /// 🔴 자정 전에 예약하고 다음 날 00:06 에 기록된 송금이 되돌려지면 — 예전엔 기록 시각으로
     /// 「다음 날 예약」이라 보고 다음 날 사용액을 깎았다. 예약한 날이 적혀 있으면 그 날만 본다.
     #[test]
     fn refund_uses_reserved_day_when_recorded() {

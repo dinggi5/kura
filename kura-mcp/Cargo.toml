@@ -14,7 +14,7 @@ default-run = "kura-mcp"
 # RPC_URL / USDC_ADDRESS 등 체인 상수는 src-tauri/src/chain.rs 와 의도적으로 중복(공유 크레이트
 # 안 만드는 정책 — Tauri 빌드 위험 0). 단, ~/.jigap 파일을 **읽는 규칙**(체인 선택·계정 정규화·
 # 데이터 파일 이름·지정 RPC·조회 스위치·내역 항목 형식·URL 가리기)은 두 크레이트가 갈리면 돈이 딴 체인·딴 계정으로 가므로 shared/policy.rs 한 파일을
-# `#[path]` 모듈로 양쪽에서 컴파일한다(개발 56) — 크레이트가 아니라 여기 의존성엔 아무것도 안 붙는다.
+# `#[path]` 모듈로 양쪽에서 컴파일한다 — 크레이트가 아니라 여기 의존성엔 아무것도 안 붙는다.
 
 [dependencies]
 # MCP 서버 (공식 Rust SDK). stdio 전송 + 매크로 기반 도구 정의.
@@ -26,17 +26,17 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 schemars = "1"
 # 잔액 조회 (Base Sepolia RPC + ERC20 balanceOf). src-tauri와 동일 버전.
-# "rand" = 결제마다 새로 뽑는 clientNonce 의 엔트로피 (개발 64 — 같은 값이 두 번 나가면 체인에서 revert).
+# "rand" = 결제마다 새로 뽑는 clientNonce 의 엔트로피 (같은 값이 두 번 나가면 체인에서 revert).
 alloy = { version = "2.0.5", features = ["network", "rpc-types", "rand"] }
 # 홈 디렉터리(~/.jigap) 탐색.
 dirs = "6.0.0"
 anyhow = "1"
-# x402 HTTP 클라이언트 (Session 12): 402 응답 fetch + X-PAYMENT 재요청.
+# x402 HTTP 클라이언트: 402 응답 fetch + X-PAYMENT 재요청.
 # rustls = macOS에서 시스템 openssl 의존성 회피.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 # X-PAYMENT 헤더 base64 인코딩 (src-tauri와 동일 버전).
 base64 = "0.22"
-# x402 직접 제출(Arc)의 EIP-3009 nonce = sha256(binding ‖ clientNonce) (개발 64).
+# x402 직접 제출(Arc)의 EIP-3009 nonce = sha256(binding ‖ clientNonce).
 # 규격이 sha256 을 못박는다(상대 구현과 바이트가 같아야 한다) — keccak 으로 대신할 수 없다.
 sha2 = "0.10"
 

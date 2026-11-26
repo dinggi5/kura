@@ -1,8 +1,8 @@
-// 지갑 키 관리 (Session 2~5) — 니모닉 생성·주소 파생·비번 암호화(Argon2id + AES-256-GCM).
+// 지갑 키 관리 — 니모닉 생성·주소 파생·비번 암호화(Argon2id + AES-256-GCM).
 // 키는 ~/.jigap/wallet.enc 에 암호화 저장. 비번이 있어야만 복호화/서명 가능.
 // 기존 평문 wallet.json 은 최초 1회 마이그레이션으로 암호화 후 삭제.
 //
-// 계정 여러 개 (개발 54) — 시드는 하나, 계정은 HD 파생(m/44'/60'/0'/0/{n})으로 늘린다.
+// 계정 여러 개 — 시드는 하나, 계정은 HD 파생(m/44'/60'/0'/0/{n})으로 늘린다.
 // 백업은 여전히 12단어 하나다(그 시드에서 모든 계정이 다시 나온다). 계정 목록·활성 계정은
 // wallet.enc 의 평문 필드(주소는 공개정보)라 MCP 도 비번 없이 읽는다.
 
@@ -29,7 +29,7 @@ use crate::store::jigap_dir;
 /// 계정 라벨 최대 글자 수(사람이 붙이는 이름 — 화면 한 줄).
 const LABEL_MAX_CHARS: usize = 24;
 
-/// KDF(Argon2id) 파라미터 — wallet.enc v3 (개발 17, 메인넷 전 보안 강화).
+/// KDF(Argon2id) 파라미터 — wallet.enc v3 (메인넷 전 보안 강화).
 /// RFC 9106의 메모리 제약 환경 권장값(64 MiB, t=3). 비번 1회 입력당 ~0.5초 수준의 비용으로
 /// 오프라인 무차별 대입(파일 탈취 후 비번 추측)을 크게 비싸게 만든다.
 const KDF_M_V3: u32 = 65536; // KiB = 64 MiB
@@ -42,7 +42,7 @@ const KDF_M_V2: u32 = 19_456;
 const KDF_T_V2: u32 = 2;
 const KDF_P_V2: u32 = 1;
 
-/// 파일에서 읽은 KDF 비용의 상한(개발 78) — v3 의 4배·몇 배 위. 이보다 크면 손상으로 본다.
+/// 파일에서 읽은 KDF 비용의 상한 — v3 의 4배·몇 배 위. 이보다 크면 손상으로 본다.
 const KDF_M_MAX: u32 = 262_144; // KiB = 256 MiB
 const KDF_T_MAX: u32 = 10;
 const KDF_P_MAX: u32 = 4;
@@ -63,7 +63,7 @@ pub(crate) struct WalletInfo {
     address: String,
 }
 
-/// 계정 하나 (개발 54) — 같은 시드의 HD 파생 인덱스 + 그 주소. 주소는 공개정보라 평문이고,
+/// 계정 하나 — 같은 시드의 HD 파생 인덱스 + 그 주소. 주소는 공개정보라 평문이고,
 /// 비번 없이 잔액·QR·MCP 상태에 쓴다. 라벨은 사람이 붙이는 이름(빈 값 = 화면이 「계정 N」으로).
 /// MCP 와 같은 타입(shared/policy.rs) — wallet.enc 의 항목을 두 프로세스가 같은 모양으로 읽는다.
 pub(crate) use crate::policy::Account;
@@ -75,7 +75,7 @@ pub(crate) use crate::policy::Account;
 #[derive(Serialize)]
 pub(crate) struct WalletStatus {
     state: String,
-    /// **활성 계정**의 주소 (개발 54). 잔액·받기·보내기 화면이 이 주소를 쓴다.
+    /// **활성 계정**의 주소. 잔액·받기·보내기 화면이 이 주소를 쓴다.
     address: Option<String>,
     /// 시드 백업 완료 여부 (encrypted 상태일 때만 의미 있음).
     backed_up: bool,
@@ -86,7 +86,7 @@ pub(crate) struct WalletStatus {
 }
 
 /// 아직 암호화 지갑이 없는가 (= 첫 화면이 설정/가져오기여야 하는가).
-/// 메뉴바 앱은 평소엔 조용히 트레이에만 있지만, 첫 실행에는 팝오버를 띄워야 한다(개발 26).
+/// 메뉴바 앱은 평소엔 조용히 트레이에만 있지만, 첫 실행에는 팝오버를 띄워야 한다.
 /// 읽기에 실패하면 보수적으로 true — 안내 화면을 띄우는 쪽이 안전하다.
 pub(crate) fn needs_setup() -> bool {
     get_wallet_status()
@@ -114,7 +114,7 @@ pub(crate) struct EncryptedWallet {
     kdf_t: u32,
     #[serde(default = "default_kdf_p")]
     kdf_p: u32,
-    /// 계정 목록 (개발 54). 옛 파일엔 없다 → `accounts()` 가 계정 0(= `address`) 하나로 정규화.
+    /// 계정 목록. 옛 파일엔 없다 → `accounts()` 가 계정 0(= `address`) 하나로 정규화.
     /// 계정 0 은 여기 있든 없든 `address` 가 정본이다(옛 빌드도 그 필드를 읽는다).
     #[serde(default)]
     accounts: Vec<Account>,
@@ -180,7 +180,7 @@ fn derive_address(phrase: &str) -> Result<String, String> {
 }
 
 tokio::task_local! {
-    /// 한 작업(송금/서명/승인) 동안 고정된 계정 인덱스 (개발 54). chain.rs 의 PINNED_CHAIN 과
+    /// 한 작업(송금/서명/승인) 동안 고정된 계정 인덱스. chain.rs 의 PINNED_CHAIN 과
     /// 같은 처방 — 승인 도중 사용자가 계정을 바꿔도 **서명하는 키와 내역이 적히는 파일이
     /// 요청의 계정에 머문다**. 안 묶으면 「화면 계정 ≠ 돈 나가는 계정」이 된다.
     static PINNED_ACCOUNT: u32;
@@ -222,7 +222,7 @@ pub(crate) fn active_account() -> Result<Account, String> {
         })
 }
 
-/// **계정별로도** 분리하는 데이터 파일 이름 (개발 54) — 지금은 내역(history)만.
+/// **계정별로도** 분리하는 데이터 파일 이름 — 지금은 내역(history)만.
 /// 체인 접미(chain_file)에 계정 접미를 덧붙인다: 계정 0 은 **기존 이름 그대로**(무손실),
 /// 그 외는 `-a{n}`("history-a2.json", "history-8453-a2.json"). 한도 장부·신뢰 주소는 일부러
 /// 계정 공용이다 — 계정을 하나 더 만드는 것으로 일일 한도가 두 배가 되면 가드레일이 아니다.
@@ -244,7 +244,7 @@ fn derive_key(
     p: u32,
 ) -> Result<Zeroizing<[u8; 32]>, String> {
     use argon2::{Algorithm, Params, Version};
-    // 파일에 적힌 비용을 그대로 믿지 않는다(개발 78, 코덱스 1차) — `kdf_m` 이 터무니없이 크면 Argon2 가 그만큼을
+    // 파일에 적힌 비용을 그대로 믿지 않는다 — `kdf_m` 이 터무니없이 크면 Argon2 가 그만큼을
     // 한 번에 할당하다 오류를 돌려주기 전에 프로세스가 죽는다. 우리가 쓰는 v2·v3 값보다 넉넉히 위에서 끊는다.
     if m > KDF_M_MAX || t > KDF_T_MAX || p > KDF_P_MAX {
         return Err(ts!(
@@ -332,7 +332,7 @@ pub(crate) fn decrypt_wallet(
     let key = derive_key(password, &salt, w.kdf_m, w.kdf_t, w.kdf_p)?;
     let cipher = Aes256Gcm::new_from_slice(&*key)
         .map_err(|e| tf!("암호기 생성 실패: {e}", "Couldn't set up encryption: {e}"))?;
-    // 🔴 `Nonce::from_slice` 는 길이가 12 가 아니면 **패닉**한다(개발 76, 코덱스 1차 P0) — JSON 모양만 맞는 깨진 wallet.enc
+    // 🔴 `Nonce::from_slice` 는 길이가 12 가 아니면 **패닉**한다 — JSON 모양만 맞는 깨진 wallet.enc
     // (`"nonce": ""` 등)가 잠금 해제·백업·결제에서 앱을 죽였다. 길이를 먼저 본다.
     if nonce_bytes.len() != 12 {
         return Err(ts!(
@@ -356,7 +356,7 @@ pub(crate) fn decrypt_wallet(
         })
 }
 
-/// 🔴 **wallet.enc 의 읽기-수정-쓰기를 한 줄로 세운다** (개발 70, 코덱스 1차 P1). 계정 추가·전환·이름·백업 표시·
+/// 🔴 **wallet.enc 의 읽기-수정-쓰기를 한 줄로 세운다**. 계정 추가·전환·이름·백업 표시·
 /// KDF 업그레이드가 각자 파일을 통째로 읽고 고쳐 통째로 쓴다 — 특히 업그레이드는 송금 스레드에서 1초 안팎의 KDF 를
 /// 돈 뒤에 쓰므로, 그 사이 화면에서 한 계정 추가·전환을 옛 사본으로 덮어 계정이 앱에서 사라졌다.
 /// wallet.enc 를 쓰는 건 이 프로세스(GUI)뿐이라 프로세스 안 잠금이면 된다(MCP 는 읽기만).
@@ -369,11 +369,11 @@ fn wallet_guard() -> std::sync::MutexGuard<'static, ()> {
 
 /// 암호화된 지갑을 디스크에 저장 (소유자만 읽기/쓰기, 원자 교체 —
 /// mark_backed_up 등 재작성 중 크래시로 지갑 파일이 깨지면 키 유실이라 치명적).
-/// wallet.enc 는 키 그 자체라 **디스크까지 내린다**(개발 79, 코덱스 1차 P0) — 예전엔 rename 만 해서, 전원이 나가면 새 지갑·
+/// wallet.enc 는 키 그 자체라 **디스크까지 내린다** — 예전엔 rename 만 해서, 전원이 나가면 새 지갑·
 /// 새 계정·KDF 업그레이드가 빈 파일로 돌아갈 수 있었다. 디렉터리 동기화만 실패한 경우(`NotDurable`)는 새 내용이 이미
 /// 제자리라 성공으로 친다 — 실패로 돌리면 「이미 지갑이 있다」와 엉킨다. 그 구분이 필요한 곳(평문 원본 삭제)은 `_strict`.
 ///
-/// 디렉터리 동기화만 실패했으면 한 번 더 해 본다(개발 79 2차) — 그래도 안 되면 성공으로 두고 남긴다. 파일 자체는 동기화했고
+/// 디렉터리 동기화만 실패했으면 한 번 더 해 본다 — 그래도 안 되면 성공으로 두고 남긴다. 파일 자체는 동기화했고
 /// APFS 에서 디렉터리 fsync 실패는 사실상 안 생긴다. 실패로 돌리면 새 지갑이 「만들었는데 실패」가 돼 다시 만들 수도 없다.
 fn write_encrypted(w: &EncryptedWallet) -> Result<(), String> {
     match write_encrypted_strict(w) {
@@ -397,7 +397,7 @@ fn write_encrypted_strict(w: &EncryptedWallet) -> Result<(), crate::store::Durab
     write_wallet_file(w, true)
 }
 
-/// **새** 지갑을 내건다 — 이미 wallet.enc 가 있으면 실패한다(개발 80, 코덱스 1차 P0). 만들기·가져오기·평문 이전만 쓴다:
+/// **새** 지갑을 내건다 — 이미 wallet.enc 가 있으면 실패한다. 만들기·가져오기·평문 이전만 쓴다:
 /// 「없나 보고 쓰기」 사이에 다른 앱이 먼저 만들었으면 그 시드를 덮지 않는다. 실패 구분은 `write_encrypted_strict` 와 같다.
 fn create_encrypted_strict(w: &EncryptedWallet) -> Result<(), crate::store::DurableError> {
     write_wallet_file(w, false)
@@ -458,7 +458,7 @@ fn upgraded_wallet(w: &EncryptedWallet, phrase: &str, password: &str) -> Option<
 /// 실패해도 조용히 넘어간다 — 업그레이드는 부가 기능, 잠금 해제를 막으면 안 된다.
 /// (write_encrypted = 원자 교체라 도중 크래시에도 기존 파일이 깨지지 않는다.)
 ///
-/// 재암호화(KDF)는 잠금 밖에서 하고, 쓰기 직전에 잠금 안에서 **최신 파일을 다시 읽는다**(개발 70, 코덱스 1차 P1):
+/// 재암호화(KDF)는 잠금 밖에서 하고, 쓰기 직전에 잠금 안에서 **최신 파일을 다시 읽는다**:
 /// 그새 바뀐 계정 목록·활성·백업 표시를 싣고, 암호문이 달라졌으면(다른 시드를 가져왔다·이미 업그레이드됐다) 쓰지 않는다.
 pub(crate) fn maybe_upgrade_kdf(w: &EncryptedWallet, phrase: &str, password: &str) {
     let Some(nw) = upgraded_wallet(w, phrase, password) else {
@@ -550,12 +550,12 @@ pub(crate) fn get_wallet_status() -> Result<WalletStatus, String> {
     })
 }
 
-/// 승인 대기 중인 AI 결제가 있으면 계정을 못 바꾼다 (개발 54). 요청은 그 순간의 계정으로
+/// 승인 대기 중인 AI 결제가 있으면 계정을 못 바꾼다. 요청은 그 순간의 계정으로
 /// 각인돼 있어(MCP 가 `from` 을 적는다) 바꾼 뒤 승인하면 어차피 거절된다 — 거절될 전환을
 /// 허용해 「승인 창엔 계정 1, 화면엔 계정 2」를 잠깐이라도 만들 이유가 없다. 먼저 처리(또는
 /// 거부)하고 바꾸면 된다. 만료된 요청은 막지 않는다(live_request).
 ///
-/// 예외 = **요청이 각인한 바로 그 계정으로 가는 전환**(코덱스 개발54 1차 P2). 이 검사와 파일
+/// 예외 = **요청이 각인한 바로 그 계정으로 가는 전환**. 이 검사와 파일
 /// 쓰기 사이에 MCP 가 요청을 만들 수 있다(프로세스가 달라 잠글 수 없다) — 그러면 요청은 옛
 /// 계정으로 각인된 채 활성은 새 계정이라 승인마다 거절되고, 전환도 막혀 거부밖에 못 한다.
 /// 각인 계정으로 돌아가는 건 그 어긋남을 **푸는** 전환이라 허용한다(그러면 승인이 된다).
@@ -594,7 +594,7 @@ pub(crate) fn add_account(password: String) -> Result<WalletStatus, String> {
         label: String::new(),
     });
     w.accounts = accounts;
-    // 비번 검증(KDF, 0.5초+) 동안 MCP 가 요청을 만들었을 수 있다(코덱스 개발54 2차 P2). 그 요청은
+    // 비번 검증(KDF, 0.5초+) 동안 MCP 가 요청을 만들었을 수 있다. 그 요청은
     // 옛 계정으로 각인돼 있는데 여기서 활성을 새 계정으로 바꾸면 승인 창이 계정 칩을 덮어 사용자는
     // 거부밖에 못 한다. 활성을 바꾸기 직전에 한 번 더 본다 — 창을 좁힐 뿐 없애진 못한다(프로세스가
     // 달라 잠글 수 없다). 남은 틈은 승인 시 ensure_request_account 가 잡는다.
@@ -718,7 +718,7 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
     }
 
     let w = encrypt_wallet(&mnemonic, &derived, &password)?;
-    // 🔴 평문 원본은 유일한 사본일 수 있다 — 암호화본이 **디스크까지** 내려가고 다시 읽어 풀린 뒤에만 지운다(개발 79, 코덱스 1차 P0).
+    // 🔴 평문 원본은 유일한 사본일 수 있다 — 암호화본이 **디스크까지** 내려가고 다시 읽어 풀린 뒤에만 지운다.
     // 디렉터리 동기화가 실패했으면 원본을 남긴다(다음 실행은 암호화본을 쓰고, 평문은 사람이 지울 때까지 남는다 — 키를 잃는 것보다 낫다).
     create_encrypted_strict(&w).map_err(|e| match e {
         crate::store::DurableError::NotWritten(e) | crate::store::DurableError::NotDurable(e) => e,
@@ -951,7 +951,7 @@ mod tests {
         assert!(upgraded_wallet(&v3, phrase, "pw").is_none());
     }
 
-    /// 🔴 개발 70(코덱스 1차 P1): 업그레이드가 KDF 를 도는 사이 계정이 추가·전환됐으면 그 최신 목록을 싣고,
+    /// 🔴 업그레이드가 KDF 를 도는 사이 계정이 추가·전환됐으면 그 최신 목록을 싣고,
     /// 그새 다른 지갑을 가져왔거나 이미 업그레이드됐으면 쓰지 않는다.
     #[test]
     fn upgrade_carries_latest_metadata_or_skips() {
@@ -1048,7 +1048,7 @@ mod tests {
         assert!(build_imported_wallet("", "pw").is_err());
     }
 
-    // HD 파생 인덱스 (개발 54): 하드햇 기본 니모닉의 1·2번 계정 = 메타마스크와 같은 순서.
+    // HD 파생 인덱스: 하드햇 기본 니모닉의 1·2번 계정 = 메타마스크와 같은 순서.
     // 여기가 어긋나면 «이 12단어를 다른 지갑에 넣어도 같은 계정이 나온다»는 약속이 깨진다.
     #[test]
     fn derive_hardhat_accounts_by_index() {
@@ -1150,7 +1150,7 @@ mod tests {
         assert_eq!(v3.active_account().address, "0xOne");
     }
 
-    /// 🔴 **실제 파일 경로를 타는 계정 흐름 하네스** (개발 54). `HOME` 을 임시 폴더로 바꿔
+    /// 🔴 **실제 파일 경로를 타는 계정 흐름 하네스**. `HOME` 을 임시 폴더로 바꿔
     /// 이 프로세스의 `~/.jigap` 을 격리한 뒤, 가져오기 → 계정 추가 → 전환 → 요청 계정 대조 →
     /// 계정별 내역 파일 → 정산 교차 반영 → 대기 중 전환 차단을 실물로 돈다.
     ///
@@ -1247,7 +1247,7 @@ mod tests {
         switch_account(0).unwrap();
         assert!(crate::ipc::ensure_request_account(&req).is_ok());
         assert_eq!(crate::ipc::request_account_index(&req), 0);
-        switch_account(2).unwrap(); // 활성이 0 이 아니면 옛 요청은 거절 (코덱스 1차 P1)
+        switch_account(2).unwrap(); // 활성이 0 이 아니면 옛 요청은 거절
         assert!(crate::ipc::ensure_request_account(&req).is_err());
         switch_account(0).unwrap();
 
@@ -1280,7 +1280,7 @@ mod tests {
         assert!(!dir.join("x402_settlements.json").exists());
 
         // ⑩ 승인 대기 중엔 전환·추가를 막는다 — 단 **요청이 각인한 계정으로 돌아가는 전환**은
-        //    허용(코덱스 1차 P2: 전환과 요청 생성이 경합해 옛 계정으로 각인된 요청의 탈출구).
+        //    허용.
         //    활성 1 인 채로 계정 0 각인 요청이 놓인 상황을 만든다.
         switch_account(1).unwrap();
         req.from = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266".into();
@@ -1310,7 +1310,7 @@ mod tests {
     }
 
     // 같은 입력이라도 매번 솔트/논스가 달라 암호문이 달라야 한다.
-    // ── wallet.enc 저장 실패 갈래 (개발 79·80 → 테스트는 개발 82, `store::test_dir` 로 처음 밟는다) ──────────────
+    // ── wallet.enc 저장 실패 갈래 ──────────────
 
     const HARDHAT: &str = "test test test test test test test test test test test junk";
 
@@ -1338,7 +1338,7 @@ mod tests {
         assert_eq!(decrypt_wallet(&read_encrypted().unwrap(), "pw").unwrap().as_str(), HARDHAT);
     }
 
-    /// 🔴 개발 80(코덱스 1차 P0) — 새 지갑은 있는 wallet.enc 를 덮지 않는다. 「없나 보고 쓰기」 사이에 다른 앱이 먼저 만든 경우도
+    /// 🔴 새 지갑은 있는 wallet.enc 를 덮지 않는다. 「없나 보고 쓰기」 사이에 다른 앱이 먼저 만든 경우도
     /// (`create_encrypted` 를 바로 불러) 막힌다. 새로 만들 때 동기화만 실패하면 성공으로 친다.
     #[test]
     fn new_wallet_never_overwrites_wallet_enc() {
@@ -1356,7 +1356,7 @@ mod tests {
         assert!(decrypt_wallet(&read_encrypted().unwrap(), "pw").is_ok());
     }
 
-    /// 🔴 개발 79(코덱스 1차 P0) — 평문 wallet.json 은 유일한 사본일 수 있다. 암호화본이 **디스크까지** 내려가고 다시 풀린 뒤에만 지운다.
+    /// 🔴 평문 wallet.json 은 유일한 사본일 수 있다. 암호화본이 **디스크까지** 내려가고 다시 풀린 뒤에만 지운다.
     #[test]
     fn migrate_keeps_plaintext_unless_encrypted_copy_is_durable() {
         let legacy = format!(
@@ -1390,7 +1390,7 @@ mod tests {
         assert_ne!(a.salt, b.salt);
     }
 
-    /// 🔴 개발 78(코덱스 1차): 파일에 적힌 KDF 비용이 터무니없으면 할당하지 않고 거절한다.
+    /// 🔴 파일에 적힌 KDF 비용이 터무니없으면 할당하지 않고 거절한다.
     #[test]
     fn absurd_kdf_cost_is_refused_before_allocating() {
         assert!(derive_key("pw", &[0u8; 16], u32::MAX, 3, 1).is_err());

@@ -1,4 +1,4 @@
-// AI 연결 (개발 35) — Claude 데스크톱/Claude Code 연결을 앱 밖(릴리스 페이지·터미널)이
+// AI 연결 — Claude 데스크톱/Claude Code 연결을 앱 밖(릴리스 페이지·터미널)이
 // 아니라 앱 안에서 끝낸다.
 //
 //   Claude 데스크톱: 앱 Resources 에 동봉한 확장(kura.mcpb)을 열면 설치 다이얼로그가 뜬다.
@@ -26,7 +26,7 @@ pub(crate) struct ConnectStatus {
     /// Claude 데스크톱에 Kura 확장이 설치돼 있는지 — 확장 폴더의 manifest 를 읽는
     /// 최선 노력 감지. 폴더 구조가 바뀌면 false 로 남을 수 있다(연결 배지가 보완).
     pub(crate) desktop_ext_installed: bool,
-    /// 확장은 깔려 있는데 Claude 데스크톱 설정에서 **꺼 둔** 상태 (개발 74). 이때는 「준비됨」이 아니다 —
+    /// 확장은 깔려 있는데 Claude 데스크톱 설정에서 **꺼 둔** 상태. 이때는 「준비됨」이 아니다 —
     /// Claude 를 켜도 우리를 안 띄운다. 설정 파일을 못 읽으면 false(꺼졌다고 단정하지 않는다).
     pub(crate) desktop_ext_disabled: bool,
     /// 찾아낸 claude CLI 절대경로. 없으면 None → 프론트가 수동 명령 복사로 안내.
@@ -48,14 +48,14 @@ pub(crate) struct ConnectStatus {
     /// 지금 실행 중인 이 앱의 버전.
     pub(crate) app_version: String,
     /// 임시 위치에서 실행 중이라 **설치본** 경로를 등록하게 되는데, 그 설치본이 지금
-    /// 실행 중인 이 앱과 **다른 버전**일 때 그 버전 문자열 (코덱스 개발38 2차 P2).
+    /// 실행 중인 이 앱과 **다른 버전**일 때 그 버전 문자열.
     /// 등록될 kura-mcp 는 그 설치본 안의 것이라, 사용자가 보고 있는 화면(이 앱)과
     /// 실제로 AI 에 붙을 바이너리가 갈린다 — 파일 IPC(~/.jigap)가 어긋날 수 있다.
     /// 같거나·임시 실행이 아니거나·버전을 못 읽으면 None.
     pub(crate) installed_version_mismatch: Option<String>,
 }
 
-/// 등록 대행 실패를 프론트에 넘기는 모양 (코덱스 개발38 2차 P2).
+/// 등록 대행 실패를 프론트에 넘기는 모양.
 ///
 /// 문자열 하나로 넘기던 걸 쪼갠 이유: 실패 화면이 안내하는 수동 명령은
 /// `claude mcp remove …; claude mcp add …` 시퀀스다(bare add 는 "already exists" 로
@@ -78,10 +78,10 @@ fn shell_single_quote(s: &str) -> String {
 }
 
 /// 임시 실행 위치인가 — App Translocation(/private/var/folders/…)과 DMG 마운트.
-/// 이 경로를 등록하면 마운트 해제·재실행 순간 죽는 등록이 남는다(코덱스 개발35 3차).
+/// 이 경로를 등록하면 마운트 해제·재실행 순간 죽는 등록이 남는다.
 ///
 /// /Volumes 프리픽스만으로 자르면 외장 SSD·2차 볼륨에 설치한 정상 사용자까지
-/// 거부한다(코덱스 개발38 1차) — DMG 는 읽기 전용으로 마운트되고 외장 디스크는
+/// 거부한다 — DMG 는 읽기 전용으로 마운트되고 외장 디스크는
 /// 쓰기 가능하니, /Volumes 는 볼륨이 읽기 전용일 때만 임시로 본다.
 /// 판정 로직은 순수 심장부(closure 주입, 테스트 대상)로 분리.
 fn classify_temp_location(
@@ -156,7 +156,7 @@ fn bundle_short_version(app: &std::path::Path) -> Option<String> {
     (!v.is_empty()).then_some(v)
 }
 
-/// 임시 실행 → 설치본 등록 조합에서 버전이 갈리는가 (코덱스 개발38 2차 P2).
+/// 임시 실행 → 설치본 등록 조합에서 버전이 갈리는가.
 /// 순수 심장부: 설치본 버전을 읽는 함수를 주입받아 없는 경로로도 테스트한다.
 ///
 /// mcp_path 는 `…/Kura.app/Contents/MacOS/kura-mcp` 라서 조상 셋을 올라가면 번들이다.
@@ -176,7 +176,7 @@ fn classify_installed_mismatch(
 }
 
 /// Claude 데스크톱 설치 여부. 표준 폴더 둘을 먼저 보고(비용 0), 없을 때만 Spotlight 로
-/// 번들 ID 를 찾는다(코덱스 개발35 2차 — 다른 폴더·볼륨에 설치해도 `open -b` 는 여는데
+/// 번들 ID 를 찾는다(다른 폴더·볼륨에 설치해도 `open -b` 는 여는데
 /// 감지만 "미설치"라 하면 연결 버튼이 사라진다). mcpb 런처와 같은 패턴: /usr/bin 절대경로.
 fn desktop_installed() -> bool {
     if PathBuf::from("/Applications/Claude.app").is_dir()
@@ -228,7 +228,7 @@ fn ext_settings_disabled(json: &str) -> bool {
         == Some(false)
 }
 
-/// kura 확장이 깔려 있고 Claude 데스크톱 설정에서 꺼 둔 상태인가 (개발 74).
+/// kura 확장이 깔려 있고 Claude 데스크톱 설정에서 꺼 둔 상태인가.
 fn desktop_ext_disabled() -> bool {
     let (Some(dir), Some(support)) = (kura_ext_dir(), claude_support_dir()) else {
         return false;
@@ -264,7 +264,7 @@ fn find_claude_cli() -> Option<PathBuf> {
 /// 프로젝트 범위(.mcp.json 등)는 안 본다: 우리가 대행하는 등록이 사용자 범위고,
 /// 프로젝트 범위는 그 폴더에서만 살아서 "연결됨"이라 말하면 거짓말이 되는 경우가 많다.
 ///
-/// 이름만 보고 "등록됨"이라 하지 않는 이유(코덱스 개발35 1차): 옛 설치·옮긴 앱을
+/// 이름만 보고 "등록됨"이라 하지 않는 이유: 옛 설치·옮긴 앱을
 /// 가리키는 kura 항목이 있으면 화면은 "등록됨"인데 Claude 는 서버를 못 띄운다.
 /// command 까지 돌려줘서 호출부가 현재 경로와 대조하게 한다.
 /// ~/.claude.json 사용자 범위의 kura 항목 **전체** — 재등록이 실패했을 때 원복
@@ -287,7 +287,7 @@ fn claude_json_kura_command(json: &str) -> Option<String> {
 }
 
 /// claude CLI 가 실제로 읽는 .claude.json 경로 — CLAUDE_CONFIG_DIR 이 잡혀 있으면
-/// 그 아래(코덱스 개발38 1차: 우리만 ~/.claude.json 을 보면 감지·스냅숏이 헛것을 본다).
+/// 그 아래.
 fn claude_json_path() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
         if !dir.trim().is_empty() {
@@ -414,7 +414,7 @@ pub(crate) fn connect_claude_code() -> Result<(), ConnectError> {
     let Some(mcp) = mcp else {
         if temp {
             // 임시 경로(Translocation·DMG)를 등록하면 마운트 해제·재실행 순간 Claude 가
-            // 서버를 못 띄우는 등록이 남는다(코덱스 개발35 3차) — 등록하느니 거부가 낫다.
+            // 서버를 못 띄우는 등록이 남는다 — 등록하느니 거부가 낫다.
             return Err(bare(
                 ts!(
                     "앱이 임시 위치(디스크 이미지 등)에서 실행 중이라 등록할 경로가 없어요. \
@@ -441,7 +441,7 @@ pub(crate) fn connect_claude_code() -> Result<(), ConnectError> {
 enum AddWith<'a> {
     /// `claude mcp add --scope user kura -- <경로>` — 사람이 「연결」을 누른 경우.
     Path(&'a std::path::Path),
-    /// `claude mcp add-json --scope user kura <json>` — 자가 복구(개발 74). 옛 항목의 args·env 를
+    /// `claude mcp add-json --scope user kura <json>` — 자가 복구. 옛 항목의 args·env 를
     /// 그대로 두고 command 만 바꾼 JSON 이다(사용자가 손으로 붙인 env 를 복구가 지우지 않게).
     Json(String),
 }
@@ -449,10 +449,10 @@ enum AddWith<'a> {
 /// 옛 kura 등록을 지우고 새로 만든다. 실패하면 옛 항목을 되살린다.
 ///
 /// 멱등 재등록: 같은 이름이 이미 있으면 add 가 "already exists" 로 거부하는데,
-/// 그걸 성공으로 치면 옛 경로를 가리키는 등록이 영영 안 고쳐진다(코덱스 개발35 1차).
+/// 그걸 성공으로 치면 옛 경로를 가리키는 등록이 영영 안 고쳐진다.
 /// 지우기 전에 옛 항목을 통째로 떠 둔다 — remove 만 성공하고 add 가 실패하면 멀쩡하던
-/// 등록마저 사라지므로(코덱스 개발35 3차), 그때 add-json 으로 원복한다.
-/// remove 는 스냅숏 유무와 무관하게 **무조건** 돌린다(코덱스 개발38 1차): 우리가
+/// 등록마저 사라지므로, 그때 add-json 으로 원복한다.
+/// remove 는 스냅숏 유무와 무관하게 **무조건** 돌린다: 우리가
 /// .claude.json 을 못 읽는 환경에서도 CLI 는 항목을 볼 수 있고, 그때 remove 를
 /// 건너뛰면 add 가 "already exists" 로 죽는다. 없어서 실패하는 remove 는 정상.
 fn reregister(cli: &std::path::Path, add: AddWith) -> Result<(), ConnectError> {
@@ -512,10 +512,10 @@ fn reregister(cli: &std::path::Path, add: AddWith) -> Result<(), ConnectError> {
     })
 }
 
-/// 배지의 「준비됨」 (개발 74) — Claude 를 켜면 **이 앱으로** 붙는 등록이 하나라도 있는가.
+/// 배지의 「준비됨」 — Claude 를 켜면 **이 앱으로** 붙는 등록이 하나라도 있는가.
 ///
 /// 배지가 하트비트(MCP 가 지금 떠 있나)만 보던 시절엔 등록이 멀쩡해도 Claude 를 안 켠 동안 내내
-/// 「AI 연결 안 됨」이었다 — 사장도 매일 「연결」을 다시 누르고 있었다. MCP 엔 상주 연결이 없으니
+/// 「AI 연결 안 됨」이었다 — 만든 사람도 매일 「연결」을 다시 누르고 있었다. MCP 엔 상주 연결이 없으니
 /// 「연결돼 있다」의 정직한 뜻은 「켜면 붙는다」다.
 ///   · Claude Code: 사용자 범위 등록이 **이 빌드의** kura-mcp 를 가리킨다(다른 경로면 아니다 — 옛 설치일 수 있다).
 ///   · Claude 데스크톱: kura 확장이 깔려 있고 꺼 두지 않았다. 확장 런처는 설치된 Kura 를 스스로 찾는다.
@@ -539,7 +539,7 @@ fn is_app_bundle_exe(exe: &std::path::Path) -> bool {
         && app.extension().is_some_and(|e| e == "app")
 }
 
-/// 옛 Claude Code 등록을 이 설치본으로 고쳐도 되는가 — 자가 복구의 순수 심장부(테스트 대상, 개발 74).
+/// 옛 Claude Code 등록을 이 설치본으로 고쳐도 되는가 — 자가 복구의 순수 심장부(테스트 대상).
 ///
 /// 고치는 건 **틀림없이 우리 것이었고, 그대로 두면 Claude 가 Kura 를 못 띄우거나 옛 사본을 띄우는** 등록뿐이다:
 ///   · 파일이 없다(앱을 옮김·지움 — 죽은 등록).
@@ -560,7 +560,7 @@ fn should_heal(
     !exists(old) || is_temp(old) || is_app_bundle_exe(old)
 }
 
-/// 켤 때 한 번 — Claude Code 등록이 이 설치본을 가리키는지 보고, 어긋났으면 조용히 고친다 (개발 74).
+/// 켤 때 한 번 — Claude Code 등록이 이 설치본을 가리키는지 보고, 어긋났으면 조용히 고친다.
 ///
 /// 🔴 **동의 없이 새 등록을 만들지는 않는다.** kura 항목이 아예 없으면 아무것도 안 한다 — 처음 한 번은
 /// 사람이 고른다(환영 투어의 「연결」·연결 화면의 버튼). 여기는 그 사람이 이미 한 선택을 앱을 옮기거나
@@ -613,7 +613,7 @@ mod tests {
     }
 
     // CLI 등록 감지: 사용자 범위 mcpServers 의 command 를 돌려준다(이름만 보지 않는다 —
-    // 옛 경로를 가리키는 등록을 "등록됨"으로 속이지 않기 위해. 코덱스 개발35 1차).
+    // 옛 경로를 가리키는 등록을 "등록됨"으로 속이지 않기 위해).
     #[test]
     fn claude_json_detection() {
         assert_eq!(
@@ -657,7 +657,7 @@ mod tests {
         assert_eq!(claude_json_kura_entry("{}"), None);
     }
 
-    // 임시 실행 위치 감지 (코덱스 개발35 3차 + 개발38 1차): Translocation 은 무조건 임시,
+    // 임시 실행 위치 감지: Translocation 은 무조건 임시,
     // /Volumes 는 읽기 전용(DMG)일 때만 임시 — 외장 SSD 설치(쓰기 가능)는 정상 취급.
     #[test]
     fn temp_location_detection() {
@@ -696,7 +696,7 @@ mod tests {
         ));
     }
 
-    // 임시 실행 중 설치본 버전 대조 (코덱스 개발38 2차 P2). 등록될 kura-mcp 는 설치본
+    // 임시 실행 중 설치본 버전 대조. 등록될 kura-mcp 는 설치본
     // 안의 것이라, 그게 지금 화면을 그리는 이 앱과 다른 버전이면 사용자에게 알려야 한다.
     #[test]
     fn installed_version_mismatch_detection() {
@@ -752,7 +752,7 @@ mod tests {
         }
     }
 
-    // 확장 꺼 둠 감지 (개발 74): isEnabled 가 **명시적으로 false** 일 때만. 모르면 꺼졌다고 단정하지 않는다.
+    // 확장 꺼 둠 감지: isEnabled 가 **명시적으로 false** 일 때만. 모르면 꺼졌다고 단정하지 않는다.
     #[test]
     fn ext_disabled_detection() {
         assert!(ext_settings_disabled(r#"{"isEnabled": false}"#));
@@ -763,7 +763,7 @@ mod tests {
         assert!(!ext_settings_disabled("broken"));
     }
 
-    // 자가 복구 대상 (개발 74): 우리 것이었고 그대로 두면 죽거나 옛 사본을 띄우는 등록만 고친다.
+    // 자가 복구 대상: 우리 것이었고 그대로 두면 죽거나 옛 사본을 띄우는 등록만 고친다.
     #[test]
     fn heal_only_dead_temp_or_other_bundle() {
         use std::path::Path;
@@ -789,7 +789,7 @@ mod tests {
         assert!(!should_heal("", ours, dead, not_temp));
     }
 
-    // 실물 claude CLI 로 자가 복구의 add-json 경로를 돈다 (개발 74). 사용자의 ~/.claude.json 대신 임시
+    // 실물 claude CLI 로 자가 복구의 add-json 경로를 돈다. 사용자의 ~/.claude.json 대신 임시
     // CLAUDE_CONFIG_DIR 을 쓴다 — 환경 변수를 바꾸므로 혼자 돌린다:
     //   cargo test reregister_json_real -- --ignored --test-threads=1
     // 보는 것: command 만 바뀌고 사용자가 붙인 env·args 는 그대로 남는다.

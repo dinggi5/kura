@@ -1,5 +1,5 @@
 fn main() {
-    // 신규 체크아웃 방어(코덱스 개발35 2차 P1): bundle.resources 의 kura.mcpb 는
+    // 신규 체크아웃 방어: bundle.resources 의 kura.mcpb 는
     // 생성물이라(gitignore) 리포엔 없는데, tauri_build 는 없는 리소스에 **컴파일 자체를**
     // 실패시킨다 — 받아서 바로 `cargo test` 만 돌려도 깨진다. 빈 자리표시자로 컴파일을
     // 살린다. 빈 파일이 배포에 섞일 걱정은 없다: 번들하는 모든 경로(beforeBuild/DevCommand)

@@ -18,12 +18,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# tray-icon = 메뉴바 상주(개발 26), image-png = 트레이 아이콘을 PNG 로 싣기,
+# tray-icon = 메뉴바 상주, image-png = 트레이 아이콘을 PNG 로 싣기,
 # macos-private-api = 투명 창(팝오버 둥근 모서리). App Store 심사에선 막히는 옵션이지만
 # 크립토 지갑은 어차피 심사 3.1.5(조직 계정 필수)로 못 올려 DMG/Homebrew 배포라 무관.
 tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-opener = "2"
-# 로그인 시 자동 시작 (상시 구동 — Session 18)
+# 로그인 시 자동 시작 (상시 구동)
 tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -42,15 +42,15 @@ base64 = "0.22"
 zeroize = "1"
 # 잔액 조회 등에서 여러 RPC 호출을 동시에 (try_join! 매크로) + 일일 한도 장부 직렬화(sync::Mutex)
 tokio = { version = "1.52.3", features = ["macros", "sync"] }
-# statfs 로 볼륨이 읽기 전용(DMG 마운트)인지 판별 (connect — 코덱스 개발38 1차)
+# statfs 로 볼륨이 읽기 전용(DMG 마운트)인지 판별 (connect)
 libc = "0.2"
 
 [dev-dependencies]
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros"] }
-# 서명된 tx 를 풀어 체인 ID 를 확인하는 테스트용(개발 66). 앱 빌드엔 안 들어간다.
+# 서명된 tx 를 풀어 체인 ID 를 확인하는 테스트용. 앱 빌드엔 안 들어간다.
 alloy = { version = "2.0.5", features = ["consensus"] }
 
-# 인앱 자동 업데이트 (개발 31). 데스크톱 전용 — 모바일 타깃엔 안 들어간다.
+# 인앱 자동 업데이트. 데스크톱 전용 — 모바일 타깃엔 안 들어간다.
 #
 # ⚠️ 지갑에서 자동 업데이트는 **두 번째 신뢰 뿌리**다. 업데이트 서명 개인키를 쥔 쪽은
 # 임의 코드를 이 앱으로 밀어넣을 수 있고, 그 코드는 ~/.jigap/wallet.enc 를 읽을 수 있다.

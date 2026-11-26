@@ -1,4 +1,4 @@
-// 사용자 설정 (Session 7~) — 한도·자율 결제·RPC·잠금 동작. ~/.jigap/settings.json 영속화.
+// 사용자 설정 — 한도·자율 결제·RPC·잠금 동작. ~/.jigap/settings.json 영속화.
 
 use crate::i18n::ts;
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use crate::policy::{self, SettingsFile};
 use crate::store::{jigap_dir, write_json};
 
 /// 한도 기본값 (사용자가 설정 화면에서 조정 가능). 권한 모델의 가드레일.
-/// 개발 39: 신규 기본 체인이 메인넷이 되면서 이 값이 곧 **실돈 한도**다.
+/// 신규 기본 체인이 메인넷이 되면서 이 값이 곧 **실돈 한도**다.
 /// USDC 5/20 은 실돈으로도 "AI 소액 결제 가드레일"로 적정해 유지. ETH 는 가스·소액
 /// 이체용인데 0.05/0.2 는 달러 환산이 USDC 축의 수십 배라 축을 맞춰 0.01/0.05 로 내림.
 const DEFAULT_SINGLE_ETH: &str = "0.01";
@@ -19,20 +19,20 @@ const DEFAULT_SINGLE_USDC: &str = "5";
 const DEFAULT_DAILY_USDC: &str = "20";
 /// 0.2.0 이전의 ETH 기본 한도 — 기존 사용자를 대신하는 `conservative()` 가 쓴다.
 /// 설정 파일이 없던 시절의 지갑이 그때 실제로 적용받던 값이라, 새 기본(0.01/0.05)을
-/// 못박으면 되던 송금이 말없이 막힌다(코덱스 개발 39 2차 P2 — 릴리스 노트의
+/// 못박으면 되던 송금이 말없이 막힌다(릴리스 노트의
 /// "기존 한도 안 건드림" 약속과도 어긋난다).
 const LEGACY_SINGLE_ETH: &str = "0.05";
 const LEGACY_DAILY_ETH: &str = "0.2";
 
-/// 자율 결제 기본값 (Session 14). 자율 한도 0 = 자율 결제 꺼짐 = 항상 사람 비번 승인(=기존 동작).
+/// 자율 결제 기본값. 자율 한도 0 = 자율 결제 꺼짐 = 항상 사람 비번 승인(=기존 동작).
 /// 보호자가 설정에서 켜야만 작동한다 → 디폴트는 보안 우선.
 const DEFAULT_AUTO_APPROVE_USDC: &str = "0";
 /// 세션 자동 잠금까지 유휴 시간(분). 0 = 유휴 잠금 안 함(앱 종료·긴급 잠금 시엔 항상 잠김).
 const DEFAULT_AUTO_LOCK_MINS: &str = "30";
 
-/// **옛 설정 파일**(chain_id 필드가 없던 개발 20 이전)의 serde 기본값 — 테스트넷.
+/// **옛 설정 파일**(chain_id 필드가 없던 예전)의 serde 기본값 — 테스트넷.
 ///
-/// 개발 39에서 신규 기본이 메인넷으로 바뀌었지만, 이건 "새 사용자"의 기본이지
+/// 신규 기본이 메인넷으로 바뀌었지만, 이건 "새 사용자"의 기본이지
 /// "필드가 없는 옛 파일"의 해석이 아니다. 옛 파일의 주인은 테스트넷 시절 사용자라,
 /// 여기를 메인넷으로 바꾸면 앱 업데이트 한 번에 조용히 실돈 체인으로 옮겨진다.
 /// 신규 기본(파일 자체가 없음)은 `Settings::default()` 가 맡는다.
@@ -58,12 +58,12 @@ pub(crate) struct Settings {
     /// 세션 자동 잠금 유휴 시간(분). "0"이면 유휴 잠금 안 함. 옛 파일 호환 위해 기본값 지정.
     #[serde(default = "default_auto_lock_mins")]
     pub(crate) auto_lock_mins: String,
-    /// 잔액 조회·송금에 쓸 RPC 엔드포인트. 사용자가 프라이버시·속도 이유로 바꿀 수 있다(Session 14).
+    /// 잔액 조회·송금에 쓸 RPC 엔드포인트. 사용자가 프라이버시·속도 이유로 바꿀 수 있다.
     /// **빈 값 = "활성 체인의 공식 RPC를 따라간다"** (effective_rpc 가 active_chain().default_rpc 로 해석).
-    /// 읽기는 chain_id 처럼 `policy::rpc_url_for` 가 정본이다(개발 57) — read_settings 가 어느 갈래든
+    /// 읽기는 chain_id 처럼 `policy::rpc_url_for` 가 정본이다 — read_settings 가 어느 갈래든
     /// 이 필드를 그 답으로 덮는다(MCP 와 같은 함수).
     /// 기본을 구체 URL 로 박아 저장하면 active_chain() 을 메인넷으로 바꿔도 옛 RPC 에 고정되는
-    /// 함정이 생긴다 → 기본은 빈 값으로 둬서 체인 전환을 자동으로 따라가게 한다. (개발 18 코덱스 리뷰)
+    /// 함정이 생긴다 → 기본은 빈 값으로 둬서 체인 전환을 자동으로 따라가게 한다.
     #[serde(default)]
     pub(crate) rpc_url: String,
     /// 자리비움 자동 잠금: 창이 포커스를 잃으면(다른 앱 전환·화면 잠금) 세션을 즉시 잠근다. 기본 꺼짐.
@@ -73,7 +73,7 @@ pub(crate) struct Settings {
     /// (자율 = 보호자가 모르는 새 돈이 나가는 유일한 경로라, 끄는 쪽이 명시적 선택이어야 함).
     #[serde(default = "default_true")]
     pub(crate) notify_auto: bool,
-    /// 자율 결제 알림에서 금액 숨기기 (개발 46, 프라이버시). macOS 알림은 잠금 화면에도
+    /// 자율 결제 알림에서 금액 숨기기 (프라이버시). macOS 알림은 잠금 화면에도
     /// 뜨고 화면 공유·녹화에도 잡힌다 — 켜면 제목이 금액 없이 "자율 결제"로만 나간다.
     /// 기본 꺼짐(기존 동작 보존 — 금액이 한눈에 보이는 쪽이 사후 인지엔 더 낫다).
     #[serde(default)]
@@ -86,7 +86,7 @@ pub(crate) struct Settings {
     /// 옛 설정엔 없어서 기본 = 테스트넷(실돈 안전). 체인별로 사용액·내역·신뢰목록 파일이 분리된다.
     #[serde(default = "default_chain_id")]
     pub(crate) chain_id: u64,
-    /// ERC-8004 에이전트 신원 조회 (개발 47). AI 가 상대의 에이전트 번호를 함께 주면, 승인 전에
+    /// ERC-8004 에이전트 신원 조회. AI 가 상대의 에이전트 번호를 함께 주면, 승인 전에
     /// 온체인 레지스트리를 읽어 **받는 주소·리소스 도메인이 온체인 기재와 같은지 대조**해 승인
     /// 창에 사실 한 줄을 붙인다. 조회는 **읽기 전용·온체인 한정**이다 — 에이전트의 웹 문서를
     /// 가져오지 않는다(이 앱은 바깥에 말을 걸지 않는다).
@@ -94,18 +94,18 @@ pub(crate) struct Settings {
     /// **기본 켜짐** — auto_check_update(기본 꺼짐)와 갈리는 이유: 저건 깃허브라는 **새 상대**에게
     /// 말을 거는 일이고, 이건 이미 잔액·결제로 계속 말하고 있는 **그 RPC** 에 읽기를 한 번 더
     /// 얹는 일이다. 새로 생기는 상대가 없으므로, 판단 재료를 주는 쪽을 기본으로 둔다.
-    /// 읽기는 `policy::agent_lookup_for` 가 정본(개발 57) — MCP `erc8004::lookup_enabled` 와 같은 함수.
+    /// 읽기는 `policy::agent_lookup_for` 가 정본 — MCP `erc8004::lookup_enabled` 와 같은 함수.
     #[serde(default = "default_true")]
     pub(crate) agent_lookup: bool,
 
     // ── 아래 둘은 **앱이 관리하는 필드**다. 설정 화면 폼에서 오는 값이 아니라서
     //    set_settings 가 클라이언트가 보낸 값을 무시하고 디스크 값을 지킨다(preserve_managed).
     //    프론트 Settings 타입엔 이 둘이 없으므로, 안 지키면 "저장하고 닫기" 한 번에 기본값으로 덮인다.
-    /// 로그인 시 자동 시작 **희망값** (개발 31).
+    /// 로그인 시 자동 시작 **희망값**.
     ///
     /// OS 로그인 아이템(LaunchAgent)만 보면 "사용자가 껐다"와 "패키지 관리자가 지웠다"를 구별할
     /// 수 없다. 캐스크의 `uninstall launchctl:` 은 `brew upgrade`·`brew reinstall` 때도 돌아서
-    /// plist 를 내린다 → 업데이트 한 번에 자동 시작이 조용히 꺼진다(개발 30 코덱스 P2).
+    /// plist 를 내린다 → 업데이트 한 번에 자동 시작이 조용히 꺼진다.
     /// 그래서 희망값을 여기 따로 적어 두고, 시작할 때 대조한다(autostart::reconcile).
     ///
     /// None = 아직 모름(이 필드가 없던 시절의 설정 파일) → 첫 실행에서 OS 상태를 그대로 채택한다.
@@ -114,7 +114,7 @@ pub(crate) struct Settings {
     #[serde(default)]
     pub(crate) autostart: Option<bool>,
 
-    /// 시작할 때 업데이트가 있는지 확인 (개발 31). **신규 기본 꺼짐 (개발 39)** —
+    /// 시작할 때 업데이트가 있는지 확인. **신규 기본 꺼짐** —
     /// 확인은 깃허브에 HTTPS GET 한 번이고, 그쪽엔 IP 와 현재 버전이 남는다. 로컬 전용을
     /// 내세운 앱의 첫인상이 "말없이 바깥에 안 묻는다"여야 해서 기본을 껐다(켜는 게 선택).
     /// serde 기본은 켜짐 유지 — 이 필드가 없는 옛 파일의 주인은 지금까지 켜진 채 써 온
@@ -122,7 +122,7 @@ pub(crate) struct Settings {
     #[serde(default = "default_true")]
     pub(crate) auto_check_update: bool,
 
-    /// 화면 언어 (개발 42). `None` = 아직 안 고름 → 시스템 언어를 따라간다(i18n::init).
+    /// 화면 언어. `None` = 아직 안 고름 → 시스템 언어를 따라간다(i18n::init).
     ///
     /// **기본을 "ko" 로 박지 않는다** — 그러면 영어 맥에서 첫 실행이 한국어로 열리고,
     /// 사용자가 언어를 고르지도 않았는데 "골랐다"로 기록돼 시스템 언어를 영영 안 따라간다.
@@ -157,7 +157,7 @@ impl Default for Settings {
             notify_auto: true,
             notify_hide_amount: false,
             auto_trusted_only: true,
-            // 신규 기본 = 메인넷 (개발 39, 사장 지시). 이 지갑의 용도가 "AI 가 실제 결제를
+            // 신규 기본 = 메인넷. 이 지갑의 용도가 "AI 가 실제 결제를
             // 하는 지갑"이라 첫 화면부터 진짜 지갑이어야 한다. 실돈 안전은 체인이 아니라
             // 한도(위 5/20)·자율 결제 기본 꺼짐·비번 승인 기본이 맡는다.
             // 옛 파일(필드 없음)은 default_chain_id(테스트넷)가, 깨진 파일과 "설정 파일만
@@ -166,8 +166,8 @@ impl Default for Settings {
             chain_id: BASE_MAINNET.chain_id,
             agent_lookup: true, // 켜짐 — 필드 doc 참고(새 상대 없음, 같은 RPC 읽기)
             autostart: None,    // 아직 모름 → 첫 실행에서 OS 상태를 채택
-            auto_check_update: false, // 신규 기본 꺼짐 (개발 39) — 필드 doc 참고
-            lang: None,         // 아직 안 고름 → 시스템 언어 (개발 42)
+            auto_check_update: false, // 신규 기본 꺼짐 — 필드 doc 참고
+            lang: None,         // 아직 안 고름 → 시스템 언어
         }
     }
 }
@@ -175,16 +175,16 @@ impl Default for Settings {
 impl Settings {
     /// 기존 사용자를 대신할 보수적 기본값 — 체인만 테스트넷.
     ///
-    /// `Settings::default()` 가 메인넷이 되면서(개발 39) "기본값으로 접는" 경로가 기존
+    /// `Settings::default()` 가 메인넷이 되면서 "기본값으로 접는" 경로가 기존
     /// 테스트넷 사용자를 조용히 실돈 체인으로 옮길 수 있게 됐다. 그래서 기본값 폴백은
     /// 둘로 갈린다: **진짜 신규**(지갑도 설정도 없음)만 메인넷 default() 를 받고,
     /// 아래 두 경우는 이걸 받는다 —
     /// ① 설정 파일이 **있는데 못 읽는** 경우(깨짐·권한): 표시·동작용 폴백. 저장은
     ///    read_settings_for_update 가 막는다.
-    /// ② 설정 파일은 없는데 **지갑 파일이 있는** 경우(개발 31 이전 설치는 저장 버튼을
+    /// ② 설정 파일은 없는데 **지갑 파일이 있는** 경우(예전 설치는 저장 버튼을
     ///    눌러야만 settings.json 이 생겼다): 테스트넷 시절 사용자다 — 이 경우는
-    ///    reconcile 이 이 값을 저장해 테스트넷을 명시적으로 못박는다(코덱스 개발 39 P1).
-    /// 한도 넷을 「모름」으로 (개발 73) — 결제 쪽 `limits::parse_limit_*` 가 이 값을 보면 막는다.
+    ///    reconcile 이 이 값을 저장해 테스트넷을 명시적으로 못박는다.
+    /// 한도 넷을 「모름」으로 — 결제 쪽 `limits::parse_limit_*` 가 이 값을 보면 막는다.
     fn with_limits_unknown(mut self) -> Self {
         for slot in [
             &mut self.single_usdc,
@@ -200,7 +200,7 @@ impl Settings {
     fn conservative() -> Self {
         Settings {
             chain_id: BASE_SEPOLIA.chain_id,
-            // 한도도 그 시절 값 그대로 — 낮아진 새 기본은 진짜 신규만 받는다(2차 P2).
+            // 한도도 그 시절 값 그대로 — 낮아진 새 기본은 진짜 신규만 받는다.
             single_eth: LEGACY_SINGLE_ETH.into(),
             daily_eth: LEGACY_DAILY_ETH.into(),
             ..Settings::default()
@@ -210,7 +210,7 @@ impl Settings {
 
 /// 지갑 파일이 이미 있는가 — settings.json 이 없거나 필드가 비었을 때 "진짜 신규 설치"와
 /// "기존 사용자"를 가른다. 암호화본(wallet.enc)과 옛 평문(wallet.json) 둘 다 본다.
-/// (개발 42: 언어 기본값도 같은 질문을 쓴다 — i18n::init)
+/// (언어 기본값도 같은 질문을 쓴다 — i18n::init)
 pub(crate) fn wallet_exists() -> bool {
     jigap_dir()
         .map(|d| policy::wallet_exists_in(&d))
@@ -229,7 +229,7 @@ fn settings_file() -> SettingsFile {
 }
 
 /// 설정을 읽는다. 파일이 **없으면** 기본값(신규 = 메인넷), 있는데 **못 읽으면** 보수적
-/// 기본값(테스트넷). 이 구분은 개발 39에서 기본 체인이 메인넷이 된 순간 생긴 것 —
+/// 기본값(테스트넷). 이 구분은 기본 체인이 메인넷이 된 순간 생긴 것 —
 /// 판단만 떼어낸 `settings_for_read` 에 이유와 테스트가 있다.
 pub(crate) fn read_settings() -> Settings {
     settings_for_read(&settings_file(), wallet_exists())
@@ -242,35 +242,35 @@ pub(crate) fn read_settings() -> Settings {
 /// 🔴 **체인만은 어느 갈래든 `policy::chain_id_for` 가 정한다** — chain.rs 의 `selected_chain_id`
 /// (돈이 나가는 쪽)가 같은 파일을 읽는 바로 그 함수다. 정상 파일이면 Settings 가 읽은 값과 같고
 /// (같은 필드를 같은 규칙으로 읽는다), 다른 필드 하나가 깨져 Settings 로는 못 읽는 파일이면 chain_id
-/// 만은 그대로 살린다. 개발 52 실물 하네스에서 두 판정이 갈려 **화면은 「연습용 Base Sepolia」인데
-/// 송금은 메인넷 실돈**이었던 것을 그때는 클로저로 이어 붙였고, 개발 56 에 판정 자체를 하나로 합쳤다
+/// 만은 그대로 살린다. 실물 하네스에서 두 판정이 갈려 **화면은 「연습용 Base Sepolia」인데
+/// 송금은 메인넷 실돈**이었던 것을 그때는 클로저로 이어 붙였고, 지금은 판정 자체를 하나로 합쳤다
 /// — 갈릴 길이 코드에 없다.
 fn settings_for_read(file: &SettingsFile, wallet_exists: bool) -> Settings {
     let mut s = match file {
         SettingsFile::Missing if !wallet_exists => Settings::default(),
         SettingsFile::Missing => Settings::conservative(),
-        // 있는데 못 읽음 — 사용자가 정한 한도를 모른다. 보수 기본(20)으로 채우면 낮춰 둔 한도가 **올라간다**(개발 73).
+        // 있는데 못 읽음 — 사용자가 정한 한도를 모른다. 보수 기본(20)으로 채우면 낮춰 둔 한도가 **올라간다**.
         SettingsFile::Unreadable => Settings::conservative().with_limits_unknown(),
         SettingsFile::Text(text) => {
             serde_json::from_str(text).unwrap_or_else(|_| salvage_limits(text))
         }
     };
     s.chain_id = policy::chain_id_for(file, || wallet_exists);
-    // RPC 도 같다(개발 57) — `effective_rpc`(잔액·송금이 붙는 쪽)와 MCP 가 같은 `policy::rpc_url_for`
+    // RPC 도 같다 — `effective_rpc`(잔액·송금이 붙는 쪽)와 MCP 가 같은 `policy::rpc_url_for`
     // 로 같은 파일을 읽는다. 한도 필드 하나가 깨진 파일에서 화면은 「공식」이라 그리는데 잔액은
-    // 커스텀 RPC 에 붙거나(또는 그 반대) MCP 만 커스텀을 쓰는 상태를 없앤다(개발 51 하네스 실측).
+    // 커스텀 RPC 에 붙거나(또는 그 반대) MCP 만 커스텀을 쓰는 상태를 없앤다(실측 하네스).
     s.rpc_url = policy::rpc_url_for(file);
-    // ERC-8004 조회 스위치도(개발 57) — MCP `lookup_enabled` 와 같은 함수. 돈은 안 움직이지만 설정 화면이
+    // ERC-8004 조회 스위치도 — MCP `lookup_enabled` 와 같은 함수. 돈은 안 움직이지만 설정 화면이
     // 「켜짐」을 그리는데 MCP 는 건너뛰는 갈림을 없앤다.
     s.agent_lookup = policy::agent_lookup_for(file);
     s
 }
 
-/// 통째로는 못 읽는 설정에서 **한도 넷만은 살린다** (개발 71, 코덱스 1차 P1). 다른 필드 하나가 깨졌다고 보수 기본값으로
+/// 통째로는 못 읽는 설정에서 **한도 넷만은 살린다**. 다른 필드 하나가 깨졌다고 보수 기본값으로
 /// 가면 사용자가 1 USDC 로 낮춰 둔 일일 한도가 기본 20 으로 **올라가** 그만큼 더 나갈 수 있었다 — 체인·RPC 를 필드
-/// 단위로 살리는 것(개발 56·57)과 같은 처방을 돈의 상한에도. JSON 자체가 깨져 아무것도 못 읽으면 보수 기본값 그대로다.
+/// 단위로 살리는 것과 같은 처방을 돈의 상한에도. JSON 자체가 깨져 아무것도 못 읽으면 보수 기본값 그대로다.
 /// 자율 승인 한도는 살리지 않는다 — 보수 기본값이 「자율 꺼짐」이라 그쪽이 더 안전하다.
-/// **못 살린 한도 칸은 「모름」(`LIMIT_UNKNOWN`)** 이다(개발 73, 코덱스 1차 P1) — 72 까진 보수 기본 20 으로 채워, 1 로 낮춰 둔
+/// **못 살린 한도 칸은 「모름」(`LIMIT_UNKNOWN`)** 이다 — 72 까진 보수 기본 20 으로 채워, 1 로 낮춰 둔
 /// 한도의 칸이 빠지거나(`null`·숫자) JSON 이 통째로 깨지면 한도가 **올라갔다**. 모르는 한도로는 결제하지 않는다
 /// (`limits::parse_limit_*` 가 막고, 설정 화면에서 다시 저장하면 풀린다).
 fn salvage_limits(text: &str) -> Settings {
@@ -298,7 +298,7 @@ fn salvage_limits(text: &str) -> Settings {
 /// 그대로 데이터 유실이 된다: 해석 못 한 파일 위에 기본값을 쓰면 사용자의 한도·커스텀 RPC·
 /// chain_id 가 한 번에 사라진다(메인넷 사용자가 조용히 테스트넷으로 돌아간다).
 ///
-/// 개발 31 이전에는 settings.json 을 쓰는 곳이 `set_settings`(사용자가 저장 버튼을 누를 때)
+/// 예전 settings.json 을 쓰는 곳이 `set_settings`(사용자가 저장 버튼을 누를 때)
 /// 하나뿐이라 이 문제가 없었다. autostart::reconcile 이 **시작할 때마다** 읽고 쓰게 되면서
 /// 생긴 위험이라, 저장 경로는 이쪽을 쓴다.
 pub(crate) fn read_settings_for_update() -> Option<Settings> {
@@ -308,7 +308,7 @@ pub(crate) fn read_settings_for_update() -> Option<Settings> {
 /// `read_settings_for_update` 의 판단만 떼어낸 순수 함수 (IO 없이 테스트하려고).
 /// 파일이 없을 때 지갑이 이미 있으면(설정 파일이 없던 시절의 기존 사용자) 보수적
 /// 기본(테스트넷)을 돌려준다 — reconcile 이 이걸 저장해 테스트넷을 명시적으로 못박는다.
-/// 진짜 신규(지갑도 없음)만 메인넷 기본을 받는다(코덱스 개발 39 P1).
+/// 진짜 신규(지갑도 없음)만 메인넷 기본을 받는다.
 /// 있는데 못 읽음(권한·홈 못 정함)·해석 안 됨 → None: 덮어쓰지 않는다.
 fn settings_for_update(file: &SettingsFile, wallet_exists: bool) -> Option<Settings> {
     match file {
@@ -329,7 +329,7 @@ pub(crate) fn save_settings(settings: &Settings) -> Result<(), String> {
 }
 
 /// 잔액·송금·서명이 실제로 붙는 RPC. 판정은 `policy::rpc_url_for` + `policy::pick_rpc` — MCP
-/// `effective_rpc` 와 **같은 함수**로 같은 settings.json 을 읽는다(개발 57). 지정한 게 없으면 활성
+/// `effective_rpc` 와 **같은 함수**로 같은 settings.json 을 읽는다. 지정한 게 없으면 활성
 /// 체인의 공식 RPC. GUI 에는 환경변수로 체인을 갈아타는 경로가 없어 `forced_other_chain` 은 늘 false.
 pub(crate) fn effective_rpc() -> String {
     policy::pick_rpc(
@@ -339,7 +339,7 @@ pub(crate) fn effective_rpc() -> String {
     )
 }
 
-/// 에러·로그 문자열의 URL 을 `[RPC]` 로 가린다 — 정본은 `policy::redact_urls`(MCP·CLI 와 같은 함수, 개발 57).
+/// 에러·로그 문자열의 URL 을 `[RPC]` 로 가린다 — 정본은 `policy::redact_urls`(MCP·CLI 와 같은 함수).
 pub(crate) use crate::policy::redact_urls;
 
 /// 현재 한도 설정을 돌려준다 (없으면 기본값).
@@ -348,11 +348,11 @@ pub(crate) fn get_settings() -> Settings {
     read_settings()
 }
 
-/// 설정 파일이 **있는데 못 읽고 있는가** (개발 52). `read_settings` 는 그때 한도·옵션을 보수적
-/// 기본값으로 조용히 접는다 — 사용자가 고른 값이 아니므로 화면에 알려야 한다(개발 51 하네스에서
-/// 필드 하나 빠진 파일로 발견). 체인과 RPC 는 그 폴백을 타지 않는다(개발 56·57: `policy::chain_id_for`·
+/// 설정 파일이 **있는데 못 읽고 있는가**. `read_settings` 는 그때 한도·옵션을 보수적
+/// 기본값으로 조용히 접는다 — 사용자가 고른 값이 아니므로 화면에 알려야 한다(실측 하네스
+/// 필드 하나 빠진 파일로 발견). 체인과 RPC 는 그 폴백을 타지 않는다(`policy::chain_id_for`·
 /// `rpc_url_for` 가 그 두 필드만 따로 읽어 화면·송금·MCP 가 같은 값을 본다) — 그래서 배너 문구는
-/// 「체인·RPC 는 화면에 보이는 대로」 다(코덱스 개발 57 P2). 동작은 안 바꾼다 — 알림만. 판정은
+/// 「체인·RPC 는 화면에 보이는 대로」 다. 동작은 안 바꾼다 — 알림만. 판정은
 /// `read_settings_for_update` 와 같다: 파일 없음은 정상(false), 깨짐·권한·홈 못 정함이 true.
 /// 저장이 막히는 조건과 같은 하나의 술어라 문구도 같은 상황을 가리킨다.
 #[tauri::command]
@@ -360,7 +360,7 @@ pub(crate) fn settings_file_broken() -> bool {
     read_settings_for_update().is_none()
 }
 
-/// 시작 시 업데이트 자동 확인 토글 (개발 31).
+/// 시작 시 업데이트 자동 확인 토글.
 /// 앱 관리 필드라 "저장하고 닫기"와 무관하게 즉시 적용된다(자동 시작 토글과 같은 결).
 #[tauri::command]
 pub(crate) fn set_auto_check_update(enabled: bool) -> Result<(), String> {
@@ -374,7 +374,7 @@ pub(crate) fn set_auto_check_update(enabled: bool) -> Result<(), String> {
     save_settings(&s)
 }
 
-/// 화면 언어를 고른다 (개발 42). 앱 관리 필드라 "저장하고 닫기"와 무관하게 즉시 적용된다.
+/// 화면 언어를 고른다. 앱 관리 필드라 "저장하고 닫기"와 무관하게 즉시 적용된다.
 ///
 /// 저장에 실패하면 전역 언어도 **안 바꾼다** — 화면만 영어로 바뀌고 다음 실행에 한국어로
 /// 돌아오면, 사용자는 자기가 뭘 잘못했는지 알 수 없다. 실패는 실패로 보이는 쪽이 낫다.
@@ -394,7 +394,7 @@ pub(crate) fn set_lang(app: tauri::AppHandle, lang: String) -> Result<(), String
     s.lang = Some(crate::i18n::code(parsed).to_string());
     save_settings(&s)?;
     crate::i18n::set(parsed);
-    // 트레이 메뉴는 앱이 시작할 때 만들어져 있다 — 새 언어로 다시 붙인다(개발 42).
+    // 트레이 메뉴는 앱이 시작할 때 만들어져 있다 — 새 언어로 다시 붙인다.
     crate::tray::retitle(&app);
     Ok(())
 }
@@ -411,7 +411,7 @@ pub(crate) fn get_lang() -> String {
 pub(crate) fn set_settings(mut settings: Settings) -> Result<(), String> {
     // 체인을 먼저 검증한다(미지원 거부) — 그리고 한도는 **들어온 chain_id 의 decimals** 로 검증한다.
     // 저장 전 활성 체인(active_chain) 기준으로 검증하면, 다른 decimals 의 체인으로 토글하는 저장에서
-    // 한도 의미가 어긋난다(현재 두 체인 다 6자리라 무해하나, 미래 체인 대비 원자성 — 코덱스 개발20 리뷰).
+    // 한도 의미가 어긋난다(현재 두 체인 다 6자리라 무해하나, 미래 체인 대비 원자성).
     let dec = chain_by_id(settings.chain_id)
         .ok_or(ts!(
             "지원하지 않는 체인입니다",
@@ -477,7 +477,7 @@ pub(crate) fn set_settings(mut settings: Settings) -> Result<(), String> {
     save_settings(&settings)
 }
 
-/// 설정 화면의 저장 — **이 창에서 바꾼 칸만** 지금 저장된 값 위에 얹는다 (개발 75, 코덱스 1·2차 P1).
+/// 설정 화면의 저장 — **이 창에서 바꾼 칸만** 지금 저장된 값 위에 얹는다.
 ///
 /// 창이 둘이면 두 설정 화면이 같은 파일을 고친다. 폼 전체를 보내면(예전 `set_settings`) 손대지 않은 칸이
 /// 그 창이 열릴 때의 옛 값으로 되돌아갔다 — 다른 창에서 끈 자율 결제가 되살아나는 식. 프론트에서 읽고 합쳐
@@ -486,7 +486,7 @@ pub(crate) fn set_settings(mut settings: Settings) -> Result<(), String> {
 ///
 /// `base_chain_id` = 폼을 채울 때의 체인. 네트워크 칸을 안 바꿨는데 그 사이 다른 창이 체인을 바꿨으면 거절한다 —
 /// 테스트넷을 보며 고친 한도가 메인넷에 조용히 얹히면 안 된다(메인넷 경고도 못 봤다).
-/// 파일을 못 읽는 상태(깨짐)면 예전처럼 폼 전체를 쓴다 — 그게 깨진 설정을 푸는 길이다(개발 52).
+/// 파일을 못 읽는 상태(깨짐)면 예전처럼 폼 전체를 쓴다 — 그게 깨진 설정을 푸는 길이다.
 #[tauri::command]
 pub(crate) fn save_settings_edit(
     form: Settings,
@@ -542,7 +542,7 @@ fn preserve_managed(settings: &mut Settings, from: &Settings) {
 mod tests {
     use super::*;
 
-    // 개발 75 — 바꾼 칸만 얹고, 안 바꾼 칸은 다른 창이 저장한 값을 지킨다.
+    // 바꾼 칸만 얹고, 안 바꾼 칸은 다른 창이 저장한 값을 지킨다.
     #[test]
     fn edit_merge_keeps_untouched_fields() {
         // 다른 창이 자율 결제를 껐다.
@@ -556,7 +556,7 @@ mod tests {
         assert!(merge_edit(&cur, &form, &["nope".into()], cur.chain_id).is_ok());
     }
 
-    // 개발 75 — 네트워크를 안 바꿨는데 그 사이 체인이 바뀌었으면 거절, 바꿨으면 그 선택을 따른다.
+    // 네트워크를 안 바꿨는데 그 사이 체인이 바뀌었으면 거절, 바꿨으면 그 선택을 따른다.
     #[test]
     fn edit_merge_rejects_chain_drift() {
         let cur = Settings::default();
@@ -568,7 +568,7 @@ mod tests {
         assert_eq!(out.chain_id, 84532);
     }
 
-    /// ERC-8004 조회는 신규·기존 파일 모두 켜짐이어야 한다 (개발 47).
+    /// ERC-8004 조회는 신규·기존 파일 모두 켜짐이어야 한다.
     /// 기존 파일(필드 없음)까지 켜짐인 이유: 새 바깥 상대가 생기는 게 아니라 이미 쓰던 RPC 에
     /// 읽기를 얹는 것이라, 조용히 꺼진 채 기능이 없는 것처럼 보이는 쪽이 더 나쁘다.
     #[test]
@@ -586,7 +586,7 @@ mod tests {
         assert!(!s.agent_lookup);
     }
 
-    // 기본 설정값 — 신규 기본은 메인넷(개발 39), 한도는 실돈 가드레일 축(USDC 5/20, ETH 0.01/0.05).
+    // 기본 설정값 — 신규 기본은 메인넷, 한도는 실돈 가드레일 축(USDC 5/20, ETH 0.01/0.05).
     #[test]
     fn default_settings_values() {
         let s = Settings::default();
@@ -594,16 +594,16 @@ mod tests {
         assert_eq!(s.daily_usdc, "20");
         assert_eq!(s.single_eth, "0.01");
         assert_eq!(s.daily_eth, "0.05");
-        // Session 14: 자율 결제는 기본 꺼짐(0), 유휴 잠금 30분, RPC=공식, 자리비움잠금 꺼짐.
+        // 자율 결제는 기본 꺼짐(0), 유휴 잠금 30분, RPC=공식, 자리비움잠금 꺼짐.
         assert_eq!(s.auto_approve_usdc, "0");
         assert_eq!(s.auto_lock_mins, "30");
         assert!(s.rpc_url.is_empty()); // 빈 값 = 활성 체인 공식 RPC 따라감
         assert!(!s.lock_on_blur);
-        assert_eq!(s.chain_id, BASE_MAINNET.chain_id); // 신규 기본 = 메인넷 (개발 39)
-        assert!(!s.auto_check_update); // 신규 기본 꺼짐 (개발 39, 프라이버시)
+        assert_eq!(s.chain_id, BASE_MAINNET.chain_id); // 신규 기본 = 메인넷
+        assert!(!s.auto_check_update); // 신규 기본 꺼짐 (프라이버시)
     }
 
-    // 🔴 개발 71(코덱스 1차 P1): 다른 필드 하나가 깨져 통째로 못 읽는 파일에서도 사용자가 정한 한도는 살아남는다
+    // 🔴 다른 필드 하나가 깨져 통째로 못 읽는 파일에서도 사용자가 정한 한도는 살아남는다
     // (기본 20 으로 올라가 더 나가지 않게). 자율 한도는 살리지 않는다 — 보수 기본이 「꺼짐」이다.
     // JSON 자체가 깨졌으면 보수 기본값 그대로.
     #[test]
@@ -623,7 +623,7 @@ mod tests {
             ("0.001", "0.002")
         );
         assert_eq!(s.auto_approve_usdc, "0");
-        // 🔴 개발 73(코덱스 1차 P1): 한도 칸을 못 살리면 「모름」 — 보수 기본 20 으로 올라가지 않는다.
+        // 🔴 한도 칸을 못 살리면 「모름」 — 보수 기본 20 으로 올라가지 않는다.
         let junk = settings_for_read(&SettingsFile::Text("{ 깨짐".into()), true);
         assert_eq!(junk.daily_usdc, crate::limits::LIMIT_UNKNOWN);
         for broken in [
@@ -644,7 +644,7 @@ mod tests {
         );
     }
 
-    // 🔴 신규(파일 없음)와 깨진 파일(있는데 못 읽음)은 다른 답이어야 한다 (개발 39).
+    // 🔴 신규(파일 없음)와 깨진 파일(있는데 못 읽음)은 다른 답이어야 한다.
     // 신규 기본이 메인넷이 된 순간, "깨졌으면 기본값" 경로가 테스트넷 사용자를 조용히
     // 실돈 체인으로 옮기는 문이 된다 — 깨진 파일은 돈 축을 테스트넷으로 접는다.
     #[test]
@@ -655,13 +655,13 @@ mod tests {
             settings_for_read(&SettingsFile::Missing, false).chain_id,
             BASE_MAINNET.chain_id
         );
-        // 🔴 파일 없음 + 지갑 있음 = 개발 31 이전 설치(저장을 눌러야만 settings.json 이
+        // 🔴 파일 없음 + 지갑 있음 = 예전 설치(저장을 눌러야만 settings.json 이
         // 생겼다) → 테스트넷 보수. 여기가 메인넷이면 기존 지갑이 조용히 실돈 체인으로
-        // 옮겨진다(코덱스 개발 39 P1).
+        // 옮겨진다.
         let legacy = settings_for_read(&SettingsFile::Missing, true);
         assert_eq!(legacy.chain_id, BASE_SEPOLIA.chain_id);
         // 🔴 그 시절 ETH 한도(0.05/0.2)도 그대로 — 낮아진 새 기본을 못박으면 되던 송금이
-        // 말없이 막힌다(코덱스 2차 P2). USDC 는 변경 없음(5/20).
+        // 말없이 막힌다. USDC 는 변경 없음(5/20).
         assert_eq!(legacy.single_eth, "0.05");
         assert_eq!(legacy.daily_eth, "0.2");
         // 있는데 못 읽음(권한·홈 못 정함) → 보수적. 지갑 유무는 상관없다.
@@ -669,7 +669,7 @@ mod tests {
             settings_for_read(&SettingsFile::Unreadable, false).chain_id,
             BASE_SEPOLIA.chain_id
         );
-        // 깨진 JSON → 보수적(테스트넷). 한도는 「모름」(개발 73), 나머지 값은 기본과 동일.
+        // 깨진 JSON → 보수적(테스트넷). 한도는 「모름」, 나머지 값은 기본과 동일.
         let c = settings_for_read(&text("{ 이건 JSON 이 아니다"), true);
         assert_eq!(c.chain_id, BASE_SEPOLIA.chain_id);
         assert_eq!(c.single_usdc, crate::limits::LIMIT_UNKNOWN);
@@ -687,8 +687,8 @@ mod tests {
     }
 
     // 🔴 프론트가 그리는 체인(read_settings → chain_id)과 돈이 나가는 체인(chain.rs → policy::chain_id_for)
-    // 이 **같은 파일에 같은 답**을 내야 한다 (개발 52, 실물 하네스에서 발견). 다른 필드 하나만 깨진
-    // 파일에서 둘이 갈리면 화면은 「연습용」인데 송금은 메인넷으로 나간다. 개발 56 부터 둘이 같은 함수라
+    // 이 **같은 파일에 같은 답**을 내야 한다 (실물 하네스에서 발견). 다른 필드 하나만 깨진
+    // 파일에서 둘이 갈리면 화면은 「연습용」인데 송금은 메인넷으로 나간다. 지금은 둘이 같은 함수라
     // 구조적으로 못 갈리지만, 누가 Settings 파싱값을 다시 정본으로 삼으면 여기서 잡힌다.
     #[test]
     fn read_chain_matches_backend_selection() {
@@ -697,7 +697,7 @@ mod tests {
             "",
             r#"{"chain_id":8453}"#, // 한도 필드 전부 없음(필수) → Settings 파싱 실패
             r#"{"single_usdc":5,"chain_id":8453}"#, // 타입 틀림
-            r#"{"daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05","chain_id":5042002}"#, // 개발 51 하네스
+            r#"{"daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05","chain_id":5042002}"#, // 실측 하네스
             r#"{"single_usdc":"7","daily_usdc":"30","single_eth":"0.1","daily_eth":"0.5"}"#, // chain_id 없음(옛 파일)
             r#"{"single_usdc":"7","daily_usdc":"30","single_eth":"0.1","daily_eth":"0.5","chain_id":1}"#, // 미지원 id
         ];
@@ -707,10 +707,10 @@ mod tests {
             let front = settings_for_read(&file, true).chain_id;
             assert_eq!(front, backend, "갈렸다: {text}");
         }
-        // 한도 필드가 빠져 Settings 로는 못 읽는 파일 — 체인만은 살아 있어야 한다(개발 52 의 그 파일).
+        // 한도 필드가 빠져 Settings 로는 못 읽는 파일 — 체인만은 살아 있어야 한다.
         let f = settings_for_read(&SettingsFile::Text(r#"{"chain_id":8453}"#.into()), true);
         assert_eq!(f.chain_id, BASE_MAINNET.chain_id);
-        // 못 살린 한도는 「모름」(개발 73) — 보수 기본 20 으로 올라가지 않게.
+        // 못 살린 한도는 「모름」 — 보수 기본 20 으로 올라가지 않게.
         assert_eq!(f.single_usdc, crate::limits::LIMIT_UNKNOWN);
         // 파일 없음도 양쪽이 같은 함수를 타므로 같은 답이다.
         for wallet in [false, true] {
@@ -722,8 +722,8 @@ mod tests {
     }
 
     // 🔴 화면이 그리는 RPC(read_settings → rpc_url)와 잔액·송금이 붙는 RPC(effective_rpc →
-    // policy::rpc_url_for)가 **같은 파일에 같은 답**을 내야 한다(개발 57). 개발 51 하네스·개발 56 대체
-    // 리뷰 P3: 한도 필드가 깨진 파일에서 GUI 는 공식 RPC 로 접고 MCP 는 커스텀 RPC 를 봤다. 이제 셋이
+    // policy::rpc_url_for)가 **같은 파일에 같은 답**을 내야 한다. 실측에서
+    // 한도 필드가 깨진 파일에서 GUI 는 공식 RPC 로 접고 MCP 는 커스텀 RPC 를 봤다. 이제 셋이
     // 같은 함수라 못 갈리지만, 누가 Settings 파싱값을 다시 정본으로 삼으면 여기서 잡힌다.
     #[test]
     fn read_rpc_matches_backend_selection() {
@@ -732,10 +732,10 @@ mod tests {
             "",
             r#"{"rpc_url":"https://x.invalid"}"#, // 한도 필드 전부 없음 → Settings 파싱 실패
             r#"{"single_usdc":5,"rpc_url":"https://x.invalid"}"#, // 타입 틀림
-            r#"{"daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05","chain_id":8453,"rpc_url":"http://127.0.0.1:8545"}"#, // 개발 51 하네스
+            r#"{"daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05","chain_id":8453,"rpc_url":"http://127.0.0.1:8545"}"#, // 실측 하네스
             r#"{"single_usdc":"7","daily_usdc":"30","single_eth":"0.1","daily_eth":"0.5"}"#, // rpc_url 없음(옛 파일)
             r#"{"single_usdc":"7","daily_usdc":"30","single_eth":"0.1","daily_eth":"0.5","rpc_url":" https://y.invalid "}"#, // 정상 + 공백
-            r#"{"chain_id":84532,"chain_id":8453,"rpc_url":"https://x.invalid"}"#, // 키 중복(코덱스 2차 P1)
+            r#"{"chain_id":84532,"chain_id":8453,"rpc_url":"https://x.invalid"}"#, // 키 중복
         ];
         for text in cases {
             let file = SettingsFile::Text(text.to_string());
@@ -743,7 +743,7 @@ mod tests {
             let front = settings_for_read(&file, true).rpc_url;
             assert_eq!(front, backend, "갈렸다: {text}");
         }
-        // 개발 51 의 그 파일 — Settings 로는 못 읽지만 지정 RPC 와 체인은 살아 있어야 한다.
+        // 필드가 빠진 파일 — Settings 로는 못 읽지만 지정 RPC 와 체인은 살아 있어야 한다.
         let f = settings_for_read(
             &SettingsFile::Text(
                 r#"{"daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05","chain_id":8453,"rpc_url":"http://127.0.0.1:8545"}"#.into(),
@@ -752,7 +752,7 @@ mod tests {
         );
         assert_eq!(f.rpc_url, "http://127.0.0.1:8545");
         assert_eq!(f.chain_id, BASE_MAINNET.chain_id);
-        // 못 살린 한도는 「모름」(개발 73), 살린 칸은 그대로.
+        // 못 살린 한도는 「모름」, 살린 칸은 그대로.
         assert_eq!(f.single_usdc, crate::limits::LIMIT_UNKNOWN);
         assert_eq!(f.daily_usdc, "20");
         // 파일 없음·못 읽음은 지정 RPC 없음(공식).
@@ -777,20 +777,20 @@ mod tests {
         assert!(s.rpc_url.is_empty()); // 옛 파일엔 RPC 없음 → 빈 값(=공식 폴백)
         assert!(!s.lock_on_blur);
         assert!(s.notify_auto); // 알림은 기본 켜짐 (끄는 쪽이 명시적 선택)
-        assert!(!s.notify_hide_amount); // 금액 숨기기는 기본 꺼짐 (개발 46 — 기존 동작 보존)
+        assert!(!s.notify_hide_amount); // 금액 숨기기는 기본 꺼짐 (기존 동작 보존)
         assert!(s.auto_trusted_only); // 신뢰 주소 가드도 기본 켜짐 (안전 쪽 디폴트)
         assert_eq!(s.chain_id, BASE_SEPOLIA.chain_id); // 옛 파일엔 chain_id 없음 → 테스트넷
-                                                       // 개발 31 필드도 옛 파일에서 안전하게 온다. autostart 기본은 **None**(false 아님) —
+                                                       // 자동 시작 필드도 옛 파일에서 안전하게 온다. autostart 기본은 **None**(false 아님) —
                                                        // false 면 자동 시작을 켜 둔 기존 사용자가 "끔을 원했다"로 기록돼 복구 대상에서 빠진다.
         assert_eq!(s.autostart, None);
         // 필드 없는 옛 파일은 켜짐 유지 — 그 사용자는 지금까지 켜진 채 써 왔다(동작 보존).
-        // 신규(파일 없음)만 꺼짐이 기본이다(개발 39, default_settings_values 참고).
+        // 신규(파일 없음)만 꺼짐이 기본이다(default_settings_values 참고).
         assert!(s.auto_check_update);
     }
 
     // 🔴 해석 안 되는 설정 파일 위에 기본값을 쓰면 안 된다.
     //
-    // read_settings 는 어떤 실패든 기본값으로 삼키는데, 개발 31 부터 autostart::reconcile 이
+    // read_settings 는 어떤 실패든 기본값으로 삼키는데, 지금은 autostart::reconcile 이
     // **시작할 때마다** 읽고-쓰기를 한다. 그 경로가 read_settings 를 쓰면, 파일이 한 번 깨진
     // 순간 사용자의 한도·커스텀 RPC·chain_id 가 통째로 기본값으로 덮인다 —
     // 메인넷(8453)을 쓰던 사람이 아무 말 없이 테스트넷으로 돌아간다.
@@ -806,7 +806,7 @@ mod tests {
         );
         // 🔴 파일 없음 + 지갑 있음 = 설정 파일이 없던 시절의 기존 사용자 → 테스트넷
         // 보수 기본을 저장해 못박는다. 메인넷을 저장하면 기존 지갑이 조용히 실돈
-        // 체인으로 옮겨진다(코덱스 개발 39 P1).
+        // 체인으로 옮겨진다.
         assert_eq!(
             settings_for_update(&SettingsFile::Missing, true)
                 .expect("레거시인데 None")
@@ -830,7 +830,7 @@ mod tests {
         assert!(settings_for_update(&text("{ 이건 JSON 이 아니다"), true).is_none());
         assert!(settings_for_update(&text(r#"{"single_usdc": 5}"#), true).is_none()); // 문자열이어야 함
         assert!(settings_for_update(&text(""), true).is_none());
-        // 필수 필드(serde default 없음) 하나만 빠져도 통째로 못 읽는다 — 개발 51 하네스에서
+        // 필수 필드(serde default 없음) 하나만 빠져도 통째로 못 읽는다 — 실측 하네스
         // 손으로 쓴 파일이 이렇게 접혀 커스텀 RPC 가 무시됐다. 이 경우가 화면 알림의 대상이다.
         assert!(settings_for_update(
             &text(r#"{"daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05","chain_id":8453,"rpc_url":"https://example.invalid"}"#),
@@ -902,5 +902,5 @@ mod tests {
         );
     }
 
-    // redact_urls 테스트는 policy::tests 가 본다(정본이 그쪽으로 갔다, 개발 57).
+    // redact_urls 테스트는 policy::tests 가 본다(정본이 그쪽으로 갔다).
 }

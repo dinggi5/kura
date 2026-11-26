@@ -1,4 +1,4 @@
-// 거래 한도 (Session 7) — 단일/일일 누적 한도 검사 + 오늘 사용액 장부(~/.jigap/spend.json).
+// 거래 한도 — 단일/일일 누적 한도 검사 + 오늘 사용액 장부(~/.jigap/spend.json).
 
 use crate::i18n::{tf, ts};
 use alloy::primitives::{
@@ -48,7 +48,7 @@ pub(crate) async fn reserve_spend(
     daily: U256,
     decimals: u8,
 ) -> Result<u64, String> {
-    // 같은 지갑 폴더의 앱이 하나뿐임을 쥐지 못했으면 돈을 내보내지 않는다(개발 73, 코덱스 2차 P1) — 이 잠금(SPEND_LOCK 등)은
+    // 같은 지갑 폴더의 앱이 하나뿐임을 쥐지 못했으면 돈을 내보내지 않는다 — 이 잠금(SPEND_LOCK 등)은
     // 프로세스 안에서만 통해, 잠금 파일을 못 만든 채(권한 등) 앱이 둘 뜨면 장부를 서로 덮고 같은 요청을 두 번 보낼 수 있다.
     if !crate::store::app_lock_held() {
         return Err(ts!(
@@ -69,7 +69,7 @@ pub(crate) async fn reserve_spend(
     enforce_caps(value, single, spent, daily, token, decimals)?;
     let before = serde_json::to_string_pretty(&spend).map_err(|e| e.to_string())?;
     set_spent(&mut spend, token, spent.saturating_add(value));
-    // 기록 실패면 예약도 실패(헛환불 방지). 디스크까지 내린다 — 이 뒤에 돈이 나간다(개발 71).
+    // 기록 실패면 예약도 실패(헛환불 방지). 디스크까지 내린다 — 이 뒤에 돈이 나간다.
     let json = serde_json::to_string_pretty(&spend).map_err(|e| e.to_string())?;
     commit_reservation(&spend_path()?, &before, &json).map(|()| spend.day)
 }
@@ -79,7 +79,7 @@ fn commit_reservation(path: &PathBuf, before: &str, after: &str) -> Result<(), S
     match crate::store::write_atomic_durable(path, after.as_bytes()) {
         Ok(()) => Ok(()),
         Err(crate::store::DurableError::NotWritten(e)) => Err(e),
-        // 새 장부는 제자리인데 디스크까지 못 내렸다 — 예약 전으로 되돌리고 이 결제는 거절한다(개발 71 코덱스 2·3차 절충).
+        // 새 장부는 제자리인데 디스크까지 못 내렸다 — 예약 전으로 되돌리고 이 결제는 거절한다.
         // 되돌리기마저 실패하면 한도만 깎인 채 남는다(사용자에게 불리할 뿐 돈은 안 나간다).
         Err(crate::store::DurableError::NotDurable(e)) => {
             let _ = crate::store::write_atomic(path, before.as_bytes());
@@ -105,7 +105,7 @@ pub(crate) async fn refund_spend(token: &str, value: U256, reserved_day: u64) {
     let _ = spend_path().and_then(|p| write_json(p, &spend));
 }
 
-/// 체인 확인이 확정한 「돈이 안 나간 결제」의 한도를 **기록 하나당 한 번만** 돌려준다 (개발 71 코덱스 3차).
+/// 체인 확인이 확정한 「돈이 안 나간 결제」의 한도를 **기록 하나당 한 번만** 돌려준다.
 /// `key` = 내역 기록의 열쇠(고유 id, 옛 기록은 시각·해시). 오늘 장부가 아니거나(예약한 날이 지났다) 이미 돌려준 열쇠면 아무것도 안 한다.
 /// 못 읽는 장부엔 손대지 않는다. 돌려줬으면 true.
 pub(crate) async fn refund_once(token: &str, value: U256, day: u64, key: &str) -> bool {
@@ -130,7 +130,7 @@ fn apply_refund_once(spend: &mut Spend, token: &str, value: U256, day: u64, key:
     true
 }
 
-/// 설정에서 한도를 확인하지 못했다는 표시 (개발 73) — `settings::salvage_limits` 가 못 살린 칸에 넣는다. 빈 값이라 설정 화면의
+/// 설정에서 한도를 확인하지 못했다는 표시 — `settings::salvage_limits` 가 못 살린 칸에 넣는다. 빈 값이라 설정 화면의
 /// 칸이 비어 보이고, 저장하려면 숫자를 넣어야 한다(검증이 빈 값을 거부한다).
 pub(crate) const LIMIT_UNKNOWN: &str = "";
 
@@ -157,11 +157,11 @@ fn limit_known(s: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 토큰 자릿수보다 긴 소수는 거부한다 (개발 73, 코덱스 1차 P1). alloy `parse_units` 는 넘친 자리를 **조용히 버려서**
+/// 토큰 자릿수보다 긴 소수는 거부한다. alloy `parse_units` 는 넘친 자리를 **조용히 버려서**
 /// 한도 「0.0000001 USDC」가 0 = 무제한이 됐고, 금액 「1.1234567」은 1.123456 으로 나갔다. 끝의 0 은 자리로 안 센다.
 fn check_decimals(s: &str, dec: u8) -> Result<(), String> {
     let t = s.trim();
-    // 십진수 꼴만 받는다 (개발 80, 코덱스 1차 P1) — 부호 하나·숫자·점 하나, 숫자는 적어도 한 자리. alloy 는 "." 를 0 으로 읽어
+    // 십진수 꼴만 받는다 — 부호 하나·숫자·점 하나, 숫자는 적어도 한 자리. alloy 는 "." 를 0 으로 읽어
     // 한도 칸의 「.」 이 0 = 무제한이 됐다. `_` 구분자·지수 표기도 여기서 막는다.
     let body = t.strip_prefix(['+', '-']).unwrap_or(t);
     if !body.bytes().any(|b| b.is_ascii_digit())
@@ -177,7 +177,7 @@ fn check_decimals(s: &str, dec: u8) -> Result<(), String> {
             "Use at most {dec} digits after the decimal point"
         ));
     }
-    // 정수부가 너무 길면 거부한다 (개발 79, 코덱스 1차 P1). alloy `parse_units` 는 자릿수를 맞추는 곱셈이 **넘치면 감아서**
+    // 정수부가 너무 길면 거부한다. alloy `parse_units` 는 자릿수를 맞추는 곱셈이 **넘치면 감아서**
     // `2^250+1` USDC 가 1 USDC 가 됐다 — 화면엔 거대한 수, 한도 검사·송금은 1. 정수 자리 + 소수 자리 ≤ 77 이면
     // 10^77 < 2^256 이라 넘칠 수 없다(실제 금액은 이 근처에도 안 간다).
     let int = t.split_once('.').map_or(t, |(i, _)| i);
@@ -236,7 +236,7 @@ pub(crate) struct Spend {
     pub(crate) day: u64,
     pub(crate) usdc: String,
     pub(crate) eth: String,
-    /// 오늘 **체인 확인으로** 환불해 준 내역 기록의 열쇠(개발 71 코덱스 3차) — 같은 기록을 두 번 돌려주지 않는 근거.
+    /// 오늘 **체인 확인으로** 환불해 준 내역 기록의 열쇠 — 같은 기록을 두 번 돌려주지 않는 근거.
     /// 환불을 「내역 파일에 결말을 적었는가」에 매달면, 사본 둘(본 파일·보관 파일) 중 하나만 써지는 실패에서 두 번 주거나
     /// 영영 안 줬다. 장부 한 파일 안에서 「빼기」와 「적어 두기」를 같이 쓰므로 둘이 갈리지 않는다. 날이 바뀌면 같이 비워진다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -254,7 +254,7 @@ pub(crate) fn spend_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join(chain_file("spend")))
 }
 
-/// 예약·환불용 오늘 장부 (개발 71, 코덱스 1차 P1). 옛 `read_spend_today` 는 못 읽으면 0 으로 삼켰다(개발 76 에 지움 — 화면도 이걸 쓴다) —
+/// 예약·환불용 오늘 장부. 옛 `read_spend_today` 는 못 읽으면 0 으로 삼켰다 —
 /// **돈이 나가기 전의 한도 검사**에선 「오늘 19 USDC 를 썼는데 장부가 상해 0 부터」가 되어 일일 한도를 넘겨 보냈다
 /// (내역·입금에서 두 번 본 「못 읽으면 빈 값」 병). 파일이 있는데 못 읽으면 None — 단 마지막 수정이 **어제 이전**이면 그 파일은
 /// 오늘 쓴 돈을 담을 수 없으니 새 날 장부로 간다(안 그러면 한 번 상한 장부가 영영 결제를 막는다).
@@ -285,9 +285,9 @@ fn judge_spend(
         eth: "0".into(),
         ..Default::default()
     };
-    // 금액 칸이 숫자가 아닌 장부도 「못 읽음」이다 (개발 72 코덱스 1차 P0) — JSON 모양만 맞으면 통과시키고
+    // 금액 칸이 숫자가 아닌 장부도 「못 읽음」이다 — JSON 모양만 맞으면 통과시키고
     // `spent_of` 가 그 칸을 0 으로 읽어, 오늘 쓴 돈이 지워진 채 한도를 검사했다(「못 읽으면 빈 값」 다섯 번째).
-    // 빈 칸도 못 읽음이다(개발 73, 코덱스 1차 P1) — 72 에선 「옛 기본값」이라 0 으로 쳤는데, 0.1.0 부터 장부를 쓰는 곳은
+    // 빈 칸도 못 읽음이다 — 72 에선 「옛 기본값」이라 0 으로 쳤는데, 0.1.0 부터 장부를 쓰는 곳은
     // 전부 숫자("0" 포함)를 쓴다. 오늘 장부의 빈 칸은 손상뿐이고, 0 으로 치면 오늘 쓴 돈이 지워진다.
     // `U256::from_str("")` 은 Ok(0) 이다 — 빈 칸을 따로 거른다.
     let amount_ok = |v: &str| !v.trim().is_empty() && v.parse::<U256>().is_ok();
@@ -335,7 +335,7 @@ pub(crate) fn enforce_caps(
 }
 
 /// 오늘 누적 사용액을 보기 좋은 십진수로 돌려준다.
-/// 🔴 장부를 못 읽으면 **오류**다(개발 76, 코덱스 1차 P2) — 예전엔 화면용이라며 0 을 돌려줘, 결제는 막히는데 설정·보내기
+/// 🔴 장부를 못 읽으면 **오류**다 — 예전엔 화면용이라며 0 을 돌려줘, 결제는 막히는데 설정·보내기
 /// 화면은 「오늘 남은 한도」를 꽉 찬 값으로 보였다. 판정은 결제 검사와 같은 `spend_for_reserve`.
 #[tauri::command]
 pub(crate) fn get_today_spend() -> Result<SpendView, String> {
@@ -356,7 +356,7 @@ pub(crate) fn get_today_spend() -> Result<SpendView, String> {
 
 #[cfg(test)]
 mod tests {
-    /// 감기는 거대 금액은 거부, 경계 바로 아래는 통과(개발 79, 코덱스 1차 P1 — 예전엔 `2^250+1` USDC 가 1 USDC 였다).
+    /// 감기는 거대 금액은 거부, 경계 바로 아래는 통과(예전엔 `2^250+1` USDC 가 1 USDC 였다).
     #[test]
     fn huge_amounts_are_refused_not_wrapped() {
         let wrap = "1809251394333065553493296640760748560207343510400633813116524750123642650625";
@@ -372,7 +372,7 @@ mod tests {
 
     use super::*;
 
-    // 개발 80(코덱스 1차 P1): 숫자가 없는 글자는 0 = 무제한이 되지 않는다 — alloy 는 "." 를 0 으로 읽었다.
+    // 숫자가 없는 글자는 0 = 무제한이 되지 않는다 — alloy 는 "." 를 0 으로 읽었다.
     #[test]
     fn digitless_input_is_not_zero() {
         for s in [".", "_", "-", "+", "", " . ", "1_000", "1e3", "1.2.3", "0x10"] {
@@ -386,7 +386,7 @@ mod tests {
         assert!(parse_usdc_nonneg("-1", 6).is_err());
     }
 
-    // 개발 80: 예약 장부 쓰기의 실패 갈래를 실제로 밟는다(개발 71 이후 읽기만 했다).
+    // 예약 장부 쓰기의 실패 갈래를 실제로 밟는다.
     #[test]
     fn reservation_commit_failures_leave_old_ledger() {
         use crate::store::fault::{next, Fail};
@@ -407,7 +407,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // 🔴 개발 71(코덱스 3차): 체인 확인 환불은 기록 하나당 한 번 — 같은 열쇠는 두 번째에 아무것도 안 한다. 다른 날·빈 열쇠도.
+    // 🔴 체인 확인 환불은 기록 하나당 한 번 — 같은 열쇠는 두 번째에 아무것도 안 한다. 다른 날·빈 열쇠도.
     #[test]
     fn refund_once_per_record() {
         let mut s = Spend {
@@ -430,7 +430,7 @@ mod tests {
         assert!(!serde_json::to_string(&fresh).unwrap().contains("refunded"));
     }
 
-    // 🔴 개발 71(코덱스 1차 P1): 오늘 고친 장부를 못 읽으면 예약을 거부하고, 어제 이전 파일이면 새 날로 간다.
+    // 🔴 오늘 고친 장부를 못 읽으면 예약을 거부하고, 어제 이전 파일이면 새 날로 간다.
     #[test]
     fn unreadable_ledger_blocks_only_today() {
         let today = 20_000;
@@ -461,7 +461,7 @@ mod tests {
         );
     }
 
-    // 🔴 개발 72(코덱스 1차 P0): JSON 모양은 맞는데 금액 칸이 숫자가 아니면 「못 읽음」 — 0 부터 한도를 재면 안 된다.
+    // 🔴 JSON 모양은 맞는데 금액 칸이 숫자가 아니면 「못 읽음」 — 0 부터 한도를 재면 안 된다.
     #[test]
     fn ledger_with_bad_amount_blocks() {
         let today = 20_000;
@@ -473,7 +473,7 @@ mod tests {
         assert!(judge_spend(with("abc", "0"), Some(today), today).is_none());
         assert!(judge_spend(with("0", "1.5"), Some(today), today).is_none());
         assert!(judge_spend(with("-1", "0"), Some(today), today).is_none());
-        // 빈 칸도 못 읽음(개발 73) — 장부를 쓰는 곳은 늘 숫자를 쓴다.
+        // 빈 칸도 못 읽음 — 장부를 쓰는 곳은 늘 숫자를 쓴다.
         assert!(judge_spend(with("", "0"), Some(today), today).is_none());
         assert!(judge_spend(with("0", ""), Some(today), today).is_none());
         // 어제 파일이면 그래도 새 날로 간다(한 번 상한 장부가 영영 막지 않게).
@@ -529,7 +529,7 @@ mod tests {
     }
 
     // 단일·일일 모두 안쪽이면 통과.
-    /// 🔴 개발 73(코덱스 1차 P1): 자릿수를 넘는 소수는 잘리지 않고 거부 — 잘리면 양수 한도가 0(무제한)이 된다.
+    /// 🔴 자릿수를 넘는 소수는 잘리지 않고 거부 — 잘리면 양수 한도가 0(무제한)이 된다.
     #[test]
     fn excess_decimals_rejected_not_truncated() {
         assert!(parse_usdc_nonneg("0.0000001", 6).is_err());

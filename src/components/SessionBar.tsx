@@ -1,4 +1,4 @@
-// 자율 결제 세션 (Session 14) — 메인 화면 상태 바 + 잠금 해제 모달.
+// 자율 결제 세션 — 메인 화면 상태 바 + 잠금 해제 모달.
 
 import { useState } from "react";
 import { motion } from "framer-motion";
@@ -19,7 +19,7 @@ export function SessionBar({
   onUnlock: () => void;
   onLock: () => void;
 }) {
-  const limit = fmtExact(session.auto_limit); // 사람이 정한 한도 — 0.005 를 「0.01」로 보이지 않게(개발 82)
+  const limit = fmtExact(session.auto_limit); // 사람이 정한 한도 — 0.005 를 「0.01」로 보이지 않게
 
   if (session.unlocked) {
     return (

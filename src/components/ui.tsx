@@ -4,7 +4,7 @@ import { Bot, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 
-// 메뉴바 팝오버 셸(개발 26) — 창이 고정 크기·투명이라 배경과 둥근 모서리를 여기서 칠하고,
+// 메뉴바 팝오버 셸 — 창이 고정 크기·투명이라 배경과 둥근 모서리를 여기서 칠하고,
 // 넘치는 내용은 바깥이 아니라 이 안에서 스크롤한다. justify-between 은 내용이 넘칠 때
 // 첫 아이템을 시작점에 두므로(space-between) 위가 잘리지 않는다.
 export const shell = cn(
@@ -13,7 +13,7 @@ export const shell = cn(
   "bg-[var(--color-ivory-100)] text-[var(--color-ink-900)]",
   "dark:bg-[var(--color-night-900)] dark:text-[#E8E5DD]",
   "px-6 py-8",
-  // 큰 창(개발 75): 보통 맥 창이라 모서리는 창이 둥글린다. 위는 신호등 자리(56px)를 비우고, 내용은
+  // 큰 창: 보통 맥 창이라 모서리는 창이 둥글린다. 위는 신호등 자리(56px)를 비우고, 내용은
   // 팝오버 높이(640)만큼의 판을 창 한가운데에 둔다 — 가운데 맞춤(justify-center)이 아니라 **위아래 여백을
   // 늘려서**. 가운데 맞춤은 내용이 창보다 길 때 위가 잘려 스크롤로도 닿지 않는다(위 justify-between 주석).
   "win:rounded-none win:px-10",
@@ -267,7 +267,7 @@ function prettyClient(c: string): string {
   return c;
 }
 
-/** AI 연결 배지 — 제품 컨셉(AI 전용 지갑)의 시각화. 상태는 셋이다 (개발 74).
+/** AI 연결 배지 — 제품 컨셉(AI 전용 지갑)의 시각화. 상태는 셋이다.
  *
  *   쓰는 중  — MCP 가 지금 떠 있다(하트비트). Claude 가 켜져 있고 Kura 를 물고 있다.
  *   준비됨   — 등록이 살아 있다. Claude 를 켜면 Claude 가 우리를 띄운다 — 사람이 할 일이 없다.
@@ -276,7 +276,7 @@ function prettyClient(c: string): string {
  *  🔴 예전엔 하트비트만 봐서 둘째를 셋째로 그렸다 — 등록이 멀쩡한데 Claude 를 안 켠 동안 내내
  *  「AI 연결 안 됨」. MCP 엔 상주 연결이 없으니 사람들은 매일 「연결」을 다시 누르게 됐다.
  *  ready 가 null 이면(첫 조회 전) 그 자리만 비워 둔다 — 「연결 필요」가 번쩍였다 사라지지 않게.
- *  onClick 을 주면 버튼이 된다 — AI 연결 화면(개발 35) 진입점. */
+ *  onClick 을 주면 버튼이 된다 — AI 연결 화면 진입점. */
 export function AgentBadge({
   connected,
   ready,
@@ -353,7 +353,7 @@ export function AgentBadge({
   );
 }
 
-/** 공용 on/off 스위치 — 설정의 ToggleRow·업데이트 블록, 환영 투어의 연결 단계(개발 74)가 같은 스위치를 쓴다(개발 39 정리 전엔
+/** 공용 on/off 스위치 — 설정의 ToggleRow·업데이트 블록, 환영 투어의 연결 단계가 같은 스위치를 쓴다(예전엔
  *  같은 마크업이 두 벌 복사돼 있었다). 접근성 라벨은 행 제목을 그대로 받는다. */
 export function Switch({
   checked,
