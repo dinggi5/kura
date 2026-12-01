@@ -256,8 +256,8 @@ pub fn pending_notice(tx: &str, explorer: &str) -> String {
     )
 }
 
-/// 🔴 **결제는 채굴됐는데 증거를 서버에 보내지도 못했다** — 재요청의 HTTP 가 실패한 경우
-///. 「응답을 받았는데 거절당했다」와 다르다: 그쪽은 서버가 알기라도 한다.
+/// 🔴 **결제는 채굴됐는데 증거를 서버에 보내지도 못했다** — 재요청의 HTTP 가 실패한 경우.
+/// 「응답을 받았는데 거절당했다」와 다르다: 그쪽은 서버가 알기라도 한다.
 /// 여기선 서버가 이 결제를 **모른 채로** 돈만 나갔다.
 pub fn undelivered_notice(tx: &str, explorer: &str, err: &str) -> String {
     let link = if explorer.is_empty() {

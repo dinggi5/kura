@@ -1280,7 +1280,7 @@ mod tests {
         assert!(!dir.join("x402_settlements.json").exists());
 
         // ⑩ 승인 대기 중엔 전환·추가를 막는다 — 단 **요청이 각인한 계정으로 돌아가는 전환**은
-        //    허용.
+        //    허용(전환과 요청 생성이 경합해 옛 계정으로 각인된 요청의 탈출구).
         //    활성 1 인 채로 계정 0 각인 요청이 놓인 상황을 만든다.
         switch_account(1).unwrap();
         req.from = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266".into();

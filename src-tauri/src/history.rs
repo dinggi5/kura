@@ -304,7 +304,7 @@ fn log_entry(token: &str, to: &str, amount: &str, status: &str, detail: &str) ->
 
 /// `durable` = 디스크까지 내린다 — **제출 직전의 「확인 필요」 줄**(`log_pending`)만 쓴다.
 /// 보통 원자 쓰기는 rename 까지라, tx 를 낸 직후 전원이 나가면 이 줄이 사라질 수 있었다 — 체인엔 송금이 있는데
-/// 내역·10분 중복 검사엔 없어서 같은 결제가 한 번 더 나갈 수 있다(한도 장부는 지금은 이미 durable).
+/// 내역·10분 중복 검사엔 없어서 같은 결제가 한 번 더 나갈 수 있다(한도 장부는 이미 durable).
 /// 디스크까지 못 내렸으면 실패로 돌려 제출하지 않는다. 디렉터리 동기화만 실패한
 /// 드문 경우엔 줄이 제자리에 남아 「확인 필요」로 보인다 — 보수 쪽(돈은 안 나갔다).
 fn log_entry_with(
@@ -1594,7 +1594,7 @@ mod tests {
         assert_eq!(list2[0].status, "settle_failed");
     }
 
-    // 없는 내역 파일은 「못 읽음」이 아니다 — 깨진 파일만.
+    // 없는 내역 파일은 「못 읽음」이 아니다 — 깨진 파일만(정산 묶음을 남길지 가른다).
     #[test]
     fn history_unreadable_only_when_present_and_broken() {
         let dir = std::env::temp_dir().join(format!("kura-hist-{}", std::process::id()));

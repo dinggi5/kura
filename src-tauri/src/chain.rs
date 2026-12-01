@@ -140,7 +140,7 @@ pub(crate) const ARC_MAINNET: ChainConfig = ChainConfig {
 tokio::task_local! {
     /// 한 작업(송금/서명/승인) 동안 고정된 체인 ID. with_pinned_chain 으로 설정하면 그 작업의 모든
     /// active_chain()/chain_file()/effective_rpc 호출이 이 값을 본다 — 작업 도중 settings.json 이
-    /// 바뀌어도 흔들리지 않게.
+    /// 바뀌어도 흔들리지 않게(한 결제 안에서 장부·전송·서명 체인이 갈라지는 것을 막는다).
     static PINNED_CHAIN: u64;
 }
 

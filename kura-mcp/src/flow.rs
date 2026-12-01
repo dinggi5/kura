@@ -28,8 +28,8 @@ const RECEIPT_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
 /// 20 → 30 — 증거 제출 HTTP 상한(`http_client_no_redirect`, 30초)보다 짧으면 마지막 왕복이 만료를 넘을 수 있었다.
 const PROOF_TAIL_SECS: u64 = 30;
 
-/// 승인 **뒤** GUI 가 거래를 채우고(nonce·가스·서명) 올리는 데 남겨 둘 시간(초) — seed 수명에서 이것도 뺀다
-///. 빼지 않으면 마감 직전 승인 + 느린 RPC 에서 전송은 성공하고 증거를 낼 땐 seed 가
+/// 승인 **뒤** GUI 가 거래를 채우고(nonce·가스·서명) 올리는 데 남겨 둘 시간(초) — seed 수명에서 이것도 뺀다.
+/// 빼지 않으면 마감 직전 승인 + 느린 RPC 에서 전송은 성공하고 증거를 낼 땐 seed 가
 /// 만료된다 = 돈만 나감. 값은 GUI `transfer.rs` `broadcast_via` 가 **성공으로 끝날 수 있는 가장 긴 길**이다:
 /// 채우기(`FILL_WAIT` 30) + 첫 제출(`SEND_WAIT` 30) + 되묻기(`LOOKUP_WAIT` 10) + 재제출(`SEND_WAIT` 30) = 100초.
 /// 채우기만(30)이나 「되묻기·재제출은 불명으로 끝난다」며 60 으로 두면 안 된다 —
@@ -607,7 +607,7 @@ pub async fn run_x402(
         }
         // 🔴 대조 상대는 서버가 주장한 `resource` 가 **아니라** `final_url` 이다.
         // 공격자의 주장을 레지스트리와 맞춰 보면 검사 의미가 사라진다. 우리가 서명한 결제 헤더를
-        // 실제로 받는 곳이 final_url 이다. (지금은는 표시용 `resource` 도 같은 값이다.)
+        // 실제로 받는 곳이 final_url 이다. (지금은 표시용 `resource` 도 같은 값이다.)
         Some(id) => match erc8004::lookup(id).await {
             Ok(rec) => Some(erc8004::trust_from(
                 &rec,
@@ -622,8 +622,8 @@ pub async fn run_x402(
     };
 
     // 5) GUI에 서명 요청 → 사람 승인 → 서명 페이로드 수신.
-    // 조회가 최대 10초를 먹을 수 있어 3)의 확인이 낡았을 수 있다 → 쓰기 직전에 한 번 더 본다
-    //. 승인할 UI 가 없는데 요청만 남기면 5분을 헛기다린다.
+    // 조회가 최대 10초를 먹을 수 있어 3)의 확인이 낡았을 수 있다 → 쓰기 직전에 한 번 더 본다.
+    // 승인할 UI 가 없는데 요청만 남기면 5분을 헛기다린다.
     if !payment::app_alive() {
         return Err(app_unavailable());
     }
@@ -697,8 +697,8 @@ pub async fn run_x402(
     let preset_id = direct.then(payment::new_id);
     if let Some(id) = &preset_id {
         let dropped = body402.len() > payment::PROOF_BODY_CAP;
-        // 챌린지가 본문에만 있는데 너무 커서 증거에 못 담으면 재제출이 그걸 다시 못 만든다 — 그런 결제는 시작하지 않는다
-        //. 헤더(V2)에 챌린지가 있으면 본문을 버려도 잃는 게 없다.
+        // 챌린지가 본문에만 있는데 너무 커서 증거에 못 담으면 재제출이 그걸 다시 못 만든다 — 그런 결제는 시작하지 않는다.
+        // 헤더(V2)에 챌린지가 있으면 본문을 버려도 잃는 게 없다.
         if dropped && pr_header.is_none() {
             return Err(tf!(
                 "판매자의 결제 요구가 너무 커서({} KB) 결제를 되살릴 기록에 담을 수 없어요. 아무것도 결제하지 않았습니다.",
@@ -736,7 +736,7 @@ pub async fn run_x402(
             )
         })?;
     }
-    // 여기도 같은 규칙 — 요청에 실린 대조만 결과로 돌려준다(지금은 있던 어긋남).
+    // 여기도 같은 규칙 — 요청에 실린 대조만 결과로 돌려준다(예전부터 있던 어긋남을 여기서 맞춘다).
     let (id, agent) = if direct {
         payment::write_x402_direct_request(
             req.pay_to.trim(),

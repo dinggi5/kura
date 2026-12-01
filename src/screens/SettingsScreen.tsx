@@ -84,7 +84,7 @@ export function SettingsScreen({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   // 저장 안 한 폼 변경이 있는가 — 언어 전환이 창을 다시 읽어서 이 값들을 버리기 때문에 필요하다
-  //.
+  // (한도를 낮추거나 테스트넷으로 바꿔 두고 언어를 누르면 그 변경이 사라졌다).
   const [dirty, setDirty] = useState(false);
   // RPC 직접 입력 모드(프리셋에 없는 URL이면 처음부터 직접 입력으로). 프리셋은 체인별로 다르다.
   const [rpcCustom, setRpcCustom] = useState<boolean>(() => {
@@ -696,7 +696,7 @@ function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCheck: bo
           "Kura's source is public under the MIT license. You can read the code that handles your key and your money, and build it yourself.",
         )}
       </p>
-      {/* 저장(로컬)과 전송(RPC)을 나눠 쓴 데 한 겹 더 —
+      {/* 저장(로컬)과 전송(RPC)을 나눠 쓴 것에 한 겹 더 —
           "내역이 ~/.jigap 에만 있다"가 "내 거래가 비공개다"로 읽히면 안 된다. 보낸 거래는
           공개 체인에 영구히 남는다. 지갑에서 이 오해는 값이 비싸다. */}
       <p className="mt-1.5 text-[11px] leading-snug text-[var(--color-ink-300)]">

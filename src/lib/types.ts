@@ -17,8 +17,8 @@ export type WalletStatus = {
   active: number;
 };
 
-/** 잔액. `eth` = 네이티브(가스) 토큰 — **가스가 곧 USDC 인 체인(Arc)에선 백엔드가 아예 안 보낸다**
- * . 같은 잔액을 18dp 로 한 번 더 담으면 화면이 같은 돈을 두 번 세기 때문이다. */
+/** 잔액. `eth` = 네이티브(가스) 토큰 — **가스가 곧 USDC 인 체인(Arc)에선 백엔드가 아예 안 보낸다**.
+ * 같은 잔액을 18dp 로 한 번 더 담으면 화면이 같은 돈을 두 번 세기 때문이다. */
 export type Balances = { eth?: string; usdc: string };
 
 export type Settings = {
