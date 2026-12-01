@@ -287,7 +287,7 @@ fn claude_json_kura_command(json: &str) -> Option<String> {
 }
 
 /// claude CLI 가 실제로 읽는 .claude.json 경로 — CLAUDE_CONFIG_DIR 이 잡혀 있으면
-/// 그 아래.
+/// 그 아래(우리만 ~/.claude.json 을 보면 감지·스냅숏이 헛것을 본다).
 fn claude_json_path() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
         if !dir.trim().is_empty() {
@@ -691,7 +691,7 @@ mod tests {
             rw,
         ));
         assert!(!classify_temp_location(
-            Path::new("/Users/a/프로젝트/지갑지갑/src-tauri/target/debug/kura"),
+            Path::new("/Users/a/src/kura/src-tauri/target/debug/kura"),
             rw,
         ));
     }
@@ -783,7 +783,7 @@ mod tests {
         // 살아 있는 다른 Kura.app 사본 → 지금 쓰는 이 앱으로.
         assert!(should_heal("/Users/a/Applications/Kura.app/Contents/MacOS/kura-mcp", ours, alive, not_temp));
         // 살아 있는 dev 빌드 → 개발자가 일부러 고른 것. 안 건드린다.
-        assert!(!should_heal("/Users/a/지갑지갑/target/debug/kura-mcp", ours, alive, not_temp));
+        assert!(!should_heal("/Users/a/src/kura/target/debug/kura-mcp", ours, alive, not_temp));
         // 이름이 kura-mcp 가 아니면(래퍼 등) 우리 것인지 모른다 — 죽었어도 안 건드린다.
         assert!(!should_heal("/usr/local/bin/my-kura-wrapper", ours, dead, not_temp));
         assert!(!should_heal("", ours, dead, not_temp));

@@ -550,8 +550,7 @@ mod tests {
             );
             // 금지 대상은 **null 기본값**이지 기본값 자체가 아니다 — `plain_optional` 도 null 이
             // 아닌 진짜 기본값(`#[serde(default = "...")]`)은 일부러 남긴다. 여기서 전부 막으면
-            // 나중에 올바른 기본값을 넣은 사람이 **맞는 스키마를 두고 검사에 쫓겨** 지우게 된다
-            //.
+            // 나중에 올바른 기본값을 넣은 사람이 **맞는 스키마를 두고 검사에 쫓겨** 지우게 된다.
             assert!(
                 !p.get("default").is_some_and(serde_json::Value::is_null),
                 "{tool}.{field}: default 가 null 이다 — 타입엔 null 이 없는데 기본값이 null 이면 \

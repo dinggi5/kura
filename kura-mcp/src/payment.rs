@@ -21,7 +21,7 @@ pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// 🔴 **승인 대기가 끝났는데 GUI 가 아직 전송 중일 때 더 기다리는 상한**.
 ///
-/// GUI 의 전송은 지금은 단계마다 상한이 있다(채우기 30 + 제출 30 + 되묻기 10 + 재제출 30 ≈ 100초,
+/// GUI 의 전송은 이제 단계마다 상한이 있다(채우기 30 + 제출 30 + 되묻기 10 + 재제출 30 ≈ 100초,
 /// 여기에 비번 복호화·자율 경로의 잔액 조회 몇 초). 그 합을 덮는 값이다. 이걸 넘기면 「모른다」로 답한다 —
 /// 「응답 없음」이 아니다(사람은 이미 승인했고 돈이 나가는 중일 수 있다).
 pub const LATE_SEND_WAIT: Duration = Duration::from_secs(150);
@@ -520,8 +520,8 @@ pub fn write_x402_direct_request(
 #[allow(clippy::too_many_arguments)]
 /// 반환: (요청 id, **실제로 요청에 실린** 대조 결과). 두 번째 값을 돌려주는 이유 —
 /// 아래 체인 필터가 대조를 버릴 수 있는데, 호출자가 필터 전 값을 그대로 응답에 실으면
-/// **승인 창에도 안 뜨고 자율 차단에도 안 쓰인 대조**를 AI 에게 사실처럼 말하게 된다
-///. 요청에 실린 것과 응답에 실리는 것이 같아야 한다.
+/// **승인 창에도 안 뜨고 자율 차단에도 안 쓰인 대조**를 AI 에게 사실처럼 말하게 된다.
+/// 요청에 실린 것과 응답에 실리는 것이 같아야 한다.
 /// 세 번째 값 = **각인한 체인**의 탐색기 주소 앞부분 — 호출자가 따로 활성 체인을 읽으면
 /// 그 사이 네트워크 전환으로 각인과 링크가 갈린다.
 fn write_request_kind(
@@ -584,8 +584,8 @@ fn write_request_kind_id(
     let account = crate::wallet::active_account()?;
     // 조회 시점과 요청 각인 시점 사이(조회 상한 10초)에 사용자가 네트워크를 바꿨을 수 있다.
     // 다른 체인에서 읽은 대조를 이번 체인 결제에 붙이면, GUI 는 request.chain_id 만 검사하므로
-    // **옛 체인 사실이 이번 결제의 사실인 양** 표시되고 자율 차단 판단에까지 쓰인다
-    //. 그런 대조는 버린다 — 줄이 안 붙을 뿐 결제는 그대로 간다.
+    // **옛 체인 사실이 이번 결제의 사실인 양** 표시되고 자율 차단 판단에까지 쓰인다.
+    // 그런 대조는 버린다 — 줄이 안 붙을 뿐 결제는 그대로 간다.
     let agent = agent.filter(|a| a.chain_id == chain_id);
     let req = PaymentRequest {
         id: id.clone(),
@@ -1015,7 +1015,7 @@ mod tests {
             bundle_of(Path::new("/Users/a/Applications/Kura 2.app/Contents/MacOS/kura-mcp")),
             Some(PathBuf::from("/Users/a/Applications/Kura 2.app"))
         );
-        assert_eq!(bundle_of(Path::new("/Users/a/지갑지갑/target/debug/kura-mcp")), None);
+        assert_eq!(bundle_of(Path::new("/Users/a/src/kura/target/debug/kura-mcp")), None);
         assert_eq!(bundle_of(Path::new("/Applications/Kura/Contents/MacOS/kura-mcp")), None);
         assert_eq!(bundle_of(Path::new("/Applications/Kura.app/Contents/Resources/kura-mcp")), None);
         assert_eq!(bundle_of(Path::new("/kura-mcp")), None);

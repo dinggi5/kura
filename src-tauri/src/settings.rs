@@ -270,7 +270,7 @@ fn settings_for_read(file: &SettingsFile, wallet_exists: bool) -> Settings {
 /// 가면 사용자가 1 USDC 로 낮춰 둔 일일 한도가 기본 20 으로 **올라가** 그만큼 더 나갈 수 있었다 — 체인·RPC 를 필드
 /// 단위로 살리는 것과 같은 처방을 돈의 상한에도. JSON 자체가 깨져 아무것도 못 읽으면 보수 기본값 그대로다.
 /// 자율 승인 한도는 살리지 않는다 — 보수 기본값이 「자율 꺼짐」이라 그쪽이 더 안전하다.
-/// **못 살린 한도 칸은 「모름」(`LIMIT_UNKNOWN`)** 이다 — 72 까진 보수 기본 20 으로 채워, 1 로 낮춰 둔
+/// **못 살린 한도 칸은 「모름」(`LIMIT_UNKNOWN`)** 이다 — 예전엔 보수 기본 20 으로 채워, 1 로 낮춰 둔
 /// 한도의 칸이 빠지거나(`null`·숫자) JSON 이 통째로 깨지면 한도가 **올라갔다**. 모르는 한도로는 결제하지 않는다
 /// (`limits::parse_limit_*` 가 막고, 설정 화면에서 다시 저장하면 풀린다).
 fn salvage_limits(text: &str) -> Settings {
@@ -298,7 +298,7 @@ fn salvage_limits(text: &str) -> Settings {
 /// 그대로 데이터 유실이 된다: 해석 못 한 파일 위에 기본값을 쓰면 사용자의 한도·커스텀 RPC·
 /// chain_id 가 한 번에 사라진다(메인넷 사용자가 조용히 테스트넷으로 돌아간다).
 ///
-/// 예전 settings.json 을 쓰는 곳이 `set_settings`(사용자가 저장 버튼을 누를 때)
+/// 예전엔 settings.json 을 쓰는 곳이 `set_settings`(사용자가 저장 버튼을 누를 때)
 /// 하나뿐이라 이 문제가 없었다. autostart::reconcile 이 **시작할 때마다** 읽고 쓰게 되면서
 /// 생긴 위험이라, 저장 경로는 이쪽을 쓴다.
 pub(crate) fn read_settings_for_update() -> Option<Settings> {
@@ -349,7 +349,7 @@ pub(crate) fn get_settings() -> Settings {
 }
 
 /// 설정 파일이 **있는데 못 읽고 있는가**. `read_settings` 는 그때 한도·옵션을 보수적
-/// 기본값으로 조용히 접는다 — 사용자가 고른 값이 아니므로 화면에 알려야 한다(실측 하네스
+/// 기본값으로 조용히 접는다 — 사용자가 고른 값이 아니므로 화면에 알려야 한다(실측 하네스에서
 /// 필드 하나 빠진 파일로 발견). 체인과 RPC 는 그 폴백을 타지 않는다(`policy::chain_id_for`·
 /// `rpc_url_for` 가 그 두 필드만 따로 읽어 화면·송금·MCP 가 같은 값을 본다) — 그래서 배너 문구는
 /// 「체인·RPC 는 화면에 보이는 대로」 다. 동작은 안 바꾼다 — 알림만. 판정은
@@ -830,7 +830,7 @@ mod tests {
         assert!(settings_for_update(&text("{ 이건 JSON 이 아니다"), true).is_none());
         assert!(settings_for_update(&text(r#"{"single_usdc": 5}"#), true).is_none()); // 문자열이어야 함
         assert!(settings_for_update(&text(""), true).is_none());
-        // 필수 필드(serde default 없음) 하나만 빠져도 통째로 못 읽는다 — 실측 하네스
+        // 필수 필드(serde default 없음) 하나만 빠져도 통째로 못 읽는다 — 실측 하네스에서
         // 손으로 쓴 파일이 이렇게 접혀 커스텀 RPC 가 무시됐다. 이 경우가 화면 알림의 대상이다.
         assert!(settings_for_update(
             &text(r#"{"daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05","chain_id":8453,"rpc_url":"https://example.invalid"}"#),
