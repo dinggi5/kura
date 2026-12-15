@@ -289,7 +289,8 @@ async fn cmd_balance(cli: &Cli) -> Result<(), String> {
         )
         .to_string()
     })?;
-    let b = wallet::get_balances(&addr).await?;
+    let chain = active_chain();
+    let b = wallet::get_balances_on(&addr, chain).await?;
     if cli.json {
         print_json(&b)?;
         return Ok(());
@@ -311,7 +312,7 @@ async fn cmd_balance(cli: &Cli) -> Result<(), String> {
         tf!(
             "네트워크  {}",
             "Network   {}",
-            network_label_for(s.chain_id)
+            network_label_for(chain.chain_id)
         )
     );
     Ok(())
