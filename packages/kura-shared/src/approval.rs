@@ -1,5 +1,6 @@
 // 결제 방식·요청 파일 제거·결제 시도 기록(~/.jigap/approvals/<id>.json)·요청 임대 규약.
 
+use crate::PaymentSlot;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -31,9 +32,9 @@ pub enum RemoveOutcome {
     Removed,
     /// 요청 파일이 이미 존재하지 않는다(`NotFound`).
     Absent,
-    /// 다른 유효한 `id`의 요청 파일이 들어 있어 원복을 시도하고 삭제하지 않았다.
+    /// 다른 요청이므로 파일을 그대로 두었다.
     OtherRequest,
-    /// 파일 이동·읽기·파싱 실패로 요청이 실제로 제거되었는지 확정하지 못했다.
+    /// 잠금·읽기·파싱·삭제 실패로 회수를 확인하지 못했다.
     IoError,
 }
 
@@ -44,48 +45,20 @@ impl RemoveOutcome {
     }
 }
 
-/// 요청 파일의 `id`가 일치할 때만 삭제하고 회수 결과를 구분해 반환한다.
-/// 읽기→삭제 사이의 TOCTOU로 다른 요청이 지워지지 않도록 먼저 고유 이름으로 원자적 rename한 뒤
-/// id를 확인하고, 내 것이 아니면 `hard_link`로 원복한다.
-/// 다른 요청을 원복하기 전에 새 요청이 등록되면 새 파일을 보존하며,
-/// 원복하지 못한 요청은 대기 측에서 시간 초과로 처리된다.
+/// 다른 요청이 일시적으로 사라지면 그 사이에 새 요청이 등록될 수 있다.
 pub fn remove_request_if_mine(path: &Path, id: &str) -> RemoveOutcome {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = path
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let taken = path.with_file_name(format!(".{name}.taking.{}.{n}", std::process::id()));
-    if let Err(e) = std::fs::rename(path, &taken) {
-        return if e.kind() == std::io::ErrorKind::NotFound {
-            RemoveOutcome::Absent
-        } else {
-            RemoveOutcome::IoError
-        };
-    }
-    let parsed_id = std::fs::read_to_string(&taken)
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(str::to_owned));
-    let outcome = match parsed_id.as_deref() {
-        Some(found) if found == id => RemoveOutcome::Removed,
-        Some(_) => {
-            let _ = std::fs::hard_link(&taken, path);
-            RemoveOutcome::OtherRequest
-        }
-        None => {
-            let _ = std::fs::hard_link(&taken, path);
-            RemoveOutcome::IoError
-        }
+    let Some(dir) = path.parent() else {
+        return RemoveOutcome::IoError;
     };
-    let _ = std::fs::remove_file(&taken);
-    outcome
+    match PaymentSlot::acquire(dir) {
+        Ok(slot) if slot.request_path() == path => slot.remove_if_mine(id),
+        _ => RemoveOutcome::IoError,
+    }
 }
 
 // --- 결제 시도 기록 (~/.jigap/approvals/<id>.json) ---
 // GUI만 작성하며 요청별 승인 상태(sending → done | failed | unknown)와 결과를 영속화한다.
-// 잠금 없는 두 프로세스 간 경합을 닫는 순서 규약:
+// 승인 시작과 회수가 겹쳐도 미전송으로 오인하지 않도록 순서를 지킨다.
 //   GUI: 기록을 `sending`으로 먼저 기록 → 요청 파일 존재 확인 → 진행(없으면 롤백)
 //   MCP: 시간 초과 시 요청 파일을 먼저 회수 → `confirmed_gone()` 확인 → 기록 확인
 // 회수가 확인(`Removed`/`Absent`/`OtherRequest`)된 뒤에만 시도 기록의 미진행을 미전송으로 해석하며,
@@ -93,6 +66,7 @@ pub fn remove_request_if_mine(path: &Path, id: &str) -> RemoveOutcome {
 
 /// 결제 시도 기록 디렉터리 이름.
 pub const APPROVALS_DIR: &str = "approvals";
+pub const ATTEMPT_VERSION: u32 = 1;
 
 /// 시도 기록 보관 기간(초, 7일).
 pub const APPROVAL_KEEP_SECS: u64 = 7 * 24 * 3600;
@@ -118,6 +92,10 @@ pub fn attempt_path(dir: &Path, id: &str) -> Option<PathBuf> {
     attempt_id_ok(id).then(|| dir.join(APPROVALS_DIR).join(format!("{id}.json")))
 }
 
+pub fn result_file_path(dir: &Path, id: &str) -> Option<PathBuf> {
+    attempt_id_ok(id).then(|| dir.join("results").join(format!("{id}.json")))
+}
+
 /// GUI의 요청별 승인 처리 기록. 단일 결과 파일과 달리 id별로 보관되므로 시간 초과 후에도 결말을 읽을 수 있다.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct AttemptRecord {
@@ -131,7 +109,7 @@ pub struct AttemptRecord {
     pub chain_id: u64,
     pub started: u64,
     pub updated: u64,
-    /// 최종 상태(`approved` | `unknown` | `failed`).
+    /// 최종 상태(`approved` | `rejected` | `unknown` | `failed`).
     #[serde(default)]
     pub status: String,
     #[serde(default)]
@@ -143,26 +121,80 @@ pub struct AttemptRecord {
     pub x402: Option<serde_json::Value>,
 }
 
-/// 결제 시도 기록을 읽는다. 없음(`Ok(None)`)과 읽기·파싱 실패(`Err`)를 구분해
-/// 손상된 `sending`/`done` 기록이 미시도로 오인되어 재승인·이중 결제되는 것을 막는다.
-pub fn read_attempt_at(dir: &Path, id: &str) -> Result<Option<AttemptRecord>, String> {
+#[derive(Debug, PartialEq)]
+pub enum AttemptRead {
+    Missing,
+    Found(Box<AttemptRecord>),
+    Broken,
+}
+
+pub fn read_attempt_at(dir: &Path, id: &str) -> AttemptRead {
+    match read_attempt_result_at(dir, id) {
+        Ok(None) => AttemptRead::Missing,
+        Ok(Some(rec)) => AttemptRead::Found(Box::new(rec)),
+        Err(_) => AttemptRead::Broken,
+    }
+}
+
+/// 기존 호출자가 읽기 오류와 기록 부재를 구분할 수 있도록 오류 내용을 보존한다.
+pub fn read_attempt_result_at(dir: &Path, id: &str) -> Result<Option<AttemptRecord>, String> {
     let Some(path) = attempt_path(dir, id) else {
         return Ok(None);
     };
-    match std::fs::read_to_string(&path) {
-        Ok(t) => serde_json::from_str(&t).map(Some).map_err(|e| e.to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !text.trim_start().starts_with('{') {
+        return Err("결제 시도 기록이 JSON 객체가 아닙니다".into());
+    }
+    let mut rec: AttemptRecord = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if rec.v != ATTEMPT_VERSION || rec.id != id {
+        return Err("결제 시도 기록의 버전이나 요청 ID가 일치하지 않습니다".into());
+    }
+    // 기존 대기자가 불명 기록의 status만 보고 승인으로 오인하지 않도록 한다.
+    if rec.state == ATTEMPT_UNKNOWN && rec.status != "unknown" {
+        rec.status = "unknown".into();
+    }
+    Ok(Some(rec))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttemptStatus {
+    Sending,
+    RetryableFailure,
+    Handed,
+    Approved,
+    Rejected,
+    Failed,
+    Unknown,
+}
+
+pub fn attempt_status_for_wait(rec: &AttemptRecord) -> AttemptStatus {
+    use AttemptStatus::*;
+    if rec.v != ATTEMPT_VERSION {
+        return Unknown;
+    }
+    match (rec.state.as_str(), rec.status.as_str()) {
+        (ATTEMPT_DONE, "approved") => Approved,
+        (ATTEMPT_DONE, "rejected") => Rejected,
+        (ATTEMPT_DONE, "failed") => Failed,
+        (ATTEMPT_UNKNOWN, _) => Unknown,
+        (ATTEMPT_SENDING, _) => Sending,
+        (ATTEMPT_FAILED, _) => RetryableFailure,
+        (ATTEMPT_HANDED, _) => Handed,
+        _ => Unknown,
     }
 }
 
 /// 기존 기록을 기준으로 승인을 다시 시작할 수 있는지 판별한다.
 /// 기록 없음·`failed`·`handed`만 허용하며 `sending`/`done`/`unknown`은 중복 결제 방지를 위해 거부한다.
 pub fn attempt_allows_retry(prev: Option<&AttemptRecord>) -> bool {
-    match prev {
-        None => true,
-        Some(r) => r.state == ATTEMPT_FAILED || r.state == ATTEMPT_HANDED,
-    }
+    matches!(
+        prev.map(attempt_status_for_wait),
+        None | Some(AttemptStatus::RetryableFailure | AttemptStatus::Handed)
+    )
 }
 
 /// 승인 대기 시간 초과 후 요청 파일을 회수한 뒤 시도 기록에 따라 취할 동작.
@@ -170,19 +202,25 @@ pub fn attempt_allows_retry(prev: Option<&AttemptRecord>) -> bool {
 pub enum AfterTimeout {
     /// 미전송 확정(미시작·실패·수동 전환).
     NothingSent,
-    /// GUI가 아직 처리 중이므로 추가 대기.
+    /// 처리 중이거나 결과를 신뢰할 수 없어 추가 대기.
     StillSending,
     /// 처리 완료(`done` | `unknown`). 기록의 결과를 반환.
     Finished,
 }
 
 pub fn after_timeout(rec: Option<&AttemptRecord>) -> AfterTimeout {
-    match rec.map(|r| r.state.as_str()) {
-        Some(ATTEMPT_SENDING) => AfterTimeout::StillSending,
-        Some(ATTEMPT_DONE) | Some(ATTEMPT_UNKNOWN) => AfterTimeout::Finished,
-        Some(ATTEMPT_HANDED) => AfterTimeout::NothingSent,
-        // failed·미정의 상태·기록 없음은 미전송으로 처리한다(새 상태 추가 시 여기를 함께 갱신).
-        _ => AfterTimeout::NothingSent,
+    use AttemptStatus::*;
+    let Some(rec) = rec else {
+        return AfterTimeout::NothingSent;
+    };
+    match attempt_status_for_wait(rec) {
+        RetryableFailure | Handed => AfterTimeout::NothingSent,
+        Approved | Rejected | Failed => AfterTimeout::Finished,
+        Unknown if rec.v == ATTEMPT_VERSION && rec.state == ATTEMPT_UNKNOWN => {
+            AfterTimeout::Finished
+        }
+        // 기존 대기자는 Finished에서 status를 그대로 쓰므로 검증되지 않은 값은 불명으로 끝낸다.
+        Sending | Unknown => AfterTimeout::StillSending,
     }
 }
 

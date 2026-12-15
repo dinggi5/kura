@@ -1,9 +1,11 @@
 // Kura CLI 인자 파서·표시 포맷터·x402 JSON 가드 단위 테스트.
 
+use crate::pay::fetch_succeeded;
 use kura_mcp::fetch::FetchedBody;
 use kura_mcp::flow::{X402Outcome, PAYMENT_CONFIRMED, PAYMENT_UNKNOWN};
 use kura_mcp::i18n::Lang;
 use kura_mcp::wallet::HistoryEntry;
+use kura_mcp::x402::SettlementEvidence;
 
 use crate::cli::{parse, Parsed};
 use crate::format::{
@@ -26,7 +28,7 @@ fn unknown_and_settlement_failure_keep_paid_guard() {
     let failed = x402_outcome_json(&X402Outcome::Paid {
         notice: String::new(),
         http_status: 402,
-        ok: false,
+        evidence: SettlementEvidence::HttpRejected,
         amount: "0.03".into(),
         pay_to: "0xabc".into(),
         resource: "https://ex.com/a".into(),
@@ -177,6 +179,8 @@ fn rel_time_buckets() {
 
 #[test]
 fn status_ko_maps_known_and_passthrough() {
+    assert_eq!(status_label("canceled", Lang::Ko), "인가 취소 · 미지출");
+    assert_eq!(status_label("canceled", Lang::En), "Canceled · not spent");
     assert_eq!(status_label("sent", Lang::Ko), "보냄");
     assert_eq!(status_label("settled", Lang::Ko), "정산됨");
     assert_eq!(status_label("sent", Lang::En), "sent");
@@ -199,7 +203,7 @@ fn x402_unknown_plain_output_warns_without_claiming_failure() {
     let paid_unconfirmed = X402Outcome::Paid {
         notice: String::new(),
         http_status: 402,
-        ok: false,
+        evidence: SettlementEvidence::HttpRejected,
         amount: "0.03".into(),
         pay_to: "0x8b7ba5077d261739f5FeBB31B10167671e590161".into(),
         resource: "https://ex.com/a".into(),
@@ -208,6 +212,7 @@ fn x402_unknown_plain_output_warns_without_claiming_failure() {
         settlement_explorer: String::new(),
         body: FetchedBody::text("nope"),
     };
+    assert!(!fetch_succeeded(&paid_unconfirmed));
     assert_eq!(paid_unconfirmed.payment_state(), PAYMENT_UNKNOWN);
 
     let ko = format_x402_outcome(&paid_unconfirmed, Lang::Ko);
@@ -257,6 +262,7 @@ fn x402_unknown_plain_output_warns_without_claiming_failure() {
         reason: "unknown".into(),
         notice: String::new(),
     };
+    assert!(!fetch_succeeded(&no_content));
     assert_eq!(no_content.payment_state(), PAYMENT_UNKNOWN);
     for (lang, expect) in [
         (Lang::Ko, "다시 결제하지 말고"),
@@ -268,11 +274,12 @@ fn x402_unknown_plain_output_warns_without_claiming_failure() {
         assert!(lines[0].1.contains(expect), "{}", lines[0].1);
     }
 
-    // 정산 확정(`ok: true`)은 stdout 완료 헤더를 유지한다.
     let paid_ok = X402Outcome::Paid {
         notice: String::new(),
         http_status: 200,
-        ok: true,
+        evidence: SettlementEvidence::Verified {
+            tx: format!("0x{}", "ab".repeat(32)),
+        },
         amount: "0.03".into(),
         pay_to: "0x8b7ba5077d261739f5FeBB31B10167671e590161".into(),
         resource: "https://ex.com/a".into(),
@@ -281,6 +288,7 @@ fn x402_unknown_plain_output_warns_without_claiming_failure() {
         settlement_explorer: String::new(),
         body: FetchedBody::text("ok"),
     };
+    assert!(fetch_succeeded(&paid_ok));
     assert_eq!(paid_ok.payment_state(), PAYMENT_CONFIRMED);
     let ok_ko = format_x402_outcome(&paid_ok, Lang::Ko);
     assert!(ok_ko.iter().all(|(s, _)| *s == OutputStream::Stdout));
@@ -333,7 +341,14 @@ fn history_tx_hash_and_line_match_gui_rules() {
     assert!(!line.contains("0xaaaa"), "{line}");
 
     // 서명 대기·만료·차단·실패·정산 실패는 nonce나 부가 문자열을 tx로 표시하지 않는다.
-    for st in ["signed", "expired", "blocked", "failed", "settle_failed"] {
+    for st in [
+        "signed",
+        "expired",
+        "canceled",
+        "blocked",
+        "failed",
+        "settle_failed",
+    ] {
         let e = sample_history(st, nonce, tx);
         assert_eq!(history_tx_hash(&e), None, "status={st}");
         let line = format_history_line(&e, 1_000, Lang::Ko);
@@ -350,4 +365,60 @@ fn history_tx_hash_and_line_match_gui_rules() {
     let line = format_history_line(&odd, 1_000, Lang::Ko);
     assert!(!line.contains("·  tx "), "{line}");
     assert!(line.contains("가나다라마바…카타파하"), "{line}");
+}
+
+#[test]
+fn unverified_keeps_content_and_warns_on_stderr() {
+    let mut out = X402Outcome::Paid {
+        notice: "save warning".into(),
+        http_status: 200,
+        evidence: SettlementEvidence::Unverified,
+        amount: "0.01".into(),
+        pay_to: "0xabc".into(),
+        resource: "https://example.com".into(),
+        settlement: "invalid".into(),
+        settlement_tx: String::new(),
+        settlement_explorer: String::new(),
+        body: FetchedBody::text("article"),
+    };
+    assert!(fetch_succeeded(&out));
+    let json = crate::format::x402_json(&out, None, "lookup note");
+    assert_eq!(json["payment"], "unknown");
+    assert_eq!(json["paid"], true);
+    assert_eq!(json["status"], "settlement_unverified");
+    assert_eq!(json["body"], "article");
+    assert_eq!(json["agent_lookup_note"], "lookup note");
+    assert!(json["notice"]
+        .as_str()
+        .unwrap()
+        .starts_with("save warning\n"));
+    for (lang, warning, proof) in [
+        (Lang::Ko, "다시 결제하지 말고", "정산 증빙"),
+        (
+            Lang::En,
+            "Do not pay again",
+            "settlement could not be verified",
+        ),
+    ] {
+        let lines = format_x402_outcome(&out, lang);
+        let stream = |target| {
+            lines
+                .iter()
+                .filter(|(s, _)| *s == target)
+                .map(|(_, line)| line.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let stdout = stream(OutputStream::Stdout);
+        let stderr = stream(OutputStream::Stderr);
+        assert!(stdout.contains("HTTP 200") && stdout.contains("article"));
+        assert!(!stdout.contains('✓') && !stdout.contains(warning) && !stdout.contains("invalid"));
+        assert!(stderr.contains(proof) && stderr.contains(warning));
+        assert!(stderr.starts_with("save warning\n"));
+    }
+    if let X402Outcome::Paid { evidence, .. } = &mut out {
+        *evidence = SettlementEvidence::Failed { tx: String::new() };
+    }
+    assert!(!fetch_succeeded(&out));
+    assert_eq!(out.to_json()["status"], "settlement_failed");
 }
