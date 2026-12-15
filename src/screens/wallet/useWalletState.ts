@@ -76,6 +76,11 @@ export function useWalletState({
   // 세대 번호로 늦게 도착한 이전 응답이 최신 응답을 덮어쓰지 않게 한다(최근 요청 실패 시 이전 정상 응답 보존).
   const historySeq = useRef(0);
   const historyShown = useRef(0);
+  // 계정·체인 전환 시 이전 응답이 늦게 도착해 새 화면을 덮어쓰지 않도록 세대를 올리고 비운다.
+  const resetHistory = useCallback(() => {
+    historyShown.current = ++historySeq.current;
+    setHistory(null);
+  }, []);
   const loadHistory = useCallback(() => {
     const seq = ++historySeq.current;
     invoke<HistoryEntry[]>("get_history", { limit: historyLimitRef.current })
@@ -164,9 +169,9 @@ export function useWalletState({
   useEffect(() => {
     setBalances(null);
     setBalanceError(null);
-    setHistory(null);
+    resetHistory();
     if (!sendBusy.current) onResetMode();
-  }, [address, sendBusy, onResetMode]);
+  }, [address, sendBusy, onResetMode, resetHistory]);
 
   // 시작 시 자동 업데이트 확인은 이 창 인스턴스 마운트당 1회만 무음 실행한다.
   const autoCheckDone = useRef(false);
@@ -178,18 +183,21 @@ export function useWalletState({
     if (autoCheckWanted) void checkUpdate({ silent: true });
   }, [autoCheckWanted, checkUpdate]);
 
-  // 체인 또는 RPC 변경 시 이전 체인 잔액이 남지 않도록 비우고 재조회한다.
+  // 체인 또는 RPC 변경 시 잔액을 비우고, 체인 전환 시에는 이전 체인 내역·응답도 차단한 뒤 재조회한다.
   const chainId = settings?.chain_id;
   const rpcUrl = settings?.rpc_url;
   const balanceSource = useRef<string | null>(null);
+  const historyChain = useRef<number | null>(null);
   useEffect(() => {
     if (chainId === undefined) return;
     const source = `${chainId}|${rpcUrl ?? ""}`;
     if (balanceSource.current !== null && balanceSource.current !== source) setBalances(null);
     balanceSource.current = source;
+    if (historyChain.current !== chainId) resetHistory();
+    historyChain.current = chainId;
     void refreshBalances();
     loadHistory();
-  }, [chainId, rpcUrl, refreshBalances, loadHistory]);
+  }, [chainId, rpcUrl, refreshBalances, loadHistory, resetHistory]);
 
   // 창이 보이는 동안 30초 주기로 잔액을 갱신하고, 복귀 시 설정 재조회 및 5초 스로틀 잔액 갱신을 수행한다.
   useEffect(() => {

@@ -415,8 +415,9 @@ async fn account_flow_in_temp_home() {
     let dir = home.join(".jigap");
     assert!(dir.join("history-a1.json").exists());
     assert!(dir.join("history.json").exists());
-    assert_eq!(crate::history::get_history(None).len(), 1);
-    let seen = with_pinned_account(1, async { crate::history::get_history(None).len() }).await;
+    assert_eq!(crate::history::get_history(None).unwrap().len(), 1);
+    let seen =
+        with_pinned_account(1, async { crate::history::get_history(None).unwrap().len() }).await;
     assert_eq!(seen, 1);
 
     // 비활성 계정 서명 건에 대한 x402 정산 교차 반영.

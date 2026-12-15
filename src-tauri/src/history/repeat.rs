@@ -1,6 +1,8 @@
 // 단시간 중복 결제 감지 — 메모리 캐시·보관 파일 창 검사·승인 창 조회 커맨드.
 
-use super::archive::{archive_tail, archive_tail_checked, history_unreadable, read_history_at};
+use super::archive::{
+    archive_tail, archive_tail_checked, read_history_at, read_history_checked, HistoryRead,
+};
 use super::{history_path, HistoryEntry};
 use crate::store::now_secs;
 use std::fs;
@@ -142,24 +144,40 @@ pub(super) fn archive_covers_window(tail: &[HistoryEntry], whole: bool, now: u64
             .is_some_and(|oldest| now.saturating_sub(oldest) > window)
 }
 
+/// `autopay_needs_human_for_repeat` 의 파일 무결성·창 검사 본체(본 파일은 한 번만 읽는다).
+pub(super) fn needs_human_for_repeat_at(
+    hot: &std::path::Path,
+    now: u64,
+    in_memory: Vec<HistoryEntry>,
+    has_same: impl FnOnce(Vec<HistoryEntry>) -> bool,
+) -> bool {
+    let mut list = match read_history_checked(hot) {
+        HistoryRead::Loaded(list) => list,
+        HistoryRead::Missing => Vec::new(),
+        HistoryRead::Unreadable => return true,
+    };
+    if set_aside_recently(hot, now, REPEAT_WINDOW_SECS) {
+        return true;
+    }
+    let Ok((tail, whole)) = archive_tail_checked(&crate::policy::history_archive_path(hot)) else {
+        return true;
+    };
+    if !archive_covers_window(&tail, whole, now, REPEAT_WINDOW_SECS) {
+        return true;
+    }
+    list.extend(tail);
+    list.extend(in_memory);
+    has_same(list)
+}
+
 /// 자율 결제 중복 검사: 최근 동일 결제가 있거나 내역 무결성·창 전체를 확인할 수 없으면 true(사람 승인).
 pub(crate) fn autopay_needs_human_for_repeat(token: &str, to: &str, amount: &str) -> bool {
     let Ok(hot) = history_path() else {
         return true;
     };
-    if history_unreadable(&hot) || set_aside_recently(&hot, now_secs(), REPEAT_WINDOW_SECS) {
-        return true;
-    }
-    let Ok((tail, whole)) = archive_tail_checked(&crate::policy::history_archive_path(&hot)) else {
-        return true;
-    };
-    if !archive_covers_window(&tail, whole, now_secs(), REPEAT_WINDOW_SECS) {
-        return true;
-    }
-    let mut list = read_history_at(&hot);
-    list.extend(tail);
-    list.extend(recent_in_memory());
-    same_payment_in(list, token, to, amount).is_some()
+    needs_human_for_repeat_at(&hot, now_secs(), recent_in_memory(), |list| {
+        same_payment_in(list, token, to, amount).is_some()
+    })
 }
 
 /// 승인 창 경고 표시용 최근 동일 결제 경과 시간(초) 조회.
