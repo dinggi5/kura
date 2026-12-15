@@ -4,9 +4,10 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kura_mcp::erc8004::AgentTrust;
-use kura_mcp::flow::{X402Outcome, PAYMENT_CONFIRMED};
+use kura_mcp::flow::X402Outcome;
 use kura_mcp::i18n::Lang;
 use kura_mcp::wallet::HistoryEntry;
+use kura_mcp::x402::SettlementEvidence;
 use kura_mcp::{tf, ts};
 
 /// 일반(non-JSON) CLI 출력 대상 스트림.
@@ -103,6 +104,7 @@ pub(crate) fn status_label(status: &str, lang: Lang) -> &str {
         "unknown" => ("확인 필요", "unconfirmed"),
         "received" => ("받음", "received"),
         "reverted" => ("되돌려짐", "reverted"),
+        "canceled" => ("인가 취소 · 미지출", "Canceled · not spent"),
         "expired" => ("만료(안 나감)", "expired (not paid)"),
         // 미정의 상태 코드는 원문을 그대로 표시한다.
         other => return other,
@@ -221,7 +223,7 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
             }
         }
         X402Outcome::Paid {
-            notice,
+            evidence,
             http_status,
             amount,
             pay_to,
@@ -232,12 +234,20 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
             body,
             ..
         } => {
-            if out.payment_state() == PAYMENT_CONFIRMED {
+            if matches!(evidence, SettlementEvidence::Verified { .. }) {
                 lines.push((
                     OutputStream::Stdout,
                     match lang {
                         Lang::Ko => format!("✓ 결제 완료 — {amount} USDC → {}", shorten(pay_to)),
                         Lang::En => format!("✓ Paid — {amount} USDC → {}", shorten(pay_to)),
+                    },
+                ));
+            } else if matches!(evidence, SettlementEvidence::Unverified) {
+                lines.push((
+                    OutputStream::Stdout,
+                    match lang {
+                        Lang::Ko => format!("응답 수신 (HTTP {http_status})"),
+                        Lang::En => format!("Response received (HTTP {http_status})"),
                     },
                 ));
             } else {
@@ -278,7 +288,7 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
                     },
                 ));
             }
-            if !settlement.is_empty() {
+            if !settlement.is_empty() && evidence.record().is_some() {
                 let preview: String = settlement.chars().take(24).collect();
                 lines.push((
                     OutputStream::Stdout,
@@ -288,8 +298,9 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
                     },
                 ));
             }
+            let notice = out.notice(lang);
             if !notice.is_empty() {
-                lines.push((OutputStream::Stderr, notice.clone()));
+                lines.push((OutputStream::Stderr, notice));
             }
             lines.push((OutputStream::Stdout, format!("\n{}", body.text)));
         }

@@ -56,6 +56,25 @@ fn with_image(
     Ok(result)
 }
 
+fn x402_result(out: X402Result) -> Result<CallToolResult, McpError> {
+    let X402Result {
+        outcome,
+        agent,
+        agent_note,
+    } = out;
+    // CLI와 동일한 JSON 형식을 사용한다.
+    let mut body = outcome.to_json();
+    // 대조 사실만 전달하고 안전 판정은 내리지 않는다.
+    if let Some(a) = agent {
+        body["agent"] = serde_json::to_value(a).unwrap_or(serde_json::Value::Null);
+        body["agent_caution"] = serde_json::json!(CAUTION);
+    }
+    if !agent_note.is_empty() {
+        body["agent_lookup_note"] = serde_json::json!(agent_note);
+    }
+    with_image(json_result(&body)?, &outcome)
+}
+
 #[tool_router]
 impl WalletServer {
     pub(crate) fn new() -> Self {
@@ -102,7 +121,8 @@ impl WalletServer {
         chain received it — detail is its tx hash; it may have gone through, so never resend on the strength \
         of this entry alone; the wallet app later rechecks it on-chain and turns it into sent or reverted), \
         reverted (mined but reverted on-chain — no money moved, only gas), expired (an x402 signature that was \
-        never used before it expired — no money moved), or received (money that came in — to is the sender, detail the tx hash; both are \
+        never used before it expired — no money moved), canceled (x402 authorization canceled, no money spent), \
+        or received (money that came in — to is the sender, detail the tx hash; both are \
         empty for ETH a contract sent; found on-chain by the wallet app while it runs, back to 90 days). \
         Use limit to cap how many come back (default 20, max 200).",
         annotations(read_only_hint = true, open_world_hint = false)
@@ -186,13 +206,13 @@ impl WalletServer {
         the emergency lock. Never send a password as an argument. Arguments: url (required), method, \
         headers, body (JSON object), memo (what the payment is for — the user reads it to decide), \
         agent_id. Returns: payment, paid, status, http_status, body, and amount/pay_to/settlement when \
-        paid, plus `settlement_tx`/`settlement_explorer` carrying the transaction the seller reports in its \
-        receipt (the seller's word, not checked on-chain by the wallet). IMPORTANT — decide on `payment`, \
-        which says where the money is: \"none\" = nothing was paid, trying again is safe (declined or no \
-        402); \"confirmed\" = the payment settled; \"unknown\" = it MAY have been settled (status unknown \
-        after sending the signed authorization, or settlement_failed, where the server's refusal doesn't \
-        prove the facilitator didn't settle). For confirmed and unknown without content, asking again can \
-        pay a second time — stop and tell the user so they can check the wallet history before retrying. \
+        paid. A \"confirmed\" payment means the seller reported success with a valid transaction hash \
+        (`settlement_tx` and `settlement_explorer`). Kura has not checked it on-chain. A payment of \"none\" \
+        means nothing was paid. For \"unknown\", settlement may have occurred. Status settlement_unverified \
+        means the server returned a 2xx response with unverified settlement proof. Use the returned content. \
+        Status settlement_failed means the server reported failure or returned a non-2xx response. Status \
+        unknown means no reply arrived after sending the signed authorization. Never automatically pay again \
+        for \"confirmed\" or \"unknown\", even when content arrived. Tell the user and check wallet history. \
         `paid` is kept for older callers and is simply payment != \"none\". Read `notice` when present, \
         and never retry on an HTTP status alone.",
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
@@ -209,22 +229,7 @@ impl WalletServer {
         let out = flow::run_x402(args.url.trim(), &request, args.memo.as_deref(), args.agent_id)
             .await
             .map_err(|e| McpError::internal_error(e, None))?;
-        let X402Result {
-            outcome,
-            agent,
-            agent_note,
-        } = out;
-        // CLI와 동일한 JSON 형식을 사용한다.
-        let mut body = outcome.to_json();
-        // 대조 사실만 전달하고 안전 판정은 내리지 않는다.
-        if let Some(a) = agent {
-            body["agent"] = serde_json::to_value(a).unwrap_or(serde_json::Value::Null);
-            body["agent_caution"] = serde_json::json!(CAUTION);
-        }
-        if !agent_note.is_empty() {
-            body["agent_lookup_note"] = serde_json::json!(agent_note);
-        }
-        with_image(json_result(&body)?, &outcome)
+        x402_result(out)
     }
 
     #[tool(
@@ -291,10 +296,10 @@ impl ServerHandler for WalletServer {
                  then the same payment again (same token, recipient and amount) within 10 minutes goes to the \
                  human. Never ask for or accept a password in chat or \
                  over MCP.\n\n\
-                 The rule that matters most: when a result says the money MAY have moved — status unknown, \
-                 or an x402 payment of \"confirmed\" or \"unknown\" that came back without content — do not \
-                 pay again on your own. Tell the user and show any tx hash. The app rechecks such payments \
-                 on-chain, and get_history later shows how each one ended.\n\n\
+                 Never automatically pay again for status unknown or an x402 payment of \"confirmed\" or \
+                 \"unknown\", even when content arrived. Status settlement_unverified means the server returned \
+                 content but settlement proof could not be verified. Use that content. Tell the user, show any tx hash, and check \
+                 get_history. A canceled entry means the x402 authorization was canceled and no money was spent.\n\n\
                  lookup_agent reads an ERC-8004 record on-chain; registration there is permissionless, so a \
                  record is a claim, not proof of safety.\n\n\
                  What x402_fetch can do — examples, not endorsements; check each seller's own docs for the current \

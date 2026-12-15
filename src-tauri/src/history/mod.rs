@@ -4,6 +4,7 @@
 // 보관 파일 입출력(`archive`), 단시간 중복 감지(`repeat`), 체인 확인·x402 정산(`settle`)은 하위 모듈에 둔다.
 
 mod archive;
+mod pending;
 mod repeat;
 mod settle;
 #[cfg(test)]

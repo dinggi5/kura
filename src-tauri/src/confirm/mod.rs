@@ -1,26 +1,27 @@
-// 거래 내역 온체인 결말 확인 및 1회 한도 환불.
-//
-// 미확정 내역(`sent`·`unknown`의 영수증, `signed`·`settle_failed`·`settled`의 EIP-3009 인가 상태)을
-// 사용자 설정 RPC(체인 ID 검증 포함)로 직접 조회해 상태를 확정한다.
-// 미지출이 확정된 당일 거래(`reverted`·`expired`)의 한도 환불은 내역 쓰기와 분리해
-// 장부에서 기록 키당 1회만 적용한다(`refund_pass` → `limits::refund_once`).
+// 내역과 장부를 따로 저장하므로 미지출 확정 후에도 환급 여부를 다시 확인한다.
+
+mod authorization;
 
 use alloy::primitives::{Address, B256};
 use alloy::providers::{Provider, ProviderBuilder};
+use authorization::RpcBudget;
 use std::time::Duration;
 
-use crate::chain::{chain_by_id, with_pinned_chain, IEIP3009};
+use crate::chain::{chain_by_id, with_pinned_chain};
 use crate::history::HistoryEntry;
 use crate::settings::effective_rpc;
 use crate::store::now_secs;
 
-/// 1회 폴링당 최대 RPC 조회 건수.
+/// 한 번에 확인할 미확정 내역 수.
 const MAX_PER_TICK: usize = 12;
 
 /// 폴링마다 조회 시작 오프셋을 전진시킨다.
-fn next_offset() -> usize {
+fn next_offset(len: usize) -> usize {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    N.fetch_add(MAX_PER_TICK, std::sync::atomic::Ordering::Relaxed)
+    let tick = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let batches = len.div_ceil(MAX_PER_TICK).max(1);
+    // 한 바퀴마다 첫 항목을 바꿔 로그 조회 예산이 특정 항목에만 쓰이지 않게 한다.
+    (tick % batches) * MAX_PER_TICK + tick / batches
 }
 
 /// `list`를 `offset`부터 순환해 최대 `n`건을 추출한다.
@@ -62,6 +63,7 @@ pub(crate) enum Verdict {
     Reverted,
     /// x402 인가가 온체인 정산에 사용됨.
     AuthUsed,
+    AuthCanceled,
     /// x402 인가가 유효 시간 내 미사용으로 만료됨.
     AuthExpired,
 }
@@ -91,6 +93,7 @@ pub(crate) fn verdict_status(v: Verdict) -> &'static str {
         Verdict::Mined => "sent",
         Verdict::Reverted => "reverted",
         Verdict::AuthUsed => "settled",
+        Verdict::AuthCanceled => "canceled",
         Verdict::AuthExpired => "expired",
     }
 }
@@ -104,7 +107,9 @@ pub(crate) fn apply_verdict(e: &mut HistoryEntry, v: Verdict) -> (bool, bool) {
         Verdict::Mined => (&["sent", "unknown"], false),
         Verdict::Reverted => (&["sent", "unknown"], true),
         Verdict::AuthUsed => (&["signed", "settle_failed", "settled"], false),
-        Verdict::AuthExpired => (&["signed", "settle_failed", "settled"], true),
+        Verdict::AuthCanceled | Verdict::AuthExpired => {
+            (&["signed", "settle_failed", "settled"], true)
+        }
     };
     if !from.contains(&e.status.as_str()) {
         return (false, false);
@@ -112,7 +117,7 @@ pub(crate) fn apply_verdict(e: &mut HistoryEntry, v: Verdict) -> (bool, bool) {
     e.status = verdict_status(v).into();
     e.checked = true;
     // 온체인 미사용으로 확정된 서명의 외부 정산 해시는 제거한다.
-    if v == Verdict::AuthExpired {
+    if matches!(v, Verdict::AuthExpired | Verdict::AuthCanceled) {
         e.settle_tx.clear();
     }
     (true, refund)
@@ -133,23 +138,6 @@ fn auth_deadline(e: &HistoryEntry) -> u64 {
 /// 블록 시각이 서명 만료 판정 기준을 넘겼는지 확인한다.
 fn auth_settled_by(block_ts: u64, e: &HistoryEntry) -> bool {
     block_ts > auth_deadline(e)
-}
-
-/// 최신 블록 번호와 타임스탬프를 조회한다(Base OP 예치 tx 호환을 위해 원시 JSON 사용).
-async fn latest_block<P: Provider>(provider: &P) -> Option<(u64, u64)> {
-    let v: serde_json::Value = tokio::time::timeout(
-        CALL_WAIT,
-        provider.raw_request("eth_getBlockByNumber".into(), ("latest", false)),
-    )
-    .await
-    .ok()?
-    .ok()?;
-    let hex = |k: &str| {
-        v.get(k)
-            .and_then(|x| x.as_str())
-            .and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok())
-    };
-    Some((hex("number")?, hex("timestamp")?))
 }
 
 /// 활성 체인의 모든 계정 내역에서 미확정 거래를 확인하고 환불을 처리한다.
@@ -194,7 +182,8 @@ async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
         }
     }
     // 전체 후보를 수집한 뒤 매 회차 시작 위치를 회전해 앞쪽 미확정 항목이 뒤쪽 확인을 막지 않게 한다.
-    let jobs = rotate_take(jobs, next_offset(), MAX_PER_TICK);
+    let offset = next_offset(jobs.len());
+    let jobs = rotate_take(jobs, offset, MAX_PER_TICK);
     // RPC 없이 장부 기반으로 환불 가능한 확정 항목을 먼저 처리한다.
     let refunded = refund_pass(&root_owner, &accounts, now).await;
     if jobs.is_empty() {
@@ -215,10 +204,11 @@ async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
     let usdc = crate::chain::active_chain().usdc_address;
     // 인가 상태는 시각을 읽은 동일 블록에 고정해 조회한다.
     let head = if jobs.iter().any(|j| matches!(j.ask, Ask::AuthUsed(_))) {
-        latest_block(&provider).await
+        authorization::latest_block(&provider).await
     } else {
         None
     };
+    let mut budget = RpcBudget::new();
     let mut fixed = 0usize;
     for job in jobs {
         let verdict = match job.ask {
@@ -232,29 +222,29 @@ async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
                             Verdict::Reverted
                         }
                     }
+                    Ok(Err(e)) => {
+                        budget.note_error(&e.to_string());
+                        continue;
+                    }
                     _ => continue,
                 }
             }
             Ask::AuthUsed(nonce) => {
-                let Some((block, block_ts)) = head else {
-                    continue; // 블록 시각 미확보 시 보류
-                };
-                if !auth_settled_by(block_ts, &job.entry) {
-                    continue; // 체인 시각 기준 미만료
-                }
-                let c = IEIP3009::new(usdc, &provider);
-                match tokio::time::timeout(
-                    CALL_WAIT,
-                    c.authorizationState(job.owner, nonce)
-                        .call()
-                        .block(alloy::eips::BlockId::number(block)),
+                let Some(head) = head else { continue };
+                let Some(verdict) = authorization::confirm(
+                    &provider,
+                    &mut budget,
+                    usdc,
+                    job.owner,
+                    nonce,
+                    head,
+                    &job.entry,
                 )
                 .await
-                {
-                    Ok(Ok(true)) => Verdict::AuthUsed,
-                    Ok(Ok(false)) => Verdict::AuthExpired,
-                    _ => continue,
-                }
+                else {
+                    continue;
+                };
+                verdict
             }
         };
         // 환불은 아래 refund_pass에서 장부 기준 1회로 처리한다.
@@ -277,9 +267,9 @@ fn refund_key(e: &HistoryEntry) -> String {
     }
 }
 
-/// 미지출 확정(`reverted`·`expired`) 당일 내역이면 환불 대상 UTC 일을 반환한다.
+/// 미지출이 확정된 당일 내역이면 환불 대상 UTC 일을 반환한다.
 fn refund_due(e: &HistoryEntry, now: u64) -> Option<u64> {
-    (e.checked && matches!(e.status.as_str(), "reverted" | "expired"))
+    (e.checked && matches!(e.status.as_str(), "reverted" | "expired" | "canceled"))
         .then(|| {
             // 예약일이 기록돼 있으면 해당 날이 오늘일 때만 환불한다.
             if e.reserved_day != 0 {

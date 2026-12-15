@@ -1,5 +1,9 @@
 use super::*;
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime};
 
 /// id가 일치하는 요청만 삭제하고 Absent·OtherRequest·IoError 결과를 구분한다.
 #[test]
@@ -28,14 +32,14 @@ fn remove_request_if_mine_classifies_outcomes() {
     assert!(!p.exists());
     assert_eq!(remove_request_if_mine(&p, "B"), RemoveOutcome::Absent);
 
-    // 손상된 JSON은 내 요청 삭제 여부를 확정할 수 없으므로 IoError를 반환하고 파일을 복원한다.
+    // 손상된 요청은 감시자가 격리할 수 있도록 보존한다.
     std::fs::write(&p, "{ 깨진 JSON").unwrap();
     assert_eq!(remove_request_if_mine(&p, "B"), RemoveOutcome::IoError);
     assert!(!RemoveOutcome::IoError.confirmed_gone());
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ 깨진 JSON");
     std::fs::remove_file(&p).unwrap();
 
-    // rename 자체가 실패하는 IO 오류(읽기 전용 디렉터리)에서는 IoError를 반환하고 요청 파일이 유지된다.
+    // 읽기 전용 디렉터리에서는 ID가 일치해도 회수를 확정할 수 없다.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -50,7 +54,8 @@ fn remove_request_if_mine_classifies_outcomes() {
         std::fs::remove_file(&p).unwrap();
     }
 
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    assert!(dir.join("payment_request.lock").is_file());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -165,8 +170,7 @@ fn redact_hides_url_api_key() {
         redact_urls("RPC 연결 실패: https://base-sepolia.g.alchemy.com/v2/SUPERSECRETKEY"),
         "RPC 연결 실패: [RPC]",
     );
-    let red =
-        redact_urls("error sending request for url (https://h/v2/KEY): connection closed");
+    let red = redact_urls("error sending request for url (https://h/v2/KEY): connection closed");
     assert!(!red.contains("KEY"), "키가 남음: {red}");
     assert!(
         red.contains("[RPC]") && red.contains("connection closed"),
@@ -505,10 +509,41 @@ fn attempt_retry_and_timeout_rules() {
         after_timeout(Some(&mk(ATTEMPT_SENDING))),
         AfterTimeout::StillSending
     );
-    assert_eq!(
-        after_timeout(Some(&mk(ATTEMPT_DONE))),
-        AfterTimeout::Finished
-    );
+    use AttemptStatus::*;
+    let mut future = mk(ATTEMPT_FAILED);
+    future.v = ATTEMPT_VERSION + 1;
+    assert_eq!(attempt_status_for_wait(&future), Unknown);
+    assert!(!attempt_allows_retry(Some(&future)));
+    assert_eq!(after_timeout(Some(&future)), AfterTimeout::StillSending);
+    for (state, status, expected) in [
+        (ATTEMPT_DONE, "approved", Approved),
+        (ATTEMPT_DONE, "rejected", Rejected),
+        (ATTEMPT_DONE, "failed", Failed),
+        (ATTEMPT_UNKNOWN, "unknown", Unknown),
+        (ATTEMPT_FAILED, "failed", RetryableFailure),
+        (ATTEMPT_SENDING, "", Sending),
+        (ATTEMPT_HANDED, "", Handed),
+    ] {
+        let mut rec = mk(state);
+        rec.status = status.into();
+        assert_eq!(attempt_status_for_wait(&rec), expected);
+        if matches!(expected, Approved | Rejected | Failed | Unknown) {
+            assert_eq!(after_timeout(Some(&rec)), AfterTimeout::Finished);
+            assert!(!attempt_allows_retry(Some(&rec)));
+        }
+    }
+    for (state, status) in [
+        ("weird", "approved"),
+        ("", ""),
+        (ATTEMPT_DONE, ""),
+        (ATTEMPT_DONE, "new"),
+    ] {
+        let mut rec = mk(state);
+        rec.status = status.into();
+        assert_eq!(attempt_status_for_wait(&rec), Unknown);
+        assert_eq!(after_timeout(Some(&rec)), AfterTimeout::StillSending);
+        assert!(!attempt_allows_retry(Some(&rec)));
+    }
     assert_eq!(
         after_timeout(Some(&mk(ATTEMPT_UNKNOWN))),
         AfterTimeout::Finished
@@ -531,8 +566,40 @@ fn read_attempt_separates_missing_from_broken() {
     ));
     std::fs::create_dir_all(d.join(APPROVALS_DIR)).unwrap();
     assert_eq!(read_attempt_at(&d, "1789"), Ok(None));
-    std::fs::write(attempt_path(&d, "1789").unwrap(), "{\"v\":1,\"id\":").unwrap();
-    assert!(read_attempt_at(&d, "1789").is_err());
+    assert_eq!(approval::read_attempt_at(&d, "1789"), AttemptRead::Missing);
+    let path = attempt_path(&d, "1789").unwrap();
+    let record = |v, id| {
+        serde_json::json!({
+            "v": v, "id": id, "state": "failed", "kind": "transfer",
+            "chain_id": 1, "started": 1, "updated": 1
+        })
+        .to_string()
+    };
+    for text in [
+        "{".into(),
+        r#"[1,"1789","failed","transfer",1,1,1]"#.into(),
+        record(ATTEMPT_VERSION, "1790"),
+        record(0, "1789"),
+        record(ATTEMPT_VERSION + 1, "1789"),
+    ] {
+        fs::write(&path, text).unwrap();
+        assert!(read_attempt_at(&d, "1789").is_err());
+        assert_eq!(approval::read_attempt_at(&d, "1789"), AttemptRead::Broken);
+    }
+    fs::write(&path, record(1, "1789")).unwrap();
+    let rec = read_attempt_at(&d, "1789").unwrap().unwrap();
+    assert_eq!(
+        approval::read_attempt_at(&d, "1789"),
+        AttemptRead::Found(Box::new(rec))
+    );
+    let mut unknown = read_attempt_at(&d, "1789").unwrap().unwrap();
+    unknown.state = ATTEMPT_UNKNOWN.into();
+    unknown.status = "approved".into();
+    fs::write(&path, serde_json::to_vec(&unknown).unwrap()).unwrap();
+    assert_eq!(
+        read_attempt_at(&d, "1789").unwrap().unwrap().status,
+        "unknown"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -544,7 +611,12 @@ fn attempt_paths_refuse_odd_ids() {
         attempt_path(d, "1789").unwrap(),
         PathBuf::from("/h/.jigap/approvals/1789.json")
     );
+    assert_eq!(
+        result_file_path(d, "1789"),
+        Some(d.join("results/1789.json"))
+    );
     for bad in ["", "../x", "a/b", "1.json", &"9".repeat(65)] {
+        assert!(result_file_path(d, bad).is_none(), "{bad}");
         assert!(attempt_path(d, bad).is_none(), "{bad}");
     }
     assert!(
@@ -605,4 +677,254 @@ fn wallet_owner_rejects_invalid_input_including_json() {
     for json in ["null", "0", "[]", "{}"] {
         assert!(serde_json::from_str::<WalletOwner>(json).is_err());
     }
+}
+
+struct SlotDir(PathBuf);
+
+impl SlotDir {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "kura-slot-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for SlotDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn slot_preserves_lock_and_only_refreshes_its_own_request() {
+    let tmp = SlotDir::new();
+    let dir = &tmp.0;
+    let lock = dir.join("payment_request.lock");
+    let slot = PaymentSlot::try_acquire(dir).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(lock.metadata().unwrap().mode() & 0o777, 0o600);
+    }
+    assert_eq!(slot.request_path(), dir.join("payment_request.json"));
+    assert_eq!(slot.read_raw().unwrap(), None);
+    assert_eq!(slot.pending_id().unwrap(), None);
+    assert!(!slot.touch_if_mine("A").unwrap());
+    assert!(!slot.quarantine_if_corrupt("broken").unwrap());
+    let prepared = dir.join("prepared");
+    fs::write(&prepared, r#"{"id":"A"}"#).unwrap();
+    slot.claim(&prepared).unwrap();
+    let file = fs::File::options().write(true).open(&prepared).unwrap();
+    file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    let modified = || slot.request_path().metadata().unwrap().modified().unwrap();
+    assert_eq!(modified(), SystemTime::UNIX_EPOCH);
+    assert_eq!(slot.pending_id().unwrap().as_deref(), Some("A"));
+    assert_eq!(slot.read_raw().unwrap().as_deref(), Some(r#"{"id":"A"}"#));
+    assert!(!slot.touch_if_mine("B").unwrap());
+    assert_eq!(modified(), SystemTime::UNIX_EPOCH);
+    assert!(slot.touch_if_mine("A").unwrap());
+    assert!(modified() > SystemTime::UNIX_EPOCH);
+    assert_eq!(modified(), file.metadata().unwrap().modified().unwrap());
+    drop(slot);
+    fs::write(&lock, "marker").unwrap();
+    let _next = PaymentSlot::acquire_timeout(dir, Duration::ZERO).unwrap();
+    assert_eq!(fs::read_to_string(lock).unwrap(), "marker");
+}
+
+#[test]
+fn slot_keeps_corrupt_requests_until_rechecked() {
+    let tmp = SlotDir::new();
+    let slot = PaymentSlot::acquire(&tmp.0).unwrap();
+    let path = slot.request_path();
+    let broken = tmp.0.join("broken");
+    for bytes in [
+        b"{".as_slice(),
+        b"{}",
+        br#"{"id":""}"#,
+        br#"{"id":42}"#,
+        br#"["A"]"#,
+        br#"{"id":"B","id":"A"}"#,
+        b"\xff",
+    ] {
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            slot.pending_id().unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+        assert_eq!(slot.remove_if_mine("A"), RemoveOutcome::IoError);
+        assert_eq!(slot.remove_if_mine(""), RemoveOutcome::IoError);
+        assert!(slot.touch_if_mine("A").is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        for name in ["payment_request.lock", "payment_request.json", "../outside"] {
+            assert!(slot.quarantine_if_corrupt(name).is_err());
+        }
+        assert!(slot.quarantine_if_corrupt("broken").unwrap());
+        assert!(!path.exists());
+        assert_eq!(fs::read(&broken).unwrap(), bytes);
+        fs::remove_file(&broken).unwrap();
+    }
+    fs::write(&path, "{").unwrap();
+    assert!(slot.pending_id().is_err());
+    drop(slot);
+    let next = PaymentSlot::acquire(&tmp.0).unwrap();
+    fs::write(&path, r#"{"id":"B"}"#).unwrap();
+    assert!(!next.quarantine_if_corrupt("broken").unwrap());
+    assert!(!broken.exists());
+    assert_eq!(next.pending_id().unwrap().as_deref(), Some("B"));
+}
+
+#[test]
+fn slot_io_errors_never_confirm_removal() {
+    let tmp = SlotDir::new();
+    let dir = &tmp.0;
+    let path = dir.join("payment_request.json");
+    fs::create_dir(&path).unwrap();
+    let slot = PaymentSlot::acquire(dir).unwrap();
+    assert_eq!(slot.remove_if_mine("A"), RemoveOutcome::IoError);
+    assert!(slot.quarantine_if_corrupt("broken").is_err());
+    assert!(path.is_dir());
+    let missing = dir.join("missing");
+    assert!(matches!(
+        PaymentSlot::try_acquire(&missing),
+        Err(SlotError::Io(_))
+    ));
+    assert_eq!(
+        remove_request_if_mine(&missing.join("payment_request.json"), "A"),
+        RemoveOutcome::IoError
+    );
+}
+
+const CHILD_LIMIT: Duration = Duration::from_secs(10);
+
+fn slot_process(dir: &Path, role: &str) -> Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::payment_slot_child", "--nocapture"])
+        .env("KURA_SLOT_TEST_DIR", dir)
+        .env("KURA_SLOT_TEST_ROLE", role)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+fn wait_for_marker(dir: &Path, role: &str, child: &mut Child) {
+    let start = Instant::now();
+    while !dir.join(role).exists() {
+        assert!(child.try_wait().unwrap().is_none(), "{role}");
+        assert!(start.elapsed() < CHILD_LIMIT, "{role}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn payment_slot_child() {
+    let Some(dir) = std::env::var_os("KURA_SLOT_TEST_DIR") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let role = std::env::var("KURA_SLOT_TEST_ROLE").unwrap();
+    let signal = || fs::write(dir.join(&role), []).unwrap();
+    match role.as_str() {
+        "remove" | "claim" => {
+            assert!(matches!(
+                PaymentSlot::try_acquire(&dir),
+                Err(SlotError::Busy)
+            ));
+            let start = Instant::now();
+            let timeout = Duration::from_millis(15);
+            assert!(matches!(
+                PaymentSlot::acquire_timeout(&dir, timeout),
+                Err(SlotError::Busy)
+            ));
+            assert!(start.elapsed() >= timeout);
+            signal();
+            if role == "remove" {
+                let slot = PaymentSlot::acquire(&dir).unwrap();
+                assert_eq!(slot.remove_if_mine("A"), RemoveOutcome::OtherRequest);
+            } else {
+                let slot = PaymentSlot::acquire_timeout(&dir, CHILD_LIMIT).unwrap();
+                assert_eq!(
+                    slot.claim(&dir.join("C.tmp")).unwrap_err().kind(),
+                    ErrorKind::AlreadyExists
+                );
+            }
+        }
+        "hold" => {
+            let _slot = PaymentSlot::acquire(&dir).unwrap();
+            signal();
+            std::thread::sleep(CHILD_LIMIT);
+            panic!("잠금 보유 프로세스가 종료되지 않음");
+        }
+        "recover" => {
+            let _slot = PaymentSlot::try_acquire(&dir).unwrap();
+            signal();
+        }
+        _ => panic!("{role}"),
+    }
+}
+
+#[test]
+fn competing_processes_preserve_the_pending_request() {
+    let tmp = SlotDir::new();
+    let dir = &tmp.0;
+    let slot = PaymentSlot::acquire(dir).unwrap();
+    let path = slot.request_path();
+    let contents = r#"{"id":"B","to":"0x1"}"#;
+    fs::write(dir.join("B.tmp"), contents).unwrap();
+    slot.claim(&dir.join("B.tmp")).unwrap();
+    fs::remove_file(dir.join("B.tmp")).unwrap();
+    fs::write(dir.join("C.tmp"), r#"{"id":"C"}"#).unwrap();
+    let original = fs::File::options().write(true).open(&path).unwrap();
+    original.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    let before = original.metadata().unwrap();
+    let check = || {
+        let after = path.metadata().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(before.ino(), after.ino());
+        }
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+    };
+    let mut a = slot_process(dir, "remove");
+    let mut c = slot_process(dir, "claim");
+    // 두 프로세스가 실제로 잠금 경합을 확인한 뒤에만 B가 잠금을 푼다.
+    wait_for_marker(dir, "remove", &mut a);
+    wait_for_marker(dir, "claim", &mut c);
+    check();
+    drop(slot);
+    assert!(a.wait().unwrap().success());
+    assert!(c.wait().unwrap().success());
+    check();
+}
+
+#[test]
+fn killed_process_releases_the_same_lock() {
+    let tmp = SlotDir::new();
+    let dir = &tmp.0;
+    let mut holder = slot_process(dir, "hold");
+    wait_for_marker(dir, "hold", &mut holder);
+    assert!(matches!(
+        PaymentSlot::try_acquire(dir),
+        Err(SlotError::Busy)
+    ));
+    let lock = dir.join("payment_request.lock");
+    let original = fs::File::open(&lock).unwrap();
+    holder.kill().unwrap();
+    assert!(!holder.wait().unwrap().success());
+    assert!(slot_process(dir, "recover").wait().unwrap().success());
+    assert!(dir.join("recover").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            original.metadata().unwrap().ino(),
+            lock.metadata().unwrap().ino()
+        );
+    }
+    drop(original);
 }

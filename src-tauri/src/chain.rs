@@ -4,6 +4,7 @@
 use alloy::primitives::{address, Address};
 use alloy::sol;
 
+pub(crate) use crate::policy::chain_file_name;
 use crate::policy::{self, SettingsFile};
 use crate::store::jigap_dir;
 
@@ -90,7 +91,7 @@ pub(crate) fn active_chain() -> ChainConfig {
 /// 체인별로 분리하는 데이터 파일 이름을 반환한다.
 /// `active_chain()`으로 정규화한 ID를 넘겨 미지원 ID 폴백 시에도 활성 체인과 파일이 어긋나지 않게 한다.
 pub(crate) fn chain_file(stem: &str) -> String {
-    policy::chain_file_name(active_chain().chain_id, stem)
+    chain_file_name(active_chain().chain_id, stem)
 }
 
 sol! {
@@ -105,6 +106,8 @@ sol! {
     // EIP-3009 인가 상태 조회(페이실리테이터 응답 없이 온체인 정산 여부 확인).
     #[sol(rpc)]
     interface IEIP3009 {
+        event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce);
+        event AuthorizationCanceled(address indexed authorizer, bytes32 indexed nonce);
         function authorizationState(address authorizer, bytes32 nonce) external view returns (bool);
     }
 

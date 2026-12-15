@@ -13,6 +13,9 @@ use serde_json::Value;
 
 use crate::chain::active_chain;
 
+mod settlement;
+pub use settlement::{classify_settlement, is_tx_hash, SettlementEvidence};
+
 #[cfg(test)]
 mod tests;
 
@@ -293,41 +296,6 @@ pub fn base_units_to_usdc(base: &str) -> Result<String, String> {
         let s = format!("{whole}.{frac:0width$}", width = dec);
         Ok(s.trim_end_matches('0').trim_end_matches('.').to_string())
     }
-}
-
-/// 정산 응답 헤더(base64 JSON)에서 정산 tx 해시(`transaction` 또는 `txHash`)와 성공 여부를 추출한다.
-/// - `success != false`: `0x` + 16진수 64자 형식의 tx 해시가 있을 때만 `Some((tx, true))`를 반환한다.
-/// - `success == false`: 유효하지 않은 해시는 빈 문자열로 정제해 실패 보고(`Some((tx, false))`)를 보존한다.
-pub fn parse_settlement(b64: &str) -> Option<(String, bool)> {
-    let bytes = B64.decode(b64.trim()).ok()?;
-    let v: Value = serde_json::from_slice(&bytes).ok()?;
-    let success = v.get("success").and_then(Value::as_bool).unwrap_or(true);
-    let tx = v
-        .get("transaction")
-        .or_else(|| v.get("txHash"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| is_tx_hash(s))
-        .map(str::to_string);
-    if success {
-        Some((tx?, true))
-    } else {
-        Some((tx.unwrap_or_default(), false))
-    }
-}
-
-/// `0x` + 16진수 64자 형식의 tx 해시인지 검증한다.
-pub fn is_tx_hash(s: &str) -> bool {
-    s.len() == 66 && s.starts_with("0x") && s[2..].bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// 정산 응답 헤더에 `success: false`가 명시되어 있는지 판별한다(tx 유무와 무관).
-pub fn settlement_says_failed(b64: &str) -> bool {
-    B64.decode(b64.trim())
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v.get("success").and_then(Value::as_bool))
-        == Some(false)
 }
 
 /// 서명된 인가 전송 후 무응답 시 이중 결제 방지를 위해 표시하는 안내 문구.

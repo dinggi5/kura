@@ -3,10 +3,11 @@
 use super::archive::{
     archive_tail, read_archive_rows, read_history_at, read_history_checked, HistoryRead,
 };
+use super::pending::{claim_settlements, PendingSettlement as Settlement, PendingStore, Retry};
 use super::{history_guard, history_path_for, HistoryEntry};
-use crate::chain::chain_file;
+use crate::chain::{active_chain, chain_file_name};
+use crate::policy::{account_file_name, history_archive_path, Account};
 use crate::store::{jigap_dir, now_secs, write_json};
-use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -103,213 +104,228 @@ pub(super) fn confirm_at(
     Ok(hot_changed || arch_changed)
 }
 
-/// MCP 가 기록한 x402 정산 결과 1건(`nonce` 로 "signed" 내역과 매칭).
-#[derive(Deserialize)]
-pub(super) struct Settlement {
-    pub(super) nonce: String,
-    pub(super) tx: String,
-    pub(super) success: bool,
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ApplyResult {
+    Changed,
+    AlreadyApplied,
+    Unmatched,
+    Conflict,
 }
 
-fn settlements_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(chain_file("x402_settlements")))
+#[derive(Clone, Copy)]
+pub(super) struct Scope<'a> {
+    pub root: &'a str,
+    pub address: &'a str,
 }
 
-/// 정산 1건을 내역 목록에 적용한다("signed" -> "settled"/"settle_failed").
-/// 체인 확인이 먼저 "settled" 로 바꾼 항목에 `settle_tx` 가 비어 있으면 해시만 채운다.
-pub(super) fn apply_settlement(list: &mut [HistoryEntry], s: &Settlement) -> bool {
-    for e in list.iter_mut() {
-        if s.success && e.status == "settled" && e.settle_tx.is_empty() && e.detail == s.nonce {
-            e.settle_tx = s.tx.clone();
-            return true;
-        }
-        if e.status == "signed" && e.detail == s.nonce {
-            e.status = if s.success {
-                "settled"
-            } else {
-                "settle_failed"
-            }
-            .into();
-            e.settle_tx = s.tx.clone();
-            return true;
-        }
+impl Scope<'_> {
+    fn matches(self, e: &HistoryEntry, s: &Settlement) -> bool {
+        let same = |a: &str, b: &str| !a.is_empty() && a.eq_ignore_ascii_case(b);
+        e.detail.eq_ignore_ascii_case(&s.nonce)
+            && !s.nonce.is_empty()
+            && e.token == "USDC"
+            && matches!(
+                e.status.as_str(),
+                "signed" | "settled" | "settle_failed" | "expired" | "canceled"
+            )
+            && (e.from.is_empty() || same(&e.from, self.address))
+            && e.spend_owner.as_deref().is_none_or(|o| same(o, self.root))
+            && s.authorizer.as_deref().is_none_or(|a| same(a, &e.from))
+            && s.root_owner.as_deref().is_none_or(|o| {
+                same(o, self.root) && (e.spend_owner.is_some() || !e.from.is_empty())
+            })
     }
-    false
 }
 
-/// 정산 파일을 고유 이름으로 원자적 rename 해 가져오고 미소비 묶음과 함께 읽는다.
-/// 반환은 `(정산 목록, 소비 완료 후 삭제할 파일 목록)`.
-pub(super) fn claim_settlements(path: &std::path::Path) -> (Vec<Settlement>, Vec<PathBuf>) {
-    let Some(dir) = path.parent().map(PathBuf::from) else {
-        return (Vec::new(), Vec::new());
+pub(super) fn apply_settlement(
+    list: &mut [HistoryEntry],
+    s: &Settlement,
+    scope: Scope<'_>,
+) -> ApplyResult {
+    let Some(e) = list.iter_mut().find(|e| scope.matches(e, s)) else {
+        return ApplyResult::Unmatched;
     };
-    let stem = path
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let claim_prefix = format!(".{stem}.claimed.");
-    if fs::metadata(path).is_ok() {
-        // 초·PID·순번을 조합해 동시 호출이나 같은 초 재시작 시 파일명 충돌을 막는다.
-        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let name = format!("{claim_prefix}{}.{}.{n}", now_secs(), std::process::id());
-        let _ = fs::rename(path, dir.join(name));
+    let status = if s.success {
+        "settled"
+    } else {
+        "settle_failed"
+    };
+    if e.status == status && e.settle_tx.eq_ignore_ascii_case(&s.tx) {
+        return ApplyResult::AlreadyApplied;
     }
-    // 이번에 가져온 묶음과 이전 실패로 남겨 둔 미소비 묶음을 모두 읽는다.
-    let mut settlements: Vec<Settlement> = Vec::new();
-    let mut consumed: Vec<PathBuf> = Vec::new();
-    for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
-        if !e.file_name().to_string_lossy().starts_with(&claim_prefix) {
-            continue;
-        }
-        let Ok(raw) = fs::read_to_string(e.path()) else {
-            continue;
-        };
-        // 파싱 실패 파일은 MCP 가 쓰기 중일 수 있으므로 즉시 지우지 않고 60초 경과 후에만 정리한다.
-        let Ok(batch) = serde_json::from_str::<Vec<Settlement>>(&raw) else {
-            let stale = e
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|age| age > std::time::Duration::from_secs(60));
-            if stale {
-                let _ = fs::remove_file(e.path());
-            }
-            continue;
-        };
-        settlements.extend(batch);
-        consumed.push(e.path());
+    // 판매자 보고로 온체인 결말이나 앞서 받은 거래 해시를 덮어쓰지 않는다.
+    if e.checked || (e.status != "signed" && !(e.status == status && e.settle_tx.is_empty())) {
+        return ApplyResult::Conflict;
     }
-    (settlements, consumed)
+    e.status = status.into();
+    e.settle_tx.clone_from(&s.tx);
+    ApplyResult::Changed
 }
 
-/// 정산 파일을 가져와 `indices` 순으로 본 파일·보관 파일에 반영한다(호출자가 `history_guard` 보유).
-/// 읽기·쓰기 실패가 있거나, 계정 열거·경로 계산 실패로 탐색이 불완전한 상태에서 미매칭 정산이 남으면
-/// 소비 파일을 유지해 다음 폴링에서 재시도한다.
-pub(super) fn apply_settlements_in(
-    settlements_path: &Path,
-    indices: &[u32],
-    accounts_incomplete: bool,
-    path_for: impl Fn(u32) -> Result<PathBuf, String>,
+fn apply_reports(
+    pending: &mut Vec<Settlement>,
+    mut apply: impl FnMut(&Settlement) -> ApplyResult,
 ) -> u32 {
-    let (settlements, consumed) = claim_settlements(settlements_path);
-    if consumed.is_empty() {
-        return 0;
-    }
-    let mut pending: Vec<&Settlement> = settlements.iter().collect();
-    let mut applied = 0u32;
-    let mut write_failed = false;
-    let mut scan_incomplete = accounts_incomplete;
-    for &index in indices {
-        if pending.is_empty() {
-            break;
-        }
-        let Ok(hp) = path_for(index) else {
-            scan_incomplete = true;
-            continue;
-        };
-        let mut list = match read_history_checked(&hp) {
-            HistoryRead::Loaded(list) => list,
-            HistoryRead::Missing => continue,
-            HistoryRead::Unreadable => {
-                write_failed = true;
-                continue;
-            }
-        };
-        if list.is_empty() {
-            continue;
-        }
-        let before = pending.len();
-        pending.retain(|s| !apply_settlement(&mut list, s));
-        let hit = (before - pending.len()) as u32;
-        if hit > 0 {
-            if write_json(hp, &list).is_ok() {
-                applied += hit;
-            } else {
-                write_failed = true;
-            }
-        }
-    }
-    // 본 파일에 없는 미매칭 정산은 보관 파일로 밀려난 "signed" 항목에서 찾는다.
-    if !pending.is_empty() {
-        for &index in indices {
-            if pending.is_empty() {
-                break;
-            }
-            let Ok(hp) = path_for(index) else {
-                scan_incomplete = true;
-                continue;
-            };
-            match settle_in_archive(&crate::policy::history_archive_path(&hp), &mut pending) {
-                Ok(hit) => applied += hit,
-                Err(_) => write_failed = true,
-            }
-        }
-    }
-    if write_failed || (scan_incomplete && !pending.is_empty()) {
-        return applied;
-    }
-    for p in consumed {
-        let _ = fs::remove_file(p);
-    }
-    applied
-}
-
-/// MCP 가 기록한 x402 정산 결과를 읽어 각 계정 내역에 반영하고 반영 건수를 반환한다.
-/// 정산 파일은 계정 공용이므로 활성 계정부터 확인한 뒤 미매칭 건은 나머지 계정과 보관 파일까지 순회한다.
-#[tauri::command]
-pub(crate) fn apply_x402_settlements() -> u32 {
-    let Ok(path) = settlements_path() else {
-        return 0;
-    };
-    // 잠금 안에서 정산 파일을 먼저 rename 으로 분리해, 반영 도중 MCP 가 추가하는 새 정산이 유실되지 않게 한다.
-    let _g = history_guard();
-    // 활성 계정을 우선 탐색하고 나머지를 이어서 확인한다.
-    let active = crate::wallet::active_account_index();
-    let mut indices: Vec<u32> = vec![active];
-    let accounts_incomplete = match crate::wallet::read_encrypted() {
-        Ok(w) => {
-            indices.extend(
-                w.accounts()
-                    .iter()
-                    .map(|a| a.index)
-                    .filter(|i| *i != active),
-            );
+    let mut hit = 0;
+    pending.retain(|s| match apply(s) {
+        ApplyResult::Unmatched => true,
+        ApplyResult::Changed => {
+            hit += 1;
             false
         }
-        Err(_) => true,
-    };
-    apply_settlements_in(&path, &indices, accounts_incomplete, history_path_for)
+        ApplyResult::AlreadyApplied | ApplyResult::Conflict => false,
+    });
+    hit
 }
 
-/// 보관 파일에서 정산 대상을 찾아 반영하고 원자 교체한다(파싱 불가 줄은 원시 바이트 유지).
 pub(super) fn settle_in_archive(
     path: &PathBuf,
-    pending: &mut Vec<&Settlement>,
+    pending: &mut Vec<Settlement>,
+    scope: Scope<'_>,
 ) -> Result<u32, String> {
     let mut rows = read_archive_rows(path)?;
-    let mut hit = 0u32;
-    pending.retain(|s| {
-        for (raw, entry) in rows.iter_mut() {
+    let mut changed = Vec::new();
+    let hit = apply_reports(pending, |s| {
+        for (i, (_, entry)) in rows.iter_mut().enumerate() {
             let Some(e) = entry else { continue };
-            if apply_settlement(std::slice::from_mut(e), s) {
-                if let Ok(new_line) = serde_json::to_vec(e) {
-                    *raw = new_line;
-                }
-                hit += 1;
-                return false;
+            let result = apply_settlement(std::slice::from_mut(e), s, scope);
+            if result == ApplyResult::Changed {
+                changed.push(i);
+            }
+            if result != ApplyResult::Unmatched {
+                return result;
             }
         }
-        true
+        ApplyResult::Unmatched
     });
     if hit > 0 {
+        for i in changed {
+            rows[i].0 = serde_json::to_vec(&rows[i].1).map_err(|e| e.to_string())?;
+        }
         let mut body = Vec::new();
-        for (raw, _) in &rows {
-            body.extend_from_slice(raw);
+        for (raw, _) in rows {
+            body.extend_from_slice(&raw);
             body.push(b'\n');
         }
         crate::store::write_atomic(path, &body)?;
     }
     Ok(hit)
+}
+
+pub(super) fn apply_settlements_in(
+    inbox: &Path,
+    path: &PathBuf,
+    retry: &mut Retry,
+    accounts: impl FnOnce() -> (Vec<Account>, bool),
+    path_for: impl Fn(u32) -> Result<PathBuf, String>,
+) -> u32 {
+    let now = now_secs();
+    let (incoming, claimed) = claim_settlements(inbox);
+    if claimed.is_empty() && retry.idle(path, now) {
+        return 0;
+    }
+    // 실패한 회차는 대기 시간 없이 재시도한다.
+    *retry = Retry::default();
+    let Ok(mut store) = PendingStore::load(path) else {
+        return 0;
+    };
+    let mut next = Retry::default();
+    next.begin(path, now);
+    if claimed.is_empty() && store.entries.is_empty() {
+        next.watch(path.clone());
+        *retry = next;
+        return 0;
+    }
+    let previous_len = store.entries.len();
+    store.merge(incoming, now);
+    let pending = &mut store.entries;
+    let (accounts, mut incomplete) = accounts();
+    let root = accounts
+        .iter()
+        .find(|a| a.index == 0)
+        .map(|a| a.address.as_str())
+        .unwrap_or("");
+    let mut applied = 0;
+    let mut failed = false;
+    let mut archives = Vec::new();
+    for account in &accounts {
+        if pending.is_empty() {
+            break;
+        }
+        let Ok(hot) = path_for(account.index) else {
+            incomplete = true;
+            continue;
+        };
+        let scope = Scope {
+            root,
+            address: &account.address,
+        };
+        let archive = history_archive_path(&hot);
+        next.watch(hot.clone());
+        next.watch(archive.clone());
+        archives.push((archive, scope));
+        let mut list = match read_history_checked(&hot) {
+            HistoryRead::Loaded(list) => list,
+            HistoryRead::Missing => continue,
+            HistoryRead::Unreadable => {
+                failed = true;
+                continue;
+            }
+        };
+        let hit = apply_reports(pending, |s| apply_settlement(&mut list, s, scope));
+        if hit > 0 {
+            if write_json(hot, &list).is_err() {
+                return applied;
+            }
+            applied += hit;
+        }
+    }
+    for (archive, scope) in archives {
+        if pending.is_empty() {
+            break;
+        }
+        match settle_in_archive(&archive, pending, scope) {
+            Ok(hit) => applied += hit,
+            Err(_) => return applied,
+        }
+    }
+    let keep_claimed = failed || (incomplete && !pending.is_empty());
+    // 교체 후 디렉터리 동기화까지 성공해야 원본 묶음을 지울 수 있다.
+    let unchanged = claimed.is_empty()
+        && previous_len == pending.len()
+        && previous_len <= super::pending::PENDING_MAX_ENTRIES;
+    if (unchanged || store.save(path).is_ok()) && !keep_claimed {
+        for file in claimed {
+            let _ = fs::remove_file(file);
+        }
+        next.watch(path.clone());
+        *retry = next;
+    }
+    applied
+}
+
+#[tauri::command]
+pub(crate) fn apply_x402_settlements() -> u32 {
+    static RETRY: std::sync::LazyLock<std::sync::Mutex<Retry>> =
+        std::sync::LazyLock::new(Default::default);
+    let _guard = history_guard();
+    let Ok(dir) = jigap_dir() else { return 0 };
+    let chain = active_chain().chain_id;
+    let file = |stem| chain_file_name(chain, stem);
+    let mut retry = RETRY.lock().unwrap_or_else(|e| e.into_inner());
+    apply_settlements_in(
+        &dir.join(file("x402_settlements")),
+        &dir.join(file("x402_pending")),
+        &mut retry,
+        || {
+            let Ok(wallet) = crate::wallet::read_encrypted() else {
+                return (vec![], true);
+            };
+            let mut accounts = wallet.accounts();
+            let active = wallet.active_account().index;
+            accounts.sort_by_key(|a| a.index != active);
+            (accounts, false)
+        },
+        |i| Ok(dir.join(account_file_name(&file("history"), i))),
+    )
 }

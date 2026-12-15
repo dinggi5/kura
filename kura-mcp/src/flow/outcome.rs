@@ -2,6 +2,8 @@
 
 use crate::erc8004::AgentTrust;
 use crate::fetch::FetchedBody;
+use crate::i18n::{lang, Lang};
+use crate::x402::SettlementEvidence;
 
 /// x402 리소스 요청 결과.
 // 호출당 1회 생성되어 즉시 직렬화되므로 배리언트 크기 차이를 허용한다.
@@ -19,11 +21,10 @@ pub enum X402Outcome {
     },
     /// 결제 헤더를 전송하고 서버 응답을 수신함.
     Paid {
-        /// 재결제 주의 안내(저장 실패·응답 불완전 시에만 비어 있지 않음).
+        /// 저장 실패·응답 잘림 안내에 정산 경고는 출력 언어에 맞춰 덧붙인다.
         notice: String,
         http_status: u16,
-        /// 2xx이면서 정산 실패 표시가 없는지 여부.
-        ok: bool,
+        evidence: SettlementEvidence,
         amount: String,
         pay_to: String,
         resource: String,
@@ -48,16 +49,34 @@ impl X402Outcome {
     pub fn payment_state(&self) -> &'static str {
         match self {
             X402Outcome::NotPaid { .. } | X402Outcome::Declined { .. } => PAYMENT_NONE,
-            // 서명된 인가가 서버에 도달했을 수 있으므로 미결제로 접지 않는다.
-            X402Outcome::PaidNoContent { .. } => PAYMENT_UNKNOWN,
-            // 2xx 정산 성공만 confirmed, 거절·실패 응답은 정산 여부를 단정할 수 없어 unknown.
-            X402Outcome::Paid { ok, .. } => {
-                if *ok {
-                    PAYMENT_CONFIRMED
+            X402Outcome::Paid {
+                evidence: SettlementEvidence::Verified { .. },
+                ..
+            } => PAYMENT_CONFIRMED,
+            X402Outcome::PaidNoContent { .. } | X402Outcome::Paid { .. } => PAYMENT_UNKNOWN,
+        }
+    }
+
+    /// 응답이 일부만 남았거나 저장에 실패한 경우에도 재결제 경고를 함께 표시한다.
+    pub fn notice(&self, lang: Lang) -> String {
+        match self {
+            Self::Paid {
+                evidence: SettlementEvidence::Unverified,
+                notice,
+                ..
+            } => {
+                let warning = match lang {
+                    Lang::Ko => "응답을 받았지만 정산 증빙을 확인하지 못했어요. 다시 결제하지 말고 지갑 내역을 확인하세요.",
+                    Lang::En => "Response received, but settlement could not be verified. Do not pay again. Check wallet history.",
+                };
+                if notice.is_empty() {
+                    warning.into()
                 } else {
-                    PAYMENT_UNKNOWN
+                    format!("{notice}\n{warning}")
                 }
             }
+            Self::Paid { notice, .. } | Self::PaidNoContent { notice, .. } => notice.clone(),
+            _ => String::new(),
         }
     }
 
@@ -88,9 +107,8 @@ impl X402Outcome {
                 "notice": notice,
             }),
             X402Outcome::Paid {
-                notice,
                 http_status,
-                ok,
+                evidence,
                 amount,
                 pay_to,
                 resource,
@@ -98,9 +116,14 @@ impl X402Outcome {
                 settlement_tx,
                 settlement_explorer,
                 body,
+                ..
             } => serde_json::json!({
                 "paid": paid, "payment": payment,
-                "status": if *ok { "ok" } else { "settlement_failed" },
+                "status": match evidence {
+                    SettlementEvidence::Verified { .. } => "ok",
+                    SettlementEvidence::Unverified => "settlement_unverified",
+                    SettlementEvidence::Failed { .. } | SettlementEvidence::HttpRejected => "settlement_failed",
+                },
                 "http_status": http_status,
                 "amount": amount,
                 "asset": "USDC",
@@ -113,7 +136,7 @@ impl X402Outcome {
                 // 판매자 증빙의 정산 tx(온체인 미검증).
                 "settlement_tx": settlement_tx,
                 "settlement_explorer": settlement_explorer,
-                "notice": notice,
+                "notice": self.notice(lang()),
                 "body": body.text,
             }),
         };

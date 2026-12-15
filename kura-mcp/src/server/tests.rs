@@ -217,3 +217,92 @@ fn autopay_descriptions_state_trusted_only_is_default_and_configurable() {
         "신뢰 주소 제한을 무조건 필수로 서술함: {instructions}"
     );
 }
+
+#[test]
+fn x402_guidance_covers_content_and_canceled_authorizations() {
+    let server = WalletServer::new();
+    let tools = server.tool_router.list_all();
+    let description = |name: &str| {
+        tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .and_then(|tool| tool.description.as_deref())
+            .unwrap()
+    };
+    let instructions = server.get_info().instructions.unwrap();
+    for text in [description("x402_fetch"), instructions.as_str()] {
+        assert!(text.contains("settlement_unverified"));
+        assert!(text.contains("Never automatically pay again"));
+        assert!(!text.contains("without content"));
+    }
+    for text in [description("get_history"), instructions.as_str()] {
+        assert!(text.contains("canceled"));
+    }
+}
+
+#[test]
+fn unverified_result_retains_image_files_and_agent() {
+    use kura_mcp::erc8004::AgentTrust;
+    use kura_mcp::fetch::{FetchedBody, InlineImage};
+    use kura_mcp::flow::{X402Outcome, X402Result};
+    use kura_mcp::x402::SettlementEvidence;
+    use serde_json::{json, Value};
+
+    let outcome = X402Outcome::Paid {
+        notice: "partial response".into(),
+        http_status: 200,
+        evidence: SettlementEvidence::Unverified,
+        amount: "0.01".into(),
+        pay_to: "0xabc".into(),
+        resource: "https://example.com".into(),
+        settlement: String::new(),
+        settlement_tx: String::new(),
+        settlement_explorer: String::new(),
+        body: FetchedBody {
+            text: "preview".into(),
+            content_type: "image/png".into(),
+            saved_file: "preview.png".into(),
+            saving_file: "image.png".into(),
+            image: Some(InlineImage {
+                mime: "image/png".into(),
+                data: vec![1, 2, 3],
+            }),
+            ..Default::default()
+        },
+    };
+    let result = super::x402_result(X402Result {
+        outcome,
+        agent: Some(AgentTrust {
+            agent_id: 42,
+            chain_id: 84532,
+            registered: true,
+            wallet: "0xabc".into(),
+            wallet_check: "match".into(),
+            uri_domain: "example.com".into(),
+            resource_domain: "example.com".into(),
+            domain_check: "match".into(),
+            feedback_clients: None,
+        }),
+        agent_note: "lookup note".into(),
+    })
+    .unwrap();
+    let content = json!(result.content);
+    let body: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["payment"], "unknown");
+    assert_eq!(body["status"], "settlement_unverified");
+    assert_eq!(body["paid"], true);
+    assert_eq!(body["body"], "preview");
+    assert_eq!(body["content_type"], "image/png");
+    assert_eq!(body["saved_file"], "preview.png");
+    assert_eq!(body["saving_file"], "image.png");
+    assert_eq!(body["agent"]["agent_id"], 42);
+    assert_eq!(body["agent_caution"], super::CAUTION);
+    assert_eq!(body["agent_lookup_note"], "lookup note");
+    assert!(body["notice"]
+        .as_str()
+        .unwrap()
+        .starts_with("partial response\n"));
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/png");
+    assert_eq!(content[1]["data"], "AQID");
+}

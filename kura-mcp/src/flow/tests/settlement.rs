@@ -1,4 +1,4 @@
-use super::{seller_settlement_link, x402};
+use super::{seller_settlement_link, x402, SettlementEvidence};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::json;
 
@@ -7,6 +7,11 @@ fn reports() -> Vec<(String, bool)> {
         (String::new(), false),
         ("%%%".into(), false),
         (B64.encode("{"), false),
+        (B64.encode(r#"{"settled":true}"#), false),
+        (
+            B64.encode(json!({"txHash": format!("0x{}", "aa".repeat(32))}).to_string()),
+            false,
+        ),
         (B64.encode(r#"{"success":false}"#), true),
     ];
     // 66바이트라도 두 번째 바이트가 문자 경계가 아닐 수 있다.
@@ -28,13 +33,15 @@ fn reports() -> Vec<(String, bool)> {
 #[test]
 fn unusable_hash_preserves_only_explicit_failure() {
     for (report, failed) in reports() {
-        assert_eq!(x402::settlement_says_failed(&report), failed);
+        let evidence = x402::classify_settlement(true, &report);
+        let expected = if failed {
+            SettlementEvidence::Failed { tx: String::new() }
+        } else {
+            SettlementEvidence::Unverified
+        };
+        assert_eq!(evidence, expected);
         assert_eq!(
-            x402::parse_settlement(&report),
-            failed.then(|| (String::new(), false))
-        );
-        assert_eq!(
-            seller_settlement_link(true, &report, "https://basescan.org/tx/"),
+            seller_settlement_link(&evidence, "https://basescan.org/tx/"),
             (String::new(), String::new())
         );
     }
@@ -105,13 +112,65 @@ mod isolated {
                 assert_eq!(result["status"], "settlement_failed");
                 expected.push(json!({"nonce": nonce, "tx": "", "success": false}));
             } else {
-                assert_eq!(out.payment_state(), PAYMENT_CONFIRMED);
-                assert_eq!(result["status"], "ok");
+                assert_eq!(out.payment_state(), PAYMENT_UNKNOWN);
+                assert_eq!(result["status"], "settlement_unverified");
+                assert_eq!(result["body"], "{}");
+                assert_eq!(result["content_type"], "application/json");
+                assert!(result["notice"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Do not pay again"));
             }
             if expected.is_empty() {
                 assert!(!path.exists());
             } else {
                 assert_eq!(read_entries(&path), expected);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_http_success_records_an_explicit_failure() {
+        use super::{Engine, B64};
+        let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+            return;
+        };
+        let tx = format!("0x{}", "ab".repeat(32));
+        let path = settlements(&dir, BASE_SEPOLIA);
+        for (status, success) in [
+            ("402 Payment Required", true),
+            ("500 Error", false),
+            ("200 OK", false),
+        ] {
+            let raw = json!({"success": success, "transaction": tx});
+            let header = format!("PAYMENT-RESPONSE: {}\r\n", B64.encode(raw.to_string()));
+            let (url, _rx) = spawn_mock(vec![http(status, &header, "{}")]);
+            let nonce = format!("0x{:064x}", 1);
+            let out = deliver(Delivery {
+                sub: submission(),
+                url: &url,
+                request: &sample_request(),
+                payment_nonce: Some(nonce.clone()),
+                explorer_prefix: BASE_SEPOLIA.explorer_tx_prefix,
+                chain_id: BASE_SEPOLIA.chain_id,
+                amount: "0.01".into(),
+                pay_to: "0xabc".into(),
+                resource: url.clone(),
+            })
+            .await
+            .unwrap();
+            let result = out.to_json();
+            assert_eq!(result["payment"], "unknown");
+            assert_eq!(result["status"], "settlement_failed");
+            assert_eq!(result["settlement_tx"], "");
+            assert_eq!(result["settlement_explorer"], "");
+            if status.starts_with("200") {
+                assert_eq!(
+                    read_entries(&path),
+                    [json!({"nonce": nonce, "tx": tx, "success": false})]
+                );
+            } else {
+                assert!(!path.exists());
             }
         }
     }

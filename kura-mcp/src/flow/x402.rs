@@ -6,9 +6,7 @@ use crate::fetch::{self, FetchRequest};
 use crate::{payment, tf, ts, x402};
 
 use super::app_unavailable;
-use super::deliver::{
-    deliver, http_client, http_client_no_redirect, payment_url_ok, Delivery, MAX_BODY_BYTES,
-};
+use super::deliver::{deliver, payment_url_ok, probe_client, Delivery, MAX_BODY_BYTES};
 use super::{X402Outcome, X402Result};
 
 /// x402 유료 리소스를 요청한다(probe → 402 파싱 → GUI 서명 승인 → 결제 헤더 재요청).
@@ -22,11 +20,7 @@ pub async fn run_x402(
     let url = url.trim().to_string();
     // 인자 없는 기본 GET만 첫 요청에서 리다이렉트를 따른다.
     let follow = request.is_plain_get();
-    let client = if follow {
-        http_client()?
-    } else {
-        http_client_no_redirect()?
-    };
+    let client = probe_client(follow)?;
 
     // 1) 첫 요청 전송. 402가 아니면 결제 없이 본문을 반환한다.
     let resp = request
@@ -100,9 +94,6 @@ pub async fn run_x402(
     // 요구 선택·대조·요청 각인에 같은 체인 스냅샷을 사용한다.
     let picked = active_chain();
     let req = x402::pick_requirement_for(&required, &picked)?;
-    // 이후 에이전트 조회 중 네트워크가 바뀌는지 검증하기 위해 선택 시점 체인을 고정한다.
-    let picked_chain = picked.chain_id;
-    let picked_explorer = picked.explorer_tx_prefix;
     let amount_usdc = x402::base_units_to_usdc(&req.amount)?;
     // 승인 창·내역·응답에 표시하는 리소스 URL은 서버가 402에 적은 주장값이 아니라
     // 실제 결제 대상인 `final_url`을 사용한다(신뢰 도메인 사칭 방지).
@@ -161,7 +152,7 @@ pub async fn run_x402(
         return Err(app_unavailable());
     }
     // 준비 도중 네트워크가 바뀌었으면 요청을 쓰지 않고 중단한다.
-    if active_chain().chain_id != picked_chain {
+    if active_chain().chain_id != picked.chain_id {
         return Err(ts!(
             "결제를 준비하는 사이 네트워크가 바뀌었어요. 아무것도 결제하지 않았습니다 — 다시 시도하세요.",
             "The network changed while this payment was being prepared. Nothing was paid — try again."
@@ -175,7 +166,7 @@ pub async fn run_x402(
         &memo,
         &resource,
         agent,
-        picked_chain,
+        picked.chain_id,
     )?;
     let result = match payment::await_result(&id, payment::APPROVAL_TIMEOUT).await {
         Some(r) => r,
@@ -225,8 +216,8 @@ pub async fn run_x402(
         url: final_url.as_str(),
         request,
         payment_nonce: Some(payment.authorization.nonce),
-        explorer_prefix: picked_explorer,
-        chain_id: picked_chain,
+        explorer_prefix: picked.explorer_tx_prefix,
+        chain_id: picked.chain_id,
         amount: amount_usdc,
         pay_to: req.pay_to,
         resource,

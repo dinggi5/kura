@@ -1,15 +1,47 @@
 // 거래 내역 보관·중복 결제 감지·온체인 확인·x402 정산 반영 단위 테스트.
 
 use super::archive::{archive_tail, archive_tail_checked};
+use super::pending::{
+    claim_settlements, PendingSettlement as Settlement, PendingStore, Retry, PENDING_MAX_ENTRIES,
+    PENDING_TTL_SECS,
+};
 use super::repeat::{
     archive_covers_window, last_same_payment, needs_human_for_repeat_at, recent_in_memory,
     set_aside_recently,
 };
 use super::settle::{
-    apply_settlement, apply_settlements_in, claim_settlements, confirm_at, settle_in_archive,
-    Settlement,
+    apply_settlement, apply_settlements_in as scan, confirm_at, settle_in_archive, ApplyResult,
+    Scope,
 };
 use super::*;
+
+const SCOPE: Scope<'static> = Scope {
+    root: "root",
+    address: "root",
+};
+
+fn apply_settlements_in(
+    inbox: &Path,
+    indices: &[u32],
+    incomplete: bool,
+    path_for: impl Fn(u32) -> Result<PathBuf, String>,
+) -> u32 {
+    let accounts = indices
+        .iter()
+        .map(|&index| crate::policy::Account {
+            index,
+            address: "root".into(),
+            label: String::new(),
+        })
+        .collect();
+    scan(
+        inbox,
+        &inbox.with_file_name("x402_pending.json"),
+        &mut Retry::default(),
+        || (accounts, incomplete),
+        path_for,
+    )
+}
 
 // 정산 파일 rename 가져오기 시 연속 쓰기 보존과 읽기 불가 묶음 유지를 검증한다.
 #[test]
@@ -492,9 +524,10 @@ fn settlement_reaches_archived_signed_entry() {
         nonce: "0xnonce".into(),
         tx: "0xsettle".into(),
         success: true,
+        ..Default::default()
     };
-    let mut pending = vec![&s];
-    assert_eq!(settle_in_archive(&archive, &mut pending).unwrap(), 1);
+    let mut pending = vec![s.clone()];
+    assert_eq!(settle_in_archive(&archive, &mut pending, SCOPE).unwrap(), 1);
     assert!(pending.is_empty());
     let all = crate::policy::read_sent_history(&hot, 100, "");
     let got = all.iter().find(|e| e.detail == "0xnonce").unwrap();
@@ -504,7 +537,7 @@ fn settlement_reaches_archived_signed_entry() {
     );
     assert_eq!(all.len(), 4);
     let none = hot.with_file_name("nope.archive.jsonl");
-    assert_eq!(settle_in_archive(&none, &mut vec![&s]).unwrap(), 0);
+    assert_eq!(settle_in_archive(&none, &mut vec![s], SCOPE).unwrap(), 0);
     let _ = fs::remove_dir_all(hot.parent().unwrap());
 }
 
@@ -578,20 +611,31 @@ fn apply_settlement_updates_matching_signed_entry() {
         nonce: "0xNONCE".into(),
         tx: "0xSETTLE".into(),
         success: true,
+        ..Default::default()
     };
-    assert!(apply_settlement(&mut list, &ok));
+    assert_eq!(
+        apply_settlement(&mut list, &ok, SCOPE),
+        ApplyResult::Changed
+    );
     assert_eq!(list[0].status, "settled");
     assert_eq!(list[0].settle_tx, "0xSETTLE");
     assert_eq!(list[1].status, "sent");
 
-    assert!(!apply_settlement(&mut list, &ok));
+    assert_eq!(
+        apply_settlement(&mut list, &ok, SCOPE),
+        ApplyResult::AlreadyApplied
+    );
 
     let miss = Settlement {
         nonce: "0xZZZ".into(),
         tx: "0xT".into(),
         success: true,
+        ..Default::default()
     };
-    assert!(!apply_settlement(&mut list, &miss));
+    assert_eq!(
+        apply_settlement(&mut list, &miss, SCOPE),
+        ApplyResult::Unmatched
+    );
 
     let mut list2 = vec![HistoryEntry {
         ts: 1,
@@ -607,8 +651,12 @@ fn apply_settlement_updates_matching_signed_entry() {
         nonce: "0xN2".into(),
         tx: "0xT2".into(),
         success: false,
+        ..Default::default()
     };
-    assert!(apply_settlement(&mut list2, &fail));
+    assert_eq!(
+        apply_settlement(&mut list2, &fail, SCOPE),
+        ApplyResult::Changed
+    );
     assert_eq!(list2[0].status, "settle_failed");
 }
 
@@ -698,9 +746,9 @@ fn settlements_preserved_when_scan_incomplete_or_unreadable() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// 모든 계정을 정상 탐색한 뒤 단순 미매칭만 남은 경우에는 소비 파일을 정상 삭제한다.
+// 원본을 지운 뒤에도 매칭되지 않은 정산은 남아 있어야 한다.
 #[test]
-fn unmatched_settlements_dropped_when_all_accounts_scanned() {
+fn unmatched_settlements_retained_when_all_accounts_scanned() {
     let dir = std::env::temp_dir().join(format!("kura-settle-miss-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -712,6 +760,9 @@ fn unmatched_settlements_dropped_when_all_accounts_scanned() {
     assert_eq!(applied, 0);
     assert!(claimed_files(&dir).is_empty());
     assert!(!sp.exists());
+    let pending = PendingStore::load(&dir.join("x402_pending.json")).unwrap();
+    assert_eq!(pending.entries.len(), 1);
+    assert_eq!(pending.entries[0].nonce, "0xGHOST");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -891,4 +942,345 @@ fn settlement_write_failure_does_not_increment_applied_count() {
     let applied2 = apply_settlements_in(&settle_path, &[0], false, |_| Ok(hist.clone()));
     assert_eq!(applied2, 1);
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn signed(nonce: &str, sender: &str, root: &str) -> HistoryEntry {
+    HistoryEntry {
+        status: "signed".into(),
+        from: sender.into(),
+        spend_owner: Some(root.into()),
+        ..entry(nonce)
+    }
+}
+
+fn account(index: u32, address: &str) -> crate::policy::Account {
+    crate::policy::Account {
+        index,
+        address: address.into(),
+        label: String::new(),
+    }
+}
+
+fn run_scan(dir: &Path, retry: &mut Retry, accounts: Vec<crate::policy::Account>) -> u32 {
+    scan(
+        &dir.join("x402_settlements.json"),
+        &dir.join("x402_pending.json"),
+        retry,
+        || (accounts, false),
+        |i| Ok(dir.join(format!("h-{i}.json"))),
+    )
+}
+
+#[test]
+fn quarantined_history_restored_without_another_report() {
+    let dir = crate::store::test_dir::use_temp("restore-broken");
+    let hot = dir.0.join("h-0.json");
+    let pending = dir.0.join("x402_pending.json");
+    let mut retry = Retry::default();
+    let mut tick = || run_scan(&dir.0, &mut retry, vec![account(0, "A")]);
+    fs::write(&hot, "[{").unwrap();
+    record_at(&hot, entry("other"), 10).unwrap();
+    assert!(fs::read_dir(&dir.0)
+        .unwrap()
+        .flatten()
+        .any(|f| f.file_name().to_string_lossy().contains(".broken.")));
+    fs::write(
+        dir.0.join("x402_settlements.json"),
+        r#"[{"nonce":"n","tx":"tx","success":true}]"#,
+    )
+    .unwrap();
+    assert_eq!(tick(), 0);
+    assert!(claimed_files(&dir.0).is_empty());
+    assert_eq!(PendingStore::load(&pending).unwrap().entries.len(), 1);
+    record_at(&hot, signed("n", "A", "A"), 10).unwrap();
+    assert_eq!(tick(), 1);
+    assert_eq!(read_history_at(&hot)[0].settle_tx, "tx");
+    assert_eq!(tick(), 0);
+    assert!(!pending.exists());
+}
+
+#[test]
+fn restored_subaccount_retries_archived_report_on_registration() {
+    let dir = crate::store::test_dir::use_temp("restore-account");
+    let hot = dir.0.join("h-1.json");
+    let archive = crate::policy::history_archive_path(&hot);
+    append_archive(&archive, &[signed("n", "sub", "A")]).unwrap();
+    let mut retry = Retry::default();
+    fs::write(
+        dir.0.join("x402_settlements.json"),
+        r#"[{"nonce":"N","tx":"tx","success":true,"authorizer":"SUB","root_owner":"a"}]"#,
+    )
+    .unwrap();
+    assert_eq!(run_scan(&dir.0, &mut retry, vec![account(0, "A")]), 0);
+    assert_eq!(archive_tail(&archive)[0].status, "signed");
+    fs::write(dir.0.join("wallet.enc"), "updated").unwrap();
+    assert_eq!(
+        run_scan(&dir.0, &mut retry, vec![account(0, "A"), account(1, "sub")]),
+        1
+    );
+    assert_eq!(archive_tail(&archive)[0].status, "settled");
+    assert!(!dir.0.join("x402_pending.json").exists());
+}
+
+#[test]
+fn reports_stay_with_their_seed_on_round_trip() {
+    let dir = crate::store::test_dir::use_temp("settlement-owner");
+    let mut retry = Retry::default();
+    let hot = dir.0.join("h-0.json");
+    let pending = dir.0.join("x402_pending.json");
+    fs::write(
+        dir.0.join("x402_settlements.json"),
+        r#"[{"nonce":"N","tx":"tx","success":true,"authorizer":"a","root_owner":"A"}]"#,
+    )
+    .unwrap();
+    assert_eq!(run_scan(&dir.0, &mut retry, vec![account(0, "A")]), 0);
+    let original = PendingStore::load(&pending).unwrap().entries;
+    record_at(&hot, signed("N", "B", "B"), 10).unwrap();
+    record_at(&hot, signed("N", "A", "A"), 10).unwrap();
+    assert_eq!(run_scan(&dir.0, &mut retry, vec![account(0, "B")]), 0);
+    assert!(read_history_at(&hot).iter().all(|e| e.status == "signed"));
+    assert_eq!(PendingStore::load(&pending).unwrap().entries, original);
+    fs::write(dir.0.join("wallet.enc"), "A").unwrap();
+    assert_eq!(run_scan(&dir.0, &mut retry, vec![account(0, "A")]), 1);
+    let rows = read_history_at(&hot);
+    assert_eq!((&*rows[0].status, &*rows[1].status), ("settled", "signed"));
+    assert!(!pending.exists());
+}
+
+#[test]
+fn pending_dedup_precedes_expiry_and_preserves_distinct_reports() {
+    let dir = crate::store::test_dir::use_temp("pending-ttl");
+    let path = dir.0.join("x402_pending-8453.json");
+    let mut store = PendingStore::load(&path).unwrap();
+    let report = Settlement {
+        first_seen: 100,
+        nonce: "N".into(),
+        tx: "TX".into(),
+        success: true,
+        authorizer: Some("SUB".into()),
+        root_owner: Some("ROOT".into()),
+    };
+    let later = Settlement {
+        first_seen: 200,
+        nonce: "n".into(),
+        tx: "tx".into(),
+        success: true,
+        authorizer: Some("sub".into()),
+        root_owner: Some("root".into()),
+    };
+    store.merge(vec![later.clone(), report.clone()], 200);
+    store.save(&path).unwrap();
+    let mut store = PendingStore::load(&path).unwrap();
+    store.merge(vec![later.clone()], 100 + PENDING_TTL_SECS);
+    assert_eq!(store.entries, [report]);
+    store.merge(vec![later.clone()], 101 + PENDING_TTL_SECS);
+    assert!(store.entries.is_empty());
+    store.merge(
+        vec![
+            later.clone(),
+            Settlement {
+                success: false,
+                ..later.clone()
+            },
+            Settlement {
+                tx: "other".into(),
+                ..later.clone()
+            },
+            Settlement {
+                authorizer: None,
+                ..later.clone()
+            },
+            Settlement {
+                root_owner: None,
+                ..later.clone()
+            },
+        ],
+        200,
+    );
+    assert_eq!(store.entries.len(), 5);
+}
+
+#[test]
+fn pending_cap_evicts_oldest_then_smallest_nonce() {
+    let dir = crate::store::test_dir::use_temp("pending-cap");
+    let path = dir.0.join("x402_pending.json");
+    let mut store = PendingStore::load(&path).unwrap();
+    let reports = (0..PENDING_MAX_ENTRIES + 2)
+        .rev()
+        .map(|i| Settlement {
+            nonce: format!("{i:04}"),
+            first_seen: if i == 900 { 1 } else { 2 },
+            ..Default::default()
+        })
+        .collect();
+    store.merge(reports, 3);
+    store.save(&path).unwrap();
+    let entries = PendingStore::load(&path).unwrap().entries;
+    assert_eq!(entries.len(), PENDING_MAX_ENTRIES);
+    assert_eq!(entries[0].nonce, "0001");
+    assert!(!entries.iter().any(|s| s.nonce == "0900"));
+}
+
+#[test]
+fn checked_and_canceled_history_resists_late_reports() {
+    let mut s = Settlement {
+        nonce: "n".into(),
+        tx: "tx".into(),
+        success: true,
+        ..Default::default()
+    };
+    for (status, checked) in [
+        ("canceled", true),
+        ("canceled", false),
+        ("expired", true),
+        ("settled", true),
+        ("signed", true),
+    ] {
+        let row = HistoryEntry {
+            status: status.into(),
+            checked,
+            ..signed("n", "root", "root")
+        };
+        let mut list = [row.clone()];
+        assert_eq!(
+            apply_settlement(&mut list, &s, SCOPE),
+            ApplyResult::Conflict
+        );
+        assert_eq!(list, [row]);
+    }
+    let mut list = [signed("n", "root", "root")];
+    s.authorizer = Some("foreign".into());
+    assert_eq!(
+        apply_settlement(&mut list, &s, SCOPE),
+        ApplyResult::Unmatched
+    );
+    s.authorizer = None;
+    s.root_owner = Some("foreign".into());
+    assert_eq!(
+        apply_settlement(&mut list, &s, SCOPE),
+        ApplyResult::Unmatched
+    );
+    s.root_owner = None;
+    assert_eq!(apply_settlement(&mut list, &s, SCOPE), ApplyResult::Changed);
+    s.success = false;
+    assert_eq!(
+        apply_settlement(&mut list, &s, SCOPE),
+        ApplyResult::Conflict
+    );
+    assert_eq!(list[0].status, "settled");
+}
+
+#[test]
+fn durable_save_failure_keeps_claim_and_replay_is_idempotent() {
+    use crate::store::fault::{next, Fail};
+    for failure in [Fail::NotWritten, Fail::NotDurable] {
+        let dir = crate::store::test_dir::use_temp("pending-write");
+        let hot = dir.0.join("h-0.json");
+        let pending = dir.0.join("x402_pending.json");
+        record_at(&hot, signed("N", "root", "root"), 10).unwrap();
+        fs::write(dir.0.join("x402_settlements.json"),
+            r#"[{"nonce":"N","tx":"TX","success":true},{"nonce":"n","tx":"tx","success":true},
+                {"nonce":"n","tx":"other","success":false},{"nonce":"lost","tx":"TX","success":true}]"#).unwrap();
+        let tick = || run_scan(&dir.0, &mut Retry::default(), vec![account(0, "root")]);
+        next(failure);
+        assert_eq!(tick(), 1);
+        assert_eq!(claimed_files(&dir.0).len(), 1);
+        assert_eq!(tick(), 0);
+        assert!(claimed_files(&dir.0).is_empty());
+        let leftover = PendingStore::load(&pending).unwrap().entries;
+        assert_eq!(leftover.len(), 1);
+        assert_eq!(leftover[0].nonce, "lost");
+        assert_eq!(read_history_at(&hot)[0].settle_tx, "TX");
+    }
+}
+
+#[test]
+fn idle_retry_wakes_for_changes_switch_and_timeout() {
+    let dir = crate::store::test_dir::use_temp("idle");
+    let path = dir.0.join("x402_pending.json");
+    let other = dir.0.join("x402_pending-8453.json");
+    let archive = dir.0.join("history.archive.jsonl");
+    let mut retry = Retry::default();
+    retry.begin(&path, 100);
+    retry.watch(archive.clone());
+    assert!(retry.idle(&path, 159));
+    assert!(!retry.idle(&path, 160));
+    assert!(!retry.idle(&other, 101));
+    fs::write(archive, "changed").unwrap();
+    assert!(!retry.idle(&path, 101));
+    retry.begin(&other, 102);
+    assert!(!retry.idle(&path, 103));
+    fs::write(dir.0.join("wallet.enc"), "changed").unwrap();
+    assert!(!retry.idle(&other, 103));
+}
+
+#[tokio::test]
+async fn chain_switch_and_inbox_lock_preserve_both_batches() {
+    use crate::chain::{with_pinned_chain, BASE_MAINNET, BASE_SEPOLIA};
+    let dir = crate::store::test_dir::use_temp("pending-chains");
+    let root = "0x1111111111111111111111111111111111111111";
+    write_json(
+        dir.0.join("wallet.enc"),
+        &serde_json::json!({
+            "version":3, "address":root, "salt":"", "nonce":"", "ciphertext":""
+        }),
+    )
+    .unwrap();
+    let inbox = dir.0.join("x402_settlements-8453.json");
+    let pending = dir.0.join("x402_pending-8453.json");
+    let sepolia = dir.0.join("x402_pending.json");
+    let tick = |chain| with_pinned_chain(chain, async { apply_x402_settlements() });
+    let lock = fs::File::create(inbox.with_extension("lock")).unwrap();
+    lock.lock().unwrap();
+    fs::write(&inbox, r#"[{"nonce":"N","tx":"main","success":true}]"#).unwrap();
+    fs::write(
+        dir.0.join("x402_settlements.json"),
+        r#"[{"nonce":"N","tx":"test","success":true}]"#,
+    )
+    .unwrap();
+    assert_eq!(tick(BASE_MAINNET.chain_id).await, 0);
+    assert!(inbox.exists());
+    drop(lock);
+    assert_eq!(tick(BASE_MAINNET.chain_id).await, 0);
+    assert!(!inbox.exists());
+    assert_eq!(PendingStore::load(&pending).unwrap().entries[0].tx, "main");
+    assert!(!sepolia.exists());
+    assert_eq!(tick(BASE_SEPOLIA.chain_id).await, 0);
+    assert_eq!(PendingStore::load(&sepolia).unwrap().entries[0].tx, "test");
+    let hot = dir.0.join("history-8453.json");
+    record_at(&hot, signed("N", root, root), 10).unwrap();
+    assert_eq!(tick(BASE_MAINNET.chain_id).await, 1);
+    assert_eq!(read_history_at(&hot)[0].settle_tx, "main");
+    assert!(!pending.exists() && sepolia.exists());
+}
+
+#[test]
+fn idle_skips_account_scan_but_claimed_replay_bypasses_it() {
+    let dir = crate::store::test_dir::use_temp("idle-scan");
+    let inbox = dir.0.join("x402_settlements.json");
+    let pending = dir.0.join("x402_pending.json");
+    let mut retry = Retry::default();
+    let report = r#"[{"nonce":"N","tx":"tx","success":true}]"#;
+    fs::write(&inbox, report).unwrap();
+    assert_eq!(run_scan(&dir.0, &mut retry, vec![account(0, "A")]), 0);
+    assert_eq!(
+        scan(
+            &inbox,
+            &pending,
+            &mut retry,
+            || panic!("계정 재조회"),
+            |_| panic!("내역 재조회")
+        ),
+        0
+    );
+    let seen = now_secs() - 500;
+    let claimed = dir
+        .0
+        .join(format!(".x402_settlements.json.claimed.{seen}.old"));
+    fs::write(&claimed, report).unwrap();
+    assert_eq!(run_scan(&dir.0, &mut retry, vec![account(0, "A")]), 0);
+    assert!(!claimed.exists());
+    let entries = PendingStore::load(&pending).unwrap().entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].first_seen, seen);
 }

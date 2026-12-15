@@ -4,6 +4,7 @@
 use kura_mcp::fetch::FetchRequest;
 use kura_mcp::flow::{self, X402Outcome};
 use kura_mcp::i18n::lang;
+use kura_mcp::x402::SettlementEvidence;
 use kura_mcp::{tf, ts};
 
 use crate::cli::{agent_opt, Cli};
@@ -120,7 +121,18 @@ pub(crate) async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> 
     Ok(success)
 }
 
-/// x402 리소스를 가져오고 성공(미결제 수신 또는 정산 완료) 여부를 반환한다.
+// 콘텐츠를 받은 스크립트가 종료 코드만 보고 다시 결제하지 않도록 한다.
+pub(crate) fn fetch_succeeded(out: &X402Outcome) -> bool {
+    matches!(
+        out,
+        X402Outcome::NotPaid { .. }
+            | X402Outcome::Paid {
+                evidence: SettlementEvidence::Verified { .. } | SettlementEvidence::Unverified,
+                ..
+            }
+    )
+}
+
 pub(crate) async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
     let url = rest.first().ok_or_else(|| {
         ts!(
@@ -158,14 +170,17 @@ pub(crate) async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String
     }
     let res = flow::run_x402(url, &request, memo, agent_id).await?;
     let (agent, agent_note, out) = (res.agent, res.agent_note, res.outcome);
-    // 에이전트 조회 결과는 정보 표시용이며 종료코드 판정에 영향을 주지 않는다.
-    let success = matches!(
-        out,
-        X402Outcome::NotPaid { .. } | X402Outcome::Paid { ok: true, .. }
-    );
-
     if cli.json {
         print_json(&x402_json(&out, agent.as_ref(), &agent_note))?;
+        if matches!(
+            out,
+            X402Outcome::Paid {
+                evidence: SettlementEvidence::Unverified,
+                ..
+            }
+        ) {
+            eprintln!("{}", out.notice(lang()));
+        }
     } else {
         if let Some(a) = &agent {
             println!("{}", agent_line(a));
@@ -179,5 +194,5 @@ pub(crate) async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String
             }
         }
     }
-    Ok(success)
+    Ok(fetch_succeeded(&out))
 }
