@@ -104,6 +104,21 @@ impl PaymentResult {
             x402: None,
         }
     }
+
+    /// 시간 초과 시 요청 파일 회수를 확정하지 못했을 때 반환할 불명 결과(이중 결제 방지).
+    fn cancel_unconfirmed(id: &str) -> Self {
+        PaymentResult {
+            id: id.to_string(),
+            status: "unknown".into(),
+            tx_hash: String::new(),
+            detail: ts!(
+                "승인 대기 시간이 지났지만 결제 요청 파일을 회수하지 못했어요. 지갑 앱에서 뒤늦게 승인·송금될 수 있으니 다시 요청하기 전에 사용자에게 알리고 지갑 내역을 확인하세요.",
+                "Approval timed out, but the pending request file could not be confirmed removed. The wallet app may still approve and send it — tell the user and check wallet history before asking again."
+            )
+            .into(),
+            x402: None,
+        }
+    }
 }
 
 fn request_path() -> Result<PathBuf, String> {
