@@ -103,49 +103,51 @@ export function WalletScreen({
   const account: Account =
     accounts.find((a) => a.index === active) ?? { index: active, address, label: "" };
 
-  const anyModalOpen =
-    showTour || showAccounts || showUnlock || Boolean(state.pending && !isWindow);
+  const approvalOpen = Boolean(state.pending && !isWindow);
+  const anyModalOpen = showTour || showAccounts || showUnlock || approvalOpen;
 
-  // 모든 하위 화면 위로 모달·투어 오버레이를 공통 배치하고, 열려 있는 동안 배경 포커스를 차단한다.
+  // 모든 하위 화면 위로 모달·투어 오버레이를 공통 배치하고, 열려 있는 동안 배경·하위 모달 포커스를 차단한다.
   const withModal = (node: React.ReactNode) => (
     <ChainProvider value={state.chain}>
       <div inert={anyModalOpen ? true : undefined}>{node}</div>
+      <div inert={approvalOpen ? true : undefined}>
+        <AnimatePresence>
+          {showUnlock && (
+            <UnlockSessionModal
+              autoLimit={state.session.auto_limit}
+              onUnlock={state.unlockSession}
+              onClose={() => setShowUnlock(false)}
+            />
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {showAccounts && (
+            <AccountSheet
+              accounts={accounts}
+              active={active}
+              onChange={(st) => {
+                onAccountsChange(st);
+                notifySync();
+              }}
+              onClose={() => setShowAccounts(false)}
+            />
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {showTour && (
+            <WelcomeTour
+              inert={approvalOpen}
+              onDone={() => {
+                clearWelcomePending(address);
+                setShowTour(false);
+                state.loadReady();
+              }}
+            />
+          )}
+        </AnimatePresence>
+      </div>
       <AnimatePresence>
-        {showUnlock && (
-          <UnlockSessionModal
-            autoLimit={state.session.auto_limit}
-            onUnlock={state.unlockSession}
-            onClose={() => setShowUnlock(false)}
-          />
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {showAccounts && (
-          <AccountSheet
-            accounts={accounts}
-            active={active}
-            onChange={(st) => {
-              onAccountsChange(st);
-              notifySync();
-            }}
-            onClose={() => setShowAccounts(false)}
-          />
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {showTour && (
-          <WelcomeTour
-            inert={!!state.pending}
-            onDone={() => {
-              clearWelcomePending(address);
-              setShowTour(false);
-              state.loadReady();
-            }}
-          />
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {state.pending && !isWindow && (
+        {approvalOpen && state.pending && (
           <PaymentApprovalModal
             key={state.pending.id}
             request={state.pending}
@@ -188,10 +190,11 @@ export function WalletScreen({
           update={state.update}
           onBusyChange={setSettingsBusy}
           onModalOpenChange={setSettingsModalOpen}
-          onSaved={(fresh) => {
-            if (fresh) state.applySettings(fresh);
-            state.loadLimits();
+          onSaved={async () => {
+            const fresh = await state.reloadSettings();
+            state.reloadLimitsMeta();
             notifySync();
+            return fresh;
           }}
           onClose={() => navigate("home")}
         />
