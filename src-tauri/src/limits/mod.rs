@@ -59,7 +59,15 @@ pub(crate) async fn reserve_spend(
         .to_string()
     })?;
     let spent = spent_of(&spend, token);
-    enforce_caps(value, single, spent, daily, token, decimals)?;
+    enforce_caps_with_policy(
+        value,
+        single,
+        spent,
+        daily,
+        token,
+        decimals,
+        active_chain().testnet,
+    )?;
     let before = serde_json::to_string_pretty(&spend).map_err(|e| e.to_string())?;
     set_spent(&mut spend, token, spent.saturating_add(value));
     // 자금 이동 전 예약 내역을 디스크까지 영속화한다(실패 시 잘못된 한도 환불 방지를 위해 Err 반환).
@@ -123,15 +131,31 @@ fn apply_refund_once(spend: &mut Spend, token: &str, value: U256, day: u64, key:
 /// 설정 파일에서 한도를 복구하지 못했음을 나타내는 빈 값 센티널.
 pub(crate) const LIMIT_UNKNOWN: &str = "";
 
-/// 결제 직전 한도 문자열을 파싱한다. `LIMIT_UNKNOWN`(빈 값)이면 결제 차단 오류를 반환한다.
-pub(crate) fn parse_limit_usdc(s: &str, dec: u8) -> Result<U256, String> {
-    limit_known(s)?;
-    parse_usdc_nonneg(s, dec)
+fn mainnet_unlimited_err() -> String {
+    ts!(
+        "메인넷에서는 한도를 0(무제한)으로 둘 수 없어 결제를 막았어요. 설정에서 한도를 0보다 크게 저장해 주세요.",
+        "Payments are blocked because Base Mainnet doesn't allow a 0 (unlimited) limit. Save a limit greater than 0 in Settings."
+    )
+    .into()
 }
 
-pub(crate) fn parse_limit_eth(s: &str) -> Result<U256, String> {
+/// 결제 직전 한도 문자열을 파싱한다. `LIMIT_UNKNOWN`(빈 값)이거나 무제한 비허용 체인의 0이면 차단한다.
+pub(crate) fn parse_limit_usdc(s: &str, dec: u8, allow_unlimited: bool) -> Result<U256, String> {
     limit_known(s)?;
-    parse_eth_nonneg(s)
+    let v = parse_usdc_nonneg(s, dec)?;
+    if !allow_unlimited && v.is_zero() {
+        return Err(mainnet_unlimited_err());
+    }
+    Ok(v)
+}
+
+pub(crate) fn parse_limit_eth(s: &str, allow_unlimited: bool) -> Result<U256, String> {
+    limit_known(s)?;
+    let v = parse_eth_nonneg(s)?;
+    if !allow_unlimited && v.is_zero() {
+        return Err(mainnet_unlimited_err());
+    }
+    Ok(v)
 }
 
 fn limit_known(s: &str) -> Result<(), String> {
@@ -281,15 +305,19 @@ fn judge_spend(
     }
 }
 
-/// 단일·일일 누적 한도를 검사한다(한도 0은 무제한).
-pub(crate) fn enforce_caps(
+/// 단일·일일 누적 한도를 검사한다(`allow_unlimited` 가 false 면 0 한도를 거부한다).
+pub(crate) fn enforce_caps_with_policy(
     amount: U256,
     single_cap: U256,
     spent_today: U256,
     daily_cap: U256,
     unit: &str,
     decimals: u8,
+    allow_unlimited: bool,
 ) -> Result<(), String> {
+    if !allow_unlimited && (single_cap.is_zero() || daily_cap.is_zero()) {
+        return Err(mainnet_unlimited_err());
+    }
     if !single_cap.is_zero() && amount > single_cap {
         let s = format_units(single_cap, decimals).unwrap_or_default();
         return Err(tf!(
@@ -306,6 +334,19 @@ pub(crate) fn enforce_caps(
         ));
     }
     Ok(())
+}
+
+/// 단일·일일 누적 한도를 검사한다(무제한 0 허용 모드).
+#[cfg(test)]
+pub(crate) fn enforce_caps(
+    amount: U256,
+    single_cap: U256,
+    spent_today: U256,
+    daily_cap: U256,
+    unit: &str,
+    decimals: u8,
+) -> Result<(), String> {
+    enforce_caps_with_policy(amount, single_cap, spent_today, daily_cap, unit, decimals, true)
 }
 
 /// 오늘 누적 사용액을 십진수로 반환한다.

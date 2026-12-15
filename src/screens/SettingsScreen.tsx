@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { chainFromId, isSupportedChainId } from "@/lib/chain";
+import { CHAINS, chainFromId, isSupportedChainId } from "@/lib/chain";
 import type { Settings, SpendView, TrustedAddrs } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
 import { cardBase, enter, primaryBtn, shell } from "@/components/ui";
@@ -19,6 +19,9 @@ import {
   RpcSection,
 } from "@/screens/settings/SettingsCards";
 import {
+  LIMIT_FIELDS,
+  isLimitField,
+  limitsForChain,
   normalizeForm,
   presetUrl,
   rpcPresets,
@@ -153,7 +156,22 @@ export function SettingsScreen({
 
   function field(key: keyof Settings, value: string) {
     if (key === "rpc_url") rpcEdited.current = true;
-    setS((prev) => (prev ? { ...prev, [key]: value } : prev));
+    setS((prev) => {
+      if (!prev) return prev;
+      if (isLimitField(key)) {
+        const cid = String(chainFromId(prev.chain_id).id);
+        const curLimits = limitsForChain(prev, prev.chain_id);
+        return {
+          ...prev,
+          [key]: value,
+          limits_by_chain: {
+            ...(prev.limits_by_chain ?? {}),
+            [cid]: { ...curLimits, [key]: value },
+          },
+        };
+      }
+      return { ...prev, [key]: value };
+    });
     setSaved(false);
     setDirty(true);
   }
@@ -164,19 +182,32 @@ export function SettingsScreen({
     setDirty(true);
   }
 
-  // 체인 전환 시 프리셋(공식/PublicNode)은 새 체인으로 재매핑하고 커스텀 URL 은 공식으로 초기화한다.
+  // 체인 전환 시 현재 체인 한도를 맵에 보관하고 새 체인 한도를 불러오며, RPC 프리셋을 재매핑한다.
   function selectChain(id: number) {
     const next = chainFromId(id);
     chainPicked.current = true;
     rpcEdited.current = false;
     setS((prev) => {
       if (!prev) return prev;
+      const prevChain = chainFromId(prev.chain_id);
       const rpc_url = rpcCustom
         ? ""
-        : presetUrl(prev.rpc_url, chain) === chain.publicNode
+        : presetUrl(prev.rpc_url, prevChain) === prevChain.publicNode
           ? next.publicNode
           : "";
-      return { ...prev, chain_id: id, rpc_url };
+      const byChain = {
+        ...(prev.limits_by_chain ?? {}),
+        [String(prevChain.id)]: limitsForChain(prev, prevChain.id),
+      };
+      const nextLimits = byChain[String(next.id)] ?? limitsForChain(prev, next.id);
+      byChain[String(next.id)] = nextLimits;
+      return {
+        ...prev,
+        chain_id: id,
+        rpc_url,
+        ...nextLimits,
+        limits_by_chain: byChain,
+      };
     });
     setRpcCustom(false);
     setSaved(false);
@@ -189,18 +220,36 @@ export function SettingsScreen({
     setError(null);
     try {
       const from = base.current;
-      const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => {
-        if (!from) return true;
+      const changed: string[] = [];
+      for (const k of Object.keys(s) as (keyof Settings)[]) {
+        if (k === "limits_by_chain" || isLimitField(k)) continue;
+        if (!from) {
+          changed.push(k);
+          continue;
+        }
         if (k === "chain_id" && !isSupportedChainId(from.chain_id)) {
           // 표시용 정규화만 된 상태는 네트워크 변경으로 보지 않아 백엔드 드리프트 검사를 유지한다.
-          return chainPicked.current;
+          if (chainPicked.current) changed.push(k);
+          continue;
         }
         if (k === "rpc_url") {
           // 체인 전환에 따른 자동 매핑은 직접 편집으로 보지 않는다(실제 체인 변경 시 백엔드가 폼 RPC 를 반영).
-          return rpcEdited.current && (chainPicked.current || s.rpc_url !== from.rpc_url);
+          if (rpcEdited.current && (chainPicked.current || s.rpc_url !== from.rpc_url)) {
+            changed.push(k);
+          }
+          continue;
         }
-        return s[k] !== from[k];
-      });
+        if (s[k] !== from[k]) changed.push(k);
+      }
+      for (const c of CHAINS) {
+        const after = limitsForChain(s, c.id);
+        const before = from ? limitsForChain(from, c.id) : null;
+        for (const f of LIMIT_FIELDS) {
+          if (!before || after[f] !== before[f]) {
+            changed.push(`limits:${c.id}:${f}`);
+          }
+        }
+      }
       await invoke("save_settings_edit", {
         form: s,
         changed,
@@ -253,7 +302,12 @@ export function SettingsScreen({
           </motion.section>
         ) : (
           <fieldset disabled={busy} className="flex flex-col gap-3 border-0 p-0 m-0 min-w-0">
-            <LimitsSection s={s} spend={spend} onField={field} />
+            <LimitsSection
+              s={s}
+              chain={chain}
+              spend={chain.id === chainFromId(current?.chain_id).id ? spend : null}
+              onField={field}
+            />
             <AutopaySection
               s={s}
               trusted={trusted}

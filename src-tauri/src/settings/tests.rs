@@ -1,6 +1,6 @@
 // 설정 읽기·복구·병합·유효성 검증 단위 테스트.
 
-use super::commands::{merge_edit, preserve_managed};
+use super::commands::{merge_edit, preserve_managed, validate_chain_limits};
 use super::storage::{settings_for_read, settings_for_update};
 use super::*;
 use crate::policy::SettingsFile;
@@ -435,4 +435,205 @@ fn set_settings_rejects_unknown_chain() {
             "체인 {unsupported} 검증 메시지가 아님: {err}"
         );
     }
+}
+
+// 구버전 평면 설정의 테스트넷 무제한(0)·자율 한도가 메인넷으로 전파되지 않는다.
+#[test]
+fn legacy_testnet_unlimited_does_not_leak_to_mainnet() {
+    let legacy_sepolia = SettingsFile::Text(
+        r#"{"single_usdc":"0","daily_usdc":"0","single_eth":"0","daily_eth":"0","auto_approve_usdc":"3","chain_id":84532}"#
+            .into(),
+    );
+    let s = settings_for_read(&legacy_sepolia, true);
+    let sep = s.limits_for(BASE_SEPOLIA.chain_id);
+    let main = s.limits_for(BASE_MAINNET.chain_id);
+    assert_eq!(sep.single_usdc, "0");
+    assert_eq!(sep.daily_eth, "0");
+    assert_eq!(sep.auto_approve_usdc, "3");
+    assert_eq!(main, ChainLimits::default());
+    assert_ne!(main.single_usdc, "0");
+    assert_eq!(main.auto_approve_usdc, "0");
+
+    // 구 Arc 체인 파일의 무제한도 Base Sepolia 로만 귀속되고 메인넷은 기본 한도를 유지한다.
+    let legacy_arc = SettingsFile::Text(
+        r#"{"single_usdc":"0","daily_usdc":"0","single_eth":"0","daily_eth":"0","chain_id":5042002}"#
+            .into(),
+    );
+    let s_arc = settings_for_read(&legacy_arc, true);
+    assert_eq!(s_arc.limits_for(BASE_SEPOLIA.chain_id).single_usdc, "0");
+    assert_eq!(s_arc.limits_for(BASE_MAINNET.chain_id), ChainLimits::default());
+}
+
+// Base 메인넷에서는 4개 결제 한도의 0(무제한) 저장을 거부하고 자율 한도 0(비활성)과 테스트넷 0은 허용한다.
+#[test]
+fn mainnet_rejects_zero_spend_caps_but_allows_zero_autopay_and_testnet_zero() {
+    // 메인넷 기본값(자율 한도 0 포함)은 유효하다.
+    assert!(validate_chain_limits(BASE_MAINNET.chain_id, &ChainLimits::default()).is_ok());
+
+    for mut bad in [
+        ChainLimits { single_usdc: "0".into(), ..Default::default() },
+        ChainLimits { single_usdc: "0.00".into(), ..Default::default() },
+        ChainLimits { daily_usdc: "0".into(), ..Default::default() },
+        ChainLimits { single_eth: "0".into(), ..Default::default() },
+        ChainLimits { daily_eth: "0.0".into(), ..Default::default() },
+    ] {
+        assert!(validate_chain_limits(BASE_MAINNET.chain_id, &bad).is_err());
+        let s = Settings {
+            chain_id: BASE_MAINNET.chain_id,
+            single_usdc: bad.single_usdc.clone(),
+            daily_usdc: bad.daily_usdc.clone(),
+            single_eth: bad.single_eth.clone(),
+            daily_eth: bad.daily_eth.clone(),
+            ..Default::default()
+        };
+        assert!(set_settings(s).is_err());
+        // 테스트넷에서는 0(무제한)을 허용한다.
+        assert!(validate_chain_limits(BASE_SEPOLIA.chain_id, &bad).is_ok());
+        // 활성 체인이 테스트넷이어도 메인넷 맵에 0을 몰래 넣으면 거부한다.
+        let mut smuggled = Settings {
+            chain_id: BASE_SEPOLIA.chain_id,
+            ..Default::default()
+        };
+        smuggled
+            .limits_by_chain
+            .insert(BASE_MAINNET.chain_id.to_string(), std::mem::take(&mut bad));
+        assert!(set_settings(smuggled).is_err());
+    }
+
+    // 미지원 체인 키가 체인별 맵에 들어가도 거부한다.
+    let mut bad_key = Settings {
+        chain_id: BASE_MAINNET.chain_id,
+        ..Default::default()
+    };
+    bad_key
+        .limits_by_chain
+        .insert("1".into(), ChainLimits::default());
+    assert!(set_settings(bad_key).is_err());
+}
+
+// 체인 전환·다중 창 병합 시 타 체인 한도 보존 및 교차 전파 차단을 검증한다.
+#[test]
+fn edit_merge_isolates_per_chain_limits_across_switches() {
+    let mut cur = Settings {
+        chain_id: BASE_SEPOLIA.chain_id,
+        ..Default::default()
+    };
+    cur.limits_by_chain.insert(
+        BASE_SEPOLIA.chain_id.to_string(),
+        ChainLimits {
+            single_usdc: "0".into(),
+            daily_usdc: "0".into(),
+            single_eth: "0".into(),
+            daily_eth: "0".into(),
+            auto_approve_usdc: "4".into(),
+        },
+    );
+    cur.limits_by_chain.insert(
+        BASE_MAINNET.chain_id.to_string(),
+        ChainLimits {
+            single_usdc: "8".into(),
+            daily_usdc: "40".into(),
+            single_eth: "0.02".into(),
+            daily_eth: "0.1".into(),
+            auto_approve_usdc: "0".into(),
+        },
+    );
+    let cur = cur.hydrated();
+
+    // 한도 수정 없이 메인넷으로 전환: 디스크의 메인넷 한도("8"/"40")를 그대로 유지하고 테스트넷 "0" 이 전파되지 않는다.
+    let form_switch = Settings {
+        chain_id: BASE_MAINNET.chain_id,
+        ..cur.clone()
+    };
+    let out = merge_edit(&cur, &form_switch, &["chain_id".into()], BASE_SEPOLIA.chain_id).unwrap();
+    assert_eq!(out.chain_id, BASE_MAINNET.chain_id);
+    assert_eq!(out.single_usdc, "8");
+    assert_eq!(out.daily_usdc, "40");
+    assert_eq!(out.auto_approve_usdc, "0");
+    assert_eq!(out.limits_for(BASE_SEPOLIA.chain_id).single_usdc, "0");
+
+    // 한 세션에서 두 체인 한도를 각각 한 칸씩 수정해도 나머지 칸은 디스크 값을 보존한다.
+    let mut form_both = cur.clone();
+    form_both.chain_id = BASE_MAINNET.chain_id;
+    form_both
+        .limits_by_chain
+        .get_mut(&BASE_SEPOLIA.chain_id.to_string())
+        .unwrap()
+        .daily_usdc = "100".into();
+    form_both
+        .limits_by_chain
+        .get_mut(&BASE_MAINNET.chain_id.to_string())
+        .unwrap()
+        .single_usdc = "12".into();
+    let out = merge_edit(
+        &cur,
+        &form_both,
+        &[
+            "chain_id".into(),
+            format!("limits:{}:daily_usdc", BASE_SEPOLIA.chain_id),
+            format!("limits:{}:single_usdc", BASE_MAINNET.chain_id),
+        ],
+        BASE_SEPOLIA.chain_id,
+    )
+    .unwrap();
+    assert_eq!(out.limits_for(BASE_SEPOLIA.chain_id).single_usdc, "0");
+    assert_eq!(out.limits_for(BASE_SEPOLIA.chain_id).daily_usdc, "100");
+    assert_eq!(out.limits_for(BASE_MAINNET.chain_id).single_usdc, "12");
+    assert_eq!(out.limits_for(BASE_MAINNET.chain_id).daily_usdc, "40");
+    assert_eq!(out.single_usdc, "12");
+    assert_eq!(out.daily_usdc, "40");
+}
+
+// 손상·읽기 불가 파일에서 미복구 체인 한도는 기본값으로 완화되지 않고 LIMIT_UNKNOWN 으로 차단된다.
+#[test]
+fn unreadable_and_partial_corrupt_files_keep_other_chains_unknown() {
+    let unreadable = settings_for_read(&SettingsFile::Unreadable, true);
+    assert_eq!(
+        unreadable.limits_for(BASE_MAINNET.chain_id).single_usdc,
+        crate::limits::LIMIT_UNKNOWN
+    );
+    assert_eq!(
+        unreadable.limits_for(BASE_SEPOLIA.chain_id).single_usdc,
+        crate::limits::LIMIT_UNKNOWN
+    );
+
+    // 부분 손상 구버전 파일: 파일 활성 체인(Sepolia)만 복구하고 메인넷은 미확인(차단) 유지.
+    let partial_legacy = SettingsFile::Text(
+        r#"{"single_usdc":"0.5","daily_usdc":"1","single_eth":"0.001","daily_eth":"0.002","auto_lock_mins":42}"#
+            .into(),
+    );
+    let s = settings_for_read(&partial_legacy, true);
+    assert_eq!(s.limits_for(BASE_SEPOLIA.chain_id).single_usdc, "0.5");
+    assert_eq!(
+        s.limits_for(BASE_MAINNET.chain_id).single_usdc,
+        crate::limits::LIMIT_UNKNOWN
+    );
+
+    // 체인별 맵 일부가 깨진 파일: 유효 항목만 체인별 복구하고 깨진 칸·자율 한도는 안전 차단.
+    let partial_map = SettingsFile::Text(
+        r#"{"chain_id":8453,"single_usdc":"9","daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05",
+            "limits_by_chain":{
+              "8453":{"single_usdc":"3","daily_usdc":10,"single_eth":"0.01","daily_eth":"0.05","auto_approve_usdc":"2"}
+            }}"#
+            .into(),
+    );
+    let s = settings_for_read(&partial_map, true);
+    let main = s.limits_for(BASE_MAINNET.chain_id);
+    assert_eq!(main.single_usdc, "3");
+    assert_eq!(main.daily_usdc, crate::limits::LIMIT_UNKNOWN);
+    assert_eq!(main.auto_approve_usdc, "0");
+    assert_eq!(s.daily_usdc, crate::limits::LIMIT_UNKNOWN);
+    assert_eq!(
+        s.limits_for(BASE_SEPOLIA.chain_id).single_usdc,
+        crate::limits::LIMIT_UNKNOWN
+    );
+
+    // limits_by_chain 타입 자체가 손상되면 모든 체인을 미확인으로 차단한다.
+    let bad_map = SettingsFile::Text(
+        r#"{"chain_id":8453,"single_usdc":"5","daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05","limits_by_chain":"bad"}"#
+            .into(),
+    );
+    let s = settings_for_read(&bad_map, true);
+    assert_eq!(s.limits_for(BASE_MAINNET.chain_id).single_usdc, crate::limits::LIMIT_UNKNOWN);
+    assert_eq!(s.limits_for(BASE_SEPOLIA.chain_id).single_usdc, crate::limits::LIMIT_UNKNOWN);
 }

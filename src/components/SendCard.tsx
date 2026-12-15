@@ -6,7 +6,13 @@ import { motion } from "framer-motion";
 import { ArrowLeft, ArrowUpRight, Loader2, Lock } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useChain } from "@/lib/chain";
-import { MAX_ETH, MAX_USDC, fmtAmount, fmtExact, isAddressLike, shortenAddress } from "@/lib/format";
+import {
+  fmtExact,
+  formatBaseUnits,
+  isAddressLike,
+  parseBaseUnits,
+  shortenAddress,
+} from "@/lib/format";
 import type { Settings, SpendView } from "@/lib/types";
 import {
   cardBase,
@@ -80,32 +86,43 @@ export function SendCard({
 
   const cfg =
     token === "USDC"
-      ? { balance: usdcBalance, cmd: "send_usdc", argKey: "amountUsdc", balFrac: 2 }
-      : { balance: ethBalance, cmd: "send_eth", argKey: "amountEth", balFrac: 5 };
+      ? { balance: usdcBalance, cmd: "send_usdc", argKey: "amountUsdc", decimals: 6 }
+      : { balance: ethBalance, cmd: "send_eth", argKey: "amountEth", decimals: 18 };
 
-  const single = Number(
-    token === "USDC" ? settings?.single_usdc ?? MAX_USDC : settings?.single_eth ?? MAX_ETH,
-  );
-  const daily = Number(token === "USDC" ? settings?.daily_usdc ?? 0 : settings?.daily_eth ?? 0);
-  const spent = Number(token === "USDC" ? spend?.usdc ?? 0 : spend?.eth ?? 0);
-  const singleUnlimited = single === 0;
-  const dailyUnlimited = daily === 0;
-  const remaining =
-    !dailyUnlimited && settings && spend && Number.isFinite(daily - spent)
-      ? Math.max(0, daily - spent)
+  const singleRaw = token === "USDC" ? settings?.single_usdc : settings?.single_eth;
+  const dailyRaw = token === "USDC" ? settings?.daily_usdc : settings?.daily_eth;
+  const singleUnits = parseBaseUnits(singleRaw, cfg.decimals);
+  const dailyUnits = parseBaseUnits(dailyRaw, cfg.decimals);
+  const spentUnits = parseBaseUnits(token === "USDC" ? spend?.usdc : spend?.eth, cfg.decimals);
+
+  const allowUnlimited = chain.testnet;
+  const mainnetZeroLimit =
+    settings != null && !allowUnlimited && (singleUnits === 0n || dailyUnits === 0n);
+  const limitsBlocked =
+    settings != null && (singleUnits === null || dailyUnits === null || mainnetZeroLimit);
+  const singleUnlimited = allowUnlimited && singleUnits === 0n;
+  const dailyUnlimited = allowUnlimited && dailyUnits === 0n;
+  const remainingUnits =
+    !limitsBlocked && !dailyUnlimited && dailyUnits != null && spentUnits != null
+      ? dailyUnits > spentUnits
+        ? dailyUnits - spentUnits
+        : 0n
       : null;
+  const singleLabel = singleUnits != null ? fmtExact(formatBaseUnits(singleUnits, cfg.decimals)) : null;
+  const remainingLabel =
+    remainingUnits != null ? fmtExact(formatBaseUnits(remainingUnits, cfg.decimals)) : null;
 
-  const amountNum = Number(amount);
-  const amountOk =
-    amount.trim() !== "" &&
-    Number.isFinite(amountNum) &&
-    amountNum > 0 &&
-    (singleUnlimited || amountNum <= single);
+  const amountUnits = parseBaseUnits(amount, cfg.decimals);
+  const amountPositive = amountUnits != null && amountUnits > 0n;
+  const overSingle =
+    amountPositive && !limitsBlocked && !singleUnlimited && singleUnits != null && amountUnits > singleUnits;
+  const amountOk = settings != null && amountPositive && !limitsBlocked && !overSingle;
   const toOk = isAddressLike(to);
-  const balNum = cfg.balance != null && Number.isFinite(Number(cfg.balance)) ? Number(cfg.balance) : null;
-  const overBalance = balNum != null && amountNum > balNum;
-  const overDaily = remaining != null && amountNum > remaining;
-  const noGas = token === "USDC" && (ethBalance == null || Number(ethBalance) === 0);
+  const balUnits = parseBaseUnits(cfg.balance, cfg.decimals);
+  const overBalance = amountPositive && balUnits != null && amountUnits > balUnits;
+  const overDaily = amountPositive && remainingUnits != null && amountUnits > remainingUnits;
+  const ethUnits = parseBaseUnits(ethBalance, 18);
+  const noGas = token === "USDC" && (ethUnits === null || ethUnits === 0n);
 
   function switchToken(t: SendToken) {
     setToken(t);
@@ -228,47 +245,64 @@ export function SendCard({
               inputMode="decimal"
               className={cn(inputBase, "mt-1.5 num text-[15px]")}
             />
-            <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--color-ink-300)]">
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-[var(--color-ink-300)]">
               <span>
-                {t(
-                  `단일 한도 ${singleUnlimited ? "무제한" : `${single} ${token}`}`,
-                  `Per-payment limit ${singleUnlimited ? "unlimited" : `${single} ${token}`}`,
-                )}
+                {limitsBlocked
+                  ? t("단일 한도 확인 필요", "Check per-payment limit")
+                  : t(
+                      `단일 한도 ${singleUnlimited ? "무제한" : `${singleLabel ?? "—"} ${token}`}`,
+                      `Per-payment limit ${singleUnlimited ? "unlimited" : `${singleLabel ?? "—"} ${token}`}`,
+                    )}
               </span>
               <span className="num">
                 {t(
-                  `보유 ${fmtAmount(cfg.balance, cfg.balFrac)} ${token}`,
-                  `Balance ${fmtAmount(cfg.balance, cfg.balFrac)} ${token}`,
+                  `보유 ${fmtExact(cfg.balance)} ${token}`,
+                  `Balance ${fmtExact(cfg.balance)} ${token}`,
                 )}
               </span>
             </div>
-            {dailyUnlimited ? (
+            {limitsBlocked ? (
+              <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-500">
+                {mainnetZeroLimit
+                  ? t(
+                      "메인넷에서는 한도를 0(무제한)으로 둘 수 없어요. 설정에서 한도를 0보다 크게 저장해 주세요.",
+                      "Base Mainnet doesn't allow a 0 (unlimited) limit. Save a limit greater than 0 in Settings.",
+                    )
+                  : t(
+                      "설정에서 한도를 읽지 못해 보낼 수 없어요. 설정에서 한도를 다시 저장해 주세요.",
+                      "Limits couldn't be read from Settings. Save your limits again in Settings.",
+                    )}
+              </p>
+            ) : dailyUnlimited ? (
               <div className="mt-0.5 text-[11px] text-[var(--color-ink-300)]">
                 {t("하루 누적 한도 무제한", "Daily total unlimited")}
               </div>
-            ) : remaining != null ? (
+            ) : remainingLabel != null ? (
               <div className="mt-0.5 text-[11px] text-[var(--color-ink-300)] num">
                 {t(
-                  `오늘 남은 한도 ${fmtAmount(String(remaining), cfg.balFrac)} ${token}`,
-                  `${fmtAmount(String(remaining), cfg.balFrac)} ${token} left today`,
+                  `오늘 남은 한도 ${remainingLabel} ${token}`,
+                  `${remainingLabel} ${token} left today`,
                 )}
               </div>
             ) : null}
-            {amountTouched && amount.length > 0 && !amountOk && (
+            {amountTouched && amount.length > 0 && !limitsBlocked && !amountOk && (
               <FieldHint>
-                {singleUnlimited
-                  ? t("0보다 큰 금액을 입력하세요.", "Enter an amount greater than 0.")
+                {overSingle && singleLabel != null
+                  ? t(
+                      `${singleLabel} ${token} 이하로 입력하세요.`,
+                      `Enter ${singleLabel} ${token} or less.`,
+                    )
                   : t(
-                      `${single} ${token} 이하로 입력하세요.`,
-                      `Enter ${single} ${token} or less.`,
+                      `0보다 큰 금액을 소수 ${cfg.decimals}자리 이내로 입력하세요.`,
+                      `Enter an amount greater than 0 (up to ${cfg.decimals} decimals).`,
                     )}
               </FieldHint>
             )}
-            {amountTouched && amountOk && overDaily && (
+            {amountTouched && amountOk && overDaily && remainingLabel != null && (
               <FieldHint>
                 {t(
-                  `오늘 한도를 넘어요 (남은 ${fmtAmount(String(remaining), cfg.balFrac)} ${token}).`,
-                  `That's over today's limit (${fmtAmount(String(remaining), cfg.balFrac)} ${token} left).`,
+                  `오늘 한도를 넘어요 (남은 ${remainingLabel} ${token}).`,
+                  `That's over today's limit (${remainingLabel} ${token} left).`,
                 )}
               </FieldHint>
             )}

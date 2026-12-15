@@ -140,10 +140,11 @@ pub(crate) fn session_status(session: tauri::State<'_, SessionKey>) -> SessionSt
         },
         Err(_) => (false, 0),
     };
+    let limits = settings.limits_for(active_chain().chain_id);
     SessionStatus {
         unlocked,
         remaining_secs: remaining,
-        auto_limit: settings.auto_approve_usdc,
+        auto_limit: limits.auto_approve_usdc,
     }
 }
 
@@ -189,10 +190,12 @@ async fn auto_approve_pinned(
     session: tauri::State<'_, SessionKey>,
 ) -> Result<PaymentResult, String> {
     // USDC 자율 한도 검사(음수 한도는 비활성, 음수 금액은 오류 처리).
-    let dec = active_chain().usdc_decimals;
+    let chain = active_chain();
+    let dec = chain.usdc_decimals;
     let settings = read_settings();
+    let limits = settings.limits_for(chain.chain_id);
     let auto_limit: U256 =
-        parse_usdc_nonneg(&settings.auto_approve_usdc, dec).unwrap_or(U256::ZERO);
+        parse_usdc_nonneg(&limits.auto_approve_usdc, dec).unwrap_or(U256::ZERO);
     let amount: U256 = parse_usdc_nonneg(&req.amount, dec)?;
     if !within_auto_limit(&req.token, amount, auto_limit) {
         return Err(NEEDS_PASSWORD.into());

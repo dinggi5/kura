@@ -1,6 +1,9 @@
 // 설정 Tauri 커맨드 — 조회·검증·다중 창 편집 병합·앱 관리 필드 갱신.
 
-use super::{read_settings, read_settings_for_update, save_settings, Settings};
+use super::{
+    normalized_chain_id, read_settings, read_settings_for_update, save_settings, ChainLimits,
+    Settings, SUPPORTED_CHAIN_IDS,
+};
 use crate::chain::{chain_by_id, BASE_SEPOLIA};
 use crate::i18n::ts;
 use crate::limits::{parse_eth_nonneg, parse_usdc_nonneg};
@@ -57,52 +60,129 @@ pub(crate) fn get_lang() -> String {
     crate::i18n::code(crate::i18n::lang()).to_string()
 }
 
-/// 설정 값을 검증한 뒤 저장한다.
-#[tauri::command]
-pub(crate) fn set_settings(mut settings: Settings) -> Result<(), String> {
-    // 체인을 먼저 검증하고, 요청에 포함된 체인의 USDC decimals 기준으로 한도를 검증한다.
-    let dec = chain_by_id(settings.chain_id)
-        .ok_or(ts!(
-            "지원하지 않는 체인입니다",
-            "That chain isn't supported"
-        ))?
-        .usdc_decimals;
-    // 음수 입력을 거부해 U256 언더플로나 비정상 한도를 차단한다(0 은 무제한).
-    parse_usdc_nonneg(&settings.single_usdc, dec).map_err(|_| {
+/// 지정 체인의 결제·자율 한도를 검증한다. Base 메인넷에서는 4개 결제 한도의 0(무제한)을 거부한다.
+pub(super) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Result<(), String> {
+    let chain = chain_by_id(chain_id).ok_or(ts!(
+        "지원하지 않는 체인입니다",
+        "That chain isn't supported"
+    ))?;
+    let dec = chain.usdc_decimals;
+    // 음수 입력을 거부해 U256 언더플로나 비정상 한도를 차단한다.
+    let single_usdc = parse_usdc_nonneg(&limits.single_usdc, dec).map_err(|_| {
         ts!(
             "단일 USDC 한도가 올바르지 않습니다 (음수 불가)",
             "The per-payment USDC limit isn't valid (no negatives)"
         )
         .to_string()
     })?;
-    parse_usdc_nonneg(&settings.daily_usdc, dec).map_err(|_| {
+    let daily_usdc = parse_usdc_nonneg(&limits.daily_usdc, dec).map_err(|_| {
         ts!(
             "일일 USDC 한도가 올바르지 않습니다 (음수 불가)",
             "The daily USDC limit isn't valid (no negatives)"
         )
         .to_string()
     })?;
-    parse_eth_nonneg(&settings.single_eth).map_err(|_| {
+    let single_eth = parse_eth_nonneg(&limits.single_eth).map_err(|_| {
         ts!(
             "단일 ETH 한도가 올바르지 않습니다 (음수 불가)",
             "The per-payment ETH limit isn't valid (no negatives)"
         )
         .to_string()
     })?;
-    parse_eth_nonneg(&settings.daily_eth).map_err(|_| {
+    let daily_eth = parse_eth_nonneg(&limits.daily_eth).map_err(|_| {
         ts!(
             "일일 ETH 한도가 올바르지 않습니다 (음수 불가)",
             "The daily ETH limit isn't valid (no negatives)"
         )
         .to_string()
     })?;
-    parse_usdc_nonneg(&settings.auto_approve_usdc, dec).map_err(|_| {
+    // 자율 결제 한도 0은 비활성(항상 비밀번호 승인)이므로 메인넷에서도 허용한다.
+    parse_usdc_nonneg(&limits.auto_approve_usdc, dec).map_err(|_| {
         ts!(
             "자율 결제 한도가 올바르지 않습니다 (음수 불가)",
             "The autopay limit isn't valid (no negatives)"
         )
         .to_string()
     })?;
+
+    if !chain.testnet {
+        if single_usdc.is_zero() {
+            return Err(ts!(
+                "Base 메인넷에서는 단일 USDC 한도를 0(무제한)으로 둘 수 없습니다",
+                "Base Mainnet doesn't allow 0 (unlimited) for the per-payment USDC limit"
+            )
+            .into());
+        }
+        if daily_usdc.is_zero() {
+            return Err(ts!(
+                "Base 메인넷에서는 일일 USDC 한도를 0(무제한)으로 둘 수 없습니다",
+                "Base Mainnet doesn't allow 0 (unlimited) for the daily USDC limit"
+            )
+            .into());
+        }
+        if single_eth.is_zero() {
+            return Err(ts!(
+                "Base 메인넷에서는 단일 ETH 한도를 0(무제한)으로 둘 수 없습니다",
+                "Base Mainnet doesn't allow 0 (unlimited) for the per-payment ETH limit"
+            )
+            .into());
+        }
+        if daily_eth.is_zero() {
+            return Err(ts!(
+                "Base 메인넷에서는 일일 ETH 한도를 0(무제한)으로 둘 수 없습니다",
+                "Base Mainnet doesn't allow 0 (unlimited) for the daily ETH limit"
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// 설정 값을 검증한 뒤 저장한다.
+#[tauri::command]
+pub(crate) fn set_settings(mut settings: Settings) -> Result<(), String> {
+    // 체인을 먼저 검증하고, 활성 체인의 최상위 폼 필드를 체인별 한도 맵과 동기화한다.
+    let active_chain = chain_by_id(settings.chain_id).ok_or(ts!(
+        "지원하지 않는 체인입니다",
+        "That chain isn't supported"
+    ))?;
+    let active_key = active_chain.chain_id.to_string();
+    let active_limits = settings.top_limits();
+    validate_chain_limits(active_chain.chain_id, &active_limits)?;
+    settings
+        .limits_by_chain
+        .insert(active_key.clone(), active_limits);
+
+    let keys: Vec<String> = settings.limits_by_chain.keys().cloned().collect();
+    for key in keys {
+        let cid = key
+            .parse::<u64>()
+            .ok()
+            .filter(|&id| chain_by_id(id).is_some())
+            .ok_or(ts!(
+                "지원하지 않는 체인입니다",
+                "That chain isn't supported"
+            ))?;
+        // 손상 파일 복구 중 편집하지 않은 비활성 체인의 미확인 한도는 안전 기본값으로 교체한다.
+        if key != active_key
+            && settings
+                .limits_by_chain
+                .get(&key)
+                .is_some_and(ChainLimits::is_all_unknown)
+        {
+            settings.limits_by_chain.insert(key, ChainLimits::default());
+            continue;
+        }
+        if let Some(lim) = settings.limits_by_chain.get(&key) {
+            validate_chain_limits(cid, lim)?;
+        }
+    }
+    for id in SUPPORTED_CHAIN_IDS {
+        settings
+            .limits_by_chain
+            .entry(id.to_string())
+            .or_default();
+    }
     settings.auto_lock_mins.trim().parse::<u64>().map_err(|_| {
         ts!(
             "자동 잠금(분)은 정수로 입력하세요",
@@ -121,6 +201,35 @@ pub(crate) fn set_settings(mut settings: Settings) -> Result<(), String> {
     // 프론트 폼에 없는 앱 관리 필드는 디스크 값을 보존한다.
     preserve_managed(&mut settings, &read_settings());
     save_settings(&settings)
+}
+
+fn is_limit_field(k: &str) -> bool {
+    matches!(
+        k,
+        "single_usdc" | "daily_usdc" | "single_eth" | "daily_eth" | "auto_approve_usdc"
+    )
+}
+
+fn read_limit_field<'a>(src: &'a ChainLimits, field: &str) -> Option<&'a str> {
+    match field {
+        "single_usdc" => Some(&src.single_usdc),
+        "daily_usdc" => Some(&src.daily_usdc),
+        "single_eth" => Some(&src.single_eth),
+        "daily_eth" => Some(&src.daily_eth),
+        "auto_approve_usdc" => Some(&src.auto_approve_usdc),
+        _ => None,
+    }
+}
+
+fn apply_limit_field(dst: &mut ChainLimits, field: &str, value: &str) {
+    match field {
+        "single_usdc" => dst.single_usdc = value.to_string(),
+        "daily_usdc" => dst.daily_usdc = value.to_string(),
+        "single_eth" => dst.single_eth = value.to_string(),
+        "daily_eth" => dst.daily_eth = value.to_string(),
+        "auto_approve_usdc" => dst.auto_approve_usdc = value.to_string(),
+        _ => {}
+    }
 }
 
 /// 설정 화면에서 변경된 필드(`changed`)만 현재 디스크 값에 병합해 저장한다.
@@ -156,6 +265,7 @@ pub(super) fn merge_edit(
         )
         .into());
     }
+    let cur_hydrated = cur.clone().hydrated();
     let bad = || ts!("설정을 합치지 못했어요", "Couldn't merge the settings").to_string();
     let mut out = serde_json::to_value(cur).map_err(|_| bad())?;
     let src = serde_json::to_value(form).map_err(|_| bad())?;
@@ -163,6 +273,10 @@ pub(super) fn merge_edit(
         return Err(bad());
     };
     for k in changed {
+        // 한도 필드·체인별 한도 키는 아래에서 체인 단위로 병합한다.
+        if k == "limits_by_chain" || k.starts_with("limits:") || is_limit_field(k) {
+            continue;
+        }
         // 알 수 없는 키는 무시한다.
         if o.contains_key(k) {
             if let Some(v) = f.get(k) {
@@ -184,6 +298,40 @@ pub(super) fn merge_edit(
             merged.rpc_url.clear();
         }
     }
+    // 체인별 한도는 디스크의 최신 상태를 기준으로 수정된 체인·칸만 반영해 교차 전파와 타 창 덮어쓰기를 막는다.
+    merged.limits_by_chain = cur_hydrated.limits_by_chain;
+    let form_top = form.top_limits();
+    let target_key = normalized_chain_id(merged.chain_id).to_string();
+    for k in changed {
+        if let Some(rest) = k.strip_prefix("limits:") {
+            if let Some((cid_str, field)) = rest.split_once(':') {
+                if let Some(cid) = cid_str.parse::<u64>().ok().filter(|&id| chain_by_id(id).is_some()) {
+                    let src_lim = form
+                        .limits_by_chain
+                        .get(cid_str)
+                        .cloned()
+                        .or_else(|| {
+                            (cid == normalized_chain_id(form.chain_id)).then(|| form_top.clone())
+                        });
+                    if let Some(val) = src_lim.as_ref().and_then(|l| read_limit_field(l, field)) {
+                        let dst = merged
+                            .limits_by_chain
+                            .entry(cid_str.to_string())
+                            .or_default();
+                        apply_limit_field(dst, field, val);
+                    }
+                }
+            }
+        } else if let Some(val) = read_limit_field(&form_top, k) {
+            let dst = merged
+                .limits_by_chain
+                .entry(target_key.clone())
+                .or_default();
+            apply_limit_field(dst, k, val);
+        }
+    }
+    let active_limits = merged.limits_for(merged.chain_id);
+    merged.apply_top_limits(&active_limits);
     Ok(merged)
 }
 

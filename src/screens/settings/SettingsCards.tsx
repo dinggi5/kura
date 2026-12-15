@@ -21,15 +21,22 @@ import {
 
 export function LimitsSection({
   s,
+  chain,
   spend,
   onField,
 }: {
   s: Settings;
+  chain: ChainConfig;
   spend: SpendView | null;
   onField: (key: keyof Settings, value: string) => void;
 }) {
   return (
-    <Section icon={<Gauge size={13} className="text-[var(--color-accent)]" />} title={t("한도", "Limits")} delay={0}>
+    <Section
+      icon={<Gauge size={13} className="text-[var(--color-accent)]" />}
+      title={t("한도", "Limits")}
+      badge={chain.name}
+      delay={0}
+    >
       <p className="text-[13px] leading-relaxed text-[var(--color-ink-500)]">
         {t(
           "단일 거래·하루 누적 한도를 넘으면 송금을 막아줘요. AI의 큰 지출을 막기 위한 안전 장치예요.",
@@ -37,7 +44,15 @@ export function LimitsSection({
         )}
       </p>
       <p className="mt-1.5 text-[11px] text-[var(--color-ink-300)]">
-        {t("0으로 두면 무제한이에요.", "Leave a limit at 0 for no limit.")}
+        {chain.testnet
+          ? t(
+              "테스트넷에서는 0으로 두면 무제한이에요. 한도는 체인별로 따로 저장돼요.",
+              "On testnet, 0 means no limit. Limits are saved separately per chain.",
+            )
+          : t(
+              "메인넷에서는 0(무제한)으로 설정할 수 없어요. 한도는 체인별로 따로 저장돼요.",
+              "0 (unlimited) isn't allowed on mainnet. Limits are saved separately per chain.",
+            )}
       </p>
 
       <div className="mt-5 space-y-3">
@@ -56,7 +71,6 @@ export function LimitsSection({
           onSingle={(v) => onField("single_eth", v)}
           onDaily={(v) => onField("daily_eth", v)}
           usedToday={spend?.eth}
-          frac={5}
         />
       </div>
     </Section>
@@ -90,8 +104,8 @@ export function AutopaySection({
       </p>
       <p className="mt-1.5 text-[11px] text-[var(--color-ink-300)]">
         {t(
-          "한도를 0으로 두면 자율 결제가 꺼져요(항상 비번). 단일·하루 한도는 그대로 함께 적용돼요.",
-          "Set the limit to 0 to turn autopay off (always ask). The per-payment and daily limits still apply on top.",
+          "한도를 0으로 두면 자율 결제가 꺼져요(항상 비번). 자율 한도와 신뢰 주소는 체인별로 따로 적용돼요.",
+          "Set the limit to 0 to turn autopay off (always ask). The autopay limit and trusted addresses are kept per chain.",
         )}
       </p>
 
@@ -207,8 +221,8 @@ export function NetworkSection({
     >
       <p className="text-[13px] leading-relaxed text-[var(--color-ink-500)]">
         {t(
-          "잔액·결제가 이뤄지는 블록체인이에요. 메인넷은 실제 자금이 오가고, 테스트넷은 가짜 코인으로 연습해요. 사용액·내역·신뢰 주소는 체인별로 따로, 한도는 모든 체인에 같이 적용돼요.",
-          "The blockchain your balance and payments live on. Mainnet moves real funds; the testnet is practice with fake coins. Spending, history, and trusted addresses are kept per chain; limits apply to every chain.",
+          "잔액·결제가 이뤄지는 블록체인이에요. 메인넷은 실제 자금이 오가고, 테스트넷은 가짜 코인으로 연습해요. 한도·사용액·내역·신뢰 주소는 모두 체인별로 따로 적용돼요.",
+          "The blockchain your balance and payments live on. Mainnet moves real funds; the testnet is practice with fake coins. Limits, spending, history, and trusted addresses are all kept per chain.",
         )}
       </p>
       {isLegacyArcChain(currentChainId) && (

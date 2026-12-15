@@ -16,6 +16,15 @@ export type WalletStatus = {
 
 export type Balances = { eth: string; usdc: string };
 
+export type ChainLimits = {
+  single_usdc: string;
+  daily_usdc: string;
+  single_eth: string;
+  daily_eth: string;
+  /** 자율 결제 한도(USDC). "0"이면 비활성. */
+  auto_approve_usdc: string;
+};
+
 export type Settings = {
   single_usdc: string;
   daily_usdc: string;
@@ -23,6 +32,8 @@ export type Settings = {
   daily_eth: string;
   /** 자율 결제 한도(USDC). "0"이면 비활성. */
   auto_approve_usdc: string;
+  /** 체인별 한도(키는 체인 ID 문자열, 예: "8453" / "84532"). */
+  limits_by_chain?: Record<string, ChainLimits>;
   /** 세션 자동 잠금 유휴 시간(분). "0"이면 유휴 잠금 안 함. */
   auto_lock_mins: string;
   /** 커스텀 RPC URL. 빈 값이면 공식 RPC 사용. */

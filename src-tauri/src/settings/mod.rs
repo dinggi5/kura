@@ -11,9 +11,70 @@ pub(crate) use storage::{
     effective_rpc, read_settings, read_settings_for_update, save_settings, wallet_exists,
 };
 
-use crate::chain::{BASE_MAINNET, BASE_SEPOLIA};
+use crate::chain::{chain_by_id, BASE_MAINNET, BASE_SEPOLIA};
 use crate::policy;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// 지원하는 체인 ID 목록(체인별 한도 초기화·복구 기준).
+pub(super) const SUPPORTED_CHAIN_IDS: [u64; 2] = [BASE_MAINNET.chain_id, BASE_SEPOLIA.chain_id];
+
+/// 미지원(구 Arc 등) 체인 ID를 실제 동작 체인(Base Sepolia)으로 정규화한다.
+pub(super) fn normalized_chain_id(chain_id: u64) -> u64 {
+    chain_by_id(chain_id)
+        .map(|c| c.chain_id)
+        .unwrap_or(BASE_SEPOLIA.chain_id)
+}
+
+/// 체인별 결제·자율 결제 한도(십진수 문자열).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub(crate) struct ChainLimits {
+    pub(crate) single_usdc: String,
+    pub(crate) daily_usdc: String,
+    pub(crate) single_eth: String,
+    pub(crate) daily_eth: String,
+    /// 자율 결제 한도(USDC). "0" 이면 비활성(항상 비밀번호 승인).
+    #[serde(default = "default_auto_approve_usdc")]
+    pub(crate) auto_approve_usdc: String,
+}
+
+impl Default for ChainLimits {
+    fn default() -> Self {
+        Self {
+            single_usdc: DEFAULT_SINGLE_USDC.into(),
+            daily_usdc: DEFAULT_DAILY_USDC.into(),
+            single_eth: DEFAULT_SINGLE_ETH.into(),
+            daily_eth: DEFAULT_DAILY_ETH.into(),
+            auto_approve_usdc: DEFAULT_AUTO_APPROVE_USDC.into(),
+        }
+    }
+}
+
+impl ChainLimits {
+    /// 한도 네 항목을 미확인(`LIMIT_UNKNOWN`)으로 두고 자율 결제를 비활성화한다.
+    pub(super) fn unknown() -> Self {
+        Self {
+            single_usdc: crate::limits::LIMIT_UNKNOWN.into(),
+            daily_usdc: crate::limits::LIMIT_UNKNOWN.into(),
+            single_eth: crate::limits::LIMIT_UNKNOWN.into(),
+            daily_eth: crate::limits::LIMIT_UNKNOWN.into(),
+            auto_approve_usdc: DEFAULT_AUTO_APPROVE_USDC.into(),
+        }
+    }
+
+    /// 네 결제 한도 칸이 모두 미확인(`LIMIT_UNKNOWN`)이고 자율 한도가 기본값("0" 또는 공백)인지 판정한다.
+    pub(super) fn is_all_unknown(&self) -> bool {
+        [
+            self.single_usdc.as_str(),
+            self.daily_usdc.as_str(),
+            self.single_eth.as_str(),
+            self.daily_eth.as_str(),
+        ]
+        .iter()
+        .all(|v| v.trim() == crate::limits::LIMIT_UNKNOWN)
+            && matches!(self.auto_approve_usdc.trim(), "" | "0")
+    }
+}
 
 /// 신규 설치 기본 한도(메인넷 기준).
 const DEFAULT_SINGLE_ETH: &str = "0.01";
@@ -46,6 +107,10 @@ pub(crate) struct Settings {
     /// 자율 결제 한도(USDC). "0" 이면 비활성(항상 비밀번호 승인).
     #[serde(default = "default_auto_approve_usdc")]
     pub(crate) auto_approve_usdc: String,
+    /// 체인별 한도 맵(키는 체인 ID 문자열, 예: "8453" / "84532").
+    /// 최상위 `single_*` / `daily_*` / `auto_approve_usdc` 는 현재 `chain_id` 의 미러로 함께 유지한다.
+    #[serde(default)]
+    pub(crate) limits_by_chain: BTreeMap<String, ChainLimits>,
     /// 세션 자동 잠금 유휴 시간(분). "0" 이면 유휴 잠금 비활성.
     #[serde(default = "default_auto_lock_mins")]
     pub(crate) auto_lock_mins: String,
@@ -111,6 +176,7 @@ impl Default for Settings {
             single_eth: DEFAULT_SINGLE_ETH.into(),
             daily_eth: DEFAULT_DAILY_ETH.into(),
             auto_approve_usdc: DEFAULT_AUTO_APPROVE_USDC.into(),
+            limits_by_chain: BTreeMap::new(),
             auto_lock_mins: DEFAULT_AUTO_LOCK_MINS.into(),
             rpc_url: String::new(),
             lock_on_blur: false,
@@ -129,15 +195,66 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// 한도 네 항목을 미확인(`LIMIT_UNKNOWN`)으로 표시해 결제 시 한도 검증을 차단한다.
-    fn with_limits_unknown(mut self) -> Self {
-        for slot in [
-            &mut self.single_usdc,
-            &mut self.daily_usdc,
-            &mut self.single_eth,
-            &mut self.daily_eth,
-        ] {
-            *slot = crate::limits::LIMIT_UNKNOWN.into();
+    /// 최상위 미러 필드에서 `ChainLimits` 를 읽어온다.
+    pub(super) fn top_limits(&self) -> ChainLimits {
+        ChainLimits {
+            single_usdc: self.single_usdc.clone(),
+            daily_usdc: self.daily_usdc.clone(),
+            single_eth: self.single_eth.clone(),
+            daily_eth: self.daily_eth.clone(),
+            auto_approve_usdc: self.auto_approve_usdc.clone(),
+        }
+    }
+
+    /// 최상위 미러 필드를 지정한 `ChainLimits` 로 동기화한다.
+    pub(super) fn apply_top_limits(&mut self, limits: &ChainLimits) {
+        self.single_usdc = limits.single_usdc.clone();
+        self.daily_usdc = limits.daily_usdc.clone();
+        self.single_eth = limits.single_eth.clone();
+        self.daily_eth = limits.daily_eth.clone();
+        self.auto_approve_usdc = limits.auto_approve_usdc.clone();
+    }
+
+    /// 지정 체인의 한도를 반환한다.
+    /// `limits_by_chain` 에 항목이 있으면 그 값을 쓰고,
+    /// 없으면 활성 체인일 때만 최상위 미러 필드를, 다른 체인은 안전한 기본 한도를 반환한다.
+    pub(crate) fn limits_for(&self, chain_id: u64) -> ChainLimits {
+        let norm = normalized_chain_id(chain_id);
+        if let Some(found) = self.limits_by_chain.get(&norm.to_string()) {
+            return found.clone();
+        }
+        if norm == normalized_chain_id(self.chain_id) {
+            self.top_limits()
+        } else {
+            ChainLimits::default()
+        }
+    }
+
+    /// 체인별 한도 맵과 최상위 미러 필드를 정규화한다.
+    /// 구버전 파일(맵 없음)은 파일이 가리키던 체인에만 기존 한도를 귀속시키고,
+    /// 나머지 체인은 안전한 기본 한도로 채워 테스트넷 무제한 설정이 메인넷으로 전파되지 않게 한다.
+    pub(super) fn hydrated(mut self) -> Self {
+        let active_key = normalized_chain_id(self.chain_id).to_string();
+        if let Some(existing) = self.limits_by_chain.get(&active_key).cloned() {
+            self.apply_top_limits(&existing);
+        } else {
+            self.limits_by_chain.insert(active_key, self.top_limits());
+        }
+        for id in SUPPORTED_CHAIN_IDS {
+            self.limits_by_chain
+                .entry(id.to_string())
+                .or_default();
+        }
+        self
+    }
+
+    /// 전 체인의 한도 네 항목을 미확인(`LIMIT_UNKNOWN`)으로 표시해 결제 시 한도 검증을 차단한다.
+    pub(super) fn with_limits_unknown(mut self) -> Self {
+        let unknown = ChainLimits::unknown();
+        self.apply_top_limits(&unknown);
+        self.limits_by_chain.clear();
+        for id in SUPPORTED_CHAIN_IDS {
+            self.limits_by_chain.insert(id.to_string(), unknown.clone());
         }
         self
     }

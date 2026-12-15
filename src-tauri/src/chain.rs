@@ -12,6 +12,8 @@ use crate::store::jigap_dir;
 pub(crate) struct ChainConfig {
     /// EIP-712 도메인에 포함되는 체인 ID(타 체인 서명 재생 방지).
     pub(crate) chain_id: u64,
+    /// 테스트넷 여부(메인넷 한도 정책 분기 기준).
+    pub(crate) testnet: bool,
     /// rpc_url 설정이 비어 있을 때 사용하는 기본 공개 RPC.
     pub(crate) default_rpc: &'static str,
     /// 해당 체인의 Circle USDC 컨트랙트 주소.
@@ -26,6 +28,7 @@ pub(crate) struct ChainConfig {
 /// Base Sepolia 테스트넷(기존 파일명 호환을 위해 데이터 파일 접미사 생략).
 pub(crate) const BASE_SEPOLIA: ChainConfig = ChainConfig {
     chain_id: policy::BASE_SEPOLIA_ID,
+    testnet: true,
     default_rpc: "https://sepolia.base.org",
     usdc_address: address!("0x036CbD53842c5426634e7929541eC2318f3dCF7e"),
     usdc_decimals: 6,
@@ -37,6 +40,7 @@ pub(crate) const BASE_SEPOLIA: ChainConfig = ChainConfig {
 /// 컨트랙트와 불일치하면 transferWithAuthorization 정산이 거부된다.
 pub(crate) const BASE_MAINNET: ChainConfig = ChainConfig {
     chain_id: policy::BASE_MAINNET_ID,
+    testnet: false,
     default_rpc: "https://mainnet.base.org",
     usdc_address: address!("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"),
     usdc_decimals: 6,

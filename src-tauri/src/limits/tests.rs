@@ -22,7 +22,13 @@ fn digitless_input_is_not_zero() {
         assert!(parse_usdc_nonneg(s, 6).is_err(), "usdc {s:?}");
         assert!(parse_eth_nonneg(s).is_err(), "eth {s:?}");
     }
-    assert!(parse_limit_usdc(".", 6).is_err());
+    assert!(parse_limit_usdc(".", 6, true).is_err());
+    assert_eq!(parse_limit_usdc("0", 6, true).unwrap(), U256::ZERO);
+    assert!(parse_limit_usdc("0", 6, false).is_err());
+    assert!(parse_limit_usdc("0.00", 6, false).is_err());
+    assert_eq!(parse_limit_eth("0", true).unwrap(), U256::ZERO);
+    assert!(parse_limit_eth("0", false).is_err());
+    assert!(parse_limit_eth("0.0", false).is_err());
     assert_eq!(parse_usdc_nonneg(".5", 6).unwrap(), U256::from(500_000u64));
     assert_eq!(parse_usdc_nonneg("1.", 6).unwrap(), U256::from(1_000_000u64));
     assert_eq!(parse_usdc_nonneg("0", 6).unwrap(), U256::ZERO);
@@ -150,9 +156,9 @@ fn enforce_caps_rejects_over_daily() {
     assert!(r.is_err());
 }
 
-// 한도 0은 무제한으로 처리한다.
+// 한도 0은 테스트넷에서 무제한으로 처리하고 메인넷 정책에서는 차단한다.
 #[test]
-fn enforce_caps_zero_means_unlimited() {
+fn enforce_caps_zero_means_unlimited_only_when_allowed() {
     let r = enforce_caps(
         U256::from(999_000_000u64),
         U256::ZERO,
@@ -162,6 +168,26 @@ fn enforce_caps_zero_means_unlimited() {
         6,
     );
     assert!(r.is_ok());
+    assert!(enforce_caps_with_policy(
+        U256::from(1_000_000u64),
+        U256::ZERO,
+        U256::ZERO,
+        U256::from(20_000_000u64),
+        "USDC",
+        6,
+        false,
+    )
+    .is_err());
+    assert!(enforce_caps_with_policy(
+        U256::from(1_000_000u64),
+        U256::from(5_000_000u64),
+        U256::ZERO,
+        U256::ZERO,
+        "USDC",
+        6,
+        false,
+    )
+    .is_err());
 }
 
 // 토큰 자릿수를 초과한 소수는 절삭하지 않고 거부한다.
