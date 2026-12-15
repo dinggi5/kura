@@ -4,13 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  AgentStatus,
-  Balances,
-  HistoryEntry,
-  PaymentRequest,
-  SessionStatus,
-  Settings,
-  SpendView,
+  AgentStatus, Balances, HistoryEntry, PaymentRequest, SessionStatus, Settings, SpendView,
 } from "@/lib/types";
 import { chainFromId } from "@/lib/chain";
 import { useUpdate } from "@/lib/useUpdate";
@@ -157,22 +151,41 @@ export function useWalletState({
   }, [address]);
 
   const settingsSeq = useRef(0);
-  const applySettings = useCallback((next: Settings) => {
-    settingsSeq.current += 1;
-    setSettings(next);
-    setSettingsBroken(false);
-  }, []);
-  const loadLimits = useCallback(() => {
+  const settingsShown = useRef(0);
+  const spendSeq = useRef(0);
+  const spendShown = useRef(0);
+  const brokenSeq = useRef(0);
+  const brokenShown = useRef(0);
+
+  const reloadSettings = useCallback(async (): Promise<Settings | null> => {
     const seq = ++settingsSeq.current;
-    invoke<Settings>("get_settings")
-      .then((res) => {
-        if (settingsSeq.current === seq) setSettings(res);
-      })
-      .catch(() => {});
-    invoke<boolean>("settings_file_broken").then(setSettingsBroken).catch(() => {});
-    // 사용액 장부 조회 실패 시 남은 한도가 가득 찬 것처럼 보이지 않도록 null 로 둔다.
-    invoke<SpendView>("get_today_spend").then(setSpend).catch(() => setSpend(null));
+    try {
+      const res = await invoke<Settings>("get_settings");
+      if (seq <= settingsShown.current) return null;
+      settingsShown.current = seq;
+      setSettings(res);
+      return res;
+    } catch {
+      return null;
+    }
   }, []);
+
+  const reloadLimitsMeta = useCallback(() => {
+    const bSeq = ++brokenSeq.current;
+    invoke<boolean>("settings_file_broken")
+      .then((b) => { if (bSeq > brokenShown.current) { brokenShown.current = bSeq; setSettingsBroken(b); } })
+      .catch(() => {});
+    // 사용액 장부 조회 실패 시 남은 한도가 가득 찬 것처럼 보이지 않도록 null 로 둔다.
+    const sSeq = ++spendSeq.current;
+    invoke<SpendView>("get_today_spend")
+      .then((v) => { if (sSeq > spendShown.current) { spendShown.current = sSeq; setSpend(v); } })
+      .catch(() => { if (sSeq > spendShown.current) { spendShown.current = sSeq; setSpend(null); } });
+  }, []);
+
+  const loadLimits = useCallback(() => {
+    void reloadSettings();
+    reloadLimitsMeta();
+  }, [reloadSettings, reloadLimitsMeta]);
 
   useEffect(() => {
     void refreshBalances();
@@ -376,7 +389,7 @@ export function useWalletState({
   return {
     balances, balanceError, refreshing, refreshBalances,
     backedUp, setBackedUp,
-    settings, applySettings, settingsBroken, spend, loadLimits,
+    settings, reloadSettings, reloadLimitsMeta, settingsBroken, spend, loadLimits,
     locked, toggleLock,
     history, historyError, historyLimit, loadHistory, retryHistory, setHistoryPage,
     update, pending, setPending, agent, ready, loadReady,

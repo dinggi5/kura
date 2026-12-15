@@ -8,11 +8,8 @@ import ts from "typescript";
 function walkFiles(dir, exts, out = []) {
   for (const ent of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, ent.name);
-    if (ent.isDirectory()) {
-      walkFiles(full, exts, out);
-    } else if (ent.isFile() && exts.some((e) => ent.name.endsWith(e))) {
-      out.push(full);
-    }
+    if (ent.isDirectory()) walkFiles(full, exts, out);
+    else if (ent.isFile() && exts.some((e) => ent.name.endsWith(e))) out.push(full);
   }
   return out;
 }
@@ -41,6 +38,7 @@ function hasCssDecl(block, token) {
 
 const COLOR_PROP_RE = /^(?:[a-zA-Z]*[Cc]olor|color|background|fill|stroke)$/;
 const COLOR_LITERAL_RE = /^\s*(?:#[0-9a-fA-F]{3,8}|(?:rgba?|hsla?|oklch)\()/i;
+const LEGACY_TOKEN_RE = /--color-(?:ivory-\d+|accent(?:-hover)?)\b/g;
 
 const PALETTE_NAMES =
   "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black";
@@ -70,10 +68,7 @@ const CLASS_RULES = [
       "gi",
     ),
   },
-  {
-    name: "구 레거시 토큰(--color-ivory-* · --color-accent*) 참조 금지",
-    re: /--color-(?:ivory-\d+|accent(?:-hover)?)\b/g,
-  },
+  { name: "구 레거시 토큰(--color-ivory-* · --color-accent*) 참조 금지", re: LEGACY_TOKEN_RE },
   {
     name: "목록 구분선(divide-y · divide-x) 금지 (여백·배경 위계 사용 필요)",
     re: /(?<![A-Za-z0-9_-])(?:[a-z0-9-\[\]]+:)*divide-[xy](?:-\d+|-\[[^\]]+\]|-reverse)?(?![A-Za-z0-9_-])/g,
@@ -81,35 +76,19 @@ const CLASS_RULES = [
 ];
 
 const SEMANTIC_COLORS = [
-  "--color-bg",
-  "--color-surface",
-  "--color-surface-hover",
-  "--color-line",
-  "--color-ink-900",
-  "--color-ink-700",
-  "--color-ink-500",
-  "--color-ink-300",
-  "--color-ok",
-  "--color-ok-hover",
-  "--color-ok-tint",
-  "--color-ok-fg",
-  "--color-danger",
-  "--color-danger-hover",
-  "--color-danger-tint",
-  "--color-danger-fg",
+  "--color-bg", "--color-surface", "--color-surface-hover", "--color-line",
+  "--color-ink-900", "--color-ink-700", "--color-ink-500", "--color-ink-300",
+  "--color-ok", "--color-ok-hover", "--color-ok-tint", "--color-ok-fg",
+  "--color-danger", "--color-danger-hover", "--color-danger-tint", "--color-danger-fg",
 ];
-
 const TEXT_TOKENS = ["--text-sm", "--text-md", "--text-lg", "--text-hero"];
 
-function collectIdentifiers(node, identSet, propSet) {
-  if (ts.isIdentifier(node)) {
-    identSet.add(node.text);
-  } else if (ts.isPropertyAccessExpression(node)) {
-    propSet.add(node.name.text);
-    collectIdentifiers(node.expression, identSet, propSet);
-    return;
-  }
-  ts.forEachChild(node, (child) => collectIdentifiers(child, identSet, propSet));
+function hasExportModifier(node) {
+  return Boolean(ts.canHaveModifiers(node) && ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
+}
+
+function getPropName(name) {
+  return ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : null;
 }
 
 function getStaticString(node) {
@@ -118,28 +97,93 @@ function getStaticString(node) {
   return null;
 }
 
-function getPropName(name) {
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return name.text;
+function pushMap(map, key, val) {
+  const list = map.get(key);
+  if (list) list.push(val);
+  else map.set(key, [val]);
+}
+
+function bindDeclNames(name, init, localDecls, exportedDecls, exp) {
+  if (ts.isIdentifier(name)) {
+    pushMap(localDecls, name.text, init);
+    if (exp) pushMap(exportedDecls, name.text, init);
+  } else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+    for (const el of name.elements) {
+      if (ts.isBindingElement(el)) bindDeclNames(el.name, init, localDecls, exportedDecls, exp);
+    }
+  }
+}
+
+function indexFile(root, full) {
+  const rel = path.relative(root, full);
+  const content = readFileSync(full, "utf8");
+  const kind = rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(rel, content, ts.ScriptTarget.Latest, true, kind);
+  const localDecls = new Map();
+  const exportedDecls = new Map();
+  const imports = new Map(); // localName -> { spec, imported }
+  const classSeeds = [];
+  const styleSeeds = [];
+  const jsxColorAttrs = [];
+
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const spec = node.moduleSpecifier.text;
+      const bindings = node.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const el of bindings.elements) {
+          imports.set(el.name.text, { spec, imported: (el.propertyName ?? el.name).text });
+        }
+      }
+    } else if (ts.isVariableStatement(node)) {
+      const exp = hasExportModifier(node);
+      for (const decl of node.declarationList.declarations) {
+        if (decl.initializer) bindDeclNames(decl.name, decl.initializer, localDecls, exportedDecls, exp);
+      }
+    } else if (ts.isVariableDeclaration(node) && node.initializer) {
+      if (!ts.isVariableStatement(node.parent?.parent)) {
+        bindDeclNames(node.name, node.initializer, localDecls, exportedDecls, false);
+      }
+    } else if (ts.isFunctionDeclaration(node) && node.name && node.body) {
+      pushMap(localDecls, node.name.text, node.body);
+      if (hasExportModifier(node)) pushMap(exportedDecls, node.name.text, node.body);
+    } else if (ts.isJsxAttribute(node)) {
+      const attr = node.name.getText(sf);
+      if (attr === "className" && node.initializer) classSeeds.push(node.initializer);
+      else if (attr === "style" && node.initializer) styleSeeds.push(node.initializer);
+      else if (COLOR_PROP_RE.test(attr) && node.initializer) jsxColorAttrs.push({ attr, node });
+    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn") {
+      for (const a of node.arguments) classSeeds.push(a);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return { full, rel, sf, localDecls, exportedDecls, imports, classSeeds, styleSeeds, jsxColorAttrs };
+}
+
+function resolveImportFile(root, fromFull, spec, byFull) {
+  let base;
+  if (spec.startsWith("@/")) base = path.join(root, "src", spec.slice(2));
+  else if (spec.startsWith(".")) base = path.resolve(path.dirname(fromFull), spec);
+  else return null;
+  for (const cand of [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts"), path.join(base, "index.tsx")]) {
+    const f = byFull.get(cand);
+    if (f) return f;
+  }
   return null;
 }
 
-export function checkDesign(root) {
-  const errors = [];
-
+function checkCss(root, errors) {
   const appCssPath = path.join(root, "src", "App.css");
   const appCss = readFileSync(appCssPath, "utf8").replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
   const themeBlock = extractCssBlocks(appCss, /@theme\s*\{/g);
   const darkBlock = extractCssBlocks(appCss, /@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{/g);
 
   for (const tok of [...SEMANTIC_COLORS, ...TEXT_TOKENS]) {
-    if (!hasCssDecl(themeBlock, tok)) {
-      errors.push(`src/App.css: @theme 필수 디자인 토큰 누락 (${tok})`);
-    }
+    if (!hasCssDecl(themeBlock, tok)) errors.push(`src/App.css: @theme 필수 디자인 토큰 누락 (${tok})`);
   }
   for (const tok of SEMANTIC_COLORS) {
-    if (!hasCssDecl(darkBlock, tok)) {
-      errors.push(`src/App.css: 다크 모드 토큰 동기화 누락 (${tok})`);
-    }
+    if (!hasCssDecl(darkBlock, tok)) errors.push(`src/App.css: 다크 모드 토큰 동기화 누락 (${tok})`);
   }
   if (/--color-(?:ivory-\d+|accent(?:-hover)?)\b/.test(appCss)) {
     errors.push("src/App.css: 구 레거시 토큰(--color-ivory-* / --color-accent*)이 남아 있습니다");
@@ -148,110 +192,139 @@ export function checkDesign(root) {
     if (cssFull === appCssPath) continue;
     const rel = path.relative(root, cssFull);
     const cssText = readFileSync(cssFull, "utf8").replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
-    if (/#[0-9a-fA-F]{3,8}\b/.test(cssText)) {
-      errors.push(`${rel}: App.css 외 CSS 파일에서 hex 색상 직접 사용 금지`);
-    }
-    if (/\bfont-size\s*:\s*\d/.test(cssText)) {
-      errors.push(`${rel}: App.css 외 CSS 파일에서 임의 font-size 직접 지정 금지`);
-    }
+    if (/#[0-9a-fA-F]{3,8}\b/.test(cssText)) errors.push(`${rel}: App.css 외 CSS 파일에서 hex 색상 직접 사용 금지`);
+    if (/\bfont-size\s*:\s*\d/.test(cssText)) errors.push(`${rel}: App.css 외 CSS 파일에서 임의 font-size 직접 지정 금지`);
   }
+}
 
-  const srcFiles = walkFiles(path.join(root, "src"), [".ts", ".tsx"]);
-  const parsed = srcFiles.map((full) => {
-    const rel = path.relative(root, full);
-    const content = readFileSync(full, "utf8");
-    const kind = rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-    return { rel, sf: ts.createSourceFile(rel, content, ts.ScriptTarget.Latest, true, kind) };
-  });
+export function checkDesign(root) {
+  const errors = [];
+  checkCss(root, errors);
 
-  // 1패스: className 속성 및 cn() 호출에서 참조하는 식별자·프로퍼티명을 수집해 간접 클래스 상수까지 추적한다.
-  const classIdents = new Set();
-  const classProps = new Set();
-  for (const { sf } of parsed) {
-    const visitRefs = (node) => {
-      if (ts.isJsxAttribute(node) && node.name.getText(sf) === "className" && node.initializer) {
-        collectIdentifiers(node.initializer, classIdents, classProps);
-      } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn") {
-        for (const a of node.arguments) collectIdentifiers(a, classIdents, classProps);
+  const files = walkFiles(path.join(root, "src"), [".ts", ".tsx"]).map((f) => indexFile(root, f));
+  const byFull = new Map(files.map((f) => [f.full, f]));
+  const lineOf = (f, node) => f.sf.getLineAndCharacterOfPosition(node.getStart(f.sf)).line + 1;
+
+  const enqueueRefs = (file, node, queue, visited) => {
+    const pushRef = (targetFile, targetNode) => {
+      if (!visited.has(targetNode)) {
+        visited.add(targetNode);
+        queue.push({ file: targetFile, node: targetNode });
       }
-      ts.forEachChild(node, visitRefs);
     };
-    visitRefs(sf);
-  }
-  // `import { connectEm as em }` 형태를 따라 원래 export 이름도 포함시킨다.
-  for (const { sf } of parsed) {
-    const visitImports = (node) => {
-      if (ts.isImportSpecifier(node) && node.propertyName && classIdents.has(node.name.text)) {
-        classIdents.add(node.propertyName.text);
+    const walkRefs = (n) => {
+      if (ts.isIdentifier(n)) {
+        // 프로퍼티 접근의 오른쪽 이름이나 객체 키 이름은 변수 참조가 아니므로 제외한다.
+        const p = n.parent;
+        const isPropKey =
+          (ts.isPropertyAccessExpression(p) && p.name === n) ||
+          (ts.isPropertyAssignment(p) && p.name === n);
+        if (!isPropKey) {
+          const locals = file.localDecls.get(n.text);
+          if (locals) {
+            for (const d of locals) pushRef(file, d);
+          } else {
+            const imp = file.imports.get(n.text);
+            if (imp) {
+              const target = resolveImportFile(root, file.full, imp.spec, byFull);
+              const exps = target?.exportedDecls.get(imp.imported);
+              if (exps) for (const d of exps) pushRef(target, d);
+            }
+          }
+        }
       }
-      ts.forEachChild(node, visitImports);
+      ts.forEachChild(n, walkRefs);
     };
-    visitImports(sf);
-  }
+    walkRefs(node);
+  };
 
-  // 2패스: AST 기반 클래스 문자열·인라인 스타일·JSX 색상 속성 검사(주석·일반 문장·타입 선언 오탐 차단).
-  for (const { rel, sf } of parsed) {
-    const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
-    const checkedNodes = new WeakSet();
-    const checkClassNode = (node) => {
-      if (checkedNodes.has(node)) return;
-      checkedNodes.add(node);
+  // 1) className / cn() 출발 재귀 추적 (순환 참조 차단)
+  const classQueue = [];
+  const classVisited = new WeakSet();
+  const checkedClassStrs = new WeakSet();
+  for (const file of files) {
+    for (const seed of file.classSeeds) {
+      if (!classVisited.has(seed)) {
+        classVisited.add(seed);
+        classQueue.push({ file, node: seed });
+      }
+    }
+    for (const { attr, node } of file.jsxColorAttrs) {
+      const val = getStaticString(node.initializer);
+      if (val !== null && COLOR_LITERAL_RE.test(val)) {
+        errors.push(`${file.rel}:${lineOf(file, node)}: JSX 속성 색상 리터럴 직접 사용 금지 → \`${attr}="${val}"\``);
+      }
+    }
+  }
+  while (classQueue.length > 0) {
+    const { file, node } = classQueue.shift();
+    enqueueRefs(file, node, classQueue, classVisited);
+    const scanStrs = (n) => {
       if (
-        ts.isStringLiteral(node) ||
-        ts.isNoSubstitutionTemplateLiteral(node) ||
-        ts.isTemplateHead(node) ||
-        ts.isTemplateMiddle(node) ||
-        ts.isTemplateTail(node)
+        ts.isStringLiteral(n) ||
+        ts.isNoSubstitutionTemplateLiteral(n) ||
+        ts.isTemplateHead(n) ||
+        ts.isTemplateMiddle(n) ||
+        ts.isTemplateTail(n)
       ) {
-        const text = node.text;
-        const line = lineOf(node.getStart(sf));
+        if (checkedClassStrs.has(n)) return;
+        checkedClassStrs.add(n);
+        const line = lineOf(file, n);
         for (const rule of CLASS_RULES) {
           rule.re.lastIndex = 0;
           let m;
-          while ((m = rule.re.exec(text)) !== null) {
-            errors.push(`${rel}:${line}: ${rule.name} → \`${m[0]}\``);
+          while ((m = rule.re.exec(n.text)) !== null) {
+            errors.push(`${file.rel}:${line}: ${rule.name} → \`${m[0]}\``);
           }
         }
         return;
       }
-      ts.forEachChild(node, checkClassNode);
+      ts.forEachChild(n, scanStrs);
     };
+    scanStrs(node);
+  }
 
-    const visit = (node) => {
-      if (ts.isJsxAttribute(node)) {
-        const attrName = node.name.getText(sf);
-        if (attrName === "className" && node.initializer) {
-          checkClassNode(node.initializer);
-          return;
-        }
-        if (COLOR_PROP_RE.test(attrName) && node.initializer) {
-          const val = getStaticString(node.initializer);
-          if (val !== null && COLOR_LITERAL_RE.test(val)) {
-            errors.push(`${rel}:${lineOf(node.getStart(sf))}: JSX 속성 색상 리터럴 직접 사용 금지 → \`${attrName}="${val}"\``);
-          }
-        }
-      } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn") {
-        for (const a of node.arguments) checkClassNode(a);
-        return;
-      } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-        if (classIdents.has(node.name.text)) checkClassNode(node.initializer);
-      } else if (ts.isPropertyAssignment(node)) {
-        const propName = getPropName(node.name);
-        if (propName === "fontSize") {
-          errors.push(`${rel}:${lineOf(node.getStart(sf))}: 인라인 fontSize 스타일 금지`);
-        } else if (propName && COLOR_PROP_RE.test(propName)) {
-          const val = getStaticString(node.initializer);
-          if (val !== null && COLOR_LITERAL_RE.test(val)) {
-            errors.push(`${rel}:${lineOf(node.getStart(sf))}: 스타일 내 색상 리터럴 직접 사용 금지 → \`${propName}: "${val}"\``);
-          }
-        }
-        if (propName && classProps.has(propName)) checkClassNode(node.initializer);
-      } else if (ts.isShorthandPropertyAssignment(node) && node.name.text === "fontSize") {
-        errors.push(`${rel}:${lineOf(node.getStart(sf))}: 인라인 fontSize 스타일 금지`);
+  // 2) JSX style 속성 출발 재귀 추적(일반 데이터 객체 오탐 차단 + 레거시 CSS 변수 검사)
+  const styleQueue = [];
+  const styleVisited = new WeakSet();
+  const checkedStyleProps = new WeakSet();
+  for (const file of files) {
+    for (const seed of file.styleSeeds) {
+      if (!styleVisited.has(seed)) {
+        styleVisited.add(seed);
+        styleQueue.push({ file, node: seed });
       }
-      ts.forEachChild(node, visit);
+    }
+  }
+  while (styleQueue.length > 0) {
+    const { file, node } = styleQueue.shift();
+    enqueueRefs(file, node, styleQueue, styleVisited);
+    const scanStyle = (n) => {
+      if (ts.isPropertyAssignment(n) && !checkedStyleProps.has(n)) {
+        checkedStyleProps.add(n);
+        const propName = getPropName(n.name);
+        if (propName === "fontSize") {
+          errors.push(`${file.rel}:${lineOf(file, n)}: 인라인 fontSize 스타일 금지`);
+        } else {
+          const val = getStaticString(n.initializer);
+          if (val !== null) {
+            if (propName && COLOR_PROP_RE.test(propName) && COLOR_LITERAL_RE.test(val)) {
+              errors.push(`${file.rel}:${lineOf(file, n)}: 스타일 내 색상 리터럴 직접 사용 금지 → \`${propName}: "${val}"\``);
+            }
+            LEGACY_TOKEN_RE.lastIndex = 0;
+            let m;
+            while ((m = LEGACY_TOKEN_RE.exec(val)) !== null) {
+              errors.push(`${file.rel}:${lineOf(file, n)}: 스타일 내 구 레거시 토큰 참조 금지 → \`${m[0]}\``);
+            }
+          }
+        }
+      } else if (ts.isShorthandPropertyAssignment(n) && n.name.text === "fontSize" && !checkedStyleProps.has(n)) {
+        checkedStyleProps.add(n);
+        errors.push(`${file.rel}:${lineOf(file, n)}: 인라인 fontSize 스타일 금지`);
+      }
+      ts.forEachChild(n, scanStyle);
     };
-    visit(sf);
+    scanStyle(node);
   }
 
   if (errors.length > 0) {
