@@ -102,6 +102,7 @@ fn poisoned_state_fails_closed_even_after_drop() {
     assert!(gate.is_emergency_locked());
     assert_eq!(gate.try_enter(ManualSend).err(), Some(GateError::Poisoned));
     assert_eq!(gate.try_begin_exit(), Err(GateError::Poisoned));
+    assert!(!crate::app_menu::decide_terminate(&gate));
 }
 
 #[test]

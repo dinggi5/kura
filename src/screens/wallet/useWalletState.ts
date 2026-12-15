@@ -100,16 +100,16 @@ export function useWalletState({
   }, [loadHistory]);
 
   const toggleLock = useCallback(async () => {
-    const next = !locked;
+    let actual: boolean | null = !locked;
     try {
-      await invoke("set_locked", { locked: next });
-      setLocked(next);
-      // 진행 중인 송금 결과 화면은 유지한다(실제 제출은 백엔드가 차단).
-      if (next && !sendBusy.current) onResetMode();
-      notifySync();
+      await invoke("set_locked", { locked: actual });
     } catch {
-      /* 무시 */
+      // 파일 저장에 실패해도 메모리에는 이미 잠금이 적용될 수 있다.
+      actual = await invoke<boolean>("is_locked").catch(() => null);
     }
+    if (actual !== null) setLocked(actual);
+    if (actual && !sendBusy.current) onResetMode();
+    notifySync();
   }, [locked, sendBusy, onResetMode]);
 
   // 수동·배경 잔액 조회를 공통 세대 번호로 직렬화해 체인 전환 직후 옛 응답 덮어쓰기를 막는다.

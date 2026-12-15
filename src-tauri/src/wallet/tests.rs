@@ -558,3 +558,68 @@ pub(crate) fn fixture_wallet() -> EncryptedWallet {
     write_encrypted(&w).unwrap();
     w
 }
+
+#[tokio::test]
+async fn committed_wallet_survives_settings_write_failure() {
+    use crate::{session, settings, store};
+    use serde_json::json;
+
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    for command in ["create", "import", "migrate"] {
+        let dir = store::test_dir::use_temp(command);
+        let stale = settings::Settings {
+            wallet_owner: (command != "migrate")
+                .then(|| "0x1111111111111111111111111111111111111111".into()),
+            auto_approve_usdc: "2".into(),
+            auto_trusted_only: false,
+            ..Default::default()
+        };
+        settings::save_settings(&stale).unwrap();
+        let path = dir.0.join("settings.json");
+        let before = fs::read(&path).unwrap();
+        if command == "migrate" {
+            let legacy = json!({"mnemonic": HARDHAT, "address": derive_address(HARDHAT).unwrap()});
+            store::write_json(legacy_path().unwrap(), &legacy).unwrap();
+        }
+
+        store::fault::fail_next_atomic();
+        let info = match command {
+            "create" => create_wallet("pw".into()),
+            "import" => import_wallet("pw".into(), HARDHAT.into()),
+            "migrate" => migrate_wallet("pw".into()),
+            _ => unreachable!(),
+        }
+        .unwrap();
+        assert!(!legacy_path().unwrap().exists());
+        let (owner, _) = unlock_signer("pw").unwrap();
+        assert_eq!(owner, policy::WalletOwner::parse(&info.address).unwrap());
+        assert_eq!(fs::read(path).unwrap(), before);
+        let saved = settings::read_settings();
+        assert!(!saved.wallet_owner_matches(&owner));
+        assert_eq!(saved.limits_for(saved.chain_id).auto_approve_usdc, "2");
+        assert!(!saved.auto_trusted_only);
+        let form = settings::get_settings();
+        assert_eq!(form.auto_approve_usdc, "0");
+        assert!(form.auto_trusted_only);
+        assert!(form
+            .limits_by_chain
+            .values()
+            .all(|l| l.auto_approve_usdc == "0"));
+
+        let req = json!({
+            "id":"1234", "token":"USDC", "amount":"1", "kind":"x402", "memo":"",
+            "to":"0x2222222222222222222222222222222222222222", "from":info.address,
+            "created":store::now_secs(), "chain_id":saved.chain_id
+        });
+        store::write_json(dir.0.join("payment_request.json"), &req).unwrap();
+        assert_eq!(
+            session::auto_approve_payment("1234".into())
+                .await
+                .err()
+                .as_deref(),
+            Some(session::NEEDS_PASSWORD)
+        );
+        assert!(policy::read_attempt_at(&dir.0, "1234").unwrap().is_none());
+        assert!(!dir.0.join("payment_result.json").exists());
+    }
+}

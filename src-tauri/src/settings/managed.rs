@@ -26,8 +26,9 @@ pub(crate) fn set_lang(app: tauri::AppHandle, lang: String) -> Result<(), String
     save_settings(&s)?;
     drop(_guard);
     crate::i18n::set(parsed);
-    // 시작 시 생성된 트레이 메뉴를 새 언어로 갱신한다.
     crate::tray::retitle(&app);
+    #[cfg(target_os = "macos")]
+    crate::app_menu::refresh(&app);
     Ok(())
 }
 

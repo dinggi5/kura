@@ -24,9 +24,25 @@ fn normalize(addr: &str) -> String {
     addr.trim().to_lowercase()
 }
 
+pub(super) fn is_legacy(raw: &str) -> bool {
+    raw.trim_start().starts_with('[')
+}
+
+pub(super) fn backup_legacy(path: &std::path::Path, raw: &str) {
+    let backup = path.with_extension("legacy.json");
+    // 최초 원본만 보존하고 백업 실패가 새 승인 저장을 막지 않게 한다.
+    if !backup.exists() && crate::store::create_durable(&backup, raw.as_bytes()).is_ok() {
+        if let Ok(meta) = std::fs::metadata(&backup) {
+            let mut permissions = meta.permissions();
+            permissions.set_readonly(true);
+            let _ = std::fs::set_permissions(backup, permissions);
+        }
+    }
+}
+
 pub(crate) fn parse_trusted_file(raw: &str) -> Result<TrustedFileV2, String> {
     // 구버전 목록은 승인한 지갑을 알 수 없어 어느 지갑에도 승계하지 않는다.
-    if raw.trim_start().starts_with('[') {
+    if is_legacy(raw) {
         serde_json::from_str::<Vec<serde_json::Value>>(raw).map_err(|e| e.to_string())?;
         return Ok(TrustedFileV2::default());
     }

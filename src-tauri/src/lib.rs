@@ -1,6 +1,7 @@
 // Kura 코어 — 로컬 전용 AI 에이전트 지갑의 앱 셸(창 제어 커맨드 및 Tauri 런타임 초기화).
 
 mod app_lock;
+mod app_menu;
 mod appwin;
 mod autostart;
 mod chain;
@@ -91,6 +92,12 @@ pub fn run() {
     }
     FINANCE_GATE.set_emergency_locked(lock::is_locked());
     tauri::Builder::default()
+        .enable_macos_default_menu(false)
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == "app_quit" {
+                app_menu::handle_quit(app);
+            }
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -102,6 +109,8 @@ pub fn run() {
         .setup(|app| {
             // 트레이 메뉴 문자열 초기화 전에 언어를 결정한다.
             i18n::init();
+            #[cfg(target_os = "macos")]
+            app_menu::install(app.handle())?;
             tray::build(app.handle())?;
             // 패키지 관리자 업데이트로 삭제된 자동 시작 설정을 복구한다.
             autostart::reconcile(app.handle());
@@ -208,7 +217,7 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { ref api, .. } = event {
-                if !FINANCE_GATE.is_restarting() && FINANCE_GATE.try_begin_exit().is_err() {
+                if !app_menu::decide_terminate(&FINANCE_GATE) {
                     api.prevent_exit();
                 }
             }

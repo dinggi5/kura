@@ -168,6 +168,13 @@ pub(crate) fn get_wallet_status() -> Result<WalletStatus, String> {
     })
 }
 
+// 소유자가 일치하지 않으면 자율 승인이 차단되므로 설정 오류로 지갑 저장을 실패 처리하지 않는다.
+fn bind_settings(owner: &policy::WalletOwner) {
+    if let Err(e) = crate::settings::bind_wallet_owner_and_reset_auto(owner) {
+        eprintln!("[wallet] 지갑 소유자 설정 저장 실패: {e}");
+    }
+}
+
 /// 새 12단어 니모닉을 생성하고 암호화 저장한다.
 #[tauri::command]
 pub(crate) fn create_wallet(password: String) -> Result<WalletInfo, String> {
@@ -188,10 +195,11 @@ pub(crate) fn create_wallet(password: String) -> Result<WalletInfo, String> {
     let address = derive_address(&phrase)?;
 
     let w = encrypt_wallet(&phrase, &address, &password)?;
+    let owner = identity::root_owner_from_encrypted(&w)?;
     crate::session::clear();
     crate::finance::FINANCE_GATE.bump_wallet_epoch(&permit);
     create_encrypted(&w)?;
-    crate::settings::bind_wallet_owner_and_reset_auto(&identity::root_owner_from_encrypted(&w)?)?;
+    bind_settings(&owner);
 
     Ok(WalletInfo { address })
 }
@@ -236,13 +244,12 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
 
     let w = encrypt_wallet(&mnemonic, &derived, &password)?;
     // 평문 원본은 유일한 사본일 수 있으므로 암호화본의 디스크 동기화 및 복호화 검증이 끝난 뒤에만 삭제한다.
+    let owner = identity::root_owner_from_encrypted(&w)?;
     crate::session::clear();
     crate::finance::FINANCE_GATE.bump_wallet_epoch(&permit);
     create_encrypted_strict(&w).map_err(|e| match e {
         crate::store::DurableError::NotWritten(e) | crate::store::DurableError::NotDurable(e) => e,
     })?;
-    let owner = identity::root_owner_from_encrypted(&w)?;
-    crate::settings::bind_wallet_owner_and_reset_auto(&owner)?;
     let back = read_encrypted()?;
     let again = decrypt_wallet(&back, &password)?;
     identity::verify_mnemonic_root(&again, &identity::root_owner_from_encrypted(&back)?)?;
@@ -261,6 +268,7 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
         )
     })?;
 
+    bind_settings(&owner);
     Ok(WalletInfo { address: derived })
 }
 
@@ -276,10 +284,11 @@ pub(crate) fn import_wallet(password: String, phrase: String) -> Result<WalletIn
     }
     let w = build_imported_wallet(&phrase, &password)?;
     let address = w.address.clone();
+    let owner = identity::root_owner_from_encrypted(&w)?;
     crate::session::clear();
     crate::finance::FINANCE_GATE.bump_wallet_epoch(&permit);
     create_encrypted(&w)?;
-    crate::settings::bind_wallet_owner_and_reset_auto(&identity::root_owner_from_encrypted(&w)?)?;
+    bind_settings(&owner);
     Ok(WalletInfo { address })
 }
 
