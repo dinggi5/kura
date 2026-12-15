@@ -5,6 +5,7 @@
 
 mod approval;
 mod commands;
+mod delivery;
 #[cfg(test)]
 mod tests;
 mod watchdog;
@@ -14,7 +15,8 @@ pub(crate) use commands::*;
 pub(crate) use watchdog::spawn_watchdog;
 
 use crate::i18n::ts;
-use crate::store::{jigap_dir, now_secs, write_json};
+use crate::policy::PaymentSlot;
+use crate::store::{jigap_dir, now_secs};
 use crate::x402::X402Payment;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -23,7 +25,7 @@ use std::path::PathBuf;
 /// AI 에이전트가 보낸 결제 요청 1건(비밀 정보 미포함).
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct PaymentRequest {
-    /// 요청 고유 ID(유닉스 나노초 문자열, 결과 매칭용).
+    /// 요청 고유 ID.
     pub(crate) id: String,
     /// "USDC" | "ETH".
     pub(crate) token: String,
@@ -57,6 +59,8 @@ pub(crate) struct PaymentRequest {
     /// true 인 요청은 갱신이 `REQUEST_LEASE_SECS` 이상 끊기면 비활성으로 간주한다.
     #[serde(default)]
     pub(crate) lease: bool,
+    #[serde(default)]
+    pub result_protocol: u8,
 }
 
 /// MCP 가 온체인 ERC-8004 레지스트리에서 대조한 사실(`kura-mcp` 의 `erc8004::AgentTrust` 와 JSON 계약 공유).
@@ -150,24 +154,27 @@ pub(crate) struct PaymentResult {
     pub(crate) x402: Option<X402Payment>,
 }
 
-fn request_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("payment_request.json"))
-}
-
-fn result_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("payment_result.json"))
-}
-
 fn heartbeat_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join("app_alive.json"))
 }
 
-/// 대기 중인 결제 요청을 읽는다(없거나 파싱 실패 시 None).
-pub(crate) fn read_request() -> Option<PaymentRequest> {
-    request_path()
+fn acquire_slot() -> Result<PaymentSlot, String> {
+    PaymentSlot::acquire_timeout(&jigap_dir()?, std::time::Duration::from_millis(150))
+        .map_err(|e| e.to_string())
+}
+
+fn read_locked(slot: &PaymentSlot) -> Option<PaymentRequest> {
+    let raw = slot.read_raw().ok()??;
+    if !raw.trim_start().starts_with('{') {
+        return None;
+    }
+    serde_json::from_str::<PaymentRequest>(&raw)
         .ok()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .filter(|r| !r.id.is_empty())
+}
+
+pub(crate) fn read_request() -> Option<PaymentRequest> {
+    read_locked(&acquire_slot().ok()?)
 }
 
 /// MCP 승인 대기 제한 시간(초, `kura-mcp` 의 `APPROVAL_TIMEOUT` 과 동일).
@@ -192,15 +199,18 @@ fn secs_left(req: &PaymentRequest, now: u64) -> u64 {
 
 /// 현재 유효한 대기 결제 요청을 반환한다. 팝오버 고정(tray)과 승인 모달이 같은 단일 기준을 쓴다.
 pub(crate) fn live_request() -> Option<PaymentRequest> {
-    read_request().filter(|r| !is_stale(r) && !lease_lapsed(r))
+    live_locked(&acquire_slot().ok()?)
+}
+
+fn live_locked(slot: &PaymentSlot) -> Option<PaymentRequest> {
+    read_locked(slot).filter(|r| !is_stale(r) && !lease_lapsed(slot, r))
 }
 
 /// 임대 갱신(`lease = true`)이 끊긴 요청인지 판별한다.
 /// 절전 복귀 등으로 갱신이 재개될 수 있으므로 여기서 파일을 삭제하지 않고 표시·승인만 차단한다.
-fn lease_lapsed(req: &PaymentRequest) -> bool {
-    let age = request_path()
+fn lease_lapsed(slot: &PaymentSlot, req: &PaymentRequest) -> bool {
+    let age = fs::metadata(slot.request_path())
         .ok()
-        .and_then(|p| fs::metadata(p).ok())
         .and_then(|m| m.modified().ok())
         .and_then(|t| std::time::SystemTime::now().duration_since(t).ok())
         .map(|d| d.as_secs());
@@ -210,25 +220,4 @@ fn lease_lapsed(req: &PaymentRequest) -> bool {
 /// 유효한 승인 대기 요청 존재 여부(프론트 신호 대신 백엔드 상태에서 직접 파생해 경합을 차단).
 pub(crate) fn has_pending() -> bool {
     live_request().is_some()
-}
-
-/// 처리 결과를 기록하고 해당 대기 요청 파일을 제거한다(single-flight 해제).
-/// 결과 파일은 단일 슬롯이므로 이 결과의 요청 ID 가 현재 대기 중일 때만 결과·요청 파일을 건드려
-/// 늦게 끝난 승인이 후속 요청의 결과나 파일을 덮어쓰는 것을 막는다.
-fn resolve_request(result: &PaymentResult) -> Result<(), String> {
-    let pending = read_request().map(|r| r.id);
-    if !owns_pending(pending.as_deref(), &result.id) {
-        return Ok(());
-    }
-    write_json(result_path()?, result)?;
-    // 판정 직후 다른 요청으로 교체됐으면 지우지 않도록 ID 일치 시에만 삭제한다.
-    if let Ok(p) = request_path() {
-        let _ = crate::policy::remove_request_if_mine(&p, &result.id);
-    }
-    Ok(())
-}
-
-/// 결과가 현재 대기 중인 요청의 것인지 확인한다.
-fn owns_pending(pending_id: Option<&str>, result_id: &str) -> bool {
-    pending_id == Some(result_id)
 }

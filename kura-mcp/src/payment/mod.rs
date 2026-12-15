@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod delivery;
 mod heartbeat;
 mod io;
 mod request;
@@ -19,9 +20,19 @@ mod wait;
 pub use heartbeat::{
     app_alive, clear_mcp_heartbeat, ensure_app_alive, ui_stalled, write_mcp_heartbeat,
 };
-pub use io::record_settlement;
+pub(crate) use io::record_settlement as record_settlement_with_owner;
+pub(crate) use request::write_x402_request_with_owner;
 pub use request::{has_pending, new_id, write_request_agent, write_x402_request};
 pub use wait::await_result;
+
+pub fn record_settlement(
+    chain_id: u64,
+    nonce: &str,
+    tx: &str,
+    success: bool,
+) -> Result<(), String> {
+    io::record_settlement(chain_id, nonce, tx, success, None, None)
+}
 
 /// 사용자 승인 대기 타임아웃(GUI 팝업 카운트다운과 동일한 5분).
 pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -60,6 +71,8 @@ pub struct PaymentRequest {
     /// 프로세스 비정상 종료로 갱신이 멈추면 GUI가 `REQUEST_LEASE_SECS` 후 승인을 차단한다.
     #[serde(default)]
     pub lease: bool,
+    #[serde(default)]
+    pub result_protocol: u8,
 }
 
 fn default_kind() -> String {
@@ -79,17 +92,6 @@ pub struct PaymentResult {
 }
 
 impl PaymentResult {
-    /// 요청 회수 후 결과 파일이 없을 때 GUI의 시도 기록에서 결과를 복원한다.
-    fn from_record(r: crate::policy::AttemptRecord) -> Self {
-        PaymentResult {
-            id: r.id,
-            status: r.status,
-            tx_hash: r.tx_hash,
-            detail: r.detail,
-            x402: r.x402.and_then(|v| serde_json::from_value(v).ok()),
-        }
-    }
-
     /// 추가 대기까지 초과했으나 GUI가 처리 중일 때 반환할 불명 결과.
     fn still_sending(id: &str, rec: Option<crate::policy::AttemptRecord>) -> Self {
         PaymentResult {
@@ -123,10 +125,6 @@ impl PaymentResult {
 
 fn request_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join("payment_request.json"))
-}
-
-fn result_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("payment_result.json"))
 }
 
 fn heartbeat_path() -> Result<PathBuf, String> {

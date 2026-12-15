@@ -1,14 +1,16 @@
 // 결제 승인 IPC 프로토콜·직렬화·시도 기록·감시 스레드·거부/무응답 보호 단위 테스트.
 
 use super::approval::{
-    admit_approval, approval_in_flight, dead_window_result, settled_attempt_result, write_attempt, ApprovalGuard,
+    admit_approval, approval_in_flight, dead_window_result, settled_attempt_result, ApprovalGuard,
 };
 use super::commands::{approve_kind, McpAlive};
+use super::delivery::write_attempt;
 use super::watchdog::{
     set_aside_if_stale_unreadable, should_clear_request, supported_kinds, watch_tick, Heartbeat,
     TickIn, TickOut, WatchState,
 };
 use super::*;
+use crate::store::write_json;
 use crate::x402::X402Authorization;
 
 // 파싱 불가 요청 파일은 만료 유예가 지난 경우에만 `.broken.` 으로 격리한다.
@@ -17,19 +19,36 @@ fn stale_unreadable_request_is_set_aside() {
     let dir = std::env::temp_dir().join(format!("kura-req-aside-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let p = dir.join("payment_request.json");
+    let slot = PaymentSlot::try_acquire(&dir).unwrap();
+    let p = slot.request_path();
     fs::write(&p, "{\"id\":").unwrap();
-    set_aside_if_stale_unreadable(&p);
+    set_aside_if_stale_unreadable(&slot);
     assert!(p.exists(), "새것은 아직 쓰는 중일 수 있다");
     let old = std::time::SystemTime::now()
         - std::time::Duration::from_secs(APPROVAL_WINDOW_SECS + STALE_GRACE_SECS + 5);
-    fs::File::options().write(true).open(&p).unwrap().set_modified(old).unwrap();
-    set_aside_if_stale_unreadable(&p);
+    fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    set_aside_if_stale_unreadable(&slot);
     assert!(!p.exists(), "늙은 반쪽은 치운다");
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "지우지 않고 옆에 남긴다");
+    let backup = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().contains(".broken."))
+        .unwrap();
+    assert_eq!(fs::read_to_string(backup.path()).unwrap(), "{\"id\":");
+    fs::remove_file(backup.path()).unwrap();
     fs::write(&p, [0xff, 0xfe, b'{']).unwrap();
-    fs::File::options().write(true).open(&p).unwrap().set_modified(old).unwrap();
-    set_aside_if_stale_unreadable(&p);
+    fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    set_aside_if_stale_unreadable(&slot);
     assert!(!p.exists(), "깨진 UTF-8 도 치운다");
     let _ = fs::remove_dir_all(&dir);
 }
@@ -135,6 +154,14 @@ fn rec(id: &str, state: &str, status: &str, tx: &str) -> crate::policy::AttemptR
         detail: String::new(),
         x402: None,
     }
+}
+
+fn request_path() -> Result<PathBuf, String> {
+    Ok(jigap_dir()?.join("payment_request.json"))
+}
+
+fn result_path() -> Result<PathBuf, String> {
+    Ok(jigap_dir()?.join("payment_result.json"))
 }
 
 fn put_request(id: &str) {
@@ -252,18 +279,8 @@ fn req_created(created: u64) -> PaymentRequest {
         from: String::new(),
         agent: None,
         lease: false,
+        result_protocol: 0,
     }
-}
-
-// 결과 기록은 현재 대기 중인 동일 ID 요청에만 허용된다.
-#[test]
-fn resolve_only_touches_its_own_request() {
-    assert!(owns_pending(Some("A"), "A"), "같은 요청이면 기록한다");
-    assert!(!owns_pending(Some("B"), "A"), "남의 요청은 건드리지 않는다");
-    assert!(
-        !owns_pending(None, "A"),
-        "이미 거둬간 요청이면 남길 것도 없다"
-    );
 }
 
 // 송금 결과 매핑: 성공은 approved, 불명은 요청 소비용 Ok(unknown), 확실한 실패만 Err.
@@ -482,6 +499,7 @@ fn payment_request_roundtrip() {
         from: "0xF39f".into(),
         agent: None,
         lease: false,
+        result_protocol: 0,
     };
     let json = serde_json::to_string(&r).unwrap();
     let back: PaymentRequest = serde_json::from_str(&json).unwrap();
@@ -500,6 +518,7 @@ fn legacy_payment_request_defaults() {
     let r: PaymentRequest = serde_json::from_str(json).unwrap();
     assert_eq!(r.kind, "transfer");
     assert!(r.resource.is_empty());
+    assert_eq!(r.result_protocol, 0);
     assert_eq!(r.chain_id, 0);
     assert!(r.from.is_empty());
     assert_eq!(r.account, 0);
@@ -579,7 +598,7 @@ fn mcp_alive_parses() {
 // 거부·감시 실패 종결 기록이 남겨지면 요청 파일이 남아 있어도 재승인이 차단되고 MCP 타임아웃이 종결 결과를 본다.
 #[test]
 fn terminal_attempt_blocks_retry_after_reject_or_dead_window() {
-    use super::approval::record_terminal_attempt_in;
+    use super::delivery::record_terminal_attempt_in;
     let dir = std::env::temp_dir().join(format!("kura-ipc-term-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -606,4 +625,147 @@ fn terminal_attempt_blocks_retry_after_reject_or_dead_window() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn terminal_delivery_respects_protocol_and_preserves_a_new_slot() {
+    use crate::finance::{FinanceOp, FINANCE_GATE, TEST_GATE};
+    let _serial = TEST_GATE.blocking_lock();
+    let dir = crate::store::test_dir::use_temp("protocol");
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualApproval).unwrap();
+    for (id, protocol) in [("A", 0), ("B", 2), ("C", 2)] {
+        let mut req = req_created(now_secs());
+        req.id = id.into();
+        req.result_protocol = protocol;
+        write_json(request_path().unwrap(), &req).unwrap();
+        let _guard = begin_approval(&permit, &req).unwrap();
+        let tx = format!("0x{id}");
+        if id == "C" {
+            put_request("D");
+        }
+        finish_approval(&permit, &req, result_from_send(id, Ok(tx.clone()))).unwrap();
+        let saved = crate::policy::read_attempt_at(&dir.0, id).unwrap().unwrap();
+        assert_eq!(
+            (saved.state.as_str(), saved.status.as_str()),
+            ("done", "approved")
+        );
+        assert_eq!(saved.tx_hash, tx);
+        assert_eq!(written_result().unwrap().id, "A");
+        assert_eq!(
+            read_request().map(|r| r.id),
+            (id == "C").then(|| "D".into())
+        );
+    }
+    let mut old = req_created(now_secs());
+    old.id = "A".into();
+    let res = result_from_send("A", Ok("late".into())).unwrap();
+    let _lock = super::approval::APPROVAL_ARBITER.lock().unwrap();
+    super::delivery::resolve_request(&old, &res).unwrap();
+    assert_eq!(read_request().unwrap().id, "D");
+    assert_eq!(written_result().unwrap().tx_hash, "0xA");
+}
+
+#[test]
+fn executed_payment_survives_storage_errors_without_becoming_retryable() {
+    use crate::finance::{FinanceOp, FINANCE_GATE, TEST_GATE};
+    use crate::store::fault::{self, Fail};
+    let _serial = TEST_GATE.blocking_lock();
+    let dir = crate::store::test_dir::use_temp("fallback");
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualApproval).unwrap();
+    for (id, fault) in [
+        ("A", Fail::NotWritten),
+        ("B", Fail::NotDurable),
+        ("C", Fail::NotWritten),
+    ] {
+        let mut req = req_created(now_secs());
+        req.id = id.into();
+        req.result_protocol = 2;
+        write_json(request_path().unwrap(), &req).unwrap();
+        let guard = begin_approval(&permit, &req).unwrap();
+        let fallback = crate::policy::result_file_path(&dir.0, id).unwrap();
+        if id == "C" {
+            fs::create_dir(&fallback).unwrap();
+        }
+        fault::next(fault);
+        let r = finish_approval(&permit, &req, result_from_send(id, Ok("0xabc".into()))).unwrap();
+        drop(guard);
+        assert_eq!(r.status, "approved");
+        let prior = crate::policy::read_attempt_at(&dir.0, id).unwrap();
+        assert!(!crate::policy::attempt_allows_retry(prior.as_ref()));
+        if fault == Fail::NotWritten {
+            assert_eq!(prior.unwrap().state, "sending");
+        }
+        if id != "C" {
+            let saved: PaymentResult =
+                serde_json::from_slice(&fs::read(fallback).unwrap()).unwrap();
+            assert_eq!(
+                (
+                    saved.id.as_str(),
+                    saved.status.as_str(),
+                    saved.tx_hash.as_str()
+                ),
+                (id, "approved", "0xabc")
+            );
+        }
+        assert!(!result_path().unwrap().exists());
+        assert!(read_request().is_none());
+        write_json(request_path().unwrap(), &req).unwrap();
+        assert!(begin_approval(&permit, &req).is_err());
+    }
+}
+
+#[test]
+fn pruning_preserves_active_and_recent_attempts_and_results() {
+    use crate::policy;
+    let dir = crate::store::test_dir::use_temp("prune");
+    put_request("active");
+    let old = std::time::SystemTime::now()
+        - std::time::Duration::from_secs(policy::APPROVAL_KEEP_SECS + 5);
+    for sub in ["approvals", "results"] {
+        for id in ["active", "recent", "stale"] {
+            let p = dir.0.join(sub).join(format!("{id}.json"));
+            write_json(p.clone(), &rec(id, "done", "approved", "hash")).unwrap();
+            if id != "recent" {
+                fs::File::options()
+                    .write(true)
+                    .open(p)
+                    .unwrap()
+                    .set_modified(old)
+                    .unwrap();
+            }
+        }
+    }
+    super::delivery::prune_attempts();
+    for sub in ["approvals", "results"] {
+        let root = dir.0.join(sub);
+        assert!(root.join("active.json").exists());
+        assert!(root.join("recent.json").exists());
+        assert!(!root.join("stale.json").exists());
+    }
+}
+
+#[test]
+fn expired_lease_blocks_approval_and_rejection_before_recording() {
+    use crate::finance::{FinanceOp, FINANCE_GATE, TEST_GATE};
+    let _serial = TEST_GATE.blocking_lock();
+    let dir = crate::store::test_dir::use_temp("lease");
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualApproval).unwrap();
+    let mut req = req_created(now_secs());
+    req.lease = true;
+    let path = request_path().unwrap();
+    write_json(path.clone(), &req).unwrap();
+    let old = std::time::SystemTime::now()
+        - std::time::Duration::from_secs(crate::policy::REQUEST_LEASE_SECS + 5);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    assert!(begin_approval(&permit, &req).is_err());
+    assert!(reject_payment(req.id.clone(), None).is_err());
+    assert!(crate::policy::read_attempt_at(&dir.0, &req.id)
+        .unwrap()
+        .is_none());
+    assert!(path.exists());
 }
