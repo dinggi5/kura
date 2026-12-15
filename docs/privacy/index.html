@@ -26,6 +26,7 @@
     <li><code>wallet.enc</code> — 비밀번호로 암호화된 개인키·복구 문구</li>
     <li><code>settings.json</code> — 네트워크·한도·RPC 주소 등 설정</li>
     <li>거래 시도 내역(오래된 것은 보관 파일로), x402 정산 기록, 일일 사용액, 대기 중인 결제 요청 파일</li>
+    <li>이전 버전에서 만든 Arc 직접 결제 증명에는 요청 헤더와 본문이 포함될 수 있습니다. 새 버전에서는 증명을 생성하지 않으며, 기존 파일은 수정 후 7일이 지나면 앱 실행 중 자동으로 삭제됩니다.</li>
   </ul>
   <p>비밀번호와 12단어 복구 문구는 <strong>앱의 입력칸에서만</strong> 다룹니다. 대화창·MCP·설정
   파일 어디에도 들어가지 않습니다.</p>
@@ -95,7 +96,9 @@
   <h2>English</h2>
   <p><strong>Kura collects nothing.</strong> No accounts, no servers, no analytics, no telemetry, no
   crash reporting, no ads, no trackers. Wallet data — the encrypted key file, settings, and history —
-  lives only in <code>~/.jigap</code> on your Mac. Your password and 12-word recovery phrase are
+  lives only in <code>~/.jigap</code> on your Mac. Any direct-payment proof files created by earlier
+  versions (which may contain request headers and bodies) are no longer created in this version and
+  are automatically deleted 7 days after modification while the app runs. Your password and 12-word recovery phrase are
   entered in the app alone and are never stored elsewhere or transmitted.</p>
   <p>Three connections leave your machine. <strong>(1) An RPC server for the network you chose</strong>, to read balances, find incoming
   payments (while the app runs, even with its window closed, and once back 90 days), and broadcast transactions — it can see your IP and wallet address, and transactions are permanently

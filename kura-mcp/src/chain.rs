@@ -68,9 +68,16 @@ pub const BASE_MAINNET: ChainConfig = ChainConfig {
     erc8004_reputation: Some(address!("0x8004BAa17C55a88189AE136b182e5fdA19dE9b63")),
 };
 
-/// 사용자가 선택한 체인 ID. 파일 없음(첫 실행)=메인넷, 깨짐/옛 설정=테스트넷 — 본문 주석 참고.
-fn selected_chain_id() -> u64 {
-    env_chain_id().unwrap_or_else(settings_chain_id)
+fn chain_for(id: u64) -> ChainConfig {
+    match id {
+        id if id == BASE_MAINNET.chain_id => BASE_MAINNET,
+        _ => BASE_SEPOLIA,
+    }
+}
+
+/// 원시 chain_id(settings.json 기준)에서 활성 체인과 Arc 안전 폴백 여부를 한 번에 계산한다.
+fn chain_state_for_raw(raw_id: u64) -> (ChainConfig, bool) {
+    (chain_for(raw_id), policy::is_legacy_arc_chain(raw_id))
 }
 
 /// `KURA_CHAIN_ID` 로 강제된 체인 ID (없으면 None). 잘못된 값이면 즉시 종료한다.
@@ -144,19 +151,25 @@ pub fn env_forces_other_chain() -> bool {
     }
 }
 
+/// 활성 체인과 Arc 폴백 여부를 같은 설정 스냅샷에서 한 번에 읽는다.
+/// 환경변수로 Base 체인을 명시 고정한 경우엔 폴백이 아니다(`false`).
+pub fn active_chain_state() -> (ChainConfig, bool) {
+    if let Some(id) = env_chain_id() {
+        return (chain_for(id), false);
+    }
+    chain_state_for_raw(settings_chain_id())
+}
+
 /// settings.json 에 지원 종료된 Arc 체인 ID 가 남아 있어 Base Sepolia 로 안전 폴백 중인가.
 /// 환경변수로 Base 체인을 명시 고정한 경우엔 false.
 pub fn fell_back_from_legacy_arc() -> bool {
-    env_chain_id().is_none() && policy::is_legacy_arc_chain(settings_chain_id())
+    active_chain_state().1
 }
 
 /// 현재 활성 체인 — settings.json 의 chain_id 로 런타임 선택(GUI 와 동일 파일 → 자동 일치).
 /// 알 수 없는 ID(지원 종료된 Arc 포함)는 Base Sepolia 로 안전 폴백한다.
 pub fn active_chain() -> ChainConfig {
-    match selected_chain_id() {
-        id if id == BASE_MAINNET.chain_id => BASE_MAINNET,
-        _ => BASE_SEPOLIA,
-    }
+    active_chain_state().0
 }
 
 /// 체인별로 분리되는 데이터 파일 이름(history/x402_settlements) — 규칙은 `policy::chain_file_name`
@@ -210,5 +223,26 @@ mod tests {
                 "policy 엔 있는데 이 크레이트엔 없다: {id}"
             );
         }
+    }
+
+    #[test]
+    fn chain_state_for_raw_reports_legacy_arc_fallback() {
+        let (c, fb) = chain_state_for_raw(BASE_MAINNET.chain_id);
+        assert_eq!(c.chain_id, BASE_MAINNET.chain_id);
+        assert!(!fb);
+
+        let (c, fb) = chain_state_for_raw(BASE_SEPOLIA.chain_id);
+        assert_eq!(c.chain_id, BASE_SEPOLIA.chain_id);
+        assert!(!fb);
+
+        for legacy in [5042, 5_042_002] {
+            let (c, fb) = chain_state_for_raw(legacy);
+            assert_eq!(c.chain_id, BASE_SEPOLIA.chain_id);
+            assert!(fb, "Arc ID {legacy} 는 폴백 표시가 켜져야 한다");
+        }
+
+        let (c, fb) = chain_state_for_raw(1);
+        assert_eq!(c.chain_id, BASE_SEPOLIA.chain_id);
+        assert!(!fb);
     }
 }

@@ -114,6 +114,12 @@ pub struct WalletStatus {
     pub account: u32,
     /// 모든 계정(인덱스 순). encrypted 가 아니면 비어 있다. 계정 전환은 앱에서만 한다.
     pub accounts: Vec<Account>,
+    /// 현재 활성 Base 체인 ID (`8453` 또는 `84532`).
+    pub chain_id: u64,
+    /// 현재 활성 네트워크 이름 (`"base"` 또는 `"base-sepolia"`).
+    pub network: &'static str,
+    /// settings.json 에 지원 종료된 Arc 체인이 남아 있어 Base Sepolia 로 안전 폴백 중인가.
+    pub legacy_arc_fallback: bool,
 }
 
 /// wallet.enc 에서 공개 정보(주소·백업여부·계정 목록)만 읽는다. 니모닉(ciphertext)은 무시.
@@ -170,6 +176,9 @@ struct LegacyMeta {
 
 /// 지갑 파일 상태를 알려준다 (비번 불필요).
 pub fn wallet_status() -> Result<WalletStatus, String> {
+    let (chain, legacy_arc_fallback) = crate::chain::active_chain_state();
+    let chain_id = chain.chain_id;
+    let network = chain.x402_network_v1;
     if enc_path()?.exists() {
         let m = read_enc_meta()?;
         let active = m.active_account();
@@ -179,6 +188,9 @@ pub fn wallet_status() -> Result<WalletStatus, String> {
             backed_up: m.backed_up,
             account: active.index,
             accounts: m.accounts(),
+            chain_id,
+            network,
+            legacy_arc_fallback,
         });
     }
     if legacy_path()?.exists() {
@@ -200,6 +212,9 @@ pub fn wallet_status() -> Result<WalletStatus, String> {
             backed_up: false,
             account: 0,
             accounts: Vec::new(),
+            chain_id,
+            network,
+            legacy_arc_fallback,
         });
     }
     Ok(WalletStatus {
@@ -208,6 +223,9 @@ pub fn wallet_status() -> Result<WalletStatus, String> {
         backed_up: false,
         account: 0,
         accounts: Vec::new(),
+        chain_id,
+        network,
+        legacy_arc_fallback,
     })
 }
 
