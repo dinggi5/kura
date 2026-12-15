@@ -7,9 +7,7 @@ use kura_mcp::wallet;
 use kura_mcp::{tf, ts};
 
 use crate::cli::Cli;
-use crate::format::{
-    network_label_for, now_secs, print_json, rel_time, shorten, status_label, trim_zeros,
-};
+use crate::format::{format_history_line, network_label_for, now_secs, print_json, trim_zeros};
 
 pub(crate) async fn cmd_status(cli: &Cli) -> Result<(), String> {
     let s = wallet::wallet_status()?;
@@ -135,35 +133,9 @@ pub(crate) async fn cmd_history(cli: &Cli) -> Result<(), String> {
         return Ok(());
     }
     let now = now_secs();
+    let current_lang = lang();
     for e in &list {
-        // 정산된 x402는 `settle_tx`, 그 외는 `detail`을 트랜잭션 증빙으로 표시한다.
-        let hash = if !e.settle_tx.is_empty() {
-            &e.settle_tx
-        } else {
-            &e.detail
-        };
-        // 입금(`received`)은 보낸 주소를 역방향 화살표로 표시한다.
-        let counterpart = if e.status == "received" {
-            if e.to.is_empty() {
-                format!("← {}", ts!("컨트랙트", "a contract"))
-            } else {
-                format!("← {}", shorten(&e.to))
-            }
-        } else {
-            format!("→ {}", shorten(&e.to))
-        };
-        let mut line = format!(
-            "{}  ·  {} {}  ·  {}  ·  {}",
-            status_label(&e.status, lang()),
-            e.token,
-            e.amount,
-            rel_time(now, e.ts, lang()),
-            counterpart,
-        );
-        if hash.starts_with("0x") {
-            line.push_str(&format!("  ·  tx {}", shorten(hash)));
-        }
-        println!("{line}");
+        println!("{}", format_history_line(e, now, current_lang));
     }
     Ok(())
 }

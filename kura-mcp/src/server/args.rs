@@ -41,7 +41,7 @@ fn plain_optional(schema: &mut schemars::Schema) {
 pub(super) struct HistoryArgs {
     /// How many recent entries to return (default 20, max 200).
     #[serde(default)]
-    #[schemars(transform = plain_optional)]
+    #[schemars(transform = plain_optional, range(max = 200))]
     pub(super) limit: Option<usize>,
 }
 
