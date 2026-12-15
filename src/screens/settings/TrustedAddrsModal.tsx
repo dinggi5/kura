@@ -36,69 +36,69 @@ export function TrustedAddrsModal({
       className={modalOverlay}
     >
       <motion.section
-        initial={{ scale: 0.9, opacity: 0, y: 12 }}
+        initial={{ scale: 0.96, opacity: 0, y: 10 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
-        exit={{ scale: 0.95, opacity: 0 }}
-        transition={{ type: "spring", stiffness: 340, damping: 24 }}
+        exit={{ scale: 0.97, opacity: 0 }}
+        transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
         className={cn(modalCard, "px-7 py-6")}
       >
         <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-[11px] tracking-[0.04em] text-[var(--color-accent)]">
-            <ShieldCheck size={13} />
+          <span className="flex items-center gap-1.5 text-sm font-medium text-ok">
+            <ShieldCheck size={14} />
             {t(`신뢰 주소 · ${chainName}`, `Trusted addresses · ${chainName}`)}
           </span>
           <button
             type="button"
             onClick={onClose}
             aria-label={t("닫기", "Close")}
-            className="p-1 text-[var(--color-ink-300)] hover:text-[var(--color-ink-900)] dark:hover:text-[#E8E5DD] transition-colors"
+            className="p-1.5 rounded-full text-ink-300 hover:text-ink-900 hover:bg-surface transition-colors"
           >
             <X size={14} />
           </button>
         </div>
-        <p className="mt-3 text-[12px] leading-relaxed text-[var(--color-ink-500)]">
+        <p className="mt-3 text-sm leading-relaxed text-ink-500">
           {t(
             "비번으로 승인하면 자동으로 학습돼요. 철회하면 다음 결제 때 다시 비번을 받아요.",
             "Approving with your password adds an address here. Remove one and the next payment to it asks again.",
           )}
         </p>
-        {error && <p className="mt-2.5 text-[11px] leading-snug text-red-500">{error}</p>}
+        {error && <p className="mt-2.5 text-sm leading-snug text-danger">{error}</p>}
 
         {addrs.length === 0 ? (
-          <p className="mt-5 mb-1 text-[12px] text-[var(--color-ink-300)]">
+          <p className="mt-5 mb-1 text-sm text-ink-500">
             {t(
               "학습된 신뢰 주소가 없어요. 비번으로 승인하면 자동으로 추가돼요.",
               "No trusted addresses on this network. Approving with your password adds them.",
             )}
           </p>
         ) : (
-          <ul className="mt-4 max-h-72 overflow-y-auto space-y-0.5 -mx-2">
+          <ul className="mt-4 max-h-72 overflow-y-auto flex flex-col gap-1 -mx-2">
             {addrs.map((addr) => (
               <li
                 key={addr}
-                className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 hover:bg-[var(--color-ivory-200)] dark:hover:bg-[var(--color-night-700)]/50 transition-colors"
+                className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] px-2.5 py-2 hover:bg-surface transition-colors"
               >
-                <span className="num font-mono text-[12px] text-[var(--color-ink-500)]" title={addr}>
+                <span className="num font-mono text-sm text-ink-700" title={addr}>
                   {shortenAddress(addr)}
                 </span>
                 {confirming === addr ? (
-                  <span className="flex items-center gap-2 shrink-0">
-                    <span className="text-[11px] text-[var(--color-ink-500)]">{t("철회할까요?", "Remove it?")}</span>
+                  <span className="flex items-center gap-2.5 shrink-0">
+                    <span className="text-sm text-ink-500">{t("철회할까요?", "Remove it?")}</span>
                     <button
                       type="button"
                       onClick={() => {
                         setConfirming(null);
                         void onRevoke(addr);
                       }}
-                      className="text-[11px] font-medium text-red-500 hover:underline"
+                      className="text-sm font-medium text-danger hover:underline"
                     >
                       {t("철회", "Remove")}
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirming(null)}
-                      className="text-[11px] text-[var(--color-ink-300)] hover:underline"
+                      className="text-sm text-ink-500 hover:underline"
                     >
                       {t("취소", "Cancel")}
                     </button>
@@ -107,14 +107,11 @@ export function TrustedAddrsModal({
                   <button
                     type="button"
                     onClick={() => setConfirming(addr)}
-                    aria-label={t(
-                      `${shortenAddress(addr)} 철회`,
-                      `Remove ${shortenAddress(addr)}`,
-                    )}
+                    aria-label={t(`${shortenAddress(addr)} 철회`, `Remove ${shortenAddress(addr)}`)}
                     title={t("신뢰 주소에서 철회", "Remove from trusted addresses")}
-                    className="shrink-0 p-1 rounded-md text-[var(--color-ink-300)] hover:text-red-500 transition-colors"
+                    className="shrink-0 p-1.5 rounded-[var(--radius-control)] text-ink-300 hover:text-danger transition-colors"
                   >
-                    <Trash2 size={13} />
+                    <Trash2 size={14} />
                   </button>
                 )}
               </li>

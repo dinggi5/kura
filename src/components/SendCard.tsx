@@ -6,23 +6,9 @@ import { motion } from "framer-motion";
 import { ArrowLeft, ArrowUpRight, Loader2, Lock } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useChain } from "@/lib/chain";
-import {
-  fmtExact,
-  formatBaseUnits,
-  isAddressLike,
-  parseBaseUnits,
-  shortenAddress,
-} from "@/lib/format";
+import { fmtExact, formatBaseUnits, isAddressLike, parseBaseUnits, shortenAddress } from "@/lib/format";
 import type { Settings, SpendView } from "@/lib/types";
-import {
-  cardBase,
-  enter,
-  inputBase,
-  primaryBtn,
-  CloseButton,
-  FieldHint,
-  PwInput,
-} from "@/components/ui";
+import { cardBase, enter, inputBase, primaryBtn, CloseButton, FieldHint, PwInput } from "@/components/ui";
 import { SendDoneView, SendUnknownView } from "@/components/send/SendResultViews";
 import { holdLangReload, t } from "@/lib/i18n";
 
@@ -124,8 +110,8 @@ export function SendCard({
   const ethUnits = parseBaseUnits(ethBalance, 18);
   const noGas = token === "USDC" && (ethUnits === null || ethUnits === 0n);
 
-  function switchToken(t: SendToken) {
-    setToken(t);
+  function switchToken(nextToken: SendToken) {
+    setToken(nextToken);
     setAmount("");
     setAmountTouched(false);
     setError(null);
@@ -159,8 +145,10 @@ export function SendCard({
     }
   }
 
+  const formattedAmount = fmtExact(amount);
+
   return (
-    <motion.section {...enter} className={cn(cardBase, "relative px-8 py-8")}>
+    <motion.section {...enter} className={cn(cardBase, "relative px-7 py-7 win:px-9 win:py-9")}>
       {!busy && <CloseButton onClose={onClose} />}
 
       <div className="flex items-center gap-2">
@@ -172,13 +160,13 @@ export function SendCard({
               setError(null);
               setPw("");
             }}
-            className="text-[var(--color-ink-300)] hover:text-[var(--color-ink-700)] transition-colors"
+            className="text-ink-300 hover:text-ink-900 transition-colors"
             aria-label={t("뒤로", "Back")}
           >
             <ArrowLeft size={16} />
           </button>
         )}
-        <p className="text-[11px] tracking-[0.04em] text-[var(--color-ink-500)]">
+        <p className="text-sm font-medium text-ink-500">
           {step === "form" && t(`${token} 보내기`, `Send ${token}`)}
           {step === "confirm" && t("비밀번호로 승인", "Approve with password")}
           {step === "sending" && t("보내는 중", "Sending")}
@@ -189,18 +177,18 @@ export function SendCard({
 
       {step === "form" && (
         <div className="mt-6 space-y-4">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-card)] bg-[var(--color-ivory-200)] dark:bg-[var(--color-night-900)]">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-control)] bg-bg border border-line">
             {(["USDC", "ETH"] as SendToken[]).map((tk) => (
               <button
                 key={tk}
                 type="button"
                 onClick={() => switchToken(tk)}
                 className={cn(
-                  "h-9 rounded-[10px] text-[13px] tracking-tight",
-                  "transition-all duration-[var(--duration-base)] ease-[cubic-bezier(0.4,0,0.2,1)]",
+                  "h-9 rounded-[var(--radius-control)] text-md tracking-tight",
+                  "transition-colors duration-[var(--duration-base)]",
                   token === tk
-                    ? "bg-[var(--color-ivory-50)] dark:bg-[var(--color-night-700)] text-[var(--color-ink-900)] dark:text-[#E8E5DD] shadow-[var(--shadow-soft)]"
-                    : "text-[var(--color-ink-500)] hover:text-[var(--color-ink-700)]",
+                    ? "bg-surface text-ink-900 font-medium"
+                    : "text-ink-500 hover:text-ink-900",
                 )}
               >
                 {tk}
@@ -209,9 +197,7 @@ export function SendCard({
           </div>
 
           <div>
-            <label className="text-[11px] text-[var(--color-ink-500)]">
-              {t("받는 주소", "Recipient address")}
-            </label>
+            <label className="text-sm text-ink-500">{t("받는 주소", "Recipient address")}</label>
             <input
               value={to}
               onChange={(e) => {
@@ -221,7 +207,7 @@ export function SendCard({
               onBlur={() => setToTouched(true)}
               placeholder="0x…"
               spellCheck={false}
-              className={cn(inputBase, "mt-1.5 font-mono text-[13px]")}
+              className={cn(inputBase, "mt-1.5 font-mono text-md")}
             />
             {toTouched && to.length > 0 && !toOk && (
               <FieldHint>
@@ -231,9 +217,7 @@ export function SendCard({
           </div>
 
           <div>
-            <label className="text-[11px] text-[var(--color-ink-500)]">
-              {t(`금액 (${token})`, `Amount (${token})`)}
-            </label>
+            <label className="text-sm text-ink-500">{t(`금액 (${token})`, `Amount (${token})`)}</label>
             <input
               value={amount}
               onChange={(e) => {
@@ -243,9 +227,9 @@ export function SendCard({
               onBlur={() => setAmountTouched(true)}
               placeholder={token === "USDC" ? "1.00" : "0.001"}
               inputMode="decimal"
-              className={cn(inputBase, "mt-1.5 num text-[15px]")}
+              className={cn(inputBase, "mt-1.5 num text-md")}
             />
-            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-[var(--color-ink-300)]">
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-sm text-ink-500">
               <span>
                 {limitsBlocked
                   ? t("단일 한도 확인 필요", "Check per-payment limit")
@@ -255,14 +239,11 @@ export function SendCard({
                     )}
               </span>
               <span className="num">
-                {t(
-                  `보유 ${fmtExact(cfg.balance)} ${token}`,
-                  `Balance ${fmtExact(cfg.balance)} ${token}`,
-                )}
+                {t(`보유 ${fmtExact(cfg.balance)} ${token}`, `Balance ${fmtExact(cfg.balance)} ${token}`)}
               </span>
             </div>
             {limitsBlocked ? (
-              <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-500">
+              <p className="mt-1.5 text-sm text-danger">
                 {mainnetZeroLimit
                   ? t(
                       "메인넷에서는 한도를 0(무제한)으로 둘 수 없어요. 설정에서 한도를 0보다 크게 저장해 주세요.",
@@ -274,24 +255,18 @@ export function SendCard({
                     )}
               </p>
             ) : dailyUnlimited ? (
-              <div className="mt-0.5 text-[11px] text-[var(--color-ink-300)]">
+              <div className="mt-0.5 text-sm text-ink-500">
                 {t("하루 누적 한도 무제한", "Daily total unlimited")}
               </div>
             ) : remainingLabel != null ? (
-              <div className="mt-0.5 text-[11px] text-[var(--color-ink-300)] num">
-                {t(
-                  `오늘 남은 한도 ${remainingLabel} ${token}`,
-                  `${remainingLabel} ${token} left today`,
-                )}
+              <div className="mt-0.5 text-sm text-ink-500 num">
+                {t(`오늘 남은 한도 ${remainingLabel} ${token}`, `${remainingLabel} ${token} left today`)}
               </div>
             ) : null}
             {amountTouched && amount.length > 0 && !limitsBlocked && !amountOk && (
               <FieldHint>
                 {overSingle && singleLabel != null
-                  ? t(
-                      `${singleLabel} ${token} 이하로 입력하세요.`,
-                      `Enter ${singleLabel} ${token} or less.`,
-                    )
+                  ? t(`${singleLabel} ${token} 이하로 입력하세요.`, `Enter ${singleLabel} ${token} or less.`)
                   : t(
                       `0보다 큰 금액을 소수 ${cfg.decimals}자리 이내로 입력하세요.`,
                       `Enter an amount greater than 0 (up to ${cfg.decimals} decimals).`,
@@ -312,7 +287,7 @@ export function SendCard({
               </FieldHint>
             )}
             {noGas && (
-              <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-500">
+              <p className="mt-1.5 text-sm text-danger">
                 {t(
                   "USDC 송금엔 가스용 ETH가 조금 필요해요. 받기 → Faucet에서 ETH 먼저 받으세요.",
                   "Sending USDC needs a little ETH for gas. Go to Receive → Faucet and get some ETH first.",
@@ -335,12 +310,19 @@ export function SendCard({
       {step === "confirm" && (
         <div className="mt-6">
           <div className="flex flex-col items-center py-2">
-            <div className="flex items-baseline gap-1.5">
-              <span className={`balance leading-none num ${fmtExact(amount).length > 10 ? "text-[24px] break-all" : "text-[44px]"}`}>{fmtExact(amount)}</span>
-              <span className="text-[14px] text-[var(--color-ink-500)]">{token}</span>
+            <div className="flex items-baseline gap-2">
+              <span
+                className={cn(
+                  "balance leading-none num text-ink-900",
+                  formattedAmount.length > 8 ? "text-lg break-all" : "text-hero",
+                )}
+              >
+                {formattedAmount}
+              </span>
+              <span className="text-md font-medium text-ink-500">{token}</span>
             </div>
-            <p className="mt-3 flex items-center gap-1.5 text-[12px] font-mono text-[var(--color-ink-500)]">
-              <ArrowUpRight size={12} />
+            <p className="mt-3 flex items-center gap-1.5 text-sm font-mono text-ink-500">
+              <ArrowUpRight size={13} />
               {shortenAddress(to.trim())}
             </p>
           </div>
@@ -355,7 +337,7 @@ export function SendCard({
             />
           </div>
 
-          {error && <p className="mt-3 text-[12px] text-red-500 font-mono break-all">{error}</p>}
+          {error && <p className="mt-3 text-sm text-danger font-mono break-all">{error}</p>}
 
           <button type="button" onClick={send} disabled={!pw} className={cn(primaryBtn, "mt-5")}>
             <Lock size={15} />
@@ -366,8 +348,8 @@ export function SendCard({
 
       {step === "sending" && (
         <div className="mt-8 flex flex-col items-center py-8">
-          <Loader2 size={28} className="animate-spin text-[var(--color-accent)]" />
-          <p className="mt-4 text-[13px] text-[var(--color-ink-500)]">
+          <Loader2 size={28} className="animate-spin text-ok" />
+          <p className="mt-4 text-md text-ink-500">
             {t("서명하고 전송하는 중…", "Signing and sending…")}
           </p>
         </div>

@@ -8,7 +8,7 @@ import type { ConnectError, ConnectStatus } from "@/lib/types";
 import { primaryBtn, Switch } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
-const em = "text-[var(--color-ink-700)] dark:text-[#E8E5DD]";
+const em = "font-semibold text-ink-900";
 
 function StepRow({
   title,
@@ -30,18 +30,14 @@ function StepRow({
   return (
     <div className="flex items-center justify-between gap-3 py-2.5">
       <div className="min-w-0">
-        <p className="text-[13px] tracking-tight text-[var(--color-ink-700)] dark:text-[#E8E5DD]">
-          {title}
-        </p>
-        <p className="mt-0.5 text-[11px] leading-snug text-[var(--color-ink-300)]">{desc}</p>
+        <p className="text-md font-medium tracking-tight text-ink-900">{title}</p>
+        <p className="mt-0.5 text-sm leading-snug text-ink-500">{desc}</p>
       </div>
       {hint && !done ? (
-        <span className="shrink-0 text-right text-[11px] leading-snug text-[var(--color-ink-500)]">
-          {hint}
-        </span>
+        <span className="shrink-0 text-right text-sm leading-snug text-ink-500">{hint}</span>
       ) : done ? (
-        <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-[var(--color-accent)]">
-          <Check size={12} /> {doneLabel ?? t("돼 있어요", "Done")}
+        <span className="shrink-0 inline-flex items-center gap-1 text-sm font-medium text-ok">
+          <Check size={13} /> {doneLabel ?? t("돼 있어요", "Done")}
         </span>
       ) : (
         <Switch checked={checked} onToggle={onToggle} label={title} />
@@ -84,7 +80,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
 
   if (!status || autostartOn === null) {
     return (
-      <div className="flex justify-center py-6 text-[var(--color-ink-300)]">
+      <div className="flex justify-center py-6 text-ink-300">
         <Loader2 size={16} className="animate-spin" />
       </div>
     );
@@ -131,7 +127,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3.5">
       <p>
         {t(
           <>
@@ -145,7 +141,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
         )}
       </p>
 
-      <div className="divide-y divide-[var(--color-ivory-300)] dark:divide-[var(--color-night-700)]">
+      <div className="flex flex-col gap-1">
         {codeShown && (
           <StepRow
             title="Claude Code"
@@ -176,7 +172,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
       </div>
 
       {!codeShown && !desktopShown && (
-        <p className="text-[12px] text-[var(--color-ink-300)]">
+        <p className="text-sm text-ink-500">
           {tempNoPath
             ? t(
                 "Kura를 응용 프로그램 폴더로 옮겨서 열면 연결할 수 있어요.",
@@ -192,8 +188,8 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
       {result ? (
         <div className="space-y-1.5 pt-1">
           {result.errors.length === 0 ? (
-            <p className="flex items-center justify-center gap-1.5 text-[12px] text-[var(--color-accent)]">
-              <Check size={13} />
+            <p className="flex items-center justify-center gap-1.5 text-sm font-medium text-ok">
+              <Check size={14} />
               {result.desktopOpened
                 ? t("됐어요. Claude 창에서 '설치'만 누르면 끝이에요.", "Done. Press Install in Claude and you're set.")
                 : t("연결했어요.", "Connected.")}
@@ -201,11 +197,11 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
           ) : (
             <>
               {result.errors.map((e) => (
-                <p key={e} className="text-[11px] leading-relaxed text-red-500/90 break-words">
+                <p key={e} className="text-sm leading-relaxed text-danger break-words">
                   {e}
                 </p>
               ))}
-              <p className="text-[11px] text-[var(--color-ink-300)]">
+              <p className="text-sm text-ink-500">
                 {t(
                   "나머지는 메인 화면의 연결 배지에서 다시 할 수 있어요.",
                   "You can finish from the connect badge on the main screen.",

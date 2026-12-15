@@ -24,67 +24,83 @@ export function ReceiveCard({ address, onClose }: { address: string; onClose: ()
   }
 
   return (
-    <motion.section {...enter} className={cn(cardBase, "relative px-8 py-8")}>
+    <motion.section {...enter} className={cn(cardBase, "relative px-7 py-7 win:px-9 win:py-9")}>
       <CloseButton onClose={onClose} />
 
-      <p className="text-[11px] tracking-[0.04em] text-[var(--color-ink-500)]">{t("받는 주소", "Receiving address")}</p>
+      <p className="text-sm font-medium text-ink-500">{t("받는 주소", "Receiving address")}</p>
 
       <div className="mt-6 flex justify-center">
-        <div className="p-4 rounded-[10px] bg-white dark:bg-[#E8E5DD] border border-[var(--color-ivory-300)] dark:border-transparent">
-          <QRCodeSVG value={address} size={176} bgColor="transparent" fgColor="#1A1A19" level="M" />
+        <div className="p-4 rounded-[var(--radius-control)] bg-qr-bg text-qr-fg border border-line">
+          <QRCodeSVG value={address} size={176} bgColor="transparent" fgColor="currentColor" level="M" />
         </div>
       </div>
 
-      <p className="mt-6 text-[11px] font-mono text-[var(--color-ink-700)] dark:text-[#B5AFA2] break-all leading-relaxed text-center select-all">
+      <p className="mt-6 text-sm font-mono text-ink-700 break-all leading-relaxed text-center select-all">
         {address}
       </p>
 
-      <button type="button" onClick={() => copy(address)} className={cn(secondaryBtn, "mt-4 w-full")}>
+      <button
+        type="button"
+        onClick={() => copy(address)}
+        className={cn(secondaryBtn, "mt-4 w-full bg-bg border border-line hover:not-disabled:bg-surface-hover")}
+      >
         {copied ? (
           <>
-            <Check size={13} className="text-[var(--color-accent)]" />
+            <Check size={14} className="text-ok" />
             {t("복사됨", "Copied")}
           </>
         ) : (
           <>
-            <Copy size={13} />
+            <Copy size={14} />
             {t("주소 복사", "Copy address")}
           </>
         )}
       </button>
 
       {chain.testnet ? (
-        <div className="mt-6 pt-5 border-t border-[var(--color-ivory-300)] dark:border-[var(--color-night-700)]">
-          <p className="text-[11px] tracking-[0.04em] text-[var(--color-ink-500)]">{t("테스트 코인 받기", "Get test coins")}</p>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--color-ink-300)]">
+        <div className="mt-7">
+          <p className="text-sm font-medium text-ink-700">{t("테스트 코인 받기", "Get test coins")}</p>
+          <p className="mt-1.5 text-sm leading-relaxed text-ink-500">
             {t(
               `주소가 복사돼요. 열리는 페이지에 붙여넣고 네트워크를 고르세요 — ${chain.name}.`,
               `Your address is copied. Paste it on the page that opens and pick ${chain.name}.`,
             )}
           </p>
-          <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-2.5">
             {chain.usdcFaucet && (
-              <FaucetButton icon={<Droplets size={13} />} label="USDC" sub="Circle" onClick={() => openFaucet(chain.usdcFaucet!)} />
+              <FaucetButton
+                icon={<Droplets size={14} />}
+                label="USDC"
+                sub="Circle"
+                onClick={() => openFaucet(chain.usdcFaucet!)}
+              />
             )}
             {chain.gasFaucet && (
-              <FaucetButton icon={<Fuel size={13} />} label="ETH" sub="Base" onClick={() => openFaucet(chain.gasFaucet!)} />
+              <FaucetButton
+                icon={<Fuel size={14} />}
+                label="ETH"
+                sub="Base"
+                onClick={() => openFaucet(chain.gasFaucet!)}
+              />
             )}
           </div>
         </div>
       ) : (
-        <div className="mt-6 pt-5 border-t border-[var(--color-ivory-300)] dark:border-[var(--color-night-700)]">
-          <p className="text-[11px] tracking-[0.04em] text-[var(--color-ink-500)]">{t("USDC 충전", "Adding USDC")}</p>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--color-ink-300)]">
+        <div className="mt-7">
+          <p className="text-sm font-medium text-ink-700">{t("USDC 충전", "Adding USDC")}</p>
+          <p className="mt-1.5 text-sm leading-relaxed text-ink-500">
             {t(
               <>
-                거래소·다른 지갑에서 이 주소로 보낼 때 반드시 <b>{chain.depositNetwork ?? chain.name}</b>{" "}
-                네트워크를 고르세요. 다른 네트워크(이더리움 등)로 보내면 자금을 잃을 수 있어요. 에이전트 운영
-                예산만 소액 충전하세요.
+                거래소·다른 지갑에서 이 주소로 보낼 때 반드시{" "}
+                <b className="font-semibold text-ink-900">{chain.depositNetwork ?? chain.name}</b>{" "}
+                네트워크를 고르세요. 다른 네트워크(이더리움 등)로 보내면 자금을 잃을 수 있어요.
+                에이전트 운영 예산만 소액 충전하세요.
               </>,
               <>
                 When sending from an exchange or another wallet, you must pick the{" "}
-                <b>{chain.depositNetwork ?? chain.name}</b> network. Sending over a different network (Ethereum, for example)
-                can lose the funds. Top up only what the agent needs to spend.
+                <b className="font-semibold text-ink-900">{chain.depositNetwork ?? chain.name}</b>{" "}
+                network. Sending over a different network (Ethereum, for example) can lose the
+                funds. Top up only what the agent needs to spend.
               </>,
             )}
           </p>

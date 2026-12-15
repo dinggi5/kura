@@ -7,7 +7,7 @@ import { Loader2, Lock, ShieldCheck, KeyRound, Download } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { WalletInfo, WalletStatus } from "@/lib/types";
 import { markWelcomePending } from "@/lib/welcome";
-import { cardBase, enter, primaryBtn, shell, FieldHint, FlowIcon, PwInput } from "@/components/ui";
+import { cardBase, enter, inputBase, primaryBtn, shell, FieldHint, FlowIcon, PwInput } from "@/components/ui";
 import { BackupFlow } from "@/screens/BackupFlow";
 import { t } from "@/lib/i18n";
 
@@ -105,17 +105,17 @@ export function SetupScreen({
 
   return (
     <main className={shell}>
-      <header className="w-full max-w-md flex items-center gap-2 text-[12px] text-[var(--color-ink-500)]">
-        <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--color-accent)]" aria-hidden />
+      <header className="w-full max-w-md flex items-center gap-2 text-sm font-medium text-ink-500">
+        <span className="inline-block w-1.5 h-1.5 rounded-full bg-ok" aria-hidden />
         Kura
       </header>
 
-      <motion.section {...enter} className={cn(cardBase, "max-w-md px-8 py-10")}>
+      <motion.section {...enter} className={cn(cardBase, "max-w-md px-7 py-9")}>
         <FlowIcon>{isImport ? <KeyRound size={22} /> : <ShieldCheck size={22} />}</FlowIcon>
 
-        <h1 className="mt-5 text-center text-[19px] tracking-tight">{title}</h1>
+        <h1 className="mt-5 text-center text-lg font-semibold tracking-tight text-ink-900">{title}</h1>
 
-        <p className="mt-2 text-center text-[13px] leading-relaxed text-[var(--color-ink-500)]">
+        <p className="mt-2 text-center text-md leading-relaxed text-ink-500">
           {isImport ? (
             t(
               <>
@@ -168,27 +168,16 @@ export function SetupScreen({
                 "Type your recovery phrase, words separated by spaces",
               )}
               className={cn(
-                "w-full px-3.5 py-3 rounded-[var(--radius-card)] resize-none",
-                "bg-[var(--color-ivory-100)] dark:bg-[var(--color-night-900)]",
-                "border border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)]",
-                "text-[var(--color-ink-900)] dark:text-[#E8E5DD]",
-                "placeholder:text-[var(--color-ink-300)]",
-                "outline-none transition-colors duration-[var(--duration-base)]",
-                "focus:border-[var(--color-accent)]",
-                "text-[14px] leading-relaxed font-mono tracking-wide",
+                inputBase,
+                "h-auto py-3 resize-none text-md leading-relaxed font-mono tracking-wide",
               )}
             />
-            <div className="mt-1.5 flex items-center justify-between text-[11px]">
-              <span className="text-[var(--color-ink-300)]">
+            <div className="mt-1.5 flex items-center justify-between text-sm">
+              <span className="text-ink-500">
                 {t("주변에 보는 사람이 없는 곳에서 입력하세요.", "Type this where nobody can see your screen.")}
               </span>
               {wordCount > 0 && (
-                <span
-                  className={cn(
-                    "tabular-nums",
-                    phraseOk ? "text-[var(--color-accent)]" : "text-[var(--color-ink-300)]",
-                  )}
-                >
+                <span className={cn("tabular-nums font-medium", phraseOk ? "text-ok" : "text-ink-500")}>
                   {t(`단어 ${wordCount}개`, `${wordCount} words`)}
                 </span>
               )}
@@ -197,7 +186,7 @@ export function SetupScreen({
         )}
 
         {!isImport && !isLegacy && (
-          <p className="mt-3 text-center text-[11px] leading-relaxed text-[var(--color-ink-300)]">
+          <p className="mt-3 text-center text-sm leading-relaxed text-ink-500">
             {t(
               "다음 단계에서 복구용 12단어를 백업해요. 비밀번호를 잊으면 이 12단어로만 되찾을 수 있어요 — Kura 가져오기나 다른 표준 지갑(BIP-39)에서.",
               "Next you'll back up your 12 recovery words. If you forget your password, those words are the only way back — through Import here, or any standard BIP-39 wallet.",
@@ -227,9 +216,7 @@ export function SetupScreen({
           {mismatch && <FieldHint>{t("비밀번호가 서로 달라요.", "These don't match.")}</FieldHint>}
         </div>
 
-        {error && (
-          <p className="mt-4 text-[12px] text-red-500 font-mono break-all">{error}</p>
-        )}
+        {error && <p className="mt-4 text-sm text-danger font-mono break-all">{error}</p>}
 
         <button
           type="button"
@@ -252,13 +239,13 @@ export function SetupScreen({
         </button>
 
         {!isLegacy && (
-          <div className="mt-5 pt-5 border-t border-[var(--color-ivory-300)] dark:border-[var(--color-night-700)] text-center">
+          <div className="mt-6 text-center">
             {isImport ? (
               <button
                 type="button"
                 onClick={() => switchMode("create")}
                 disabled={busy}
-                className="text-[12px] text-[var(--color-ink-500)] hover:text-[var(--color-ink-900)] transition-colors disabled:opacity-50"
+                className="text-sm text-ink-500 hover:text-ink-900 transition-colors disabled:opacity-50"
               >
                 {t("← 새 지갑 만들기로 돌아가기", "← Back to creating a new wallet")}
               </button>
@@ -267,10 +254,10 @@ export function SetupScreen({
                 type="button"
                 onClick={() => switchMode("import")}
                 disabled={busy}
-                className="text-[12px] text-[var(--color-ink-500)] hover:text-[var(--color-ink-900)] transition-colors disabled:opacity-50"
+                className="text-sm text-ink-500 hover:text-ink-900 transition-colors disabled:opacity-50"
               >
                 {t("이미 복구 문구가 있나요?", "Already have a recovery phrase?")}{" "}
-                <span className="text-[var(--color-accent)]">{t("가져오기", "Import it")}</span>
+                <span className="font-medium text-ok">{t("가져오기", "Import it")}</span>
               </button>
             )}
           </div>

@@ -139,6 +139,8 @@ export function PaymentApprovalModal({
     }
   }
 
+  const formattedAmount = fmtExact(request.amount);
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -148,47 +150,49 @@ export function PaymentApprovalModal({
       className={modalOverlay}
     >
       <motion.section
-        initial={{ scale: 0.9, opacity: 0, y: 12 }}
+        initial={{ scale: 0.96, opacity: 0, y: 10 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
-        exit={{ scale: 0.95, opacity: 0 }}
-        transition={{ type: "spring", stiffness: 340, damping: 24 }}
-        className={cn(modalCard, "px-8 py-7")}
+        exit={{ scale: 0.97, opacity: 0 }}
+        transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
+        className={cn(modalCard, "px-7 py-7")}
       >
         <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-[11px] tracking-[0.04em] text-[var(--color-accent)]">
-            <Bot size={13} />
+          <span className="flex items-center gap-1.5 text-sm font-medium text-ok">
+            <Bot size={14} />
             {isX402
               ? t("AI x402 결제 요청", "AI x402 payment request")
               : t("AI 결제 요청", "AI payment request")}
           </span>
-          <span className="num text-[11px] text-[var(--color-ink-300)]">{fmtCountdown(remaining)}</span>
+          <span className="num text-sm text-ink-500">{fmtCountdown(remaining)}</span>
         </div>
 
         <div
           className={cn(
-            "mt-2 inline-flex items-center gap-1 text-[11px]",
+            "mt-2 inline-flex items-center gap-1.5 text-sm",
             chainMismatch
-              ? "text-red-600 dark:text-red-500"
+              ? "text-danger font-medium"
               : chain.testnet
-                ? "text-[var(--color-ink-300)]"
-                : "text-amber-600 dark:text-amber-500",
+                ? "text-ink-500"
+                : "text-danger font-medium",
           )}
         >
-          <Globe size={11} />
-          {chainMismatch
-            ? legacyArcReq
-              ? t(`Arc (지원 종료 · 체인 ${reqChainId})`, `Arc (unsupported · chain ${reqChainId})`)
-              : t(`다른 네트워크 (체인 ${reqChainId})`, `Other network (chain ${reqChainId})`)
-            : (
-              <>
-                {chain.name}
-                {!chain.testnet && t(" · 실제 자금", " · real funds")}
-              </>
-            )}
+          <Globe size={12} />
+          {chainMismatch ? (
+            legacyArcReq ? (
+              t(`Arc (지원 종료 · 체인 ${reqChainId})`, `Arc (unsupported · chain ${reqChainId})`)
+            ) : (
+              t(`다른 네트워크 (체인 ${reqChainId})`, `Other network (chain ${reqChainId})`)
+            )
+          ) : (
+            <>
+              {chain.name}
+              {!chain.testnet && t(" · 실제 자금", " · real funds")}
+            </>
+          )}
         </div>
         {request.from && (multiAccount || !fromAccount) && (
-          <p className="mt-1 flex items-center gap-1 text-[11px] text-[var(--color-ink-300)]">
-            <Wallet size={11} />
+          <p className="mt-1 flex items-center gap-1.5 text-sm text-ink-500">
+            <Wallet size={12} />
             {fromAccount
               ? t(`${accountName(fromAccount)}에서 나가요`, `From ${accountName(fromAccount)}`)
               : t(`알 수 없는 계정 ${shortenAddress(request.from)}`, `Unknown account ${shortenAddress(request.from)}`)}
@@ -196,46 +200,51 @@ export function PaymentApprovalModal({
         )}
 
         {request.memo ? (
-          <p className="mt-4 text-[13px] leading-relaxed text-[var(--color-ink-700)] dark:text-[#B5AFA2]">
-            {request.memo}
-          </p>
+          <p className="mt-4 text-md leading-relaxed text-ink-700">{request.memo}</p>
         ) : (
-          <p className="mt-4 text-[13px] text-[var(--color-ink-300)]">
+          <p className="mt-4 text-md text-ink-300">
             {t("결제 사유가 제공되지 않았어요.", "No reason was given for this payment.")}
           </p>
         )}
 
         {isX402 && request.resource && (
-          <p className="mt-2 flex items-center gap-1.5 text-[11px] font-mono text-[var(--color-ink-500)] break-all">
+          <p className="mt-2 flex items-center gap-1.5 text-sm font-mono text-ink-500 break-all">
             <Globe size={12} className="shrink-0" />
             {request.resource}
           </p>
         )}
 
-        <div className="mt-4 flex flex-col items-center py-2">
-          <div className="flex items-baseline gap-1.5">
-            <span className={`balance leading-none num ${fmtExact(request.amount).length > 10 ? "text-[24px] break-all" : "text-[40px]"}`}>{fmtExact(request.amount)}</span>
-            <span className="text-[14px] text-[var(--color-ink-500)]">{request.token}</span>
+        <div className="mt-5 flex flex-col items-center py-2">
+          <div className="flex items-baseline gap-2">
+            <span
+              className={cn(
+                "balance leading-none num text-ink-900",
+                formattedAmount.length > 8 ? "text-lg break-all" : "text-hero",
+              )}
+            >
+              {formattedAmount}
+            </span>
+            <span className="text-md font-medium text-ink-500">{request.token}</span>
           </div>
-          <p className="mt-2.5 flex items-center gap-1.5 text-[12px] font-mono text-[var(--color-ink-500)]">
-            <ArrowUpRight size={12} />
+          <p className="mt-3 flex items-center gap-1.5 text-sm font-mono text-ink-500">
+            <ArrowUpRight size={13} />
             {shortenAddress(request.to)}
           </p>
           {trusted === true && (
-            <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--color-ink-300)]">
-              <ShieldCheck size={11} />
+            <p className="mt-2 flex items-center gap-1.5 text-sm text-ink-500">
+              <ShieldCheck size={12} />
               {t("이전에 승인한 주소", "You've approved this address before")}
             </p>
           )}
           {trusted === false && (
-            <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-amber-600 dark:text-amber-500">
-              <AlertTriangle size={11} />
+            <p className="mt-2 flex items-center gap-1.5 text-sm text-danger">
+              <AlertTriangle size={12} />
               {t("처음 보는 주소예요", "You haven't sent here before")}
             </p>
           )}
           {repeatSecs != null && (
-            <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-amber-600 dark:text-amber-500">
-              <AlertTriangle size={11} />
+            <p className="mt-2 flex items-center gap-1.5 text-sm text-danger text-center">
+              <AlertTriangle size={12} className="shrink-0" />
               {t(
                 `${Math.max(1, Math.round(repeatSecs / 60))}분 전에도 같은 곳에 같은 금액 결제가 있었어요`,
                 `A payment of the same amount to this address was made ${Math.max(1, Math.round(repeatSecs / 60))} min ago`,
@@ -244,8 +253,8 @@ export function PaymentApprovalModal({
           )}
           {request.agent && <AgentTrustLines agent={request.agent} />}
           {isX402 && (
-            <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--color-ink-300)]">
-              <FileSignature size={11} />
+            <p className="mt-2 flex items-center gap-1.5 text-sm text-ink-500 text-center">
+              <FileSignature size={12} className="shrink-0" />
               {t(
                 "오프체인 서명 · 가스 없음 (정산은 페이실리테이터)",
                 "Off-chain signature · no gas (the facilitator settles it)",
@@ -255,8 +264,8 @@ export function PaymentApprovalModal({
         </div>
 
         {locked && (
-          <p className="mt-1 flex items-center gap-1.5 text-[11px] text-red-600 dark:text-red-500">
-            <ShieldAlert size={12} />
+          <p className="mt-2 flex items-center gap-1.5 text-sm text-danger">
+            <ShieldAlert size={13} className="shrink-0" />
             {t(
               "긴급 잠금 중 — 승인해도 차단돼요. 먼저 잠금을 해제하세요.",
               "Emergency lock is on — approving won't send. Turn the lock off first.",
@@ -264,7 +273,7 @@ export function PaymentApprovalModal({
           </p>
         )}
         {chainMismatch && (
-          <p className="mt-1 text-[11px] leading-snug text-red-500">
+          <p className="mt-2 text-sm leading-snug text-danger">
             {legacyArcReq
               ? t(
                   "지원이 종료된 Arc 네트워크 요청이에요. AI 앱(MCP)을 다시 시작하고, 설정에서 Base 네트워크를 골라 저장하세요.",
@@ -277,18 +286,18 @@ export function PaymentApprovalModal({
           </p>
         )}
         {!kindOk && (
-          <p className="mt-1 text-[11px] text-red-500">
+          <p className="mt-2 text-sm text-danger">
             {t(`지원하지 않는 결제 방식: ${request.kind}`, `Unsupported payment kind: ${request.kind}`)}
           </p>
         )}
         {kindOk && !tokenOk && (
-          <p className="mt-1 text-[11px] text-red-500">
+          <p className="mt-2 text-sm text-danger">
             {t(`알 수 없는 토큰: ${request.token}`, `Unknown token: ${request.token}`)}
           </p>
         )}
         {insufficient && (
-          <p className="mt-1 flex items-center gap-1.5 text-[11px] text-red-600 dark:text-red-500">
-            <AlertTriangle size={12} className="shrink-0" />
+          <p className="mt-2 flex items-center gap-1.5 text-sm text-danger">
+            <AlertTriangle size={13} className="shrink-0" />
             {t(
               `${request.token} 잔액이 부족해요 · 보유 ${fmtExact(haveStr ?? "0")} / 필요 ${fmtExact(request.amount)}`,
               `Not enough ${request.token} · you have ${fmtExact(haveStr ?? "0")}, this needs ${fmtExact(request.amount)}`,
@@ -311,18 +320,13 @@ export function PaymentApprovalModal({
           />
         </div>
 
-        {error && <p className="mt-3 text-[12px] text-red-500 font-mono break-all">{error}</p>}
+        {error && <p className="mt-3 text-sm text-danger font-mono break-all">{error}</p>}
 
-        <div className="mt-5 grid grid-cols-[1fr_1.8fr] gap-2">
-          <button type="button" onClick={reject} disabled={busy} className={cn(secondaryBtn, "w-full")}>
+        <div className="mt-5 grid grid-cols-[1fr_1.8fr] gap-2.5">
+          <button type="button" onClick={reject} disabled={busy} className={cn(secondaryBtn, "w-full h-11")}>
             {t("거부", "Reject")}
           </button>
-          <button
-            type="button"
-            onClick={approve}
-            disabled={!canApprove}
-            className={primaryBtn}
-          >
+          <button type="button" onClick={approve} disabled={!canApprove} className={primaryBtn}>
             {busy ? (
               <Loader2 size={15} className="animate-spin" />
             ) : isX402 ? (

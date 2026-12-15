@@ -1,4 +1,4 @@
-// 잔액 카드 — 메인 화면의 첫 카드. 큰 USDC 잔액 + 가스 한 줄 + 주소 복사.
+// 잔액 카드 — 메인 화면의 첫 면. 홈 잔액(text-hero) + 가스 한 줄 + 주소 복사.
 
 import { motion } from "framer-motion";
 import { Check, Copy, Fuel, RefreshCw } from "lucide-react";
@@ -26,7 +26,7 @@ export function BalanceCard({
   onRefresh: () => void;
 }) {
   return (
-    <motion.section {...enter} className={cn(cardBase, "px-8 py-10")}>
+    <motion.section {...enter} className={cn(cardBase, "px-7 py-8 win:px-9 win:py-10")}>
       <div className="flex items-center justify-between">
         <span aria-hidden />
         <button
@@ -35,12 +35,8 @@ export function BalanceCard({
           disabled={refreshing}
           aria-label={t("잔액 새로고침", "Refresh balance")}
           className={cn(
-            "inline-flex items-center justify-center w-7 h-7 rounded-full",
-            "text-[var(--color-ink-500)] dark:text-[#B5AFA2]",
-            "bg-[var(--color-ivory-200)] dark:bg-[var(--color-night-700)]",
-            "border border-[var(--color-ivory-300)] dark:border-[var(--color-night-600)]",
-            "hover:text-[var(--color-ink-900)] dark:hover:text-[#E8E5DD]",
-            "hover:bg-[var(--color-ivory-300)] dark:hover:bg-[var(--color-night-600)]",
+            "inline-flex items-center justify-center w-8 h-8 rounded-full",
+            "text-ink-500 bg-bg hover:text-ink-900 hover:bg-surface-hover",
             "transition-colors duration-[var(--duration-base)]",
             "disabled:opacity-40 disabled:cursor-not-allowed",
           )}
@@ -49,19 +45,22 @@ export function BalanceCard({
         </button>
       </div>
 
-      <div className="mt-6 flex items-baseline gap-2">
-        <span className="balance text-[56px] leading-none num">
+      <div className="mt-5 flex items-baseline gap-2.5">
+        <span className="balance text-hero leading-none num text-ink-900">
           {balanceError ? "—" : fmtAmount(balances?.usdc, 2, 2)}
         </span>
-        <span className="text-[15px] text-[var(--color-ink-500)] tracking-tight">USDC</span>
+        <span className="text-md font-medium text-ink-500 tracking-tight">USDC</span>
       </div>
 
-      <p className="mt-2 flex items-center gap-1.5 text-[13px] text-[var(--color-ink-500)] num">
-        <Fuel size={12} className="text-[var(--color-ink-300)]" />
+      <p className="mt-3 flex items-center gap-1.5 text-sm text-ink-500 num">
+        <Fuel size={13} className="text-ink-300" />
         {balanceError ? (
-          <span className="text-red-500/80 text-[12px]">{t("잔액 조회 실패", "Couldn't load balance")}</span>
+          <span className="text-danger text-sm">{t("잔액 조회 실패", "Couldn't load balance")}</span>
         ) : (
-          <>{t("가스용 ETH ", "ETH for gas ")}{fmtAmount(balances?.eth, 5)}</>
+          <>
+            {t("가스용 ETH ", "ETH for gas ")}
+            {fmtAmount(balances?.eth, 5)}
+          </>
         )}
       </p>
 
@@ -71,18 +70,17 @@ export function BalanceCard({
           onClick={onCopy}
           className={cn(
             "group inline-flex items-center gap-2",
-            "text-[13px] text-[var(--color-ink-700)] dark:text-[#B5AFA2]",
-            "font-mono tracking-tight",
-            "transition-colors duration-[var(--duration-base)] ease-[cubic-bezier(0.4,0,0.2,1)]",
-            "hover:text-[var(--color-ink-900)] dark:hover:text-[#E8E5DD]",
+            "text-sm text-ink-700 font-mono tracking-tight",
+            "transition-colors duration-[var(--duration-base)]",
+            "hover:text-ink-900",
           )}
           title={address}
         >
           <span>{shortenAddress(address)}</span>
           {copied ? (
-            <Check size={13} className="text-[var(--color-accent)]" />
+            <Check size={13} className="text-ok" />
           ) : (
-            <Copy size={13} className="text-[var(--color-ink-300)] group-hover:text-[var(--color-ink-700)] transition-colors" />
+            <Copy size={13} className="text-ink-300 group-hover:text-ink-700 transition-colors" />
           )}
         </button>
       </div>

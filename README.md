@@ -7,9 +7,9 @@
 <p align="center">AI 에이전트가 쓰는 로컬 Base 지갑 — 결제는 사람이 승인합니다</p>
 
 <p align="center">
-  <a href="https://github.com/dinggi5/kura/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/dinggi5/kura/check.yml?branch=main&label=CI%20check&logo=github&labelColor=4E5968&color=1A1A19" alt="CI check" /></a>&nbsp;
-  <a href="https://github.com/dinggi5/kura/wiki"><img src="https://img.shields.io/static/v1?label=Wiki&message=%EA%B3%B5%EC%8B%9D%20%EB%AC%B8%EC%84%9C&color=1A1A19&labelColor=4E5968" alt="Wiki 공식 문서" /></a>&nbsp;
-  <a href="LICENSE"><img src="https://img.shields.io/static/v1?label=License&message=MIT&color=1A1A19&labelColor=4E5968" alt="MIT License" /></a>
+  <a href="https://github.com/dinggi5/kura/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/dinggi5/kura/check.yml?branch=main&label=CI%20check&logo=github&labelColor=48484A&color=3182F6" alt="CI check" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki"><img src="https://img.shields.io/static/v1?label=Wiki&message=%EA%B3%B5%EC%8B%9D%20%EB%AC%B8%EC%84%9C&color=3182F6&labelColor=48484A" alt="Wiki 공식 문서" /></a>&nbsp;
+  <a href="LICENSE"><img src="https://img.shields.io/static/v1?label=License&message=MIT&color=1D1D1F&labelColor=48484A" alt="MIT License" /></a>
 </p>
 
 <p align="center">
@@ -183,7 +183,7 @@ npm ci
 npm run sidecars
 npm run tauri dev
 
-# 저장소 전체 검사 (문서 · tsc · Rust clippy -D warnings · 전체 단위 테스트)
+# 저장소 전체 검사 (문서 · 디자인 규칙 · tsc · Rust clippy -D warnings · 전체 단위 테스트)
 npm run check
 ```
 

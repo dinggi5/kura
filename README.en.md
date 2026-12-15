@@ -7,9 +7,9 @@
 <p align="center">A local Base wallet for AI agents — payments stay under human approval</p>
 
 <p align="center">
-  <a href="https://github.com/dinggi5/kura/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/dinggi5/kura/check.yml?branch=main&label=CI%20check&logo=github&labelColor=4E5968&color=1A1A19" alt="CI check" /></a>&nbsp;
-  <a href="https://github.com/dinggi5/kura/wiki"><img src="https://img.shields.io/static/v1?label=Wiki&message=Docs&color=1A1A19&labelColor=4E5968" alt="Official Wiki" /></a>&nbsp;
-  <a href="LICENSE"><img src="https://img.shields.io/static/v1?label=License&message=MIT&color=1A1A19&labelColor=4E5968" alt="MIT License" /></a>
+  <a href="https://github.com/dinggi5/kura/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/dinggi5/kura/check.yml?branch=main&label=CI%20check&logo=github&labelColor=48484A&color=3182F6" alt="CI check" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki"><img src="https://img.shields.io/static/v1?label=Wiki&message=Docs&color=3182F6&labelColor=48484A" alt="Official Wiki" /></a>&nbsp;
+  <a href="LICENSE"><img src="https://img.shields.io/static/v1?label=License&message=MIT&color=1D1D1F&labelColor=48484A" alt="MIT License" /></a>
 </p>
 
 <p align="center">
@@ -181,7 +181,7 @@ npm ci
 npm run sidecars
 npm run tauri dev
 
-# Full check (docs · tsc · Rust clippy -D warnings · all unit tests)
+# Full check (docs · design rules · tsc · Rust clippy -D warnings · all unit tests)
 npm run check
 ```
 

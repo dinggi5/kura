@@ -1,16 +1,15 @@
-// 공용 UI 프리미티브.
+// 공용 UI 프리미티브 — 절제된 색면·여백 위계와 3단계 타이포(text-sm · text-md · text-lg) 토큰을 공유한다.
 
 import { Bot, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 
-// 팝오버는 투명 창이라 셸에서 둥근 모서리 배경을 칠하고, 큰 창은 상단 오버플로 방지를 위해 여백으로 중앙 배치한다.
+// 팝오버는 투명 창이라 셸에서 둥근 모서리 바탕을 칠하고, 큰 창 단독 화면(초기 설정 등)은 여백으로 중앙 배치한다.
 export const shell = cn(
   "h-screen w-full overflow-y-auto flex flex-col items-center justify-between",
   "rounded-[var(--radius-window)]",
-  "bg-[var(--color-ivory-100)] text-[var(--color-ink-900)]",
-  "dark:bg-[var(--color-night-900)] dark:text-[#E8E5DD]",
-  "px-6 py-8",
+  "bg-bg text-ink-900",
+  "px-6 py-7",
   "win:rounded-none win:px-10",
   "win:pt-[max(3.5rem,calc((100vh_-_640px)/2))] win:pb-[max(2.5rem,calc((100vh_-_640px)/2))]",
 );
@@ -18,65 +17,62 @@ export const shell = cn(
 // 카드가 창보다 길 때 상단이 잘리지 않도록 items-start 와 카드의 my-auto 를 조합한다.
 export const modalOverlay = cn(
   "fixed inset-0 z-50 overflow-y-auto flex items-start justify-center p-5",
-  "rounded-[var(--radius-window)] bg-black/40 backdrop-blur-sm",
+  "rounded-[var(--radius-window)] bg-scrim backdrop-blur-sm",
   "win:rounded-none",
 );
 
+// 정적 색면(테두리·그림자 없음). 순백 바탕 위에서 면 대비로만 위계를 만든다.
 export const cardBase = cn(
   "w-full",
-  "bg-[var(--color-ivory-50)] dark:bg-[var(--color-night-800)]",
-  "border border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)]",
+  "bg-surface",
   "rounded-[var(--radius-card)]",
-  "shadow-[var(--shadow-soft)]",
 );
 
-export const modalCard = cn(cardBase, "relative w-full max-w-sm my-auto");
+// 떠 있는 모달 카드(바탕색 판 + hairline + 떠 있는 그림자).
+export const modalCard = cn(
+  "relative w-full max-w-sm my-auto",
+  "bg-bg border border-line rounded-[var(--radius-card)] shadow-[var(--shadow-lift)]",
+);
 
 export const enter = {
-  initial: { opacity: 0, y: 8 },
+  initial: { opacity: 0, y: 6 },
   animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0, y: -8 },
-  transition: { duration: 0.32, ease: [0.4, 0, 0.2, 1] as const },
+  exit: { opacity: 0, y: -6 },
+  transition: { duration: 0.2, ease: [0.25, 0.1, 0.3, 1] as const },
 };
 
 export const inputBase = cn(
-  "w-full h-11 px-3.5 rounded-[var(--radius-card)]",
-  "bg-[var(--color-ivory-100)] dark:bg-[var(--color-night-900)]",
-  "border border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)]",
-  "text-[var(--color-ink-900)] dark:text-[#E8E5DD]",
-  "placeholder:text-[var(--color-ink-300)]",
+  "w-full h-11 px-3.5 rounded-[var(--radius-control)]",
+  "bg-bg border border-line",
+  "text-ink-900 placeholder:text-ink-300",
   "outline-none transition-colors duration-[var(--duration-base)]",
-  "focus:border-[var(--color-accent)]",
+  "focus:border-ok",
 );
 
 export const primaryBtn = cn(
   "w-full h-11 inline-flex items-center justify-center gap-2",
-  "text-[14px] tracking-tight",
-  "rounded-[var(--radius-card)]",
-  "bg-[var(--color-accent)] text-white",
-  "transition-all duration-[var(--duration-base)] ease-[cubic-bezier(0.4,0,0.2,1)]",
-  "hover:not-disabled:brightness-105 hover:not-disabled:translate-y-[-1px]",
-  "hover:not-disabled:shadow-[var(--shadow-soft)]",
-  "active:not-disabled:translate-y-0",
+  "text-md font-medium tracking-tight",
+  "rounded-[var(--radius-control)]",
+  "bg-ok text-ok-fg",
+  "transition-colors duration-[var(--duration-base)]",
+  "hover:not-disabled:bg-ok-hover",
   "disabled:opacity-40 disabled:cursor-not-allowed",
 );
 
 export const secondaryBtn = cn(
   "h-10 inline-flex items-center justify-center gap-2",
-  "text-[13px] tracking-tight",
-  "rounded-[var(--radius-card)]",
-  "border border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)]",
-  "bg-[var(--color-ivory-100)] dark:bg-[var(--color-night-900)]",
-  "text-[var(--color-ink-700)] dark:text-[#B5AFA2]",
-  "transition-all duration-[var(--duration-base)] ease-[cubic-bezier(0.4,0,0.2,1)]",
-  "hover:not-disabled:bg-[var(--color-ivory-200)]",
-  "disabled:opacity-50",
+  "text-md font-medium tracking-tight",
+  "rounded-[var(--radius-control)]",
+  "bg-surface text-ink-900",
+  "transition-colors duration-[var(--duration-base)]",
+  "hover:not-disabled:bg-surface-hover",
+  "disabled:opacity-45 disabled:cursor-not-allowed",
 );
 
 export function FlowIcon({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex justify-center">
-      <div className="w-12 h-12 rounded-full flex items-center justify-center bg-[var(--color-ivory-200)] dark:bg-[var(--color-night-700)] text-[var(--color-accent)]">
+      <div className="w-12 h-12 rounded-full flex items-center justify-center bg-ok-tint text-ok">
         {children}
       </div>
     </div>
@@ -84,7 +80,7 @@ export function FlowIcon({ children }: { children: React.ReactNode }) {
 }
 
 export function FieldHint({ children }: { children: React.ReactNode }) {
-  return <p className="mt-1.5 text-[11px] text-red-500/80">{children}</p>;
+  return <p className="mt-1.5 text-sm text-danger">{children}</p>;
 }
 
 export function PwInput({
@@ -111,7 +107,7 @@ export function PwInput({
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => e.key === "Enter" && onEnter?.()}
       placeholder={placeholder}
-      className={cn(inputBase, "text-[14px] tracking-wide")}
+      className={cn(inputBase, "text-md tracking-wide")}
     />
   );
 }
@@ -123,8 +119,7 @@ export function CloseButton({ onClose }: { onClose: () => void }) {
       onClick={onClose}
       className={cn(
         "absolute top-4 right-4 p-1.5 rounded-full",
-        "text-[var(--color-ink-300)] hover:text-[var(--color-ink-700)]",
-        "hover:bg-[var(--color-ivory-200)] dark:hover:bg-[var(--color-night-700)]",
+        "text-ink-300 hover:text-ink-700 hover:bg-surface-hover",
         "transition-colors duration-[var(--duration-base)]",
       )}
       aria-label={t("닫기", "Close")}
@@ -134,7 +129,7 @@ export function CloseButton({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** 헤더 우측 아이콘 버튼 (잠금·내역·백업·설정 공용). tone으로 강조색을 바꾼다. */
+/** 헤더 우측 아이콘 버튼 (팝오버 상단 잠금·내역·백업·설정·창 열기 공용). */
 export function HeaderIconButton({
   onClick,
   label,
@@ -143,19 +138,13 @@ export function HeaderIconButton({
 }: {
   onClick: () => void;
   label: string;
-  tone?: "default" | "danger" | "warn";
+  tone?: "default" | "danger";
   children: React.ReactNode;
 }) {
   const toneClass =
     tone === "danger"
-      ? "text-red-600 dark:text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/30"
-      : tone === "warn"
-        ? "text-amber-600 dark:text-amber-500 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/30"
-        : cn(
-            "text-[var(--color-ink-500)] dark:text-[#B5AFA2]",
-            "hover:text-[var(--color-ink-900)] dark:hover:text-[#E8E5DD]",
-            "hover:bg-[var(--color-ivory-200)] dark:hover:bg-[var(--color-night-700)]",
-          );
+      ? "text-danger hover:bg-danger-tint"
+      : "text-ink-500 hover:text-ink-900 hover:bg-surface";
   return (
     <button
       type="button"
@@ -193,17 +182,13 @@ export function ActionButton({
       disabled={disabled}
       className={cn(
         "h-11 inline-flex items-center justify-center gap-2",
-        "text-[14px] tracking-tight",
-        "rounded-[var(--radius-card)]",
-        "border",
+        "text-md font-medium tracking-tight",
+        "rounded-[var(--radius-control)]",
         active
-          ? "border-[var(--color-accent)] bg-[var(--color-ivory-50)] text-[var(--color-accent)]"
-          : "border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)] bg-[var(--color-ivory-50)] dark:bg-[var(--color-night-800)] text-[var(--color-ink-700)] dark:text-[#B5AFA2]",
-        "transition-all duration-[var(--duration-base)] ease-[cubic-bezier(0.4,0,0.2,1)]",
-        "hover:not-disabled:bg-[var(--color-ivory-200)] hover:not-disabled:translate-y-[-1px]",
-        "hover:not-disabled:shadow-[var(--shadow-soft)]",
-        "active:not-disabled:translate-y-0",
-        "disabled:opacity-50 disabled:cursor-not-allowed",
+          ? "bg-ok-tint text-ok"
+          : "bg-surface text-ink-900 hover:not-disabled:bg-surface-hover",
+        "transition-colors duration-[var(--duration-base)]",
+        "disabled:opacity-45 disabled:cursor-not-allowed",
       )}
     >
       {icon}
@@ -228,20 +213,16 @@ export function FaucetButton({
       type="button"
       onClick={onClick}
       className={cn(
-        "h-12 inline-flex items-center justify-center gap-2",
-        "rounded-[var(--radius-card)]",
-        "border border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)]",
-        "bg-[var(--color-ivory-100)] dark:bg-[var(--color-night-900)]",
-        "text-[var(--color-ink-700)] dark:text-[#B5AFA2]",
-        "transition-all duration-[var(--duration-base)] ease-[cubic-bezier(0.4,0,0.2,1)]",
-        "hover:bg-[var(--color-ivory-200)] hover:translate-y-[-1px]",
-        "hover:shadow-[var(--shadow-soft)]",
-        "active:translate-y-0",
+        "h-11 inline-flex items-center justify-center gap-2",
+        "rounded-[var(--radius-control)]",
+        "bg-bg border border-line text-ink-900",
+        "transition-colors duration-[var(--duration-base)]",
+        "hover:bg-surface-hover",
       )}
     >
-      <span className="text-[var(--color-ink-300)]">{icon}</span>
-      <span className="text-[13px] tracking-tight">{label}</span>
-      <span className="text-[10px] text-[var(--color-ink-300)]">{sub}</span>
+      <span className="text-ink-500">{icon}</span>
+      <span className="text-md font-medium tracking-tight">{label}</span>
+      <span className="text-sm text-ink-500">{sub}</span>
     </button>
   );
 }
@@ -270,7 +251,7 @@ export function AgentBadge({
   onClick?: () => void;
 }) {
   const name = prettyClient(client);
-  if (!connected && ready === null) return <span className="h-[26px]" aria-hidden />;
+  if (!connected && ready === null) return <span className="h-[28px]" aria-hidden />;
   const state = connected ? "live" : ready ? "ready" : "needs";
   const title =
     state === "live"
@@ -288,37 +269,36 @@ export function AgentBadge({
             "No AI is connected to this app yet. Tap to connect in one step.",
           );
   const className = cn(
-    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full",
-    "text-[11px] tracking-tight border select-none",
-    "bg-[var(--color-ivory-50)] dark:bg-[var(--color-night-800)]",
+    "inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-pill)]",
+    "text-sm tracking-tight select-none",
     "transition-colors duration-[var(--duration-base)]",
     state === "live"
-      ? "border-[var(--color-accent)] text-[var(--color-accent)]"
+      ? "bg-ok-tint text-ok font-medium"
       : state === "ready"
-        ? "border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)] text-[var(--color-ink-500)]"
-        : "border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)] text-[var(--color-ink-300)]",
-    onClick && "cursor-pointer hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]",
+        ? "bg-surface text-ink-500"
+        : "bg-surface text-ink-500",
+    onClick && "cursor-pointer hover:bg-ok-tint hover:text-ok",
   );
   const inner = (
     <>
-      <Bot size={12} />
+      <Bot size={13} />
       {state === "live" ? (
         <>
           <span>{t(`${name} 쓰는 중`, `${name} in use`)}</span>
           <span className="relative flex w-1.5 h-1.5" aria-hidden>
-            <span className="absolute inline-flex w-full h-full rounded-full bg-[var(--color-accent)] opacity-60 animate-ping" />
-            <span className="relative inline-flex w-1.5 h-1.5 rounded-full bg-[var(--color-accent)]" />
+            <span className="absolute inline-flex w-full h-full rounded-full bg-ok opacity-60 animate-ping" />
+            <span className="relative inline-flex w-1.5 h-1.5 rounded-full bg-ok" />
           </span>
         </>
       ) : state === "ready" ? (
         <>
-          <span className="inline-flex w-1.5 h-1.5 rounded-full bg-[var(--color-accent)] opacity-70" aria-hidden />
+          <span className="inline-flex w-1.5 h-1.5 rounded-full bg-ok opacity-75" aria-hidden />
           <span>{t("준비됨 · Claude를 켜면 자동으로 붙어요", "Ready · attaches when you open Claude")}</span>
         </>
       ) : (
         <>
           <span>{t("AI 연결 필요", "Connect an AI")}</span>
-          <ChevronRight size={12} aria-hidden />
+          <ChevronRight size={13} aria-hidden />
         </>
       )}
     </>
@@ -352,18 +332,15 @@ export function Switch({
       onClick={onToggle}
       className={cn(
         "shrink-0 relative w-10 h-6 rounded-full transition-colors duration-[var(--duration-base)]",
-        checked
-          ? "bg-[var(--color-accent)]"
-          : "bg-[var(--color-ivory-400)] dark:bg-[var(--color-night-700)]",
+        checked ? "bg-ok" : "bg-line",
       )}
     >
       <span
         className={cn(
-          "absolute top-1 w-4 h-4 rounded-full bg-white shadow-sm transition-all duration-[var(--duration-base)]",
+          "absolute top-1 w-4 h-4 rounded-full bg-knob transition-all duration-[var(--duration-base)]",
           checked ? "left-5" : "left-1",
         )}
       />
     </button>
   );
 }
-

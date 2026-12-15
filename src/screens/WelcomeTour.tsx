@@ -26,9 +26,9 @@ const PAGES: Page[] = [
 ];
 
 const slide = {
-  enter: (d: number) => ({ opacity: 0, x: d * 24 }),
+  enter: (d: number) => ({ opacity: 0, x: d * 20 }),
   center: { opacity: 1, x: 0 },
-  exit: (d: number) => ({ opacity: 0, x: d * -24 }),
+  exit: (d: number) => ({ opacity: 0, x: d * -20 }),
 };
 
 export function WelcomeTour({
@@ -60,18 +60,18 @@ export function WelcomeTour({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.24, ease: [0.4, 0, 0.2, 1] }}
+      transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
     >
-      <header className="w-full max-w-md flex items-center justify-between text-[12px] text-[var(--color-ink-500)]">
-        <span className="flex items-center gap-2">
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--color-accent)]" aria-hidden />
+      <header className="w-full max-w-md flex items-center justify-between text-sm text-ink-500">
+        <span className="flex items-center gap-2 font-medium text-ink-900">
+          <span className="inline-block w-1.5 h-1.5 rounded-full bg-ok" aria-hidden />
           Kura
         </span>
         {!last && (
           <button
             type="button"
             onClick={onDone}
-            className="hover:text-[var(--color-ink-900)] dark:hover:text-[#E8E5DD] transition-colors"
+            className="text-sm text-ink-500 hover:text-ink-900 transition-colors"
           >
             {t("건너뛰기", "Skip")}
           </button>
@@ -87,41 +87,34 @@ export function WelcomeTour({
             initial="enter"
             animate="center"
             exit="exit"
-            transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
-            className={cn(cardBase, page.kind === "connect" ? "px-7 py-7" : "px-8 py-10")}
+            transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
+            className={cn(cardBase, page.kind === "connect" ? "px-7 py-7" : "px-7 py-9")}
           >
             {page.kind === "intro" && (
               <div className="text-center">
-                <FlowIcon><Sparkles size={22} /></FlowIcon>
-                <h1 className="mt-5 text-[20px] tracking-tight">
+                <FlowIcon>
+                  <Sparkles size={22} />
+                </FlowIcon>
+                <h1 className="mt-5 text-lg font-semibold tracking-tight text-ink-900">
                   {t("Kura에 오신 걸 환영해요", "Welcome to Kura")}
                 </h1>
-                <p className="mt-3 text-[13px] leading-relaxed text-[var(--color-ink-500)]">
+                <p className="mt-3 text-md leading-relaxed text-ink-500">
                   {t(
                     <>
-                      AI가 결제를{" "}
-                      <b className="text-[var(--color-ink-700)] dark:text-[#E8E5DD]">요청</b>하고,
-                      당신이{" "}
-                      <b className="text-[var(--color-ink-700)] dark:text-[#E8E5DD]">
-                        비밀번호로 승인
-                      </b>
-                      하는 지갑이에요.
+                      AI가 결제를 <b className="font-semibold text-ink-900">요청</b>하고, 당신이{" "}
+                      <b className="font-semibold text-ink-900">비밀번호로 승인</b>하는 지갑이에요.
                       <br />
                       열쇠는 이 컴퓨터를 떠나지 않아요.
                     </>,
                     <>
-                      A wallet where the AI{" "}
-                      <b className="text-[var(--color-ink-700)] dark:text-[#E8E5DD]">asks</b> and you{" "}
-                      <b className="text-[var(--color-ink-700)] dark:text-[#E8E5DD]">
-                        approve with your password
-                      </b>
-                      .
+                      A wallet where the AI <b className="font-semibold text-ink-900">asks</b> and you{" "}
+                      <b className="font-semibold text-ink-900">approve with your password</b>.
                       <br />
                       The key never leaves this computer.
                     </>,
                   )}
                 </p>
-                <p className="mt-4 text-[12px] text-[var(--color-ink-300)]">
+                <p className="mt-4 text-sm text-ink-500">
                   {t("몇 가지만 짚고 시작할게요.", "A few things before you start.")}
                 </p>
               </div>
@@ -130,21 +123,19 @@ export function WelcomeTour({
             {page.kind === "section" && (
               <div>
                 <FlowIcon>{page.section.icon}</FlowIcon>
-                <h1 className="mt-5 text-center text-[19px] tracking-tight">
+                <h1 className="mt-5 text-center text-lg font-semibold tracking-tight text-ink-900">
                   {page.section.title}
                 </h1>
-                <div className="mt-4 text-[13px] leading-relaxed text-[var(--color-ink-500)]">
-                  {page.section.body}
-                </div>
+                <div className="mt-4 text-sm leading-relaxed text-ink-500">{page.section.body}</div>
               </div>
             )}
 
             {page.kind === "connect" && (
               <div>
-                <h1 className="text-center text-[19px] tracking-tight">
+                <h1 className="text-center text-lg font-semibold tracking-tight text-ink-900">
                   {t("Claude와 연결할까요?", "Connect Claude?")}
                 </h1>
-                <div className="mt-4 text-[13px] leading-relaxed text-[var(--color-ink-500)]">
+                <div className="mt-4 text-sm leading-relaxed text-ink-500">
                   <ConnectStep onSettled={() => setConnectSettled(true)} />
                 </div>
               </div>
@@ -152,23 +143,24 @@ export function WelcomeTour({
 
             {page.kind === "outro" && (
               <div className="text-center">
-                <FlowIcon><Check size={22} /></FlowIcon>
-                <h1 className="mt-5 text-[20px] tracking-tight">{t("준비됐어요", "You're set")}</h1>
-                <p className="mt-3 text-[13px] leading-relaxed text-[var(--color-ink-500)]">
+                <FlowIcon>
+                  <Check size={22} />
+                </FlowIcon>
+                <h1 className="mt-5 text-lg font-semibold tracking-tight text-ink-900">
+                  {t("준비됐어요", "You're set")}
+                </h1>
+                <p className="mt-3 text-md leading-relaxed text-ink-500">
                   {t(
                     <>
                       받기로 코인을 채우면 바로 쓸 수 있어요.
                       <br />
-                      궁금하면 언제든 헤더의{" "}
-                      <b className="text-[var(--color-ink-700)] dark:text-[#E8E5DD]">ⓘ 도움말</b>을
-                      누르면 돼요.
+                      궁금하면 언제든 <b className="font-semibold text-ink-900">도움말</b>을
+                      열어 볼 수 있어요.
                     </>,
                     <>
                       Top up from Receive and you're ready to go.
                       <br />
-                      The{" "}
-                      <b className="text-[var(--color-ink-700)] dark:text-[#E8E5DD]">ⓘ Help</b>{" "}
-                      button in the header is always there.
+                      You can open <b className="font-semibold text-ink-900">Help</b> any time.
                     </>,
                   )}
                 </p>
@@ -188,9 +180,7 @@ export function WelcomeTour({
               aria-label={t(`${idx + 1}페이지로`, `Go to page ${idx + 1}`)}
               className={cn(
                 "h-1.5 rounded-full transition-all duration-[var(--duration-base)]",
-                idx === i
-                  ? "w-5 bg-[var(--color-accent)]"
-                  : "w-1.5 bg-[var(--color-ivory-400)] dark:bg-[var(--color-night-700)] hover:bg-[var(--color-ink-300)]",
+                idx === i ? "w-5 bg-ok" : "w-1.5 bg-line hover:bg-ink-300",
               )}
             />
           ))}
@@ -203,10 +193,8 @@ export function WelcomeTour({
               onClick={() => go(i - 1)}
               aria-label={t("이전", "Back")}
               className={cn(
-                "shrink-0 inline-flex items-center justify-center w-11 h-11 rounded-[var(--radius-card)]",
-                "border border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)]",
-                "bg-[var(--color-ivory-100)] dark:bg-[var(--color-night-900)]",
-                "text-[var(--color-ink-500)] hover:text-[var(--color-ink-900)] dark:hover:text-[#E8E5DD]",
+                "shrink-0 inline-flex items-center justify-center w-11 h-11 rounded-[var(--radius-control)]",
+                "bg-surface text-ink-500 hover:text-ink-900 hover:bg-surface-hover",
                 "transition-colors duration-[var(--duration-base)]",
               )}
             >

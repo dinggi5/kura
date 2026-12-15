@@ -7,33 +7,33 @@ import { cn } from "@/lib/cn";
 import { enter } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
+const bannerBase = "w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-card)]";
+const dangerBanner = cn(bannerBase, "bg-danger-tint");
+const okBanner = cn(bannerBase, "bg-ok-tint");
+
+const dangerPillBtn = cn(
+  "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-sm font-medium tracking-tight",
+  "bg-danger text-danger-fg hover:bg-danger-hover",
+  "transition-colors duration-[var(--duration-base)]",
+);
+
+const okPillBtn = cn(
+  "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-sm font-medium tracking-tight",
+  "bg-ok text-ok-fg hover:bg-ok-hover",
+  "transition-colors duration-[var(--duration-base)]",
+);
+
 export function BackupNag({ onBackup }: { onBackup: () => void }) {
   return (
-    <motion.div
-      {...enter}
-      className={cn(
-        "w-full max-w-md flex items-center gap-3 px-4 py-3",
-        "rounded-[var(--radius-card)]",
-        "bg-amber-50 dark:bg-amber-950/30",
-        "border border-amber-200 dark:border-amber-900/50",
-      )}
-    >
-      <AlertTriangle size={16} className="shrink-0 text-amber-600 dark:text-amber-500" />
-      <p className="flex-1 min-w-0 text-[12px] leading-snug text-amber-800 dark:text-amber-300">
+    <motion.div {...enter} className={dangerBanner}>
+      <AlertTriangle size={16} className="shrink-0 text-danger" />
+      <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
           "시드 12단어를 아직 백업 안 했어요. 비번을 잊으면 복구 못 해요.",
           "You haven't backed up your 12 words yet. If you forget your password, there's no way back in.",
         )}
       </p>
-      <button
-        type="button"
-        onClick={onBackup}
-        className={cn(
-          "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-[12px] tracking-tight",
-          "bg-amber-600 text-white hover:bg-amber-700",
-          "transition-colors duration-[var(--duration-base)]",
-        )}
-      >
+      <button type="button" onClick={onBackup} className={dangerPillBtn}>
         {t("백업하기", "Back up")}
       </button>
     </motion.div>
@@ -43,31 +43,15 @@ export function BackupNag({ onBackup }: { onBackup: () => void }) {
 /** 지원이 종료된 Arc 네트워크가 settings.json 에 남아 있어 안전하게 Base Sepolia 로 동작 중. */
 export function LegacyArcBanner({ onOpenSettings }: { onOpenSettings: () => void }) {
   return (
-    <motion.div
-      {...enter}
-      className={cn(
-        "w-full max-w-md flex items-center gap-3 px-4 py-3",
-        "rounded-[var(--radius-card)]",
-        "bg-amber-50 dark:bg-amber-950/30",
-        "border border-amber-200 dark:border-amber-900/50",
-      )}
-    >
-      <AlertTriangle size={16} className="shrink-0 text-amber-600 dark:text-amber-500" />
-      <p className="flex-1 min-w-0 text-[12px] leading-snug text-amber-800 dark:text-amber-300">
+    <motion.div {...enter} className={dangerBanner}>
+      <AlertTriangle size={16} className="shrink-0 text-danger" />
+      <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
           "Arc 네트워크 지원이 종료되어 안전을 위해 Base Sepolia(테스트넷)로 동작 중이에요. 설정에서 Base 네트워크를 골라 저장하세요.",
           "Arc network support has ended, so Kura is safely on Base Sepolia (testnet). Pick a Base network in Settings and save.",
         )}
       </p>
-      <button
-        type="button"
-        onClick={onOpenSettings}
-        className={cn(
-          "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-[12px] tracking-tight",
-          "bg-amber-600 text-white hover:bg-amber-700",
-          "transition-colors duration-[var(--duration-base)]",
-        )}
-      >
+      <button type="button" onClick={onOpenSettings} className={dangerPillBtn}>
         {t("설정 열기", "Settings")}
       </button>
     </motion.div>
@@ -77,17 +61,9 @@ export function LegacyArcBanner({ onOpenSettings }: { onOpenSettings: () => void
 /** settings.json 파싱 실패 안내 배너(한도·옵션은 보수적 기본값으로 동작). */
 export function SettingsBrokenBanner() {
   return (
-    <motion.div
-      {...enter}
-      className={cn(
-        "w-full max-w-md flex items-center gap-3 px-4 py-3",
-        "rounded-[var(--radius-card)]",
-        "bg-amber-50 dark:bg-amber-950/30",
-        "border border-amber-200 dark:border-amber-900/50",
-      )}
-    >
-      <AlertTriangle size={16} className="shrink-0 text-amber-600 dark:text-amber-500" />
-      <p className="flex-1 min-w-0 text-[12px] leading-snug text-amber-800 dark:text-amber-300">
+    <motion.div {...enter} className={dangerBanner}>
+      <AlertTriangle size={16} className="shrink-0 text-danger" />
+      <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
           "설정 파일(~/.jigap/settings.json)을 읽지 못했어요. 한도·옵션은 기본값이고, 체인과 RPC는 지금 화면에 보이는 대로예요. 파일을 고치거나 지우면 돌아와요.",
           "Couldn't read the settings file (~/.jigap/settings.json). Limits and options are at their defaults; the chain and RPC are what the screens show. Fix or delete the file to get the rest back.",
@@ -108,17 +84,9 @@ export function UpdateBanner({
   onHide: () => void;
 }) {
   return (
-    <motion.div
-      {...enter}
-      className={cn(
-        "w-full max-w-md flex items-center gap-3 px-4 py-3",
-        "rounded-[var(--radius-card)]",
-        "bg-[var(--color-ivory-50)] dark:bg-[var(--color-night-800)]",
-        "border border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)]",
-      )}
-    >
-      <ArrowUpCircle size={16} className="shrink-0 text-[var(--color-accent)]" />
-      <p className="flex-1 min-w-0 text-[12px] leading-snug text-[var(--color-ink-500)]">
+    <motion.div {...enter} className={okBanner}>
+      <ArrowUpCircle size={16} className="shrink-0 text-ok" />
+      <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
           <>
             새 버전 <span className="num font-mono">{version}</span> 이 나왔어요.
@@ -128,15 +96,7 @@ export function UpdateBanner({
           </>,
         )}
       </p>
-      <button
-        type="button"
-        onClick={onOpen}
-        className={cn(
-          "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-[12px] tracking-tight",
-          "bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-hover)]",
-          "transition-colors duration-[var(--duration-base)]",
-        )}
-      >
+      <button type="button" onClick={onOpen} className={okPillBtn}>
         {t("살펴보기", "See what's new")}
       </button>
       <button
@@ -145,7 +105,7 @@ export function UpdateBanner({
         aria-label={t("업데이트 알림 접기", "Dismiss update notice")}
         className={cn(
           "shrink-0 h-8 w-8 flex items-center justify-center rounded-[var(--radius-pill)]",
-          "text-[var(--color-ink-300)] hover:text-[var(--color-ink-500)]",
+          "text-ink-500 hover:text-ink-900",
           "transition-colors duration-[var(--duration-base)]",
         )}
       >
@@ -157,31 +117,15 @@ export function UpdateBanner({
 
 export function LockBanner({ onUnlock }: { onUnlock: () => void }) {
   return (
-    <motion.div
-      {...enter}
-      className={cn(
-        "w-full max-w-md flex items-center gap-3 px-4 py-3",
-        "rounded-[var(--radius-card)]",
-        "bg-red-50 dark:bg-red-950/30",
-        "border border-red-200 dark:border-red-900/50",
-      )}
-    >
-      <ShieldAlert size={16} className="shrink-0 text-red-600 dark:text-red-500" />
-      <p className="flex-1 min-w-0 text-[12px] leading-snug text-red-800 dark:text-red-300">
+    <motion.div {...enter} className={dangerBanner}>
+      <ShieldAlert size={16} className="shrink-0 text-danger" />
+      <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
           "긴급 잠금이 켜져 있어요. 모든 송금이 차단돼요.",
           "Emergency lock is on. Every payment is blocked.",
         )}
       </p>
-      <button
-        type="button"
-        onClick={onUnlock}
-        className={cn(
-          "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-[12px] tracking-tight",
-          "bg-red-600 text-white hover:bg-red-700",
-          "transition-colors duration-[var(--duration-base)]",
-        )}
-      >
+      <button type="button" onClick={onUnlock} className={dangerPillBtn}>
         {t("해제", "Turn off")}
       </button>
     </motion.div>
@@ -191,27 +135,15 @@ export function LockBanner({ onUnlock }: { onUnlock: () => void }) {
 /** 큰 창에서 대기 중인 결제 승인을 팝오버로 유도하는 배너. */
 export function ApprovalElsewhereBanner() {
   return (
-    <motion.div
-      {...enter}
-      className={cn(
-        "w-full max-w-md flex items-center gap-3 px-4 py-3",
-        "rounded-[var(--radius-card)]",
-        "bg-[var(--color-ivory-50)] dark:bg-[var(--color-night-800)]",
-        "border border-[var(--color-ivory-400)] dark:border-[var(--color-night-700)]",
-      )}
-    >
-      <Wallet size={16} className="shrink-0 text-[var(--color-accent)]" />
-      <p className="flex-1 min-w-0 text-[12px] leading-snug text-[var(--color-ink-500)]">
+    <motion.div {...enter} className={okBanner}>
+      <Wallet size={16} className="shrink-0 text-ok" />
+      <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t("결제 승인을 기다리는 요청이 있어요.", "A payment is waiting for your approval.")}
       </p>
       <button
         type="button"
         onClick={() => invoke("show_approval").catch(() => {})}
-        className={cn(
-          "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-[12px] tracking-tight",
-          "bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-hover)]",
-          "transition-colors duration-[var(--duration-base)]",
-        )}
+        className={okPillBtn}
       >
         {t("승인 창 열기", "Review")}
       </button>

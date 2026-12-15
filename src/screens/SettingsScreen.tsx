@@ -8,8 +8,10 @@ import { cn } from "@/lib/cn";
 import { CHAINS, chainFromId, isSupportedChainId } from "@/lib/chain";
 import type { Settings, SpendView, TrustedAddrs } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
-import { cardBase, enter, primaryBtn, shell } from "@/components/ui";
+import { cardBase, enter, primaryBtn } from "@/components/ui";
+import { SubPageShell } from "@/components/WindowShell";
 import { holdLangReload, t } from "@/lib/i18n";
+import { isWindow } from "@/lib/win";
 import { AboutSection } from "@/screens/settings/AboutSection";
 import {
   AppSection,
@@ -33,11 +35,15 @@ export function SettingsScreen({
   current,
   spend,
   update,
+  onBusyChange,
+  onSaved,
   onClose,
 }: {
   current: Settings | null;
   spend: SpendView | null;
   update: UpdateHook;
+  onBusyChange?: (busy: boolean) => void;
+  onSaved?: () => void;
   onClose: () => void;
 }) {
   const [s, setS] = useState<Settings | null>(() => normalizeForm(current));
@@ -61,6 +67,11 @@ export function SettingsScreen({
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closed = useRef(false);
+
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   useEffect(() => {
     invoke<boolean>("get_autostart")
@@ -129,27 +140,22 @@ export function SettingsScreen({
   // 미저장 변경이 있는 동안 다른 창의 언어 변경으로 창이 리로드되지 않게 보류한다.
   useEffect(() => (dirty ? holdLangReload() : undefined), [dirty]);
 
+  function syncFrom(next: Settings) {
+    base.current = next;
+    chainPicked.current = false;
+    rpcEdited.current = false;
+    setS(normalizeForm(next));
+    const c = chainFromId(next.chain_id);
+    setRpcCustom(!rpcPresets(c).some((p) => p.url === presetUrl(next.rpc_url, c)));
+  }
+
   // 미편집 상태에서 다른 창이 설정을 저장했으면 폼과 RPC 모드를 동기화한다.
   useEffect(() => {
-    if (current && s && !dirty && !busy && current !== base.current) {
-      base.current = current;
-      chainPicked.current = false;
-      rpcEdited.current = false;
-      setS(normalizeForm(current));
-      const c = chainFromId(current.chain_id);
-      setRpcCustom(!rpcPresets(c).some((p) => p.url === presetUrl(current.rpc_url, c)));
-    }
+    if (current && s && !dirty && !busy && current !== base.current) syncFrom(current);
   }, [current, s, dirty, busy]);
 
   useEffect(() => {
-    if (current && !s) {
-      base.current = current;
-      chainPicked.current = false;
-      rpcEdited.current = false;
-      setS(normalizeForm(current));
-      const c = chainFromId(current.chain_id);
-      setRpcCustom(!rpcPresets(c).some((p) => p.url === presetUrl(current.rpc_url, c)));
-    }
+    if (current && !s) syncFrom(current);
   }, [current, s]);
 
   const chain = chainFromId(s?.chain_id);
@@ -256,10 +262,24 @@ export function SettingsScreen({
         baseChainId: from?.chain_id ?? s.chain_id,
       });
       if (closed.current) return;
-      setSaved(true);
-      setDirty(false);
-      // busy 를 유지해 자동 닫기 대기 0.5초 동안 폼 입력을 잠근다.
-      closeTimer.current = setTimeout(onClose, 500);
+      if (isWindow) {
+        const fresh = await invoke<Settings>("get_settings").catch(() => null);
+        if (closed.current) return;
+        if (fresh) syncFrom(fresh);
+        setSaved(true);
+        setDirty(false);
+        setBusy(false);
+        onSaved?.();
+        if (closeTimer.current) clearTimeout(closeTimer.current);
+        closeTimer.current = setTimeout(() => {
+          if (!closed.current) setSaved(false);
+        }, 1800);
+      } else {
+        setSaved(true);
+        setDirty(false);
+        // busy 를 유지해 자동 닫기 대기 0.5초 동안 폼 입력을 잠근다.
+        closeTimer.current = setTimeout(onClose, 500);
+      }
     } catch (e) {
       if (closed.current) return;
       setError(String(e));
@@ -274,82 +294,81 @@ export function SettingsScreen({
   }
 
   return (
-    <main className={shell}>
-      <div className="w-full max-w-md flex flex-col gap-3">
-        <header className="flex items-center justify-between text-[12px] text-[var(--color-ink-500)]">
-          <span className="flex items-center gap-2">
-            <SettingsIcon size={12} className="text-[var(--color-accent)]" />
-            {t("설정", "Settings")}
-          </span>
-          <button
-            type="button"
-            onClick={close}
-            disabled={busy}
-            className="hover:text-[var(--color-ink-900)] dark:hover:text-[#E8E5DD] transition-colors disabled:opacity-40 disabled:pointer-events-none"
-          >
-            {t("닫기", "Close")}
-          </button>
-        </header>
+    <>
+      <SubPageShell
+        icon={<SettingsIcon size={isWindow ? 18 : 13} />}
+        title={t("설정", "Settings")}
+        onClose={isWindow ? undefined : close}
+        closeDisabled={busy}
+      >
+        <div className={cn("w-full flex flex-col", isWindow ? "gap-10" : "gap-3.5")}>
+          {!s ? (
+            <motion.section {...enter} className={cn(!isWindow && cn(cardBase, "px-6 py-10"), isWindow && "py-12")}>
+              <div className="flex flex-col items-center">
+                <Loader2 size={24} className="animate-spin text-ok" />
+                <p className="mt-3 text-md text-ink-500">
+                  {t("설정 불러오는 중…", "Loading settings…")}
+                </p>
+              </div>
+            </motion.section>
+          ) : (
+            <fieldset
+              disabled={busy}
+              className={cn("flex flex-col border-0 p-0 m-0 min-w-0", isWindow ? "gap-10" : "gap-3.5")}
+            >
+              <LimitsSection
+                s={s}
+                chain={chain}
+                spend={chain.id === chainFromId(current?.chain_id).id ? spend : null}
+                onField={field}
+              />
+              <AutopaySection
+                s={s}
+                trusted={trusted}
+                onField={field}
+                onToggle={toggle}
+                onOpenTrusted={() => {
+                  setTrustedError(null);
+                  setShowTrusted(true);
+                }}
+              />
+              <NetworkSection
+                s={s}
+                currentChainId={current?.chain_id}
+                chain={chain}
+                onSelectChain={selectChain}
+                onToggle={toggle}
+              />
+              <RpcSection
+                s={s}
+                chain={chain}
+                rpcCustom={rpcCustom}
+                onSetRpcCustom={setRpcCustom}
+                onField={field}
+              />
+              <AppSection autostart={autostart} dirty={dirty} onToggleAutostart={toggleAutostart} />
 
-        {!s ? (
-          <motion.section {...enter} className={cn(cardBase, "px-6 py-10")}>
-            <div className="flex flex-col items-center">
-              <Loader2 size={24} className="animate-spin text-[var(--color-accent)]" />
-              <p className="mt-3 text-[13px] text-[var(--color-ink-500)]">
-                {t("설정 불러오는 중…", "Loading settings…")}
-              </p>
-            </div>
-          </motion.section>
-        ) : (
-          <fieldset disabled={busy} className="flex flex-col gap-3 border-0 p-0 m-0 min-w-0">
-            <LimitsSection
-              s={s}
-              chain={chain}
-              spend={chain.id === chainFromId(current?.chain_id).id ? spend : null}
-              onField={field}
-            />
-            <AutopaySection
-              s={s}
-              trusted={trusted}
-              onField={field}
-              onToggle={toggle}
-              onOpenTrusted={() => {
-                setTrustedError(null);
-                setShowTrusted(true);
-              }}
-            />
-            <NetworkSection
-              s={s}
-              currentChainId={current?.chain_id}
-              chain={chain}
-              onSelectChain={selectChain}
-              onToggle={toggle}
-            />
-            <RpcSection
-              s={s}
-              chain={chain}
-              rpcCustom={rpcCustom}
-              onSetRpcCustom={setRpcCustom}
-              onField={field}
-            />
-            <AppSection autostart={autostart} dirty={dirty} onToggleAutostart={toggleAutostart} />
+              {error && <p className="text-sm text-danger font-mono break-all">{error}</p>}
 
-            {error && <p className="text-[12px] text-red-500 font-mono break-all">{error}</p>}
+              <button type="button" onClick={save} disabled={busy} className={cn(primaryBtn, "mt-1")}>
+                {saved ? (
+                  <Check size={15} />
+                ) : busy ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : null}
+                {saved
+                  ? t("저장됨", "Saved")
+                  : isWindow
+                    ? t("저장", "Save")
+                    : t("저장하고 닫기", "Save and close")}
+              </button>
+            </fieldset>
+          )}
 
-            <button type="button" onClick={save} disabled={busy} className={cn(primaryBtn, "mt-2")}>
-              {saved ? (
-                <Check size={15} />
-              ) : busy ? (
-                <Loader2 size={15} className="animate-spin" />
-              ) : null}
-              {saved ? t("저장됨", "Saved") : t("저장하고 닫기", "Save and close")}
-            </button>
-          </fieldset>
-        )}
-
-        {/* 정보 카드는 설정 로드 실패 시에도 표시되도록 폼 분기 밖에 둔다. */}
-        <AboutSection update={update} autoCheck={current?.auto_check_update ?? false} />
-      </div>
+          {/* 정보 섹션은 설정 로드 실패 시에도 표시되도록 폼 분기 밖에 둔다. */}
+          <AboutSection update={update} autoCheck={current?.auto_check_update ?? false} />
+        </div>
+      </SubPageShell>
 
       <AnimatePresence>
         {showTrusted && trusted && (
@@ -365,6 +384,6 @@ export function SettingsScreen({
           />
         )}
       </AnimatePresence>
-    </main>
+    </>
   );
 }

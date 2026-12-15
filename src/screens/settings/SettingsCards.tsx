@@ -1,4 +1,4 @@
-// 설정 화면의 개별 설정 카드(한도, 자율 결제, 네트워크, RPC, 앱).
+// 설정 화면의 개별 설정 섹션(한도, 자율 결제, 네트워크, RPC, 앱).
 
 import { Gauge, Globe, Network, Power, Zap } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -6,6 +6,7 @@ import { CHAINS, isLegacyArcChain, type ChainConfig } from "@/lib/chain";
 import type { Settings, SpendView, TrustedAddrs } from "@/lib/types";
 import { inputBase } from "@/components/ui";
 import { t } from "@/lib/i18n";
+import { isWindow } from "@/lib/win";
 import {
   LanguageRow,
   LimitGroup,
@@ -18,6 +19,10 @@ import {
   UnitInput,
   type BoolSettingKey,
 } from "./SettingsPrimitives";
+
+const innerPanel = isWindow
+  ? "rounded-[var(--radius-card)] bg-surface px-5 py-4"
+  : "rounded-[var(--radius-control)] bg-bg px-4 py-4";
 
 export function LimitsSection({
   s,
@@ -32,18 +37,18 @@ export function LimitsSection({
 }) {
   return (
     <Section
-      icon={<Gauge size={13} className="text-[var(--color-accent)]" />}
+      icon={<Gauge size={15} className="text-ok" />}
       title={t("한도", "Limits")}
       badge={chain.name}
       delay={0}
     >
-      <p className="text-[13px] leading-relaxed text-[var(--color-ink-500)]">
+      <p className="text-sm leading-relaxed text-ink-500">
         {t(
           "단일 거래·하루 누적 한도를 넘으면 송금을 막아줘요. AI의 큰 지출을 막기 위한 안전 장치예요.",
           "Anything over the per-payment or daily limit is blocked. This is the guardrail against a big spend by the AI.",
         )}
       </p>
-      <p className="mt-1.5 text-[11px] text-[var(--color-ink-300)]">
+      <p className="mt-1.5 text-sm text-ink-300">
         {chain.testnet
           ? t(
               "테스트넷에서는 0으로 두면 무제한이에요. 한도는 체인별로 따로 저장돼요.",
@@ -55,7 +60,7 @@ export function LimitsSection({
             )}
       </p>
 
-      <div className="mt-5 space-y-3">
+      <div className="mt-4 space-y-3">
         <LimitGroup
           token="USDC"
           single={s.single_usdc}
@@ -92,24 +97,24 @@ export function AutopaySection({
 }) {
   return (
     <Section
-      icon={<Zap size={13} className="text-[var(--color-accent)]" />}
+      icon={<Zap size={15} className="text-ok" />}
       title={t("자율 결제", "Autopay")}
-      delay={0.04}
+      delay={0.03}
     >
-      <p className="text-[13px] leading-relaxed text-[var(--color-ink-500)]">
+      <p className="text-sm leading-relaxed text-ink-500">
         {t(
           "이 금액 이하의 AI 결제 요청은, 세션을 잠금 해제해 두면 비번 없이 자동 승인돼요. 넘는 금액은 항상 비번을 받아요.",
           "With the session unlocked, AI payments at or under this amount go through without your password. Anything larger always asks.",
         )}
       </p>
-      <p className="mt-1.5 text-[11px] text-[var(--color-ink-300)]">
+      <p className="mt-1.5 text-sm text-ink-300">
         {t(
           "한도를 0으로 두면 자율 결제가 꺼져요(항상 비번). 자율 한도와 신뢰 주소는 체인별로 따로 적용돼요.",
           "Set the limit to 0 to turn autopay off (always ask). The autopay limit and trusted addresses are kept per chain.",
         )}
       </p>
 
-      <div className="mt-5 rounded-[var(--radius-card)] border border-[var(--color-ivory-300)] dark:border-[var(--color-night-700)] px-4 py-4">
+      <div className={cn("mt-4", innerPanel)}>
         <div className="grid grid-cols-2 gap-3">
           <UnitInput
             label={t("자율 한도", "Autopay limit")}
@@ -125,7 +130,7 @@ export function AutopaySection({
             onChange={(v) => onField("auto_lock_mins", v)}
           />
         </div>
-        <p className="mt-2.5 text-[11px] text-[var(--color-ink-300)]">
+        <p className="mt-2.5 text-sm text-ink-500">
           {t(
             "유휴 시간이 지나면 자동으로 다시 잠겨요. 0이면 유휴 잠금 안 함(앱 종료·긴급 잠금 시엔 항상 잠김).",
             "The session locks itself after this much idle time. 0 means no idle lock (quitting the app or the emergency lock still locks it).",
@@ -172,10 +177,12 @@ export function AutopaySection({
           checked={s.auto_trusted_only}
           onToggle={() => onToggle("auto_trusted_only")}
         />
-        <div className="flex items-center justify-between px-4 py-3.5">
+        <div className="flex items-center justify-between px-3.5 py-3">
           <div className="min-w-0 pr-3">
-            <p className="text-[13px] tracking-tight">{t("신뢰 주소", "Trusted addresses")}</p>
-            <p className="mt-0.5 text-[11px] leading-snug text-[var(--color-ink-300)]">
+            <p className="text-md font-medium tracking-tight text-ink-900">
+              {t("신뢰 주소", "Trusted addresses")}
+            </p>
+            <p className="mt-0.5 text-sm leading-snug text-ink-500">
               {trusted === null
                 ? t("불러오는 중…", "Loading…")
                 : trusted.addrs.length === 0
@@ -190,7 +197,7 @@ export function AutopaySection({
             type="button"
             onClick={onOpenTrusted}
             disabled={!trusted || trusted.addrs.length === 0}
-            className="shrink-0 text-[12px] text-[var(--color-accent)] disabled:text-[var(--color-ink-300)] hover:underline transition-colors"
+            className="shrink-0 text-sm font-medium text-ok disabled:text-ink-300 hover:underline transition-colors"
           >
             {t("주소 보기", "View")}
           </button>
@@ -215,19 +222,19 @@ export function NetworkSection({
 }) {
   return (
     <Section
-      icon={<Network size={13} className="text-[var(--color-accent)]" />}
+      icon={<Network size={15} className="text-ok" />}
       title={t("네트워크", "Network")}
-      delay={0.08}
+      delay={0.06}
     >
-      <p className="text-[13px] leading-relaxed text-[var(--color-ink-500)]">
+      <p className="text-sm leading-relaxed text-ink-500">
         {t(
           "잔액·결제가 이뤄지는 블록체인이에요. 메인넷은 실제 자금이 오가고, 테스트넷은 가짜 코인으로 연습해요. 한도·사용액·내역·신뢰 주소는 모두 체인별로 따로 적용돼요.",
           "The blockchain your balance and payments live on. Mainnet moves real funds; the testnet is practice with fake coins. Limits, spending, history, and trusted addresses are all kept per chain.",
         )}
       </p>
       {isLegacyArcChain(currentChainId) && (
-        <div className="mt-3 rounded-[var(--radius-card)] border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5">
-          <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
+        <div className="mt-3 rounded-[var(--radius-control)] bg-danger-tint px-4 py-3">
+          <p className="text-sm leading-relaxed text-ink-900">
             {t(
               "기존 설정이 지원 종료된 Arc 네트워크로 되어 있어 안전을 위해 Base Sepolia(테스트넷)로 동작 중이에요. 아래에서 Base 네트워크를 골라 저장하세요. Arc에 남아 있는 자산은 기존 복구 문구로 Arc를 지원하는 신뢰할 수 있는 지갑에서 확인할 수 있으며, 여러 계정을 썼다면 기존 계정 주소가 일치하는지 확인하세요. 복구 문구를 웹사이트나 AI 대화창에 입력하지 마세요.",
               "Your saved settings still point to Arc, which is no longer supported, so Kura fell back safely to Base Sepolia (testnet). Pick a Base network below and save. Any funds left on Arc can be accessed with your existing recovery phrase in a trusted wallet that supports Arc — if you used multiple accounts, verify the derived account address matches. Never enter your recovery phrase on a website or in an AI chat.",
@@ -235,7 +242,7 @@ export function NetworkSection({
           </p>
         </div>
       )}
-      <div className="mt-4 grid grid-cols-2 gap-2">
+      <div className="mt-4 grid grid-cols-2 gap-2.5">
         {CHAINS.map((c) => {
           const active = c.id === s.chain_id;
           return (
@@ -244,14 +251,16 @@ export function NetworkSection({
               type="button"
               onClick={() => onSelectChain(c.id)}
               className={cn(
-                "rounded-[var(--radius-card)] border px-2 py-3 text-[12px] tracking-tight transition-colors",
+                "rounded-[var(--radius-control)] px-3 py-3.5 text-md tracking-tight transition-colors",
                 active
-                  ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)] font-medium"
-                  : "border-[var(--color-ivory-300)] dark:border-[var(--color-night-700)] text-[var(--color-ink-500)] hover:border-[var(--color-ink-300)]",
+                  ? "bg-ok-tint text-ok font-medium"
+                  : isWindow
+                    ? "bg-surface text-ink-700 hover:bg-surface-hover"
+                    : "bg-bg text-ink-700 hover:bg-surface-hover",
               )}
             >
               {c.name}
-              <span className="block mt-0.5 text-[10px] text-[var(--color-ink-300)]">
+              <span className={cn("block mt-0.5 text-sm", active ? "text-ok" : "text-ink-500")}>
                 {c.testnet ? t("연습용", "Practice") : t("실제 자금", "Real funds")}
               </span>
             </button>
@@ -259,12 +268,12 @@ export function NetworkSection({
         })}
       </div>
       {chain.testnet ? (
-        <p className="mt-2.5 text-[11px] text-[var(--color-ink-300)]">
+        <p className="mt-2.5 text-sm text-ink-500">
           {t("바꾼 뒤 저장을 누르면 적용돼요.", "Press save to apply the change.")}
         </p>
       ) : (
-        <div className="mt-2.5 rounded-[var(--radius-card)] border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5">
-          <p className="text-[11px] leading-relaxed text-amber-600 dark:text-amber-500">
+        <div className="mt-3 rounded-[var(--radius-control)] bg-danger-tint px-4 py-3">
+          <p className="text-sm leading-relaxed text-danger">
             {t(
               "메인넷은 실제 USDC·ETH가 오가요. 운영 예산만 소액 충전하고, 위의 한도를 확인해 두세요. 바꾼 뒤 저장을 누르면 적용돼요.",
               "Mainnet moves real USDC and ETH. Top up only what the agent needs, and check your limits above. Press save to apply the change.",
@@ -305,8 +314,12 @@ export function RpcSection({
 }) {
   const presets = rpcPresets(chain);
   return (
-    <Section icon={<Globe size={13} className="text-[var(--color-accent)]" />} title={t("RPC 서버", "RPC server")} delay={0.12}>
-      <p className="text-[13px] leading-relaxed text-[var(--color-ink-500)]">
+    <Section
+      icon={<Globe size={15} className="text-ok" />}
+      title={t("RPC 서버", "RPC server")}
+      delay={0.09}
+    >
+      <p className="text-sm leading-relaxed text-ink-500">
         {t(
           "잔액 조회·송금에 쓰는 서버예요. 공개 RPC는 내 IP와 지갑 주소를 볼 수 있어요. 프라이버시가 중요하면 본인 키 엔드포인트(Alchemy/노드 등)를 직접 넣으세요.",
           "The server used to read balances and send payments. A public RPC can see your IP and wallet address. If that matters to you, paste your own endpoint (Alchemy, your own node, and so on).",
@@ -323,7 +336,7 @@ export function RpcSection({
             onField("rpc_url", v);
           }
         }}
-        className={cn(inputBase, "mt-4 text-[13px]")}
+        className={cn(inputBase, "mt-4 text-md")}
       >
         {presets.map((p) => (
           <option key={p.label} value={p.url}>
@@ -339,7 +352,7 @@ export function RpcSection({
           placeholder="https://…"
           spellCheck={false}
           autoCapitalize="off"
-          className={cn(inputBase, "mt-2 font-mono text-[12px]")}
+          className={cn(inputBase, "mt-2.5 font-mono text-sm")}
         />
       )}
     </Section>
@@ -356,8 +369,12 @@ export function AppSection({
   onToggleAutostart: () => void;
 }) {
   return (
-    <Section icon={<Power size={13} className="text-[var(--color-accent)]" />} title={t("앱", "App")} delay={0.16}>
-      <p className="text-[13px] leading-relaxed text-[var(--color-ink-500)]">
+    <Section
+      icon={<Power size={15} className="text-ok" />}
+      title={t("앱", "App")}
+      delay={0.12}
+    >
+      <p className="text-sm leading-relaxed text-ink-500">
         {t(
           "창을 닫아도 앱은 종료되지 않고 백그라운드에서 결제 요청을 받아요. 완전히 끄려면 ⌘Q를 누르세요.",
           "Closing the window doesn't quit Kura — it keeps taking payment requests in the background. Press ⌘Q to quit for real.",

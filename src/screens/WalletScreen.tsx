@@ -1,4 +1,4 @@
-// 지갑 메인 화면 — 잔액·받기·보내기 카드, 하위 화면 전환 및 승인 모달·투어 오버레이.
+// 지갑 메인 화면 — 잔액·받기·보내기 카드, 큰 창 64px 아이콘 레일 및 하위 화면 전환, 승인 모달·투어 오버레이.
 
 import { useCallback, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
@@ -8,6 +8,7 @@ import { ChainProvider } from "@/lib/chain";
 import { useCopy } from "@/lib/useCopy";
 import { clearWelcomePending, isWelcomePending } from "@/lib/welcome";
 import { shell, ActionButton } from "@/components/ui";
+import { WindowHomeLayout, WindowShell, type AppTab } from "@/components/WindowShell";
 import { AccountSheet } from "@/components/AccountSheet";
 import { BalanceCard } from "@/components/BalanceCard";
 import { ReceiveCard } from "@/components/ReceiveCard";
@@ -34,21 +35,21 @@ export function WalletScreen({
   accounts,
   active,
   onAccountsChange,
+  sidePanel,
 }: {
   address: string;
   initialBackedUp: boolean;
   accounts: Account[];
   active: number;
   onAccountsChange: (status: WalletStatus) => void;
+  /** 큰 창 홈의 우측 보조 패널(320px) 확장 슬롯. */
+  sidePanel?: React.ReactNode;
 }) {
+  const [tab, setTab] = useState<AppTab>("home");
   const [mode, setMode] = useState<Mode>("balance");
   const [showAccounts, setShowAccounts] = useState(false);
-  const [showBackup, setShowBackup] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
-  const [showHelp, setShowHelp] = useState(false);
-  const [showConnect, setShowConnect] = useState(false);
   const [showUnlock, setShowUnlock] = useState(false);
+  const [settingsBusy, setSettingsBusy] = useState(false);
   // 환영 투어를 메인 화면 위 오버레이로 띄워 투어 중에도 결제 폴링·하트비트·승인 모달을 유지한다.
   const [showTour, setShowTour] = useState(() => isWelcomePending(address));
   const [copied, copy] = useCopy();
@@ -74,6 +75,27 @@ export function WalletScreen({
     sendBusy,
     onResetMode: closeSend,
   });
+
+  const navigate = useCallback(
+    (next: AppTab) => {
+      if (sendBusy.current || settingsBusy) return;
+      if (tab === "settings" && next !== "settings") {
+        state.loadLimits();
+        notifySync();
+      }
+      if (tab === "connect" && next !== "connect") {
+        state.loadReady();
+      }
+      if (next === "history") {
+        state.setHistoryPage(HISTORY_PAGE);
+      }
+      if (next === "home") {
+        setMode("balance");
+      }
+      setTab(next);
+    },
+    [tab, settingsBusy, state],
+  );
 
   const account: Account =
     accounts.find((a) => a.index === active) ?? { index: active, address, label: "" };
@@ -116,153 +138,158 @@ export function WalletScreen({
     </ChainProvider>
   );
 
-  if (showBackup) {
-    return withModal(
-      <BackupFlow
-        mode="review"
-        onComplete={() => {
-          state.setBackedUp(true);
-          setShowBackup(false);
-          notifySync();
-        }}
-        onExit={() => setShowBackup(false)}
-      />,
-    );
-  }
+  const renderTabContent = () => {
+    if (tab === "backup") {
+      return (
+        <BackupFlow
+          mode="review"
+          onComplete={() => {
+            state.setBackedUp(true);
+            setTab("home");
+            notifySync();
+          }}
+          onExit={() => navigate("home")}
+        />
+      );
+    }
 
-  if (showSettings) {
-    return withModal(
-      <SettingsScreen
-        current={state.settings}
-        spend={state.spend}
-        update={state.update}
-        onClose={() => {
-          setShowSettings(false);
-          state.loadLimits();
-          notifySync();
-        }}
-      />,
-    );
-  }
+    if (tab === "settings") {
+      return (
+        <SettingsScreen
+          current={state.settings}
+          spend={state.spend}
+          update={state.update}
+          onBusyChange={setSettingsBusy}
+          onSaved={() => {
+            state.loadLimits();
+            notifySync();
+          }}
+          onClose={() => navigate("home")}
+        />
+      );
+    }
 
-  if (showHistory) {
-    return withModal(
-      <HistoryScreen
-        entries={state.history}
-        error={state.historyError}
-        onRetry={state.retryHistory}
-        onMore={
-          state.history && state.history.length >= state.historyLimit
-            ? () => state.setHistoryPage(state.historyLimit + HISTORY_PAGE)
-            : undefined
-        }
-        onClose={() => setShowHistory(false)}
-      />,
-    );
-  }
+    if (tab === "history") {
+      return (
+        <HistoryScreen
+          entries={state.history}
+          error={state.historyError}
+          onRetry={state.retryHistory}
+          onMore={
+            state.history && state.history.length >= state.historyLimit
+              ? () => state.setHistoryPage(state.historyLimit + HISTORY_PAGE)
+              : undefined
+          }
+          onClose={() => navigate("home")}
+        />
+      );
+    }
 
-  if (showHelp) {
-    return withModal(<HelpScreen onClose={() => setShowHelp(false)} />);
-  }
+    if (tab === "help") {
+      return <HelpScreen onClose={() => navigate("home")} />;
+    }
 
-  if (showConnect) {
-    return withModal(
-      <ConnectScreen
-        agent={state.agent}
-        ready={state.ready}
-        onClose={() => {
-          setShowConnect(false);
-          state.loadReady();
-        }}
-      />,
-    );
-  }
+    if (tab === "connect") {
+      return (
+        <ConnectScreen
+          agent={state.agent}
+          ready={state.ready}
+          onClose={() => navigate("home")}
+        />
+      );
+    }
 
-  return withModal(
-    <main className={shell}>
-      <WalletHeader
-        account={account}
-        chain={state.chain}
-        locked={state.locked}
-        backedUp={state.backedUp}
-        agent={state.agent}
-        ready={state.ready}
-        pending={state.pending}
-        session={state.session}
-        settings={state.settings}
-        settingsBroken={state.settingsBroken}
-        update={state.update}
-        unlessSending={unlessSending}
-        onOpenAccounts={() => setShowAccounts(true)}
-        onOpenHelp={() => setShowHelp(true)}
-        onToggleLock={state.toggleLock}
-        onOpenHistory={() => {
-          state.setHistoryPage(HISTORY_PAGE);
-          setShowHistory(true);
-        }}
-        onOpenBackup={() => setShowBackup(true)}
-        onOpenSettings={() => setShowSettings(true)}
-        onOpenConnect={() => setShowConnect(true)}
-        onOpenUnlock={() => setShowUnlock(true)}
-        onLockSession={state.lockSession}
+    return null;
+  };
+
+  const homeHeader = (
+    <WalletHeader
+      account={account}
+      chain={state.chain}
+      locked={state.locked}
+      backedUp={state.backedUp}
+      agent={state.agent}
+      ready={state.ready}
+      pending={state.pending}
+      session={state.session}
+      settings={state.settings}
+      settingsBroken={state.settingsBroken}
+      update={state.update}
+      unlessSending={unlessSending}
+      onOpenAccounts={() => setShowAccounts(true)}
+      onOpenHelp={() => navigate("help")}
+      onToggleLock={state.toggleLock}
+      onOpenHistory={() => navigate("history")}
+      onOpenBackup={() => navigate("backup")}
+      onOpenSettings={() => navigate("settings")}
+      onOpenConnect={() => navigate("connect")}
+      onOpenUnlock={() => setShowUnlock(true)}
+      onLockSession={state.lockSession}
+    />
+  );
+
+  const homeMain = (
+    <div className={isWindow ? "w-full" : "w-full max-w-md"}>
+      <AnimatePresence mode="wait">
+        {mode === "balance" && (
+          <BalanceCard
+            key="balance"
+            address={address}
+            copied={copied}
+            onCopy={() => copy(address)}
+            balances={state.balances}
+            balanceError={state.balanceError}
+            refreshing={state.refreshing}
+            onRefresh={state.refreshBalances}
+          />
+        )}
+        {mode === "receive" && (
+          <ReceiveCard key="receive" address={address} onClose={() => setMode("balance")} />
+        )}
+        {mode === "send" && (
+          <SendCard
+            key="send"
+            usdcBalance={state.balances?.usdc}
+            ethBalance={state.balances?.eth}
+            settings={state.settings}
+            spend={state.spend}
+            account={active}
+            onBusy={onSendBusy}
+            onClose={closeSend}
+            onSent={() => {
+              setMode("balance");
+              void state.refreshBalances();
+              state.loadLimits();
+              state.loadHistory();
+              notifySync();
+            }}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+
+  const homeActions = (
+    <div className={isWindow ? "w-full grid grid-cols-2 gap-3" : "w-full max-w-md grid grid-cols-2 gap-3"}>
+      <ActionButton
+        icon={<ArrowDownLeft size={16} />}
+        label={t("받기", "Receive")}
+        onClick={() => setMode(mode === "receive" ? "balance" : "receive")}
+        active={mode === "receive"}
+        disabled={sending}
       />
+      <ActionButton
+        icon={<ArrowUpRight size={16} />}
+        label={t("보내기", "Send")}
+        onClick={() => setMode(mode === "send" ? "balance" : "send")}
+        active={mode === "send"}
+        disabled={state.locked || sending}
+      />
+    </div>
+  );
 
-      <div className="w-full max-w-md">
-        <AnimatePresence mode="wait">
-          {mode === "balance" && (
-            <BalanceCard
-              key="balance"
-              address={address}
-              copied={copied}
-              onCopy={() => copy(address)}
-              balances={state.balances}
-              balanceError={state.balanceError}
-              refreshing={state.refreshing}
-              onRefresh={state.refreshBalances}
-            />
-          )}
-          {mode === "receive" && (
-            <ReceiveCard key="receive" address={address} onClose={() => setMode("balance")} />
-          )}
-          {mode === "send" && (
-            <SendCard
-              key="send"
-              usdcBalance={state.balances?.usdc}
-              ethBalance={state.balances?.eth}
-              settings={state.settings}
-              spend={state.spend}
-              account={active}
-              onBusy={onSendBusy}
-              onClose={closeSend}
-              onSent={() => {
-                setMode("balance");
-                void state.refreshBalances();
-                state.loadLimits();
-                state.loadHistory();
-                notifySync();
-              }}
-            />
-          )}
-        </AnimatePresence>
-      </div>
-
-      <div className="w-full max-w-md grid grid-cols-2 gap-3">
-        <ActionButton
-          icon={<ArrowDownLeft size={16} />}
-          label={t("받기", "Receive")}
-          onClick={() => setMode(mode === "receive" ? "balance" : "receive")}
-          active={mode === "receive"}
-          disabled={sending}
-        />
-        <ActionButton
-          icon={<ArrowUpRight size={16} />}
-          label={t("보내기", "Send")}
-          onClick={() => setMode(mode === "send" ? "balance" : "send")}
-          active={mode === "send"}
-          disabled={state.locked || sending}
-        />
-      </div>
-
+  const homeModals = (
+    <>
       <AnimatePresence>
         {showUnlock && (
           <UnlockSessionModal
@@ -286,6 +313,47 @@ export function WalletScreen({
           />
         )}
       </AnimatePresence>
+    </>
+  );
+
+  if (isWindow) {
+    const subContent = renderTabContent();
+    return withModal(
+      <>
+        <WindowShell
+          activeTab={tab}
+          locked={state.locked}
+          backedUp={state.backedUp}
+          agentConnected={state.agent.connected}
+          hasUpdate={Boolean(state.update.info && !state.update.bannerHidden)}
+          sending={sending || settingsBusy}
+          onSelectTab={navigate}
+          onToggleLock={state.toggleLock}
+        >
+          {subContent ?? (
+            <WindowHomeLayout sidePanel={sidePanel}>
+              {homeHeader}
+              {homeMain}
+              {homeActions}
+            </WindowHomeLayout>
+          )}
+        </WindowShell>
+        {homeModals}
+      </>,
+    );
+  }
+
+  const subContent = renderTabContent();
+  if (subContent) {
+    return withModal(subContent);
+  }
+
+  return withModal(
+    <main className={shell}>
+      {homeHeader}
+      {homeMain}
+      {homeActions}
+      {homeModals}
     </main>,
   );
 }

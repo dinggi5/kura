@@ -1,67 +1,67 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 228" width="860" height="228" role="img" aria-label="Kura System Architecture">
   <title>Kura System Architecture</title>
   <defs>
-    <marker id="arrow-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#1A1A19" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <marker id="arrow-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#3182F6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
     <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#8A8A85" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#6E6E73" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
     <style>
       .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-      .title { font-size: 14px; font-weight: 700; fill: #1A1A19; }
+      .title { font-size: 14px; font-weight: 700; fill: #1D1D1F; }
       .title-white { font-size: 14.5px; font-weight: 700; fill: #FFFFFF; }
       .sub { font-size: 11.5px; font-weight: 400; fill: #6E6E73; }
-      .sub-white { font-size: 11.5px; font-weight: 400; fill: #D4D4CE; }
+      .sub-white { font-size: 11.5px; font-weight: 400; fill: #E8F3FF; }
       .label { font-size: 11px; font-weight: 500; fill: #6E6E73; }
-      .label-ink { font-size: 11px; font-weight: 600; fill: #1A1A19; }
+      .label-ok { font-size: 11px; font-weight: 600; fill: #3182F6; }
     </style>
   </defs>
 
-  <rect x="0.5" y="0.5" width="859" height="227" rx="14" fill="#FFFFFF" stroke="#E4E4E0" stroke-width="1"/>
+  <rect x="0.5" y="0.5" width="859" height="227" rx="16" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1"/>
 
   <!-- Node 1: AI Agent -->
-  <rect x="20" y="28" width="136" height="68" rx="12" fill="#FFFFFF" stroke="#E4E4E0" stroke-width="1.4"/>
+  <rect x="20" y="28" width="136" height="68" rx="12" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1.4"/>
   <text x="88" y="57" text-anchor="middle" class="font title">AI Agent</text>
   <text x="88" y="77" text-anchor="middle" class="font sub">Claude · MCP Apps</text>
 
   <!-- Arrow 1 -> 2 -->
-  <line x1="156" y1="62" x2="210" y2="62" stroke="#8A8A85" stroke-width="1.5" marker-end="url(#arrow-muted)"/>
+  <line x1="156" y1="62" x2="210" y2="62" stroke="#6E6E73" stroke-width="1.5" marker-end="url(#arrow-muted)"/>
   <text x="183" y="52" text-anchor="middle" class="font label">MCP</text>
 
   <!-- Node 2: kura-mcp -->
-  <rect x="214" y="28" width="152" height="68" rx="12" fill="#FFFFFF" stroke="#E4E4E0" stroke-width="1.4"/>
+  <rect x="214" y="28" width="152" height="68" rx="12" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1.4"/>
   <text x="290" y="57" text-anchor="middle" class="font title">kura-mcp</text>
   <text x="290" y="77" text-anchor="middle" class="font sub">402 Relay · No Keys</text>
 
   <!-- Arrow 2 <-> 3 -->
-  <line x1="370" y1="62" x2="444" y2="62" stroke="#1A1A19" stroke-width="1.7" marker-start="url(#arrow-ink)" marker-end="url(#arrow-ink)"/>
-  <text x="407" y="51" text-anchor="middle" class="font label-ink">Request · Sign</text>
+  <line x1="370" y1="62" x2="444" y2="62" stroke="#3182F6" stroke-width="1.7" marker-start="url(#arrow-ok)" marker-end="url(#arrow-ok)"/>
+  <text x="407" y="51" text-anchor="middle" class="font label-ok">Request · Sign</text>
 
   <!-- Node 3: Kura.app -->
-  <rect x="448" y="24" width="190" height="76" rx="14" fill="#1A1A19"/>
+  <rect x="448" y="24" width="190" height="76" rx="14" fill="#3182F6"/>
   <text x="543" y="55" text-anchor="middle" class="font title-white">Kura.app</text>
   <text x="543" y="76" text-anchor="middle" class="font sub-white">Keys · Limits · Approval</text>
 
   <!-- Arrow 3 -> 4 -->
-  <line x1="638" y1="62" x2="704" y2="62" stroke="#1A1A19" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-ink)"/>
-  <text x="671" y="51" text-anchor="middle" class="font label-ink">Confirm</text>
+  <line x1="638" y1="62" x2="704" y2="62" stroke="#3182F6" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-ok)"/>
+  <text x="671" y="51" text-anchor="middle" class="font label-ok">Confirm</text>
 
   <!-- Node 4: Base -->
-  <rect x="708" y="28" width="132" height="68" rx="12" fill="#F9F9F7" stroke="#D8D8D2" stroke-width="1.4"/>
+  <rect x="708" y="28" width="132" height="68" rx="12" fill="#F5F5F7" stroke="#E5E5EA" stroke-width="1.4"/>
   <text x="774" y="57" text-anchor="middle" class="font title">Base</text>
   <text x="774" y="77" text-anchor="middle" class="font sub">USDC · EIP-3009</text>
 
   <!-- Arrow 2 <-> 5 -->
-  <line x1="290" y1="100" x2="290" y2="144" stroke="#8A8A85" stroke-width="1.5" marker-start="url(#arrow-muted)" marker-end="url(#arrow-muted)"/>
+  <line x1="290" y1="100" x2="290" y2="144" stroke="#6E6E73" stroke-width="1.5" marker-start="url(#arrow-muted)" marker-end="url(#arrow-muted)"/>
   <text x="302" y="126" text-anchor="start" class="font label">x402 Payment · Data</text>
 
   <!-- Node 5: Seller Server -->
-  <rect x="214" y="148" width="152" height="58" rx="12" fill="#FFFFFF" stroke="#E4E4E0" stroke-width="1.4"/>
+  <rect x="214" y="148" width="152" height="58" rx="12" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1.4"/>
   <text x="290" y="173" text-anchor="middle" class="font title">Seller API</text>
   <text x="290" y="191" text-anchor="middle" class="font sub">Exa · AiSpace etc.</text>
 
   <!-- Arrow 5 -> 4 -->
-  <path d="M 366 177 L 774 177 L 774 100" fill="none" stroke="#8A8A85" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow-muted)"/>
+  <path d="M 366 177 L 774 177 L 774 100" fill="none" stroke="#6E6E73" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow-muted)"/>
   <text x="570" y="168" text-anchor="middle" class="font label">Facilitator On-Chain Settlement (Gasless)</text>
 </svg>
