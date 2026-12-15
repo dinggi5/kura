@@ -156,8 +156,19 @@ export function useWalletState({
     }
   }, [address]);
 
+  const settingsSeq = useRef(0);
+  const applySettings = useCallback((next: Settings) => {
+    settingsSeq.current += 1;
+    setSettings(next);
+    setSettingsBroken(false);
+  }, []);
   const loadLimits = useCallback(() => {
-    invoke<Settings>("get_settings").then(setSettings).catch(() => {});
+    const seq = ++settingsSeq.current;
+    invoke<Settings>("get_settings")
+      .then((res) => {
+        if (settingsSeq.current === seq) setSettings(res);
+      })
+      .catch(() => {});
     invoke<boolean>("settings_file_broken").then(setSettingsBroken).catch(() => {});
     // 사용액 장부 조회 실패 시 남은 한도가 가득 찬 것처럼 보이지 않도록 null 로 둔다.
     invoke<SpendView>("get_today_spend").then(setSpend).catch(() => setSpend(null));
@@ -363,33 +374,12 @@ export function useWalletState({
   }, []);
 
   return {
-    balances,
-    balanceError,
-    refreshing,
-    refreshBalances,
-    backedUp,
-    setBackedUp,
-    settings,
-    settingsBroken,
-    spend,
-    loadLimits,
-    locked,
-    toggleLock,
-    history,
-    historyError,
-    historyLimit,
-    loadHistory,
-    retryHistory,
-    setHistoryPage,
-    update,
-    pending,
-    setPending,
-    agent,
-    ready,
-    loadReady,
-    session,
-    unlockSession,
-    lockSession,
-    chain,
+    balances, balanceError, refreshing, refreshBalances,
+    backedUp, setBackedUp,
+    settings, applySettings, settingsBroken, spend, loadLimits,
+    locked, toggleLock,
+    history, historyError, historyLimit, loadHistory, retryHistory, setHistoryPage,
+    update, pending, setPending, agent, ready, loadReady,
+    session, unlockSession, lockSession, chain,
   };
 }

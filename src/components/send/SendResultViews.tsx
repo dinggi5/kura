@@ -4,7 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { motion } from "framer-motion";
 import { AlertTriangle, Check, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { fmtAmount } from "@/lib/format";
+import { fmtExact } from "@/lib/format";
 import { primaryBtn, secondaryBtn } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
@@ -30,7 +30,7 @@ export function SendDoneView({ amount, token, txHash, explorerName, explorerTx, 
       </motion.div>
       <p className="mt-4 text-lg font-semibold tracking-tight text-ink-900">{t("전송 완료", "Sent")}</p>
       <p className="mt-1 flex items-baseline gap-1 text-md text-ink-500 num">
-        {fmtAmount(amount, 6)} {token}
+        {fmtExact(amount)} {token}
       </p>
 
       <button
@@ -56,7 +56,7 @@ export function SendUnknownView({ amount, token, txHash, explorerName, explorerT
         {t("보냈는지 아직 몰라요", "Not sure it went out yet")}
       </p>
       <p className="mt-1 text-md text-ink-500 num">
-        {fmtAmount(amount, 6)} {token}
+        {fmtExact(amount)} {token}
       </p>
       <p className="mt-4 text-center text-sm leading-relaxed text-ink-500">
         {t(
@@ -64,7 +64,7 @@ export function SendUnknownView({ amount, token, txHash, explorerName, explorerT
           "It may have gone through. Check History or the explorer before sending again.",
         )}
       </p>
-      <p className="mt-2 font-mono text-sm text-ink-300 break-all text-center">{txHash}</p>
+      <p className="mt-2 font-mono text-sm text-ink-500 break-all text-center">{txHash}</p>
 
       <button
         type="button"

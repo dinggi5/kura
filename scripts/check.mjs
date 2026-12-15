@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // 저장소 전체 검사 — `npm run check` (`--lint` / `--test` 모드 지원)
-// 핵심 문서 → 디자인 규칙 → 프런트 빌드 → kura-shared·kura-mcp(clippy/test) → 사이드카·mcpb → src-tauri(clippy/test)
+// 핵심 문서 → 디자인 규칙(AST) → 프런트 빌드 → kura-shared·kura-mcp(clippy/test) → 사이드카·mcpb → src-tauri(clippy/test)
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkDesign } from "./check-design.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 process.chdir(root);
@@ -37,18 +38,6 @@ function isFile(p) {
   } catch {
     return false;
   }
-}
-
-function walkFiles(dir, exts, out = []) {
-  for (const ent of readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, ent.name);
-    if (ent.isDirectory()) {
-      walkFiles(full, exts, out);
-    } else if (ent.isFile() && exts.some((e) => ent.name.endsWith(e))) {
-      out.push(full);
-    }
-  }
-  return out;
 }
 
 /** GitHub 스타일 헤딩 앵커 슬러그 생성(중복 시 -1, -2 접미). */
@@ -154,155 +143,15 @@ function checkDocs() {
   }
 }
 
-/** 줄 번호를 보존하며 블록·한 줄 주석만 제거한다(URL의 `://` 는 보존). */
-function stripCommentsPreserveLines(src) {
-  const noBlock = src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
-  return noBlock
-    .split(/\r?\n/)
-    .map((line) => line.replace(/(^|[\s;({\[,])\/\/.*$/, "$1"))
-    .join("\n");
-}
-
-function checkDesign() {
-  step("디자인 규칙 검사: 글자 크기 3단계+hero · 시맨틱 토큰 · 목록 구분선 금지");
-  const errors = [];
-
-  const appCssPath = path.join(root, "src", "App.css");
-  const appCss = stripCommentsPreserveLines(readFileSync(appCssPath, "utf8"));
-  const requiredTokens = [
-    "--color-bg",
-    "--color-surface",
-    "--color-line",
-    "--color-ok",
-    "--color-ok-hover",
-    "--color-ok-tint",
-    "--color-ok-fg",
-    "--color-danger",
-    "--text-sm",
-    "--text-md",
-    "--text-lg",
-    "--text-hero",
-  ];
-  for (const tok of requiredTokens) {
-    if (!appCss.includes(`${tok}:`)) {
-      errors.push(`src/App.css: 필수 디자인 토큰 누락 (${tok})`);
-    }
-  }
-  if (/--color-(?:ivory-\d+|accent(?:-hover)?)\b/.test(appCss)) {
-    errors.push("src/App.css: 구 레거시 토큰(--color-ivory-* / --color-accent*)이 남아 있습니다");
-  }
-  // @media (prefers-color-scheme: dark) 블록만 중괄호 깊이로 정확히 추출해 동기화를 검증한다.
-  let darkBlock = "";
-  const darkHeader = /@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{/g;
-  let dm;
-  while ((dm = darkHeader.exec(appCss)) !== null) {
-    let depth = 1;
-    let pos = dm.index + dm[0].length;
-    while (pos < appCss.length && depth > 0) {
-      if (appCss[pos] === "{") depth += 1;
-      else if (appCss[pos] === "}") depth -= 1;
-      pos += 1;
-    }
-    darkBlock += appCss.slice(dm.index, pos) + "\n";
-  }
-  for (const tok of [
-    "--color-bg",
-    "--color-surface",
-    "--color-line",
-    "--color-ok",
-    "--color-ok-hover",
-    "--color-ok-tint",
-    "--color-ok-fg",
-    "--color-danger",
-  ]) {
-    if (!darkBlock.includes(`${tok}:`)) {
-      errors.push(`src/App.css: 다크 모드 토큰 동기화 누락 (${tok})`);
-    }
-  }
-  for (const cssFull of walkFiles(path.join(root, "src"), [".css"])) {
-    if (cssFull === appCssPath) continue;
-    const rel = path.relative(root, cssFull);
-    const cssText = stripCommentsPreserveLines(readFileSync(cssFull, "utf8"));
-    if (/#[0-9a-fA-F]{3,8}\b/.test(cssText)) {
-      errors.push(`${rel}: App.css 외 CSS 파일에서 hex 색상 직접 사용 금지`);
-    }
-    if (/\bfont-size\s*:\s*\d/.test(cssText)) {
-      errors.push(`${rel}: App.css 외 CSS 파일에서 임의 font-size 직접 지정 금지`);
-    }
-  }
-
-  const paletteNames =
-    "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black";
-  const colorPrefixes =
-    "bg|text|border|ring|divide|outline|fill|stroke|from|via|to|accent|caret|decoration|placeholder";
-
-  const rules = [
-    {
-      name: "임의 글자 크기 금지 (text-sm · text-md · text-lg · text-hero 만 허용)",
-      re: /(?<![A-Za-z0-9_-])(?:[a-z0-9-\[\]]+:)*text-\[\s*(?:\d|\.)[^\]\s]*\]/g,
-    },
-    {
-      name: "허용 외 글자 크기 금지 (text-sm · text-md · text-lg · text-hero 만 허용)",
-      re: /(?<![A-Za-z0-9_-])(?:[a-z0-9-\[\]]+:)*text-(?:xs|base|[2-9]?xl)(?![A-Za-z0-9_-])/g,
-    },
-    {
-      name: "인라인 fontSize 스타일 금지",
-      re: /\bfontSize\s*:/g,
-    },
-    {
-      name: "Tailwind 기본 팔레트 색상 직접 사용 금지 (시맨틱 토큰 사용 필요)",
-      re: new RegExp(
-        `(?<![A-Za-z0-9_-])(?:[a-z0-9-\\[\\]]+:)*(?:${colorPrefixes})-(?:${paletteNames})(?:-\\d{2,3})?(?:/\\d{1,3})?(?![A-Za-z0-9_-])`,
-        "g",
-      ),
-    },
-    {
-      name: "임의 색상(hex·rgb·hsl·oklch) 직접 사용 금지",
-      re: /(?<![A-Za-z0-9_-])(?:[a-z0-9-\[\]]+:)*(?:bg|text|border|ring|divide|outline|fill|stroke)-\[\s*(?:#|rgba?\(|hsla?\(|oklch\()[^\]\s]*\]/gi,
-    },
-    {
-      name: "스타일·속성 내 색상 리터럴 직접 사용 금지",
-      re: /\b(?:color|background|backgroundColor|fgColor|bgColor|fill|stroke)\s*[:=]\s*["']\s*(?:#[0-9a-fA-F]{3,8}|(?:rgba?|hsla?|oklch)\([^"']*\)?)["']/gi,
-    },
-    {
-      name: "구 레거시 토큰(--color-ivory-* · --color-accent*) 참조 금지",
-      re: /--color-(?:ivory-\d+|accent(?:-hover)?)\b/g,
-    },
-    {
-      name: "목록 구분선(divide-y · divide-x) 금지 (여백·배경 위계 사용 필요)",
-      re: /(?<![A-Za-z0-9_-])(?:[a-z0-9-\[\]]+:)*divide-[xy](?:-\d+|-\[[^\]]+\]|-reverse)?(?![A-Za-z0-9_-])/g,
-    },
-  ];
-
-  const srcFiles = walkFiles(path.join(root, "src"), [".ts", ".tsx"]);
-  for (const full of srcFiles) {
-    const rel = path.relative(root, full);
-    const lines = stripCommentsPreserveLines(readFileSync(full, "utf8")).split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      for (const rule of rules) {
-        rule.re.lastIndex = 0;
-        let m;
-        while ((m = rule.re.exec(line)) !== null) {
-          errors.push(`${rel}:${i + 1}: ${rule.name} → \`${m[0]}\``);
-        }
-      }
-    }
-  }
-
-  if (errors.length > 0) {
-    console.error(errors.join("\n"));
-    process.exit(1);
-  }
-}
-
 const sharedDir = path.join(root, "packages", "kura-shared");
 const mcpDir = path.join(root, "kura-mcp");
 const tauriDir = path.join(root, "src-tauri");
 
 if (!testOnly) {
   checkDocs();
-  checkDesign();
+
+  step("디자인 규칙 검사: 글자 크기 3단계+hero · 시맨틱 토큰 · 목록 구분선 금지");
+  checkDesign(root);
 
   step("프런트엔드 타입 검사 및 빌드 (tsc · vite build)");
   run("npm", ["run", "build"]);

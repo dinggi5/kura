@@ -1,8 +1,37 @@
 // 공용 UI 프리미티브 — 절제된 색면·여백 위계와 3단계 타이포(text-sm · text-md · text-lg) 토큰을 공유한다.
 
+import { useEffect, useRef } from "react";
 import { Bot, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+
+/** 모달 열림 시 초기 포커스·Escape 닫기·닫힘 후 이전 포커스 복원을 처리한다. */
+export function useDialogFocus(onEscape?: () => void) {
+  const ref = useRef<HTMLElement>(null);
+  const escRef = useRef(onEscape);
+  escRef.current = onEscape;
+
+  useEffect(() => {
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const el = ref.current;
+    if (el && !el.contains(document.activeElement)) {
+      el.focus();
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && escRef.current) {
+        e.preventDefault();
+        escRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (prev && prev.isConnected) prev.focus();
+    };
+  }, []);
+
+  return ref;
+}
 
 // 팝오버는 투명 창이라 셸에서 둥근 모서리 바탕을 칠하고, 큰 창 단독 화면(초기 설정 등)은 여백으로 중앙 배치한다.
 export const shell = cn(
@@ -119,7 +148,7 @@ export function CloseButton({ onClose }: { onClose: () => void }) {
       onClick={onClose}
       className={cn(
         "absolute top-4 right-4 p-1.5 rounded-full",
-        "text-ink-300 hover:text-ink-700 hover:bg-surface-hover",
+        "text-ink-500 hover:text-ink-900 hover:bg-surface-hover",
         "transition-colors duration-[var(--duration-base)]",
       )}
       aria-label={t("닫기", "Close")}
@@ -269,36 +298,36 @@ export function AgentBadge({
             "No AI is connected to this app yet. Tap to connect in one step.",
           );
   const className = cn(
-    "inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-pill)]",
+    "inline-flex max-w-full min-w-0 items-center gap-1.5 px-3 py-1 rounded-[var(--radius-pill)]",
     "text-sm tracking-tight select-none",
     "transition-colors duration-[var(--duration-base)]",
     state === "live"
       ? "bg-ok-tint text-ok font-medium"
-      : state === "ready"
-        ? "bg-surface text-ink-500"
-        : "bg-surface text-ink-500",
+      : "bg-surface text-ink-500",
     onClick && "cursor-pointer hover:bg-ok-tint hover:text-ok",
   );
   const inner = (
     <>
-      <Bot size={13} />
+      <Bot size={13} className="shrink-0" />
       {state === "live" ? (
         <>
-          <span>{t(`${name} 쓰는 중`, `${name} in use`)}</span>
-          <span className="relative flex w-1.5 h-1.5" aria-hidden>
+          <span className="truncate">{t(`${name} 쓰는 중`, `${name} in use`)}</span>
+          <span className="relative flex w-1.5 h-1.5 shrink-0" aria-hidden>
             <span className="absolute inline-flex w-full h-full rounded-full bg-ok opacity-60 animate-ping" />
             <span className="relative inline-flex w-1.5 h-1.5 rounded-full bg-ok" />
           </span>
         </>
       ) : state === "ready" ? (
         <>
-          <span className="inline-flex w-1.5 h-1.5 rounded-full bg-ok opacity-75" aria-hidden />
-          <span>{t("준비됨 · Claude를 켜면 자동으로 붙어요", "Ready · attaches when you open Claude")}</span>
+          <span className="inline-flex w-1.5 h-1.5 shrink-0 rounded-full bg-ok opacity-75" aria-hidden />
+          <span className="truncate">
+            {t("준비됨 · Claude를 켜면 자동으로 붙어요", "Ready · attaches when you open Claude")}
+          </span>
         </>
       ) : (
         <>
-          <span>{t("AI 연결 필요", "Connect an AI")}</span>
-          <ChevronRight size={13} aria-hidden />
+          <span className="truncate">{t("AI 연결 필요", "Connect an AI")}</span>
+          <ChevronRight size={13} className="shrink-0" aria-hidden />
         </>
       )}
     </>
