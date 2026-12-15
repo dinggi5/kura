@@ -4,6 +4,7 @@
 
 mod accounts;
 mod crypto;
+pub(crate) mod identity;
 mod storage;
 #[cfg(test)]
 mod tests;

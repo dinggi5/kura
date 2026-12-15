@@ -1,0 +1,248 @@
+use super::*;
+use crate::store::test_dir;
+use std::env;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::thread;
+
+const ROLE: &str = "KURA_APPLOCK_HELPER_ROLE";
+const ROOT: &str = "KURA_APPLOCK_HELPER_ROOT";
+const TIMEOUT: Duration = Duration::from_secs(4);
+
+fn policy(wait_ms: u64) -> LockPolicy {
+    LockPolicy {
+        wait: Duration::from_millis(wait_ms),
+        poll: Duration::from_millis(25),
+    }
+}
+
+fn wait_until(label: &str, mut ready: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !ready() {
+        assert!(start.elapsed() < TIMEOUT, "시간 초과: {label}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn signal(dir: &Path, name: &str) {
+    fs::write(dir.join(name), []).unwrap();
+}
+
+fn wait_for(dir: &Path, name: &str) {
+    wait_until(name, || dir.join(name).exists());
+}
+
+fn spawn(dir: &Path, role: &str) -> Child {
+    Command::new(env::current_exe().unwrap())
+        .args(["--exact", "app_lock::tests::lock_helper", "--nocapture"])
+        .env(ROLE, role)
+        .env(ROOT, dir)
+        .env("HOME", dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+struct Worker(Child);
+
+impl Worker {
+    fn start(dir: &Path, role: &str) -> Self {
+        let worker = Self(spawn(dir, role));
+        let status = if role == "old" || role == "restart" {
+            "HELD"
+        } else {
+            "WAITING"
+        };
+        wait_for(dir, &format!("{role}.{status}"));
+        worker
+    }
+
+    fn finish(&mut self) {
+        wait_until("프로세스 종료", || {
+            self.0.try_wait().unwrap().is_some_and(|status| {
+                assert!(status.success(), "{status}");
+                true
+            })
+        });
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        if let Ok(None) = self.0.try_wait() {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+#[test]
+fn lock_helper() {
+    let Ok(role) = env::var(ROLE) else {
+        return;
+    };
+    let dir = PathBuf::from(env::var_os(ROOT).unwrap());
+    assert_eq!(dir.parent(), Some(env::temp_dir().as_path()));
+    let wallet = dir.join(".jigap");
+    assert_eq!(jigap_dir().unwrap(), wallet);
+    let notify = |status: &str| signal(&dir, &format!("{role}.{status}"));
+    if role == "old" || role == "restart" {
+        assert!(!app_lock_held());
+        let report = acquire_with_policy(policy(0));
+        assert_eq!(report.outcome, AppLockOutcome::Held);
+        assert_eq!(report.attempts, 1);
+        assert!(app_lock_held());
+        notify("HELD");
+        if role == "restart" {
+            // 새 프로세스가 잠금을 시도한 뒤 부모가 먼저 종료해야 인계가 검증된다.
+            drop(spawn(&dir, "successor"));
+            wait_for(&dir, "successor.WAITING");
+        } else {
+            wait_for(&dir, "exit");
+        }
+        return;
+    }
+
+    let wait = match role.as_str() {
+        "timeout" => 180,
+        "a" | "b" => 900,
+        "new" | "successor" => 2500,
+        _ => panic!("알 수 없는 역할: {role}"),
+    };
+    let (report, file) = lock_file_at(&wallet.join("app.lock"), policy(wait), |attempt| {
+        if attempt == 1 {
+            notify("WAITING");
+        }
+    });
+    assert!(report.attempts > 1, "{report:?}");
+    match report.outcome {
+        AppLockOutcome::Held => {
+            APP_LOCK.set(file.unwrap()).unwrap();
+            notify("HELD");
+            if role == "a" || role == "b" {
+                wait_for(&dir, "release");
+            }
+        }
+        AppLockOutcome::Busy => {
+            assert!(file.is_none());
+            assert!(report.elapsed >= Duration::from_millis(wait));
+            notify("BUSY");
+        }
+        AppLockOutcome::Unavailable => panic!("{report:?}"),
+    }
+}
+
+#[test]
+fn l01_l02_waiter_acquires_in_one_call_after_clean_exit() {
+    let dir = test_dir::use_temp("handover");
+    let mut old = Worker::start(&dir.0, "old");
+    let mut new = Worker::start(&dir.0, "new");
+    signal(&dir.0, "exit");
+    old.finish();
+    new.finish();
+    assert!(dir.0.join("new.HELD").exists());
+}
+
+#[test]
+fn l03_abrupt_exit_releases_the_same_lock_file() {
+    let dir = test_dir::use_temp("killed");
+    let mut old = Worker::start(&dir.0, "old");
+    let path = dir.0.join(".jigap/app.lock");
+    fs::write(&path, b"keep").unwrap();
+    let mut new = Worker::start(&dir.0, "new");
+    old.0.kill().unwrap();
+    wait_until("강제 종료", || old.0.try_wait().unwrap().is_some());
+    new.finish();
+    assert!(dir.0.join("new.HELD").exists());
+    assert_eq!(fs::read(&path).unwrap(), b"keep");
+}
+
+#[test]
+fn l04_holder_outlives_deadline() {
+    let dir = test_dir::use_temp("deadline");
+    let mut old = Worker::start(&dir.0, "old");
+    let mut new = Worker::start(&dir.0, "timeout");
+    new.finish();
+    assert!(dir.0.join("timeout.BUSY").exists());
+    assert!(old.0.try_wait().unwrap().is_none());
+    signal(&dir.0, "exit");
+    old.finish();
+}
+
+#[test]
+fn l05_directory_is_unavailable() {
+    let dir = test_dir::use_temp("directory");
+    let path = dir.0.join("app.lock");
+    fs::create_dir(&path).unwrap();
+    let (report, file) = lock_file_at(&path, policy(0), |_| unreachable!());
+    assert_eq!(report.outcome, AppLockOutcome::Unavailable);
+    assert_eq!(report.attempts, 0);
+    assert!(file.is_none());
+    let report = acquire_app_lock_report();
+    assert_eq!(report.outcome, AppLockOutcome::Unavailable);
+    assert_eq!(report.attempts, 0);
+    assert!(!app_lock_held());
+}
+
+#[test]
+fn l06_direct_successor_does_not_inherit_the_lock() {
+    let dir = test_dir::use_temp("restart");
+    let mut parent = Worker::start(&dir.0, "restart");
+    parent.finish();
+    wait_for(&dir.0, "successor.HELD");
+}
+
+#[test]
+fn l07_only_one_waiter_wins_after_exit() {
+    let dir = test_dir::use_temp("race");
+    let mut old = Worker::start(&dir.0, "old");
+    let mut a = Worker::start(&dir.0, "a");
+    let mut b = Worker::start(&dir.0, "b");
+    assert!(a.0.try_wait().unwrap().is_none());
+    assert!(b.0.try_wait().unwrap().is_none());
+    signal(&dir.0, "exit");
+    old.finish();
+    let count = |status: &str| {
+        ["a", "b"]
+            .iter()
+            .filter(|role| dir.0.join(format!("{role}.{status}")).exists())
+            .count()
+    };
+    wait_until("경합 결과", || count("HELD") + count("BUSY") == 2);
+    assert_eq!((count("HELD"), count("BUSY")), (1, 1));
+    signal(&dir.0, "release");
+    a.finish();
+    b.finish();
+}
+
+#[test]
+fn l09_stale_file_is_held_on_first_attempt() {
+    let dir = test_dir::use_temp("stale");
+    let path = dir.0.join("app.lock");
+    fs::write(&path, b"stale").unwrap();
+    let (report, file) = lock_file_at(&path, policy(0), |_| unreachable!());
+    assert_eq!(report.outcome, AppLockOutcome::Held);
+    assert_eq!(report.attempts, 1);
+    assert!(file.is_some());
+    assert_eq!(fs::read(&path).unwrap(), b"stale");
+}
+
+#[test]
+fn final_attempt_runs_even_when_callback_crosses_deadline() {
+    let dir = test_dir::use_temp("final-try");
+    let mut old = Worker::start(&dir.0, "old");
+    let path = dir.0.join(".jigap/app.lock");
+    let (busy, _) = lock_file_at(&path, policy(0), |_| {});
+    assert_eq!(busy.outcome, AppLockOutcome::Busy);
+    assert_eq!(busy.attempts, 1);
+    let (report, second) = lock_file_at(&path, policy(20), |attempt| {
+        assert_eq!(attempt, 1);
+        signal(&dir.0, "exit");
+        old.finish();
+        thread::sleep(Duration::from_millis(30));
+    });
+    assert_eq!(report.outcome, AppLockOutcome::Held);
+    assert_eq!(report.attempts, 2);
+    assert!(second.is_some());
+}
