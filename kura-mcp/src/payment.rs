@@ -35,18 +35,10 @@ pub struct PaymentRequest {
     pub amount: String,
     pub memo: String,
     pub created: u64,
-    /// "transfer"(온체인 송금, 기본) | "x402"(EIP-3009 오프체인 서명) |
-    /// "x402-direct"(EIP-3009 인가를 **우리가 직접 체인에 올린다**, Arc).
+    /// "transfer"(온체인 송금, 기본) | "x402"(EIP-3009 오프체인 서명).
     /// 기존 요청 파일 호환을 위해 default = "transfer".
     #[serde(default = "default_kind")]
     pub kind: String,
-    /// `x402-direct` 일 때 **서명에 쓸 EIP-3009 nonce**(0x + 32바이트 hex). 다른 kind 면 빈 값.
-    ///
-    /// 왜 MCP 가 정해 주나: 이 값은 서버 요구사항에서 규격대로 유도한 것이라(arc_direct 참고)
-    /// 랜덤이면 안 된다 — 서버가 자기 요구사항으로 같은 값을 다시 만들어 대조한다. GUI 는 이걸
-    /// **불투명한 32바이트**로 받아 그대로 서명한다(어떤 값이든 인가의 의미는 to·value 가 정한다).
-    #[serde(default)]
-    pub nonce: String,
     /// x402일 때 결제 대상 리소스 URL (사용자가 팝업에서 본다). transfer면 빈 문자열.
     #[serde(default)]
     pub resource: String,
@@ -69,10 +61,6 @@ pub struct PaymentRequest {
     /// 없다(false) → 예전 규칙(5분+유예) 그대로다.
     #[serde(default)]
     pub lease: bool,
-    /// **이 시각(유닉스 초)이 지나면 앱이 제출하지 않는다** — seed 모드 x402 직접 제출에서
-    /// 승인 대기 예산(`approval_budget_secs`)의 끝. 앱 `ipc::PaymentRequest::approve_by` 와 같은 칸. 0 = 없음.
-    #[serde(default)]
-    pub approve_by: u64,
 }
 
 fn default_kind() -> String {
@@ -343,9 +331,8 @@ fn read_heartbeat() -> Option<Heartbeat> {
 }
 
 /// **지금 켜져 있는 앱이 이 결제 방식을 아는가**. 모르면 요청을 아예 쓰지 않는다 —
-/// 옛 앱에 `x402-direct` 를 보내면 그쪽은 그걸 평범한 송금으로 처리한다(서버가 알아볼 수 없는
-/// 전송이 나가고 돈만 없어진다). 하트비트가 없으면(앱 꺼짐) false — 그 경우는 호출자가 이미
-/// `app_alive()` 로 갈라 안내한다.
+/// 옛 앱이 모르는 kind 를 엉뚱하게 처리하는 조합을 막는다. 하트비트가 없으면(앱 꺼짐) false —
+/// 그 경우는 호출자가 이미 `app_alive()` 로 갈라 안내한다.
 pub fn app_supports(kind: &str) -> bool {
     read_heartbeat().is_some_and(|h| h.kinds.iter().any(|k| k == kind))
 }
@@ -454,9 +441,7 @@ pub fn write_request_agent(
         memo,
         crate::policy::KIND_TRANSFER,
         "",
-        "",
         agent,
-        None,
         None,
     )
 }
@@ -478,52 +463,18 @@ pub fn write_x402_request(
         memo,
         crate::policy::KIND_X402,
         resource,
-        "",
         agent,
         Some(picked_chain),
-        None,
-    )
-    .map(|(id, agent, _)| (id, agent))
-}
-
-/// x402 **직접 제출** 요청 — 서명만 받는 게 아니라 **온체인 전송까지** GUI 에 맡긴다.
-/// GUI 는 이 kind 를 송금과 같은 것으로 다룬다(가스 여유분·내역 "sent"·tx 해시 반환).
-#[allow(clippy::too_many_arguments)]
-pub fn write_x402_direct_request(
-    to: &str,
-    amount: &str,
-    memo: &str,
-    resource: &str,
-    nonce: &str,
-    agent: Option<AgentTrust>,
-    picked_chain: u64,
-    approve_secs: Option<u64>,
-    preset_id: Option<String>,
-) -> Result<(String, Option<AgentTrust>), String> {
-    write_request_kind_id(
-        preset_id,
-        "USDC",
-        to,
-        amount,
-        memo,
-        crate::policy::KIND_X402_DIRECT,
-        resource,
-        nonce,
-        agent,
-        Some(picked_chain),
-        approve_secs,
     )
     .map(|(id, agent, _)| (id, agent))
 }
 
 /// 공통 요청 작성기 — kind/resource 만 다르고 나머지 single-flight 로직은 동일.
+///
+/// 반환: (요청 id, **실제로 요청에 실린** 대조 결과, **각인한 체인**의 탐색기 주소 앞부분).
+/// 대조 결과를 돌려주는 이유 — 아래 체인 필터가 대조를 버릴 수 있는데, 호출자가 필터 전 값을
+/// 그대로 응답에 실으면 승인 창에 안 뜬 대조를 AI 에게 사실처럼 말하게 된다.
 #[allow(clippy::too_many_arguments)]
-/// 반환: (요청 id, **실제로 요청에 실린** 대조 결과). 두 번째 값을 돌려주는 이유 —
-/// 아래 체인 필터가 대조를 버릴 수 있는데, 호출자가 필터 전 값을 그대로 응답에 실으면
-/// **승인 창에도 안 뜨고 자율 차단에도 안 쓰인 대조**를 AI 에게 사실처럼 말하게 된다.
-/// 요청에 실린 것과 응답에 실리는 것이 같아야 한다.
-/// 세 번째 값 = **각인한 체인**의 탐색기 주소 앞부분 — 호출자가 따로 활성 체인을 읽으면
-/// 그 사이 네트워크 전환으로 각인과 링크가 갈린다.
 fn write_request_kind(
     token: &str,
     to: &str,
@@ -531,47 +482,14 @@ fn write_request_kind(
     memo: &str,
     kind: &str,
     resource: &str,
-    nonce: &str,
     agent: Option<AgentTrust>,
     pin: Option<u64>,
-    approve_secs: Option<u64>,
 ) -> Result<(String, Option<AgentTrust>, &'static str), String> {
-    write_request_kind_id(
-        None,
-        token,
-        to,
-        amount,
-        memo,
-        kind,
-        resource,
-        nonce,
-        agent,
-        pin,
-        approve_secs,
-    )
-}
-
-/// `preset_id` = 호출자가 미리 정한 요청 id — 직접 제출은 증거를 요청보다 먼저 써야 해서 id 가 먼저 필요하다.
-#[allow(clippy::too_many_arguments)]
-fn write_request_kind_id(
-    preset_id: Option<String>,
-    token: &str,
-    to: &str,
-    amount: &str,
-    memo: &str,
-    kind: &str,
-    resource: &str,
-    nonce: &str,
-    agent: Option<AgentTrust>,
-    pin: Option<u64>,
-    approve_secs: Option<u64>,
-) -> Result<(String, Option<AgentTrust>, &'static str), String> {
-    let id = preset_id.unwrap_or_else(new_id);
+    let id = new_id();
     let chain = crate::chain::active_chain();
     let chain_id = chain.chain_id;
     // 🔴 x402 는 **요구를 고른 체인**과 지금 각인할 체인이 같아야 한다 — 각인하는 값과 대조하는 값이
-    // 같은 한 번의 읽기다. 호출자가 따로 대조하고 여기서 다시 읽으면, 그 사이 전환된 체인이 각인되어 테스트넷 요구가
-    // 메인넷 요청으로 나갈 수 있었다(Arc 두 체인은 USDC 주소가 같아 GUI 검사도 통과한다).
+    // 같은 한 번의 읽기다. 호출자가 따로 대조하고 여기서 다시 읽으면, 그 사이 전환된 체인이 각인될 수 있다.
     if pin.is_some_and(|p| p != chain_id) {
         return Err(ts!(
             "결제를 준비하는 사이 네트워크가 바뀌었어요. 아무것도 결제하지 않았습니다 — 다시 시도하세요.",
@@ -595,18 +513,12 @@ fn write_request_kind_id(
         memo: memo.to_string(),
         created: now_secs(),
         kind: kind.to_string(),
-        nonce: nonce.to_string(),
         resource: resource.to_string(),
         chain_id,               // 요청 시점 활성 체인 각인(승인 시 GUI가 대조)
         account: account.index, // 요청 시점 활성 계정 각인(승인 시 GUI가 대조)
         from: account.address,
         agent: agent.clone(),
         lease: true,
-        approve_by: 0,
-    };
-    let req = PaymentRequest {
-        approve_by: approve_secs.map_or(0, |secs| req.created + secs),
-        ..req
     };
     let json = serde_json::to_string_pretty(&req)
         .map_err(|e| tf!("직렬화 실패: {e}", "Couldn't serialize the request: {e}"))?;
@@ -849,159 +761,9 @@ fn take_result(path: &Path, id: &str) -> Option<PaymentResult> {
     Some(r)
 }
 
-/// GUI 가 쓴 결제 시도 기록. 없거나 못 읽으면 None — **찾기 전용**(재제출의 tx 대조). 시간 초과 뒤 결말을
-/// 정하는 곳은 `policy::read_attempt_at` 으로 「못 읽음」을 따로 받는다.
-fn read_attempt(dir: &Path, id: &str) -> Option<crate::policy::AttemptRecord> {
-    crate::policy::read_attempt_at(dir, id).ok().flatten()
-}
-
-/// x402 직접 제출의 **증거 재료**를 남긴다 (읽는 쪽은 재제출 경로).
-///
-/// 영수증이 늦거나 MCP 가 중간에 죽으면 그 결제의 증거 재료(clientNonce·seed·챌린지)가 이 호출의
-/// 메모리와 함께 사라졌다 — tx 해시만으로는 서버가 nonce 를 다시 만들 수 없어 **나중에 채굴이 끝나도
-/// 콘텐츠를 받을 길이 없었다**. 요청 id 로 묶어 GUI 의 결제 시도 기록 옆에 둔다 —
-/// 그쪽이 tx 해시를, 이쪽이 증거 재료를 갖고 있어 둘을 합치면 제출물을 다시 만들 수 있다.
-///
-/// 비밀은 없다(모두 서버와 체인에 공개되는 값이다). **실패하면 결제를 시작하지 않는다** —
-/// 이 기록 없이 나간 직접 제출은 영수증이 늦으면 콘텐츠를 되찾을 길이 없다. 그래서 요청을 내걸기 **전에** 쓴다.
-pub fn write_proof(id: &str, proof: &ProofRecord) -> Result<(), String> {
-    let path = crate::policy::proof_path(&jigap_dir()?, id).ok_or_else(|| {
-        String::from(ts!(
-            "결제 요청 번호가 올바르지 않아요.",
-            "That payment request id isn't valid."
-        ))
-    })?;
-    let json = serde_json::to_string_pretty(proof).map_err(|e| e.to_string())?;
-    write_atomic_durable(&path, json.as_bytes())
-}
-
-/// `write_atomic` + 파일과 디렉터리를 디스크까지 내린다 — 증거는 결제 **전**에 쓰는 유일한 복구 재료라,
-/// 전원이 나가 사라지면 돈과 tx 는 남고 clientNonce·챌린지만 없는 상태가 된다. 어느 단계든 실패하면 실패다(결제를 시작하지 않는다).
-fn write_atomic_durable(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
-    let dir = path.parent().ok_or(ts!(
-        "경로에 부모 디렉터리가 없습니다",
-        "That path has no parent folder"
-    ))?;
-    fs::create_dir_all(dir)
-        .map_err(|e| tf!("디렉터리 생성 실패: {e}", "Couldn't create the folder: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
-    }
-    let tmp = unique_tmp(path);
-    write_file_private(&tmp, bytes)?;
-    let saved = |e: std::io::Error| tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}");
-    let synced = fs::File::open(&tmp).and_then(|f| f.sync_all());
-    // 테스트 전용 실패 주입 — 파일 동기화 실패 갈래를 밟는다.
-    #[cfg(test)]
-    let synced = if FAIL_SYNC.with(|c| c.replace(false)) {
-        Err(std::io::Error::other("주입된 실패"))
-    } else {
-        synced
-    };
-    if let Err(e) = synced {
-        let _ = fs::remove_file(&tmp);
-        return Err(saved(e));
-    }
-    fs::rename(&tmp, path).map_err(|e| tf!("파일 교체 실패: {e}", "Couldn't replace the file: {e}"))?;
-    fs::File::open(dir).and_then(|d| d.sync_all()).map_err(saved)
-}
-
-#[cfg(test)]
-thread_local!(static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-
-/// 요청을 못 낸 직접 제출의 증거를 치운다 — 요청 없는 증거는 재제출이 어차피 안 쓰지만(시도 기록이 없다) 쌓이지 않게.
-pub fn remove_proof(id: &str) {
-    if let Some(p) = jigap_dir()
-        .ok()
-        .and_then(|d| crate::policy::proof_path(&d, id))
-    {
-        let _ = fs::remove_file(p);
-    }
-}
-
-/// tx 해시로 증거 재료를 찾는다 (재제출). GUI 의 결제 시도 기록(`<id>.json`)이 그 tx 를 가리키는 요청의
-/// `<id>.proof.json` 만 돌려준다 — 증거 파일만 보고 tx 를 믿으면 **남의 tx 로 우리 증거를** 내게 된다.
-pub fn find_proof_by_tx(tx: &str) -> Option<ProofRecord> {
-    find_proof_in(&jigap_dir().ok()?, tx)
-}
-
-fn find_proof_in(dir: &Path, tx: &str) -> Option<ProofRecord> {
-    let tx = tx.trim();
-    if tx.is_empty() {
-        return None;
-    }
-    for e in fs::read_dir(dir.join(crate::policy::APPROVALS_DIR))
-        .ok()?
-        .flatten()
-    {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let Some(id) = name.strip_suffix(".proof.json") else {
-            continue;
-        };
-        let Some(rec) = read_attempt(dir, id) else {
-            continue;
-        };
-        if !rec.tx_hash.trim().eq_ignore_ascii_case(tx) {
-            continue;
-        }
-        let proof: ProofRecord = serde_json::from_str(&fs::read_to_string(e.path()).ok()?).ok()?;
-        if proof.id == id {
-            return Some(proof);
-        }
-    }
-    None
-}
-
-/// `<id>.proof.json` 의 내용 — 402 챌린지 원문 + 우리가 정한 신선도 값. 재제출은 이걸 `x402::parse_required`
-/// → `pick_requirement` → `build_direct_submission` 에 그대로 다시 먹이면 된다(flow.rs 가 쓰는 그 함수들).
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
-pub struct ProofRecord {
-    pub v: u32,
-    pub id: String,
-    pub created: u64,
-    pub chain_id: u64,
-    /// 결제 헤더를 보낼 곳 — 402 를 실제로 낸 최종 URL.
-    pub url: String,
-    /// `payment-required` 헤더(V2, base64) 원문. 없으면 None.
-    #[serde(default)]
-    pub challenge_header: Option<String>,
-    /// 402 본문 원문(V1). 너무 크면(`PROOF_BODY_CAP`) 비운다 — 그땐 `body_dropped`.
-    #[serde(default)]
-    pub challenge_body: String,
-    #[serde(default)]
-    pub body_dropped: bool,
-    #[serde(default)]
-    pub client_nonce: Option<String>,
-    #[serde(default)]
-    pub seed: Option<String>,
-    pub nonce: String,
-    /// 결제한 요청의 method·headers·body (`v: 2` 부터). v1 기록엔 없다 — 그땐 인자 없는 GET 뿐이었다.
-    #[serde(default)]
-    pub request: Option<crate::fetch::StoredRequest>,
-}
-
-/// 증거 기록에 싣는 402 본문 상한. V2 서버는 챌린지를 헤더로 주므로 본문이 커도 잃는 게 없고,
-/// V1 챌린지는 수 KB 다. 4 MiB 본문을 기록마다 복사하지 않으려는 선.
-pub const PROOF_BODY_CAP: usize = 64 * 1024;
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 증거 파일을 디스크까지 못 내리면 실패이고, 임시 파일도 증거도 남지 않는다(호출자는 결제를 시작하지 않는다).
-    #[test]
-    fn durable_proof_sync_failure_leaves_nothing() {
-        let dir = std::env::temp_dir().join(format!("kura-proof-sync-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let path = dir.join("x.proof.json");
-        FAIL_SYNC.with(|c| c.set(true));
-        assert!(write_atomic_durable(&path, b"{}").is_err());
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
-        assert!(write_atomic_durable(&path, b"{}").is_ok());
-        let _ = fs::remove_dir_all(&dir);
-    }
 
     /// 깨울 앱은 **우리가 든 번들**뿐이다. 번들 밖(dev·옮긴 바이너리)이면 아무것도 안 깨운다 —
     /// 엉뚱한 설치본을 띄우면 화면과 실제로 승인하는 앱이 갈린다.
@@ -1025,65 +787,32 @@ mod tests {
     /// 어떤 실제 체인도 id 0 이 아니라 활성 체인이 무엇이든 어긋난다 — 파일을 안 건드리고 돌아온다.
     #[test]
     fn x402_request_refuses_when_chain_moved() {
-        let err = write_request_kind("USDC", "0xabc", "0.01", "", crate::policy::KIND_X402, "", "", None, Some(0), None)
-            .expect_err("체인이 다르면 거절");
+        let err = write_request_kind(
+            "USDC",
+            "0xabc",
+            "0.01",
+            "",
+            crate::policy::KIND_X402,
+            "",
+            None,
+            Some(0),
+        )
+        .expect_err("체인이 다르면 거절");
         assert!(err.contains("네트워크") || err.contains("network"), "{err}");
     }
 
-    /// 🔴 재제출은 **GUI 기록이 그 tx 를 가리키는** 요청의 증거만 찾는다. 증거 파일만 있고 기록의 tx 가
-    /// 다르면(남의 tx) 못 찾는다.
-    #[test]
-    fn proof_is_found_only_through_the_attempt_record() {
-        let dir = std::env::temp_dir().join(format!("kura-proof-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let ap = dir.join(crate::policy::APPROVALS_DIR);
-        fs::create_dir_all(&ap).unwrap();
-        let proof = ProofRecord {
-            v: 1,
-            id: "111".into(),
-            created: 1,
-            chain_id: 5042,
-            url: "https://ex.com/a".into(),
-            challenge_header: None,
-            challenge_body: "{}".into(),
-            body_dropped: false,
-            client_nonce: Some("ab".into()),
-            seed: None,
-            nonce: "0xn".into(),
-            request: None,
-        };
-        fs::write(
-            ap.join("111.proof.json"),
-            serde_json::to_string(&proof).unwrap(),
-        )
-        .unwrap();
-        assert!(find_proof_in(&dir, "0xAAA").is_none()); // 기록이 없다
-        let rec = |tx: &str| {
-            format!(
-                r#"{{"v":1,"id":"111","state":"unknown","kind":"x402-direct","chain_id":5042,"started":1,"updated":1,"tx_hash":"{tx}"}}"#
-            )
-        };
-        fs::write(ap.join("111.json"), rec("0xbbb")).unwrap();
-        assert!(find_proof_in(&dir, "0xAAA").is_none()); // 기록의 tx 가 다르다
-        fs::write(ap.join("111.json"), rec("0xaaa")).unwrap();
-        assert_eq!(find_proof_in(&dir, " 0xAAA ").unwrap(), proof);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// 🔴 **옛 앱의 하트비트엔 `kinds` 가 없다.** 그때 새 방식을 「지원한다」로 읽으면
-    /// 옛 앱에 `x402-direct` 요청이 가고, 그 앱은 그것을 **평범한 송금으로** 처리한다(돈은 나가고
-    /// 결제는 성립하지 않는다). 기본값은 그 시절 앱이 실제로 할 수 있던 둘뿐이어야 한다.
+    /// 🔴 **옛 앱의 하트비트엔 `kinds` 가 없다.** 그때 기본값은 송금·x402 서명 둘뿐이어야 한다.
     #[test]
     fn heartbeat_kinds_default_is_the_old_apps_abilities() {
         let old: Heartbeat = serde_json::from_str(r#"{"ts":1}"#).unwrap();
         assert_eq!(old.kinds, vec!["transfer".to_string(), "x402".to_string()]);
-        assert!(!old.kinds.iter().any(|k| k == "x402-direct"));
-        // 새 앱이 적어 주면 그대로 읽는다.
+        assert!(!old.kinds.iter().any(|k| k == "future-kind"));
+        // 앱이 적어 주면 그대로 읽는다.
         let new: Heartbeat = serde_json::from_str(
-            r#"{"ts":1,"ui_ok":true,"kinds":["transfer","x402","x402-direct"]}"#,
+            r#"{"ts":1,"ui_ok":true,"kinds":["transfer","x402","future-kind"]}"#,
         )
         .unwrap();
-        assert!(new.kinds.iter().any(|k| k == "x402-direct"));
+        assert!(new.kinds.iter().any(|k| k == "future-kind"));
     }
 
     /// 결제 요청 JSON 왕복 — src-tauri가 읽는 형식과 호환돼야 한다.
@@ -1097,14 +826,12 @@ mod tests {
             memo: "데이터 API 호출".into(),
             created: 100,
             kind: "transfer".into(),
-            nonce: String::new(),
             resource: String::new(),
             chain_id: 84_532,
             account: 1,
             from: "0xOne".into(),
             agent: None,
             lease: false,
-            approve_by: 0,
         };
         let json = serde_json::to_string(&r).unwrap();
         let back: PaymentRequest = serde_json::from_str(&json).unwrap();
@@ -1148,14 +875,12 @@ mod tests {
             memo: String::new(),
             created: 1,
             kind: "x402".into(),
-            nonce: String::new(),
             resource: "https://api.example.com/x".into(),
             chain_id: 8453,
             account: 0,
             from: String::new(),
             agent: None,
             lease: false,
-            approve_by: 0,
         };
         let json = serde_json::to_string(&r).unwrap();
         assert!(!json.contains("agent"), "{json}");
@@ -1253,14 +978,12 @@ mod tests {
             memo: String::new(),
             created: 0,
             kind: "transfer".into(),
-            nonce: String::new(),
             resource: String::new(),
             chain_id: 0,
             account: 0,
             from: String::new(),
             agent: None,
             lease: false,
-            approve_by: 0,
         };
         fs::write(path, serde_json::to_string(&r).unwrap()).unwrap();
     }
@@ -1334,7 +1057,7 @@ mod tests {
             id: id.into(),
             state: state.into(),
             kind: "transfer".into(),
-            chain_id: 5_042_002,
+            chain_id: 84_532,
             started: 1,
             updated: 1,
             status: status.into(),
@@ -1491,36 +1214,5 @@ mod tests {
         touch_if_mine(&path, "A");
         assert!(m(&path) > old + Duration::from_secs(500));
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// 증거 재료 기록 형식 — 옛 판(필드 일부 없음)도 읽히고, 왕복이 같다.
-    #[test]
-    fn proof_record_roundtrips() {
-        let p = ProofRecord {
-            v: 1,
-            id: "7".into(),
-            created: 10,
-            chain_id: 5042,
-            url: "https://ex.com/a".into(),
-            challenge_header: Some("eyJ4".into()),
-            challenge_body: String::new(),
-            body_dropped: false,
-            client_nonce: Some("ab".into()),
-            seed: None,
-            nonce: "0x01".into(),
-            request: Some(crate::fetch::StoredRequest {
-                method: "POST".into(),
-                headers: vec![("content-type".into(), "application/json".into())],
-                body: Some(r#"{"q":1}"#.into()),
-            }),
-        };
-        let back: ProofRecord = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
-        assert_eq!(back, p);
-        let min: ProofRecord = serde_json::from_str(
-            r#"{"v":1,"id":"7","created":1,"chain_id":1,"url":"u","nonce":"0x"}"#,
-        )
-        .unwrap();
-        assert!(min.challenge_header.is_none() && !min.body_dropped);
-        assert!(min.request.is_none()); // v1 기록 = 인자 없는 GET 시절
     }
 }

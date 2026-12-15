@@ -178,10 +178,9 @@ pub(crate) async fn auto_approve_payment(
     crate::ipc::ensure_request_account(&req)?; // 요청 시점 계정 ≠ 현재 계정이면 거부
 
     // 🔴 **여기서부터 체인을 못박는다**. 위 검사는 *그 순간*만 본다 —
-    // 그 뒤로 잔액 조회·서명·전송에 `.await` 가 여러 번 있고, 그동안 사용자가 네트워크를 바꾸면
-    // `do_send_usdc` 가 **그때 활성인 체인**을 고정해 버린다. 즉 Arc 로 만들어진 자율 결제가
-    // 비번 없이 **Base 로 나갈 수 있다** — 요청-체인 가드가 있으나 마나가 된다.
-    // 작업 전체를 요청의 체인으로 묶으면 그 창이 사라진다(안쪽 do_* 의 고정은 같은 값이 된다).
+    // 그 뒤로 서명·전송에 `.await` 가 있고, 그동안 사용자가 네트워크를 바꾸면
+    // `do_send_usdc` 가 **그때 활성인 체인**을 고정해 버린다. 테스트넷용으로 만든 자율 결제가
+    // 비번 없이 메인넷으로 나갈 수 없도록 작업 전체를 요청의 체인으로 묶는다.
     // chain_id 0 = 옛 미각인 요청 → 예전대로 활성 체인을 쓴다.
     let pinned = if req.chain_id != 0 {
         req.chain_id
@@ -230,9 +229,8 @@ async fn auto_approve_pinned(
     // 🔴 **같은 결제를 짧은 시간에 두 번이면 사람에게 묻는다**.
     // 자율 결제가 성공한 뒤 AI 가 그 응답을 못 받으면(죽었다 켜짐·시간 초과) 「아까 실패했다」고 알고 같은 결제를 또
     // 요청한다 — 겹침 거절(`begin_approval`)은 **겹치는 창**만 닫고, 끝난 뒤의 재요청은 한도 안이면 조용히 또 나갔다.
-    // 직접 제출(x402-direct)이 생긴 뒤로 upfront 결제라 그 창이 더 넓다. 같은 토큰·받는 곳·금액이 10분 안에 나갔으면
-    // (나갔을 수 있는 「불명」 포함) 자율로 처리하지 않는다 — 막는 게 아니라 사람이 승인 창에서 그 사실을 보고 정한다.
-    // 내역을 못 읽어 모르는 것도 사람에게.
+    // 같은 토큰·받는 곳·금액이 10분 안에 나갔으면(나갔을 수 있는 「불명」 포함) 자율로 처리하지 않는다 —
+    // 막는 게 아니라 사람이 승인 창에서 그 사실을 보고 정한다. 내역을 못 읽어 모르는 것도 사람에게.
     if crate::history::autopay_needs_human_for_repeat(&req.token, &req.to, &req.amount) {
         return Err(NEEDS_PASSWORD.into());
     }
@@ -242,7 +240,7 @@ async fn auto_approve_pinned(
     let _in_flight = crate::ipc::begin_approval(&req)?;
     // 여기서부터의 결말은 전부 결제 시도 기록에 남는다(ipc::finish_approval) — 사람 승인과
     // **같은 함수**로 끝낸다. NEEDS_PASSWORD 도 기록상 「실패(안 나감)」라 곧이어 사람이 승인할 수 있다.
-    let outcome = auto_work(&req, &session, &settings, amount, dec).await;
+    let outcome = auto_work(&req, &session, &settings).await;
     let result = crate::ipc::finish_approval(&req, outcome)?;
 
     // 자율 결제 사후 통지 — 비번 없이 돈이 나간 유일한 경로이므로,
@@ -262,54 +260,17 @@ async fn auto_approve_pinned(
     Ok(result)
 }
 
-/// 승인이 시작된 뒤의 자율 처리 본체 — 세션 키·가스 여유분·재확인·전송. 결말은 호출자가 기록한다.
+/// 승인이 시작된 뒤의 자율 처리 본체 — 세션 키·재확인·전송. 결말은 호출자가 기록한다.
 async fn auto_work(
     req: &crate::ipc::PaymentRequest,
     session: &tauri::State<'_, SessionKey>,
     settings: &Settings,
-    amount: U256,
-    dec: u8,
 ) -> Result<PaymentResult, String> {
     // 세션이 잠금 해제돼 있어야 키가 메모리에 있다(유휴 타임아웃도 여기서 검사).
     let idle = auto_lock_secs(settings);
     let signer = session_signer(session, idle).ok_or_else(|| NEEDS_PASSWORD.to_string())?;
 
-    // 가스가 곧 USDC 인 체인(Arc): 보낼 금액과 가스가 **같은 잔액**에서 나간다 → 잔액에 딱 맞는
-    // 송금은 가스를 못 내 체인에서 실패한다. 보내기 화면(SendCard)과 승인 창은 여유분을 빼고
-    // 보여주지만 **자율 경로는 그 화면들을 안 지난다**.
-    //
-    // 여기서 하는 일은 «승인된 금액을 깎는 것»이 아니라 **아직 아무도 승인하지 않은 자율 처리를
-    // 사람 앞으로 돌리는 것**이다(NEEDS_PASSWORD). 사람은 승인 창에서 이유를 보고 정한다 —
-    // 백엔드가 금액을 말없이 줄이는 것은 이 지갑이 하지 않는 일이다.
-    // 잔액을 못 읽으면(RPC 오류) 검사를 건너뛴다 — 조회 실패가 자율 결제를 막는 사유는 아니다.
-    //
-    // **서명만 하는 x402(`kind == "x402"`)만 제외한다** — 그건 온체인 제출·가스가 페이실리테이터
-    // 몫이라 우리 잔액에서 가스가 안 나간다. 🔴 반면 **`x402-direct` 는 제외 대상이 아니다**:
-    // 그 갈래는 우리가 직접 올리므로 **결제액 + 가스**가 같은 잔액에서 나간다. 조건을
-    // `!= "x402"` 로 둔 덕에 새 kind 가 자동으로 검사에 들어오는데, 그게 우연이 아니라 의도다 —
-    // 「x402 면 가스가 안 나간다」가 아니라 **「우리가 올리면 가스가 나간다」** 가 판정 기준이다.
-    if req.kind != crate::policy::KIND_X402 && active_chain().native_is_usdc {
-        let reserve = parse_usdc_nonneg(active_chain().gas_reserve_usdc, dec).unwrap_or(U256::ZERO);
-        // 🔴 **시간 상한을 둔다**. RPC 가 멎으면 이 조회가 무한정 걸리고,
-        // 그 사이 상대(MCP)는 5분 만에 요청을 거둬간다 → 나중에 깨어난 이 명령이 **이미 만료된
-        // 결제를 보낼** 수 있다. 조회는 판단 재료일 뿐이라 못 읽으면 건너뛰면 된다(아래 재확인이
-        // 진짜 방어선). 5초는 실측 RPC 왕복(수백 ms)의 열 배 남짓.
-        let lookup = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            crate::transfer::usdc_balance_units(signer.address()),
-        )
-        .await;
-        if let Ok(Ok(bal)) = lookup {
-            if amount.saturating_add(reserve) > bal {
-                return Err(NEEDS_PASSWORD.into());
-            }
-        }
-    }
-
-    // 🔴 **await 를 지나온 뒤, 그 요청이 아직 대기 중인지 다시 본다**.
-    // `do_send_usdc` 는 요청 파일을 보지 않으므로, 위 조회가 늦어 상대가 시간 초과로 요청을
-    // 거둬간 뒤에도 그대로 돈을 보내 버린다 — 그쪽은 이미 재시도했을 수 있다(이중 결제).
-    // 사라졌거나 다른 요청으로 바뀌었으면 여기서 멈춘다(아무도 승인하지 않은 자율 처리다).
+    // 요청이 아직 대기 중인지 다시 본다. 사라졌거나 다른 요청으로 바뀌었으면 여기서 멈춘다.
     if read_request().map(|r| r.id).as_deref() != Some(req.id.as_str()) {
         return Err(ts!(
             "결제 요청이 이미 취소됐거나 시간이 지났어요.",
@@ -320,7 +281,7 @@ async fn auto_work(
 
     // 실제 처리 — 긴급잠금·단일/일일 한도·내역·누적은 do_* 가 송금과 동일하게 적용.
     // 여기서 Err(잠금·한도 등)이면 요청을 치우지 않는다 → 프론트가 모달로 사람에게 넘긴다.
-    use crate::policy::{KIND_TRANSFER, KIND_X402, KIND_X402_DIRECT};
+    use crate::policy::{KIND_TRANSFER, KIND_X402};
     match req.kind.as_str() {
         KIND_X402 => {
             let payment = do_sign_x402(&signer, req.to.clone(), req.amount.clone()).await?;
@@ -332,20 +293,6 @@ async fn auto_work(
                 x402: Some(payment),
             })
         }
-        // x402 직접 제출 — 서명하고 **우리가** 올린다. 자율 한도·신뢰 주소·ERC-8004·
-        // 가스 여유분 검사를 전부 그대로 지난 뒤라, 사람 승인 경로와 같은 규칙으로 나간다.
-        // 불명은 오류가 아니라 결과다 — `result_from_send` 가 사람 승인과 같게 가른다.
-        KIND_X402_DIRECT => crate::ipc::result_from_send(
-            &req.id,
-            crate::x402::do_x402_direct(
-                &signer,
-                req.to.clone(),
-                req.amount.clone(),
-                req.nonce.clone(),
-                req.approve_by,
-            )
-            .await,
-        ),
         // 🔴 모르는 kind 를 송금으로 떨어뜨리지 않는다(ipc::approve_pinned 와 같은 이유).
         // 자율 경로는 **창이 없어서** 사람이 «이상한 결제»를 볼 기회조차 없다.
         KIND_TRANSFER => crate::ipc::result_from_send(

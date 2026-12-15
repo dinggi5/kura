@@ -8,7 +8,6 @@
 // 결제 도구 2개 — 사람 승인 필요:
 //   - request_payment   : 송금을 "요청". GUI 팝업 → 비번 승인 → 온체인 전송.
 //   - x402_fetch        : x402 유료 리소스를 가져온다. 402 → 서명 승인 → 재요청.
-//   - x402_resubmit     : 지갑이 직접 올린 x402 결제의 증거를 다시 낸다. 새 돈은 안 나간다.
 // 신원 조회 1개 — 읽기 전용, 온체인만:
 //   - lookup_agent      : ERC-8004 레지스트리에서 에이전트 번호의 등록 지갑·기재 도메인을 읽는다.
 //
@@ -158,13 +157,6 @@ struct X402Args {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-struct ResubmitArgs {
-    /// The `tx` that x402_fetch returned for a payment the wallet broadcast itself (status pending, unknown
-    /// or undelivered, or settlement_failed with a tx).
-    tx: String,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
 struct AgentArgs {
     /// The agent's ERC-8004 number (agentId — the Identity Registry NFT token id).
     agent_id: u64,
@@ -223,7 +215,7 @@ impl WalletServer {
 
     #[tool(
         title = "Balances",
-        description = "Reads the active account's USDC (for payments) and gas-token balances on the active network (Base mainnet, Arc mainnet, Base Sepolia, or Arc testnet, per the user's setting). The `eth` field is the gas balance and is ABSENT on chains where gas is paid in USDC itself (Arc) — there the USDC balance already covers gas, so never add the two together. Errors if there is no wallet.",
+        description = "Reads the active account's USDC (for payments) and ETH (for gas) balances on the active Base network (Base mainnet or Base Sepolia, per the user's setting). Errors if there is no wallet.",
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     async fn get_balances(&self) -> Result<CallToolResult, McpError> {
@@ -312,36 +304,30 @@ impl WalletServer {
         title = "Fetch a paid URL (x402)",
         description = "Calls an x402 paid API or URL. It sends the request first — GET by default, or the \
         given method (POST, PUT, PATCH, DELETE) with optional headers and a JSON object body; if the server \
-        answers 402 Payment Required, it asks the user to approve the required payment (exact scheme, the \
-        active network, that chain's USDC) in the wallet app, then sends the SAME request (same method, \
-        headers and body) again with the payment header and returns the content. If no payment is required \
-        (no 402), it just returns the response. Redirects are not followed once a payment header is attached \
-        (nor at all when method, headers or body are given) — a redirect comes back as an error with the new \
-        address. Text and JSON come back in `body`. Binary responses (images, PDF, audio) are saved to a \
-        file whose path is in `saved_file` (with `content_type`); a PNG/JPEG/GIF/WebP image up to 3 MB is \
-        also attached as an image. Text longer than 100,000 characters is cut in `body` and kept whole in \
-        `saved_file`. If saving takes too long (macOS asking for Downloads access), the result comes back \
-        first and `saving_file` names where the file will appear. Settlement takes \
-        one of two shapes, chosen by the server's requirement: a facilitator settles the signed EIP-3009 \
-        authorization (no gas from this wallet), or — where gas is paid in USDC itself and the server asks for \
-        `eip3009-client-broadcast` — the wallet broadcasts the transfer itself, so the price AND its gas leave \
-        this balance. Approval works exactly as in request_payment (password by default; automatic only when \
-        the user has turned autopay on), and the app enforces per-payment and daily limits and the emergency \
-        lock. Never send a password as an argument. Arguments: url (required), method, headers, body (JSON \
-        object), memo (what the payment is for — the user reads it to decide), agent_id. Returns: payment, paid, status, http_status, body, and \
-        amount/pay_to/settlement when paid; on a chain where the wallet broadcasts the payment itself, `tx` and \
-        `explorer` point at that transaction (both are empty on the facilitator-settled path, where \
-        `settlement_tx`/`settlement_explorer` carry the transaction the seller reports in its receipt — the \
-        seller's word, not checked on-chain by the wallet). IMPORTANT — \
-        decide on `payment`, which says where the money is: \"none\" = nothing was paid, trying again is safe \
-        (declined, no 402, or \"reverted\": the chain rejected the transfer and only gas was spent); \
-        \"confirmed\" = the money left the wallet; \"unknown\" = it MAY have left (status pending/unknown, or \
-        settlement_failed on the facilitator path, where the server's refusal doesn't prove the facilitator \
-        didn't settle). For confirmed and unknown without content, asking again can pay a second time — stop \
-        and tell the user, showing the tx (when a `tx` came back without content, x402_resubmit re-sends its proof \
-        without paying again). `paid` is kept for older callers and is simply payment != \"none\". \
-        Read `notice` when present, and never retry on an HTTP status alone: after the money moved the server \
-        may answer with a fresh 402 challenge that reads as if the payment never happened.",
+        answers 402 Payment Required, it asks the user to approve the required payment (exact scheme, active \
+        Base network USDC, settled by a facilitator via EIP-3009 — no ETH gas from this wallet) in the \
+        wallet app, then sends the SAME request (same method, headers and body) again with the payment \
+        header and returns the content. If no payment is required (no 402), it just returns the response. \
+        Redirects are not followed once a payment header is attached (nor at all when method, headers or \
+        body are given) — a redirect comes back as an error with the new address. Text and JSON come back \
+        in `body`. Binary responses (images, PDF, audio) are saved to a file whose path is in `saved_file` \
+        (with `content_type`); a PNG/JPEG/GIF/WebP image up to 3 MB is also attached as an image. Text \
+        longer than 100,000 characters is cut in `body` and kept whole in `saved_file`. If saving takes too \
+        long (macOS asking for Downloads access), the result comes back first and `saving_file` names where \
+        the file will appear. Approval works exactly as in request_payment (password by default; automatic \
+        only when the user has turned autopay on), and the app enforces per-payment and daily limits and \
+        the emergency lock. Never send a password as an argument. Arguments: url (required), method, \
+        headers, body (JSON object), memo (what the payment is for — the user reads it to decide), \
+        agent_id. Returns: payment, paid, status, http_status, body, and amount/pay_to/settlement when \
+        paid, plus `settlement_tx`/`settlement_explorer` carrying the transaction the seller reports in its \
+        receipt (the seller's word, not checked on-chain by the wallet). IMPORTANT — decide on `payment`, \
+        which says where the money is: \"none\" = nothing was paid, trying again is safe (declined or no \
+        402); \"confirmed\" = the payment settled; \"unknown\" = it MAY have been settled (status unknown \
+        after sending the signed authorization, or settlement_failed, where the server's refusal doesn't \
+        prove the facilitator didn't settle). For confirmed and unknown without content, asking again can \
+        pay a second time — stop and tell the user so they can check the wallet history before retrying. \
+        `paid` is kept for older callers and is simply payment != \"none\". Read `notice` when present, \
+        and never retry on an HTTP status alone.",
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
     async fn x402_fetch(
@@ -372,29 +358,6 @@ impl WalletServer {
             body["agent_lookup_note"] = serde_json::json!(agent_note);
         }
         with_image(json_result(&body)?, &outcome)
-    }
-
-    #[tool(
-        title = "Resubmit an x402 payment proof",
-        description = "Resubmits the on-chain proof of an x402 payment this wallet already broadcast itself, to \
-        get the content it paid for. Use it when x402_fetch returned a `tx` without content (status pending, \
-        unknown or undelivered, or settlement_failed with a tx). No new money moves and no approval is asked: \
-        the wallet re-sends the same proof (the tx plus the saved challenge values) to the same URL. It first \
-        checks the tx on-chain — if it isn't mined yet you get status pending (wait and call again), if it \
-        reverted you get reverted (payment none: nothing was paid, so paying again is a new decision). Sellers \
-        keep proofs acceptable only for a while (the reference server: 10 minutes), so a late resubmit can be \
-        refused — that is settlement_failed with a notice; do not pay again then, tell the user and show the tx. \
-        Proofs are kept for 7 days. Returns the same shape as x402_fetch.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
-    )]
-    async fn x402_resubmit(
-        &self,
-        Parameters(args): Parameters<ResubmitArgs>,
-    ) -> Result<CallToolResult, McpError> {
-        let outcome = flow::resubmit_x402(&args.tx)
-            .await
-            .map_err(|e| McpError::internal_error(e, None))?;
-        with_image(json_result(&outcome.to_json())?, &outcome)
     }
 
     #[tool(
@@ -448,12 +411,12 @@ impl ServerHandler for WalletServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             instructions: Some(
-                "Kura — a local Ethereum wallet for AI agents on Base or Arc (mainnet or testnet, per the \
-                 user's setting; on a mainnet the funds are real). The wallet can hold several accounts from one \
+                "Kura — a local Ethereum wallet for AI agents on Base (mainnet or Base Sepolia testnet, per the \
+                 user's setting; on Base mainnet the funds are real). The wallet can hold several accounts from one \
                  seed; every tool works on the active one, and only the user can switch accounts, in the app.\n\n\
                  Reading is free: get_wallet_status, get_balances, get_history and lookup_agent never move \
-                 money and need no approval. Check get_balances before paying — on Arc there is no separate \
-                 gas balance; gas comes out of the USDC.\n\n\
+                 money and need no approval. Check get_balances before paying — USDC is used for payments and \
+                 ETH covers gas for on-chain transfers (x402 signatures are settled by the facilitator without ETH gas).\n\n\
                  Paying: request_payment sends to an address; x402_fetch calls a URL or API (GET, or POST etc. \
                  with a JSON body) and pays only if the server answers 402. Either way the wallet app opens an approval window, and by default a \
                  human approves with their password (it waits up to 5 minutes). Only when the user has turned \
@@ -463,9 +426,8 @@ impl ServerHandler for WalletServer {
                  over MCP.\n\n\
                  The rule that matters most: when a result says the money MAY have moved — status unknown, \
                  or an x402 payment of \"confirmed\" or \"unknown\" that came back without content — do not \
-                 pay again on your own. Tell the user and show the tx. The app rechecks such payments \
-                 on-chain, and get_history later shows how each one ended. If x402_fetch returned a tx but \
-                 no content, x402_resubmit re-sends that payment's proof without paying again.\n\n\
+                 pay again on your own. Tell the user and show any tx hash. The app rechecks such payments \
+                 on-chain, and get_history later shows how each one ended.\n\n\
                  lookup_agent reads an ERC-8004 record on-chain; registration there is permissionless, so a \
                  record is a claim, not proof of safety.\n\n\
                  What x402_fetch can do — examples, not endorsements; check each seller's own docs for the current \
@@ -491,6 +453,11 @@ impl ServerHandler for WalletServer {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if kura_mcp::chain::fell_back_from_legacy_arc() {
+        eprintln!(
+            "[kura] Arc 네트워크 지원이 종료되어 안전을 위해 Base Sepolia(테스트넷)로 동작합니다. 지갑 앱 설정에서 Base 네트워크를 선택해 저장하세요."
+        );
+    }
     let service = WalletServer::new().serve(stdio()).await?;
 
     // 연결한 AI 클라이언트 이름(예: "claude-code")을 알아내, GUI가 "연결됨" 배지를 띄울 수
@@ -514,7 +481,7 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentArgs, HistoryArgs, PayArgs, ResubmitArgs, X402Args};
+    use super::{AgentArgs, HistoryArgs, PayArgs, X402Args};
     use rmcp::handler::server::common::schema_for_type;
 
     /// 선택 인자가 「스스로 모순된 스키마」로 나가지 않는지 — 회귀 검사.
@@ -632,11 +599,6 @@ mod tests {
                 vec!["to", "amount"],
             ),
             ("x402_fetch", schema_for_type::<X402Args>(), vec!["url"]),
-            (
-                "x402_resubmit",
-                schema_for_type::<ResubmitArgs>(),
-                vec!["tx"],
-            ),
             (
                 "lookup_agent",
                 schema_for_type::<AgentArgs>(),

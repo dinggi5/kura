@@ -83,8 +83,8 @@ Rust 코어(`src-tauri`)가 지갑의 일을 하고, MCP 서버와 CLI(`kura-mcp
 |---|---|
 | 앱 | Tauri (Rust와 웹 화면) |
 | 화면 | React, Tailwind CSS, Framer Motion, Lucide, Pretendard |
-| 체인 | Base, Arc, alloy-rs |
-| 결제 | x402, EIP-3009 서명. Base는 페이실리테이터가 정산하고 Arc는 지갑이 직접 올려요 |
+| 체인 | Base, alloy-rs |
+| 결제 | x402, EIP-3009 서명 (페이실리테이터 정산) |
 | AI 연결 | MCP 서버 (rmcp) |
 
 MCP 도구 설명은 영어로만 둬요. 읽는 쪽이 모델이고, 도구 설명이 컴파일할 때 정해지는 상수라 실행 중에 언어를 바꿀 수 없어요.
@@ -160,7 +160,7 @@ These cover the wallet core (encryption, limits, transfers), the MCP and CLI ada
 
 The Rust core in `src-tauri` does the wallet's work, and the MCP server and CLI in `kura-mcp` are adapters that call it. Only the app process can sign with the key, so a problem on the MCP or CLI side can't reach it.
 
-Stack: Tauri, React with Tailwind CSS, Framer Motion, Lucide and Pretendard, alloy-rs for Base and Arc, x402 with EIP-3009 signatures (a facilitator settles on Base; the wallet puts them on-chain on Arc), and an MCP server built on rmcp. MCP tool descriptions are English-only because a model reads them and they're compile-time constants.
+Stack: Tauri, React with Tailwind CSS, Framer Motion, Lucide and Pretendard, alloy-rs for Base, x402 with EIP-3009 signatures (settled by a facilitator), and an MCP server built on rmcp. MCP tool descriptions are English-only because a model reads them and they're compile-time constants.
 
 ### Releases
 

@@ -17,9 +17,8 @@ export type WalletStatus = {
   active: number;
 };
 
-/** 잔액. `eth` = 네이티브(가스) 토큰 — **가스가 곧 USDC 인 체인(Arc)에선 백엔드가 아예 안 보낸다**.
- * 같은 잔액을 18dp 로 한 번 더 담으면 화면이 같은 돈을 두 번 세기 때문이다. */
-export type Balances = { eth?: string; usdc: string };
+/** 잔액 — ETH(가스) + USDC(결제). */
+export type Balances = { eth: string; usdc: string };
 
 export type Settings = {
   single_usdc: string;
@@ -40,7 +39,7 @@ export type Settings = {
   notify_hide_amount: boolean;
   /** 자율 결제는 신뢰 주소(비번으로 승인한 적 있는 주소)만. */
   auto_trusted_only: boolean;
-  /** 활성 체인 ID — 8453=Base 메인넷 / 84532=Base Sepolia / 5042002=Arc 테스트넷 / 5042=Arc 메인넷.
+  /** 활성 체인 ID — 8453=Base 메인넷 / 84532=Base Sepolia.
    *  체인별로 사용액·내역·신뢰목록 파일이 분리된다(한도는 settings.json 하나 — 모든 체인 공통). 목록은 lib/chain.ts 의 CHAINS 가 정본. */
   chain_id: number;
   /** ERC-8004 에이전트 신원 조회. AI 가 에이전트 번호를 주면 온체인 기록과 대조해
@@ -120,9 +119,7 @@ export type PaymentRequest = {
   amount: string;
   memo: string;
   created: number;
-  /** "transfer"(온체인 송금) | "x402"(EIP-3009 오프체인 서명) |
-   *  "x402-direct"(EIP-3009 인가를 지갑이 **직접 체인에 올린다**, 가스가 USDC 인 체인).
-   *  없으면 transfer. */
+  /** "transfer"(온체인 송금) | "x402"(EIP-3009 오프체인 서명). 없으면 transfer. */
   kind?: string;
   /** x402일 때 결제 대상 리소스 URL. */
   resource?: string;
@@ -135,8 +132,6 @@ export type PaymentRequest = {
   /** ERC-8004 대조 결과 — AI 가 에이전트 번호를 함께 준 x402 결제에만 붙는다.
    *  없으면 승인 창은 예전 그대로다(말할 사실이 있을 때만 한 줄이 붙는다). */
   agent?: AgentTrust;
-  /** 이 시각(유닉스 초)이 지나면 앱이 제출하지 않는다 — seed 모드 x402 직접 제출만. 0·없음 = 만든 시각 + 5분. */
-  approve_by?: number;
 };
 
 export type AgentStatus = { connected: boolean; client: string };

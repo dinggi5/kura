@@ -369,8 +369,8 @@ async fn lookup_inner(agent_id: u64) -> Result<AgentRecord, String> {
             )
         })?;
 
-    // 🔴 지정 RPC 가 고른 체인에 붙어 있는지 먼저 본다. Base·Arc 메인넷은 레지스트리 주소가 같아,
-    // Arc 를 고르고 Base RPC 를 적으면 조회가 「성공」하며 Base 의 기록을 Arc 의 사실로 승인 창·자율 차단에 넘겼다.
+    // 🔴 지정 RPC 가 고른 체인에 붙어 있는지 먼저 본다. 같은 주소의 레지스트리가 배포된
+    // 다른 체인의 RPC 를 적으면 조회가 성공하며 남의 체인 기록을 승인 창·자율 차단에 넘기게 된다.
     let got = alloy::providers::Provider::get_chain_id(&provider).await.map_err(|e| {
         tf!(
             "RPC 체인 확인 실패: {}",
