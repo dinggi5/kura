@@ -52,7 +52,7 @@ pub(crate) fn log_attempt(token: &str, to: &str, amount: &str, status: &str, det
 }
 
 /// 서명한 tx 를 제출 직전에 "unknown" + 해시로 디스크까지 동기화해 선기록한다.
-/// 제출 중 앱이 종료돼도 체인 확인(`confirm.rs`)이 해시로 결말을 추적할 수 있게 한다.
+/// 제출 중 앱이 종료돼도 체인 확인(`confirm`)이 해시로 결말을 추적할 수 있게 한다.
 /// `Err(Some(id))` 는 파일에 줄이 기록됐으나 디렉터리 동기화만 실패한 상태로, 호출자가
 /// 제출을 중단하고 해당 id 를 "failed" 로 정리해야 한다.
 pub(crate) fn log_pending(
