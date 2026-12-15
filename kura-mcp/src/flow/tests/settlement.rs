@@ -51,6 +51,46 @@ fn unusable_hash_preserves_only_explicit_failure() {
 }
 
 #[test]
+fn unrelated_pending_report_keeps_content_without_a_transaction_link() {
+    use crate::i18n::Lang;
+    let expect = expected_payment("10000");
+    for mut receipt in [
+        json!({}),
+        json!({"network":"base"}),
+        json!({"network":"base-sepolia","payer":"0xdead"}),
+        json!({"network":"base-sepolia","amount":"10001"}),
+    ] {
+        receipt["errorReason"] = json!("settlement_pending");
+        receipt["transaction"] = json!(format!("0x{}", "ab".repeat(32)));
+        let raw = B64.encode(receipt.to_string());
+        let evidence = x402::classify_settlement(false, &raw, &expect);
+        assert_eq!(evidence.record(), None);
+        let (settlement_tx, settlement_explorer) =
+            seller_settlement_link(&evidence, "https://sepolia.basescan.org/tx/");
+        let out = super::X402Outcome::Paid {
+            http_status: 402,
+            evidence,
+            notice: String::new(),
+            amount: "0.01".into(),
+            pay_to: "0xabc".into(),
+            resource: "https://example.com".into(),
+            settlement: raw,
+            settlement_tx,
+            settlement_explorer,
+            body: super::FetchedBody::text("content"),
+        };
+        let result = out.to_json();
+        assert_eq!(result["status"], "settlement_unverified");
+        assert_eq!(result["payment"], "unknown");
+        assert_eq!(result["body"], "content");
+        assert_eq!(result["settlement_tx"], "");
+        assert_eq!(result["settlement_explorer"], "");
+        assert!(out.notice(Lang::En).contains("Do not pay again"));
+        assert!(out.notice(Lang::Ko).contains("다시 결제하지 말고"));
+    }
+}
+
+#[test]
 fn matching_receipts_link_to_the_paid_chain() {
     use crate::chain::{BASE_MAINNET, BASE_SEPOLIA};
     let tx = format!("0x{}", "ab".repeat(32));
@@ -221,7 +261,7 @@ mod isolated {
             return;
         };
         let tx = format!("0x{}", "ab".repeat(32));
-        for (status, pending, fields, linked) in [
+        for (status, reported_pending, fields, expect_pending) in [
             ("200 OK", false, json!({"network":"eip155:84532"}), false),
             ("200 OK", false, json!({}), false),
             (
@@ -237,6 +277,19 @@ mod isolated {
                 false,
             ),
             ("200 OK", true, json!({"network":"eip155:8453"}), true),
+            ("200 OK", true, json!({}), false),
+            (
+                "200 OK",
+                true,
+                json!({"network":"base","payer":"0xdead"}),
+                false,
+            ),
+            (
+                "200 OK",
+                true,
+                json!({"network":"base","amount":"1234568"}),
+                false,
+            ),
             (
                 "402 Payment Required",
                 true,
@@ -255,11 +308,17 @@ mod isolated {
             let case = Contract::new(BASE_MAINNET, 2, &url);
             let mut receipt = fields;
             receipt["transaction"] = json!(tx);
-            receipt["success"] = json!(!pending);
-            if pending {
+            receipt["success"] = json!(!reported_pending);
+            if reported_pending {
                 receipt["errorReason"] = json!("settlement_pending");
-                receipt["payer"] = case.payload["authorization"]["from"].clone();
-                receipt["amount"] = case.payload["authorization"]["value"].clone();
+                let fields = receipt.as_object_mut().unwrap();
+                let auth = &case.payload["authorization"];
+                fields
+                    .entry("payer")
+                    .or_insert_with(|| auth["from"].clone());
+                fields
+                    .entry("amount")
+                    .or_insert_with(|| auth["value"].clone());
             }
             let raw = B64.encode(receipt.to_string());
             let response = http(status, &format!("PAYMENT-RESPONSE: {raw}\r\n"), "content");
@@ -276,7 +335,7 @@ mod isolated {
             assert_eq!(result["paid"], true);
             assert_eq!(
                 result["status"],
-                if pending {
+                if expect_pending {
                     "settlement_pending"
                 } else {
                     "settlement_unverified"
@@ -285,11 +344,11 @@ mod isolated {
             assert_eq!(result["settlement"], raw);
             assert_eq!(
                 result["settlement_tx"],
-                if linked { tx.as_str() } else { "" }
+                if expect_pending { tx.as_str() } else { "" }
             );
             assert_eq!(
                 result["settlement_explorer"],
-                if linked {
+                if expect_pending {
                     format!("https://basescan.org/tx/{tx}")
                 } else {
                     String::new()
@@ -297,10 +356,10 @@ mod isolated {
             );
             assert_eq!(result["body"], "content");
             assert_eq!(result["content_type"], "application/json");
-            assert!(result["notice"]
-                .as_str()
-                .unwrap()
-                .contains("Do not pay again"));
+            let notice = result["notice"].as_str().unwrap();
+            assert!(notice.contains("Do not pay again"));
+            assert_eq!(notice.contains("settlement is pending"), expect_pending);
+            assert_eq!(notice.contains("could not be verified"), !expect_pending);
             assert!(!settlements(&dir, BASE_MAINNET).exists());
             assert!(!settlements(&dir, BASE_SEPOLIA).exists());
             assert_no_retry(&listener);

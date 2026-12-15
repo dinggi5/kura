@@ -67,8 +67,8 @@ impl X402Outcome {
                 let warning = match (evidence, lang) {
                     (Unverified, Lang::Ko) => "응답을 받았지만 정산 증빙을 확인하지 못했어요. 다시 결제하지 말고 지갑 내역을 확인하세요.",
                     (Unverified, Lang::En) => "Response received, but settlement could not be verified. Do not pay again. Check wallet history.",
-                    (Pending { .. }, Lang::Ko) => "온체인 정산이 아직 진행 중이에요. 자동으로 재시도하지 마세요. 다시 결제하지 말고 지갑 내역을 확인하세요.",
-                    (Pending { .. }, Lang::En) => "Settlement is still pending on-chain. Never retry automatically. Do not pay again. Check wallet history.",
+                    (Pending { .. }, Lang::Ko) => "판매자가 정산 대기 중이라고 알려 왔어요. 아직 온체인 정산을 확인하지 못했어요. 자동으로 재시도하지 마세요. 다시 결제하지 말고 지갑 내역을 확인하세요.",
+                    (Pending { .. }, Lang::En) => "The seller reported that settlement is pending. Kura has not yet confirmed settlement on-chain. Never retry automatically. Do not pay again. Check wallet history.",
                     _ => return notice.clone(),
                 };
                 if notice.is_empty() {

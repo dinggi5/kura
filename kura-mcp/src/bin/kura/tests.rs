@@ -450,7 +450,11 @@ fn pending_exit_code_follows_http_and_stderr_tracks_the_transaction() {
         assert_eq!(json["settlement_explorer"], link);
         for (lang, warning, pending) in [
             (Lang::Ko, "다시 결제하지 말고", "온체인 정산"),
-            (Lang::En, "Do not pay again", "pending on-chain"),
+            (
+                Lang::En,
+                "Do not pay again",
+                "not yet confirmed settlement on-chain",
+            ),
         ] {
             let lines = format_x402_outcome(&out, lang);
             let stderr = crate::format::format_x402_notice(&out, lang);

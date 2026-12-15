@@ -506,13 +506,25 @@ fn pending_preserves_response_and_warns_in_both_languages() {
             format!("https://basescan.org/tx/{tx}")
         );
         assert_eq!(result["body"], "content");
-        for (lang, pending, warning) in [
-            (Lang::Ko, "온체인 정산", "자동으로 재시도하지 마세요"),
-            (Lang::En, "pending on-chain", "Never retry automatically"),
+        for (lang, report, unconfirmed, warning) in [
+            (
+                Lang::Ko,
+                "판매자가 정산 대기",
+                "아직 온체인 정산을 확인하지 못했어요",
+                "자동으로 재시도하지 마세요",
+            ),
+            (
+                Lang::En,
+                "The seller reported",
+                "not yet confirmed settlement on-chain",
+                "Never retry automatically",
+            ),
         ] {
             let notice = out.notice(lang);
             assert!(notice.starts_with("save warning\n"));
-            assert!(notice.contains(pending) && notice.contains(warning));
+            assert!(
+                notice.contains(report) && notice.contains(unconfirmed) && notice.contains(warning)
+            );
         }
     }
 }

@@ -124,16 +124,33 @@ fn claim_inbox(path: &Path, prefix: &str) -> std::io::Result<()> {
     fs::rename(path, target)
 }
 
+fn claimed_prefix(path: &Path) -> String {
+    format!(
+        ".{}.claimed.",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    )
+}
+
+pub(super) fn has_settlements(path: &Path) -> bool {
+    if path.exists() {
+        return true;
+    }
+    let Some(files) = path.parent().and_then(|dir| fs::read_dir(dir).ok()) else {
+        return false;
+    };
+    let prefix = claimed_prefix(path);
+    files
+        .flatten()
+        .any(|file| file.file_name().to_string_lossy().starts_with(&prefix))
+}
+
 pub(super) fn claim_settlements(path: &Path) -> (Vec<PendingSettlement>, Vec<PathBuf>) {
     let mut entries = Vec::new();
     let mut consumed = Vec::new();
     let Some(dir) = path.parent() else {
         return (entries, consumed);
     };
-    let prefix = format!(
-        ".{}.claimed.",
-        path.file_name().unwrap_or_default().to_string_lossy()
-    );
+    let prefix = claimed_prefix(path);
     if path.exists() {
         let _ = claim_inbox(path, &prefix);
     }
@@ -211,5 +228,12 @@ impl Retry {
         self.watched.clear();
         // 계정 추가와 시드 교체는 모두 지갑 파일을 교체한다.
         self.watch(path.with_file_name("wallet.enc"));
+    }
+
+    pub fn block_load(&mut self, path: &Path, now: u64) {
+        self.blocked = true;
+        self.last = Some((path.to_owned(), now));
+        self.watched.clear();
+        self.watch(path.to_owned());
     }
 }

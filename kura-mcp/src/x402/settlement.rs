@@ -74,23 +74,23 @@ pub fn classify_settlement(
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .unwrap_or(Value::Null);
-    let matches = expect.matches(&receipt);
+    // HTTP 오류가 나도 판매자가 정산 대기를 보고할 수 있다.
+    let pending = receipt["errorReason"] == "settlement_pending";
+    if !http_ok && !pending {
+        return HttpRejected;
+    }
+    if !expect.matches(&receipt) {
+        return Unverified;
+    }
     let tx = ["transaction", "txHash"]
         .into_iter()
         .filter_map(|key| receipt.get(key)?.as_str())
         .find(|s| is_tx_hash(s));
 
-    // HTTP 오류여도 정산이 진행 중일 수 있다. 다른 결제의 해시는 노출하지 않는다.
-    if receipt["errorReason"] == "settlement_pending" {
+    if pending {
         return Pending {
-            tx: tx.filter(|_| matches).unwrap_or_default().into(),
+            tx: tx.unwrap_or_default().into(),
         };
-    }
-    if !http_ok {
-        return HttpRejected;
-    }
-    if !matches {
-        return Unverified;
     }
     match (receipt.get("success").and_then(Value::as_bool), tx) {
         (Some(true), Some(tx)) => Verified { tx: tx.into() },

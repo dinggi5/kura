@@ -373,7 +373,7 @@ fn settlement_matches_signed_exact_payment() {
 }
 
 #[test]
-fn pending_precedes_http_and_success_but_only_links_matching_transactions() {
+fn pending_requires_matching_payment_even_on_http_errors() {
     use SettlementEvidence::*;
     let tx = format!("0x{}", "aB".repeat(32));
     for http_ok in [true, false] {
@@ -391,14 +391,25 @@ fn pending_precedes_http_and_success_but_only_links_matching_transactions() {
         for mut raw in [
             json!({"network":"base"}),
             json!({"network":"base","transaction":"0x1"}),
+        ] {
+            raw["errorReason"] = json!("settlement_pending");
+            assert_eq!(classify(raw), Pending { tx: String::new() });
+        }
+        for mut raw in [
             json!({"transaction":tx}),
+            json!({"network":null,"transaction":tx}),
             json!({"network":"base-sepolia","transaction":tx}),
             json!({"network":"base","transaction":tx,"payer":"0xdead"}),
             json!({"network":"base","transaction":tx,"amount":"9"}),
         ] {
             raw["errorReason"] = json!("settlement_pending");
-            assert_eq!(classify(raw), Pending { tx: String::new() });
+            assert_eq!(classify(raw), Unverified);
         }
+        let v1 = json!({"errorReason":"settlement_pending","transaction":tx});
+        assert_eq!(
+            classify_settlement(http_ok, &B64.encode(v1.to_string()), &V1),
+            Pending { tx: tx.clone() }
+        );
         let other = classify(json!({
             "success":false, "transaction":tx, "network":"base", "errorReason":"SETTLEMENT_PENDING"
         }));

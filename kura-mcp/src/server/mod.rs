@@ -209,8 +209,8 @@ impl WalletServer {
         paid. A \"confirmed\" payment means the seller reported success with a valid transaction hash \
         (`settlement_tx` and `settlement_explorer`). Kura has not checked it on-chain. A payment of \"none\" \
         means nothing was paid. For \"unknown\", settlement may have occurred. Status settlement_unverified \
-        means the server returned a 2xx response with unverified settlement proof. Use the returned content. \
-        Status settlement_pending means on-chain settlement is still pending, even on a non-2xx response. \
+        means Kura could not verify the settlement proof for this payment. Status settlement_pending means \
+        the seller reported a pending settlement, even on a non-2xx response. Kura has not confirmed it on-chain. \
         Use any returned content and track `settlement_tx` via `settlement_explorer` when available. \
         Status settlement_failed means the server reported failure or returned a non-2xx response without a pending report. Status \
         unknown means no reply arrived after sending the signed authorization. Never automatically pay again \
@@ -300,8 +300,9 @@ impl ServerHandler for WalletServer {
                  over MCP.\n\n\
                  Never automatically pay again for status unknown or an x402 payment of \"confirmed\" or \
                  \"unknown\", even when content arrived. Status settlement_unverified means the server returned \
-                 content but settlement proof could not be verified. Status settlement_pending means on-chain \
-                 settlement is still pending, even on a non-2xx response. Use any returned content. Tell the user, \
+                 content but settlement proof could not be verified. Status settlement_pending means the seller \
+                 reported a pending settlement, even on a non-2xx response. Kura has not confirmed it on-chain. \
+                 Use any returned content. Tell the user, \
                  show settlement_tx and settlement_explorer when available, and check \
                  get_history. A canceled entry means the x402 authorization was canceled and no money was spent.\n\n\
                  lookup_agent reads an ERC-8004 record on-chain; registration there is permissionless, so a \
