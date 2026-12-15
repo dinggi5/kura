@@ -4,8 +4,8 @@ import { useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/cn";
 import { chainFromId, isSupportedChainId, type ChainConfig } from "@/lib/chain";
-import { fmtAmount, fmtExact } from "@/lib/format";
-import type { Settings } from "@/lib/types";
+import { fmtExact } from "@/lib/format";
+import type { ChainLimits, Settings } from "@/lib/types";
 import { cardBase, enter, inputBase, Switch } from "@/components/ui";
 import { chooseLang, lang, t, type Lang } from "@/lib/i18n";
 
@@ -31,20 +31,77 @@ export function presetUrl(rpc: string | undefined, chain: ChainConfig): string {
   return !rpc || rpc === chain.defaultRpc ? "" : rpc;
 }
 
-// 지원 종료 체인이 저장돼 있으면 표시용으로 Base Sepolia 를 선택한다.
+export const DEFAULT_CHAIN_LIMITS: ChainLimits = {
+  single_usdc: "5",
+  daily_usdc: "20",
+  single_eth: "0.01",
+  daily_eth: "0.05",
+  auto_approve_usdc: "0",
+};
+
+export const LIMIT_FIELDS = [
+  "single_usdc",
+  "daily_usdc",
+  "single_eth",
+  "daily_eth",
+  "auto_approve_usdc",
+] as const;
+
+export type LimitFieldKey = (typeof LIMIT_FIELDS)[number];
+
+export function isLimitField(key: keyof Settings): key is LimitFieldKey {
+  return (LIMIT_FIELDS as readonly string[]).includes(key);
+}
+
+/** 지정 체인의 한도 사본을 반환한다(없으면 활성 체인 미러 또는 기본 한도). */
+export function limitsForChain(settings: Settings, chainId: number): ChainLimits {
+  const normId = chainFromId(chainId).id;
+  const found = settings.limits_by_chain?.[String(normId)];
+  if (found) return { ...found };
+  if (normId === chainFromId(settings.chain_id).id) {
+    return {
+      single_usdc: settings.single_usdc,
+      daily_usdc: settings.daily_usdc,
+      single_eth: settings.single_eth,
+      daily_eth: settings.daily_eth,
+      auto_approve_usdc: settings.auto_approve_usdc,
+    };
+  }
+  return { ...DEFAULT_CHAIN_LIMITS };
+}
+
+// 지원 종료 체인이 저장돼 있으면 표시용으로 Base Sepolia 를 선택하고 체인별 한도 맵을 복사해 초기화한다.
 export function normalizeForm(settings: Settings | null): Settings | null {
-  if (!settings || isSupportedChainId(settings.chain_id)) return settings;
-  return { ...settings, chain_id: chainFromId(settings.chain_id).id };
+  if (!settings) return null;
+  const normId = isSupportedChainId(settings.chain_id)
+    ? settings.chain_id
+    : chainFromId(settings.chain_id).id;
+  const activeLimits = limitsForChain(settings, normId);
+  const byChain: Record<string, ChainLimits> = {};
+  if (settings.limits_by_chain) {
+    for (const [k, v] of Object.entries(settings.limits_by_chain)) {
+      byChain[k] = { ...v };
+    }
+  }
+  byChain[String(normId)] = activeLimits;
+  return {
+    ...settings,
+    chain_id: normId,
+    ...activeLimits,
+    limits_by_chain: byChain,
+  };
 }
 
 export function Section({
   icon,
   title,
+  badge,
   delay = 0,
   children,
 }: {
   icon: ReactNode;
   title: string;
+  badge?: string;
   delay?: number;
   children: ReactNode;
 }) {
@@ -57,6 +114,9 @@ export function Section({
       <div className="flex items-center gap-1.5">
         {icon}
         <span className="text-[13px] tracking-tight">{title}</span>
+        {badge && (
+          <span className="ml-auto text-[11px] text-[var(--color-ink-300)]">{badge}</span>
+        )}
       </div>
       <div className="mt-3">{children}</div>
     </motion.section>
@@ -205,7 +265,6 @@ export function LimitGroup({
   onSingle,
   onDaily,
   usedToday,
-  frac = 2,
 }: {
   token: string;
   single: string;
@@ -213,9 +272,8 @@ export function LimitGroup({
   onSingle: (v: string) => void;
   onDaily: (v: string) => void;
   usedToday: string | undefined;
-  frac?: number;
 }) {
-  const used = token === "ETH" ? fmtAmount(usedToday, frac) : fmtExact(usedToday);
+  const used = fmtExact(usedToday);
   return (
     <div className="rounded-[var(--radius-card)] border border-[var(--color-ivory-300)] dark:border-[var(--color-night-700)] px-4 py-4">
       <div className="flex items-center justify-between">

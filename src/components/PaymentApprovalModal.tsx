@@ -17,24 +17,11 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { isLegacyArcChain, useChain } from "@/lib/chain";
-import { accountName, fmtAmount, fmtCountdown, fmtExact, secsLeft, shortenAddress } from "@/lib/format";
+import { accountName, fmtCountdown, fmtExact, parseBaseUnits, secsLeft, shortenAddress } from "@/lib/format";
 import type { Account, Balances, PaymentRequest } from "@/lib/types";
 import { modalCard, modalOverlay, primaryBtn, secondaryBtn, PwInput } from "@/components/ui";
 import { AgentTrustLines } from "@/components/approval/AgentTrustLines";
 import { t } from "@/lib/i18n";
-
-// 십진 문자열을 토큰 decimals 기준 BigInt base unit 으로 변환(부동소수 정밀도 손실 방지).
-function toBaseUnits(decimal: string, decimals: number): bigint | null {
-  const s = decimal.trim();
-  if (!/^\d+(\.\d+)?$/.test(s)) return null;
-  const [whole, frac = ""] = s.split(".");
-  const fracPadded = (frac + "0".repeat(decimals)).slice(0, decimals);
-  try {
-    return BigInt(whole + fracPadded);
-  } catch {
-    return null;
-  }
-}
 
 export function PaymentApprovalModal({
   request,
@@ -117,8 +104,8 @@ export function PaymentApprovalModal({
   // 사전 잔액 UX 가드(보안 경계는 백엔드 한도·잠금 및 온체인 revert).
   const haveStr = request.token === "ETH" ? balances?.eth : balances?.usdc;
   const decimals = request.token === "ETH" ? 18 : 6;
-  const needUnits = toBaseUnits(request.amount, decimals);
-  const haveUnits = haveStr != null ? toBaseUnits(haveStr, decimals) : null;
+  const needUnits = parseBaseUnits(request.amount, decimals);
+  const haveUnits = parseBaseUnits(haveStr, decimals);
   const insufficient =
     kindOk && !chainMismatch && needUnits != null && haveUnits != null && needUnits > haveUnits;
   const canApprove = Boolean(pw) && !busy && tokenOk && !chainMismatch && !locked && !insufficient;
@@ -301,8 +288,8 @@ export function PaymentApprovalModal({
           <p className="mt-1 flex items-center gap-1.5 text-[11px] text-red-600 dark:text-red-500">
             <AlertTriangle size={12} className="shrink-0" />
             {t(
-              `${request.token} 잔액이 부족해요 · 보유 ${fmtAmount(haveStr ?? "0", 6)} / 필요 ${fmtAmount(request.amount, 6)}`,
-              `Not enough ${request.token} · you have ${fmtAmount(haveStr ?? "0", 6)}, this needs ${fmtAmount(request.amount, 6)}`,
+              `${request.token} 잔액이 부족해요 · 보유 ${fmtExact(haveStr ?? "0")} / 필요 ${fmtExact(request.amount)}`,
+              `Not enough ${request.token} · you have ${fmtExact(haveStr ?? "0")}, this needs ${fmtExact(request.amount)}`,
             )}
             {isX402 && t(" (정산 시 실패)", " (settlement would fail)")}
           </p>
