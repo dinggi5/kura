@@ -1,0 +1,152 @@
+// 거래 내역 본 파일·보관 파일(JSONL) 입출력과 손상 판정·넘침 이동.
+
+use super::HistoryEntry;
+use std::fs;
+use std::path::PathBuf;
+
+pub(super) fn read_history_at(path: &PathBuf) -> Vec<HistoryEntry> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// 내역 파일이 존재하지만 읽거나 파싱할 수 없는 상태인지 판별한다(파일 없음과 구분).
+pub(super) fn history_unreadable(path: &PathBuf) -> bool {
+    match fs::read_to_string(path) {
+        Ok(s) => serde_json::from_str::<Vec<HistoryEntry>>(&s).is_err(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+/// 새 항목을 맨 앞에 추가하고 상한(`cap`)을 넘긴 오래된 항목을 분리한다.
+pub(super) fn with_entry(
+    mut list: Vec<HistoryEntry>,
+    entry: HistoryEntry,
+    cap: usize,
+) -> (Vec<HistoryEntry>, Vec<HistoryEntry>) {
+    list.insert(0, entry);
+    let evicted = if list.len() > cap {
+        list.split_off(cap)
+    } else {
+        Vec::new()
+    };
+    (list, evicted)
+}
+
+/// 밀려난 항목을 오래된 순 JSONL 로 직렬화한다.
+/// 보관 파일 끝부분(`tail`)과 겹치는 접두 구간은 제외해, 보관 덧붙이기 후 본 파일 저장 전
+/// 크래시가 발생해도 중복 기록되지 않게 한다(고유 `id` 로 실제 동일 금액 연속 결제를 구분).
+fn archive_lines(evicted: &[HistoryEntry], tail: &[HistoryEntry]) -> String {
+    let oldest_first: Vec<&HistoryEntry> = evicted.iter().rev().collect();
+    let overlap = (1..=oldest_first.len().min(tail.len()))
+        .rev()
+        .find(|&m| {
+            tail[tail.len() - m..]
+                .iter()
+                .zip(&oldest_first[..m])
+                .all(|(a, b)| a == *b)
+        })
+        .unwrap_or(0);
+    let mut out = String::new();
+    for e in &oldest_first[overlap..] {
+        if let Ok(line) = serde_json::to_string(e) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// 보관 파일 끝부분(최대 256KB)의 기록을 오래된 순으로 읽는다.
+/// UTF-8 멀티바이트 경계에서 잘릴 수 있어 손실 허용 변환을 쓰고, 잘린 첫 줄은 건너뛴다.
+pub(super) fn archive_tail(path: &std::path::Path) -> Vec<HistoryEntry> {
+    read_archive_tail(path, false)
+        .map(|(v, _)| v)
+        .unwrap_or_default()
+}
+
+/// `archive_tail` 의 엄격 버전. 반환은 `(목록, 파일 전체 읽기 여부)` 다.
+/// 자율 결제 중복 검사는 읽기 실패나 깨진 줄(256KB 경계로 잘린 첫 줄 제외)을 오류로 반환해
+/// 확인 불가 상태를 "중복 없음"으로 오판하지 않게 한다.
+pub(super) fn archive_tail_checked(path: &std::path::Path) -> Result<(Vec<HistoryEntry>, bool), ()> {
+    read_archive_tail(path, true)
+}
+
+fn read_archive_tail(path: &std::path::Path, strict: bool) -> Result<(Vec<HistoryEntry>, bool), ()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), true)),
+        Err(_) => return Err(()),
+    };
+    let len = f.metadata().map_err(|_| ())?.len();
+    let start = len.saturating_sub(256 * 1024);
+    f.seek(SeekFrom::Start(start)).map_err(|_| ())?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).map_err(|_| ())?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut list = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str(line) {
+            Ok(e) => list.push(e),
+            Err(_) if !strict || (i == 0 && start > 0) => {}
+            Err(_) => return Err(()),
+        }
+    }
+    Ok((list, start == 0))
+}
+
+/// 밀려난 기록을 보관 파일 끝에 한 번의 쓰기와 fsync 로 덧붙인다.
+/// 직전 쓰기가 개행 없이 중단됐으면 개행을 먼저 넣어 새 줄이 반쪽 줄에 붙지 않게 한다.
+pub(super) fn append_archive(path: &std::path::Path, evicted: &[HistoryEntry]) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut body = archive_lines(evicted, &archive_tail(path));
+    if body.is_empty() {
+        return Ok(());
+    }
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    if len > 0 {
+        let mut last = [0u8; 1];
+        f.seek(SeekFrom::Start(len - 1))
+            .map_err(|e| e.to_string())?;
+        f.read_exact(&mut last).map_err(|e| e.to_string())?;
+        if last[0] != b'\n' {
+            body.insert(0, '\n');
+        }
+    }
+    f.write_all(body.as_bytes()).map_err(|e| e.to_string())?;
+    f.sync_all().map_err(|e| e.to_string())
+}
+
+/// 보관 파일의 원시 바이트와 파싱된 항목 쌍(파싱 불가 줄은 None).
+pub(super) type ArchiveRow = (Vec<u8>, Option<HistoryEntry>);
+
+/// 보관 파일을 바이트 단위로 읽어 줄별 `(원시 바이트, 파싱 결과)` 목록을 반환한다.
+/// 멀티바이트 문자가 잘린 줄이 있어도 나머지 줄을 처리하고, 파싱 불가 줄은 원시 바이트 그대로 보존한다.
+pub(super) fn read_archive_rows(path: &std::path::Path) -> Result<Vec<ArchiveRow>, String> {
+    let raw = match fs::read(path) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    Ok(raw
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let e = std::str::from_utf8(l)
+                .ok()
+                .and_then(|t| serde_json::from_str(t).ok());
+            (l.to_vec(), e)
+        })
+        .collect())
+}

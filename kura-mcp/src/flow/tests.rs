@@ -1,0 +1,389 @@
+// x402 실행 흐름·리다이렉트 차단·정산 링크·결과 상태 단위 테스트.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+
+use crate::fetch::{FetchRequest, FetchedBody};
+use crate::x402;
+
+use super::deliver::{deliver, payment_url_ok, seller_settlement_link, Delivery};
+use super::*;
+
+/// 결제는 HTTPS 또는 로컬 루프백 HTTP만 허용한다.
+#[test]
+fn payment_only_over_https_or_loopback() {
+    let ok = |u: &str| payment_url_ok(&reqwest::Url::parse(u).unwrap());
+    assert!(ok("https://api.exa.ai/search"));
+    assert!(ok("http://localhost:4021/paid"));
+    assert!(ok("http://127.0.0.1:8080/x"));
+    assert!(ok("http://[::1]:8080/x"));
+    assert!(ok("http://kadi.localhost/x"));
+    assert!(!ok("http://api.example.com/paid"));
+    assert!(!ok("http://10.0.0.5/paid"));
+    assert!(!ok("http://localhost.evil.com/paid"));
+    assert!(!ok("ftp://localhost/x"));
+}
+
+/// 목 서버가 수신한 HTTP 요청.
+#[derive(Debug, Clone)]
+struct Seen {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Seen {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+fn read_request(s: &mut TcpStream) -> Seen {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let head_end = loop {
+        let n = s.read(&mut chunk).unwrap_or(0);
+        if n == 0 {
+            break buf.len();
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+    let mut lines = head.lines();
+    let mut first = lines.next().unwrap_or("").split_whitespace();
+    let method = first.next().unwrap_or("").to_string();
+    let path = first.next().unwrap_or("").to_string();
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
+    let len: usize = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.parse().ok())
+        .unwrap_or(0);
+    let mut body = buf[head_end..].to_vec();
+    while body.len() < len {
+        let n = s.read(&mut chunk).unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    Seen {
+        method,
+        path,
+        headers,
+        body,
+    }
+}
+
+/// 미리 정한 HTTP 응답 목록을 순서대로 반환하고 수신 요청을 채널로 전달하는 목 서버.
+fn spawn_mock(answers: Vec<String>) -> (String, std::sync::mpsc::Receiver<Seen>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for answer in answers {
+            let Ok((mut s, _)) = listener.accept() else {
+                return;
+            };
+            let seen = read_request(&mut s);
+            let _ = s.write_all(answer.as_bytes());
+            let _ = s.flush();
+            let _ = tx.send(seen);
+        }
+    });
+    (base, rx)
+}
+
+fn http(status: &str, extra: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn sample_request() -> FetchRequest {
+    FetchRequest::build(
+        Some("POST"),
+        &[("X-Client".into(), "kura-test".into())],
+        Some(&serde_json::json!({"query": "결제한 바로 그 질문", "numResults": 3})),
+    )
+    .unwrap()
+}
+
+fn submission() -> x402::Submission {
+    x402::Submission {
+        header_name: "PAYMENT-SIGNATURE",
+        value: "c2lnbmVk".into(),
+        response_header: "PAYMENT-RESPONSE",
+    }
+}
+
+/// 판매자 정산 tx는 2xx·성공·유효한 해시 형식일 때만 링크를 생성한다.
+#[test]
+fn seller_settlement_link_only_for_clean_success() {
+    use base64::Engine;
+    let enc = |v: serde_json::Value| {
+        base64::engine::general_purpose::STANDARD.encode(v.to_string())
+    };
+    let h = format!("0x{}", "ab".repeat(32));
+    let ok = enc(serde_json::json!({"success": true, "transaction": h}));
+    let p = "https://basescan.org/tx/";
+    assert_eq!(
+        seller_settlement_link(true, &ok, p),
+        (h.clone(), format!("{p}{h}"))
+    );
+    // success 필드 생략 시 성공으로 간주한다.
+    let silent = enc(serde_json::json!({"txHash": h}));
+    assert_eq!(seller_settlement_link(true, &silent, p).0, h);
+    let none = (String::new(), String::new());
+    // 비-2xx·실패·비정상 해시·손상 헤더는 빈 값 반환.
+    assert_eq!(seller_settlement_link(false, &ok, p), none);
+    let failed = enc(serde_json::json!({"success": false, "transaction": h}));
+    assert_eq!(seller_settlement_link(true, &failed, p), none);
+    let odd = enc(serde_json::json!({"success": true, "transaction": "https://evil.example/"}));
+    assert_eq!(seller_settlement_link(true, &odd, p), none);
+    assert_eq!(seller_settlement_link(true, "!!", p), none);
+}
+
+/// 결제 재요청이 첫 요청과 동일한 method·headers·body를 전송하는지 검증한다.
+#[tokio::test]
+async fn paid_retry_repeats_method_headers_and_body() {
+    let (base, rx) = spawn_mock(vec![
+        // 첫 요청은 200으로 받아 GUI 승인 단계 없이 송신 바이트만 검증한다.
+        http("200 OK", "", r#"{"free":true}"#),
+        http("200 OK", "", r#"{"results":[]}"#),
+    ]);
+    let url = format!("{base}/search");
+    let request = sample_request();
+
+    let first = run_x402(&url, &request, None, None).await.unwrap();
+    assert!(matches!(
+        first.outcome,
+        X402Outcome::NotPaid {
+            http_status: 200,
+            ..
+        }
+    ));
+    let probe = rx.recv().unwrap();
+
+    let paid = deliver(Delivery {
+        sub: submission(),
+        url: &url,
+        request: &request,
+        payment_nonce: None,
+        explorer_prefix: "https://x/tx/",
+        chain_id: 84532,
+        amount: "0.007".into(),
+        pay_to: "0xabc".into(),
+        resource: url.clone(),
+    })
+    .await
+    .unwrap();
+    assert!(matches!(paid, X402Outcome::Paid { ok: true, .. }));
+    let retry = rx.recv().unwrap();
+
+    assert_eq!(probe.method, "POST");
+    assert_eq!(retry.method, probe.method);
+    assert_eq!(retry.path, probe.path);
+    assert_eq!(retry.body, probe.body);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&retry.body).unwrap(),
+        serde_json::json!({"query": "결제한 바로 그 질문", "numResults": 3})
+    );
+    for h in ["x-client", "content-type"] {
+        assert!(probe.header(h).is_some(), "첫 요청에 {h} 가 없다");
+        assert_eq!(retry.header(h), probe.header(h), "{h} 가 갈렸다");
+    }
+    // 결제 헤더만 추가된다.
+    assert_eq!(probe.header("payment-signature"), None);
+    assert_eq!(retry.header("payment-signature"), Some("c2lnbmVk"));
+}
+
+/// 결제 재요청은 리다이렉트를 따라가지 않아 결제 헤더가 타 호스트로 유출되지 않는다.
+#[tokio::test]
+async fn paid_retry_does_not_follow_redirects() {
+    let (elsewhere, other_rx) = spawn_mock(vec![http("200 OK", "", "{}")]);
+    let (base, rx) = spawn_mock(vec![http(
+        "302 Found",
+        &format!("Location: {elsewhere}/steal\r\n"),
+        "",
+    )]);
+    let url = format!("{base}/search");
+    let out = deliver(Delivery {
+        sub: submission(),
+        url: &url,
+        request: &sample_request(),
+        payment_nonce: None,
+        explorer_prefix: "https://x/tx/",
+        chain_id: 84532,
+        amount: "0.007".into(),
+        pay_to: "0xabc".into(),
+        resource: url.clone(),
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        out,
+        X402Outcome::Paid {
+            http_status: 302,
+            ok: false,
+            ..
+        }
+    ));
+    assert_eq!(
+        rx.recv().unwrap().header("payment-signature"),
+        Some("c2lnbmVk")
+    );
+    assert!(
+        other_rx
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_err(),
+        "리다이렉트를 따라가 결제 헤더가 다른 곳으로 갔다"
+    );
+}
+
+/// 결제 후 응답 본문이 중간에 끊기면 부분 본문을 보존하고 재결제 경고 `notice`를 포함한다.
+#[tokio::test]
+async fn paid_response_cut_short_is_not_plain_success() {
+    // Content-Length(100)보다 적은 10바이트만 전송 후 종료.
+    let (base, _rx) = spawn_mock(vec![
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"part\":1,".to_string(),
+    ]);
+    let url = format!("{base}/gen");
+    let out = deliver(Delivery {
+        sub: submission(),
+        url: &url,
+        request: &sample_request(),
+        payment_nonce: None,
+        explorer_prefix: "https://x/tx/",
+        chain_id: 84532,
+        amount: "0.03".into(),
+        pay_to: "0xabc".into(),
+        resource: url.clone(),
+    })
+    .await
+    .unwrap();
+    let X402Outcome::Paid { notice, body, .. } = &out else {
+        panic!("Paid 가 아니다");
+    };
+    assert!(body.incomplete);
+    assert!(body.text.starts_with("{\"part\":1,"), "{}", body.text);
+    assert!(!notice.is_empty());
+    assert_eq!(out.to_json()["notice"], *notice);
+}
+
+/// 상대 경로 Location을 절대 URL로 안내하고 304는 리다이렉트로 차단하지 않는다.
+#[tokio::test]
+async fn probe_redirect_location_is_resolved() {
+    let (base, _rx) = spawn_mock(vec![http(
+        "308 Permanent Redirect",
+        "Location: /v2/search\r\n",
+        "",
+    )]);
+    let err = match run_x402(&format!("{base}/search"), &sample_request(), None, None).await {
+        Err(e) => e,
+        Ok(_) => panic!("리다이렉트를 따라갔다"),
+    };
+    assert!(err.contains(&format!("{base}/v2/search")), "{err}");
+
+    let (base, _rx) = spawn_mock(vec![http("304 Not Modified", "", "")]);
+    let out = run_x402(&format!("{base}/x"), &sample_request(), None, None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        out.outcome,
+        X402Outcome::NotPaid {
+            http_status: 304,
+            ..
+        }
+    ));
+}
+
+/// method·headers·body가 있는 첫 요청은 리다이렉트에서 중단하고 결제하지 않는다.
+#[tokio::test]
+async fn probe_with_body_stops_at_redirect() {
+    let (elsewhere, other_rx) = spawn_mock(vec![http("200 OK", "", "{}")]);
+    let (base, _rx) = spawn_mock(vec![http(
+        "301 Moved Permanently",
+        &format!("Location: {elsewhere}/new\r\n"),
+        "",
+    )]);
+    let err = match run_x402(&format!("{base}/old"), &sample_request(), None, None).await {
+        Err(e) => e,
+        Ok(_) => panic!("리다이렉트를 따라갔다"),
+    };
+    assert!(err.contains(&format!("{elsewhere}/new")), "{err}");
+    assert!(other_rx
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .is_err());
+}
+
+fn no_content(reason: &str) -> X402Outcome {
+    X402Outcome::PaidNoContent {
+        reason: reason.into(),
+        notice: "n".into(),
+    }
+}
+
+fn paid(ok: bool) -> X402Outcome {
+    X402Outcome::Paid {
+        notice: String::new(),
+        http_status: if ok { 200 } else { 402 },
+        ok,
+        amount: "0.01".into(),
+        pay_to: "0xabc".into(),
+        resource: "https://ex.com/a".into(),
+        settlement: String::new(),
+        settlement_tx: String::new(),
+        settlement_explorer: String::new(),
+        body: FetchedBody::default(),
+    }
+}
+
+/// 모든 `X402Outcome` 배리언트의 `payment_state`·`paid`·JSON 호환 필드를 검증한다.
+#[test]
+fn payment_state_table() {
+    let cases: Vec<(X402Outcome, &str)> = vec![
+        (
+            X402Outcome::NotPaid {
+                http_status: 200,
+                body: FetchedBody::default(),
+            },
+            PAYMENT_NONE,
+        ),
+        (
+            X402Outcome::Declined {
+                status: "rejected".into(),
+                detail: String::new(),
+            },
+            PAYMENT_NONE,
+        ),
+        (no_content("unknown"), PAYMENT_UNKNOWN),
+        (no_content("someday-new"), PAYMENT_UNKNOWN), // 미정의 사유는 unknown 유지
+        (paid(true), PAYMENT_CONFIRMED),              // 정산 성공
+        (paid(false), PAYMENT_UNKNOWN),               // 정산 거절·실패
+    ];
+    for (o, want) in &cases {
+        assert_eq!(o.payment_state(), *want, "{}", o.to_json());
+        // 하위 호환 `paid`는 `payment != "none"`과 같다.
+        assert_eq!(o.paid(), *want != PAYMENT_NONE);
+        assert_eq!(o.to_json()["payment"], *want);
+        assert_eq!(o.to_json()["paid"], *want != PAYMENT_NONE);
+    }
+    // 기존 JSON 호환 필드(`tx`, `explorer`)는 빈 문자열 유지.
+    for o in [no_content("unknown"), paid(true), paid(false)] {
+        let j = o.to_json();
+        assert_eq!(j["tx"], "");
+        assert_eq!(j["explorer"], "");
+    }
+}
