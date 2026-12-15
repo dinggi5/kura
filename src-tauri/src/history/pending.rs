@@ -28,18 +28,57 @@ pub(super) struct PendingStore {
     pub entries: Vec<PendingSettlement>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum PendingLoadError {
+    CorruptJson,
+    UnsupportedVersion,
+    Io,
+}
+
 impl PendingStore {
-    pub fn load(path: &Path) -> Result<Self, ()> {
-        match fs::read(path) {
-            Ok(raw) => {
-                let store: Self = serde_json::from_slice(&raw).map_err(|_| ())?;
-                (store.v == 1).then_some(store).ok_or(())
+    fn empty() -> Self {
+        Self {
+            v: 1,
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn load(path: &Path) -> Result<Self, PendingLoadError> {
+        use PendingLoadError::*;
+        let raw = match fs::read(path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::empty()),
+            Err(_) => return Err(Io),
+        };
+        // 새 버전은 항목 형식도 바뀔 수 있으므로 버전을 먼저 확인한다.
+        let json: serde_json::Value = serde_json::from_slice(&raw).map_err(|_| CorruptJson)?;
+        if json.get("v").ok_or(CorruptJson)? != 1 {
+            return Err(UnsupportedVersion);
+        }
+        serde_json::from_value(json).map_err(|_| CorruptJson)
+    }
+
+    pub fn load_or_quarantine(path: &Path, now: u64) -> Result<Self, PendingLoadError> {
+        use PendingLoadError::*;
+        match Self::load(path) {
+            Err(CorruptJson) => {
+                let mut aside = path.with_extension(format!("broken.{now}.json"));
+                // 같은 초에 격리한 파일을 덮어쓰지 않는다.
+                loop {
+                    match fs::hard_link(path, &aside) {
+                        Ok(()) => break,
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                            aside = path
+                                .with_extension(format!("broken.{now}.{}.json", new_record_id()));
+                        }
+                        Err(_) => return Err(Io),
+                    }
+                }
+                fs::remove_file(path).map_err(|_| Io)?;
+                eprintln!("[history] 손상된 정산 대기 파일 격리: {}", aside.display());
+                Ok(Self::empty())
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self {
-                v: 1,
-                entries: vec![],
-            }),
-            Err(_) => Err(()),
+            result => result,
         }
     }
 
@@ -148,6 +187,7 @@ fn stamp(path: &Path) -> Stamp {
 pub(super) struct Retry {
     last: Option<(PathBuf, u64)>,
     watched: Vec<(PathBuf, Stamp)>,
+    pub blocked: bool,
 }
 
 impl Retry {
@@ -166,6 +206,7 @@ impl Retry {
     }
 
     pub fn begin(&mut self, path: &Path, now: u64) {
+        self.blocked = false;
         self.last = Some((path.to_owned(), now));
         self.watched.clear();
         // 계정 추가와 시드 교체는 모두 지갑 파일을 교체한다.

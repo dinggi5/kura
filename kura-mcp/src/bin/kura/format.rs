@@ -172,6 +172,23 @@ pub(crate) fn rel_time(now: u64, ts: u64, lang: Lang) -> String {
     }
 }
 
+// 표준 출력이 파일로 향해도 정산 대기 중인 거래를 추적할 수 있어야 한다.
+pub(crate) fn format_x402_notice(out: &X402Outcome, lang: Lang) -> String {
+    let mut notice = out.notice(lang);
+    if let X402Outcome::Paid {
+        evidence: SettlementEvidence::Pending { tx },
+        http_status,
+        ..
+    } = out
+    {
+        notice.push_str(&format!(" (HTTP {http_status})"));
+        if !tx.is_empty() {
+            notice.push_str(&format!("\n  tx  {tx}"));
+        }
+    }
+    notice
+}
+
 /// x402 결과를 일반(non-JSON) CLI 출력 줄 목록으로 변환한다(테스트 결정성을 위해 언어를 인자로 받음).
 /// `payment_state() == "unknown"`인 결과는 정산 실패로 단정하지 않고 재결제 금지 경고를 함께 표시한다.
 pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputStream, String)> {
@@ -242,7 +259,10 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
                         Lang::En => format!("✓ Paid — {amount} USDC → {}", shorten(pay_to)),
                     },
                 ));
-            } else if matches!(evidence, SettlementEvidence::Unverified) {
+            } else if matches!(
+                evidence,
+                SettlementEvidence::Unverified | SettlementEvidence::Pending { .. }
+            ) {
                 lines.push((
                     OutputStream::Stdout,
                     match lang {
@@ -272,7 +292,8 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
                 },
             ));
             // 판매자 증빙에 기재된 정산 tx(온체인 미검증).
-            if !settlement_tx.is_empty() {
+            if !settlement_tx.is_empty() && matches!(evidence, SettlementEvidence::Verified { .. })
+            {
                 lines.push((
                     OutputStream::Stdout,
                     match lang {
@@ -280,6 +301,8 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
                         Lang::En => format!("  settle tx {settlement_tx} (seller's receipt)"),
                     },
                 ));
+            }
+            if !settlement_explorer.is_empty() {
                 lines.push((
                     OutputStream::Stdout,
                     match lang {
@@ -298,7 +321,7 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
                     },
                 ));
             }
-            let notice = out.notice(lang);
+            let notice = format_x402_notice(out, lang);
             if !notice.is_empty() {
                 lines.push((OutputStream::Stderr, notice));
             }

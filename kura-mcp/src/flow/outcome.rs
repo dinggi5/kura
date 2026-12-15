@@ -61,13 +61,15 @@ impl X402Outcome {
     pub fn notice(&self, lang: Lang) -> String {
         match self {
             Self::Paid {
-                evidence: SettlementEvidence::Unverified,
-                notice,
-                ..
+                evidence, notice, ..
             } => {
-                let warning = match lang {
-                    Lang::Ko => "응답을 받았지만 정산 증빙을 확인하지 못했어요. 다시 결제하지 말고 지갑 내역을 확인하세요.",
-                    Lang::En => "Response received, but settlement could not be verified. Do not pay again. Check wallet history.",
+                use SettlementEvidence::*;
+                let warning = match (evidence, lang) {
+                    (Unverified, Lang::Ko) => "응답을 받았지만 정산 증빙을 확인하지 못했어요. 다시 결제하지 말고 지갑 내역을 확인하세요.",
+                    (Unverified, Lang::En) => "Response received, but settlement could not be verified. Do not pay again. Check wallet history.",
+                    (Pending { .. }, Lang::Ko) => "온체인 정산이 아직 진행 중이에요. 자동으로 재시도하지 마세요. 다시 결제하지 말고 지갑 내역을 확인하세요.",
+                    (Pending { .. }, Lang::En) => "Settlement is still pending on-chain. Never retry automatically. Do not pay again. Check wallet history.",
+                    _ => return notice.clone(),
                 };
                 if notice.is_empty() {
                     warning.into()
@@ -75,7 +77,7 @@ impl X402Outcome {
                     format!("{notice}\n{warning}")
                 }
             }
-            Self::Paid { notice, .. } | Self::PaidNoContent { notice, .. } => notice.clone(),
+            Self::PaidNoContent { notice, .. } => notice.clone(),
             _ => String::new(),
         }
     }
@@ -122,6 +124,7 @@ impl X402Outcome {
                 "status": match evidence {
                     SettlementEvidence::Verified { .. } => "ok",
                     SettlementEvidence::Unverified => "settlement_unverified",
+                    SettlementEvidence::Pending { .. } => "settlement_pending",
                     SettlementEvidence::Failed { .. } | SettlementEvidence::HttpRejected => "settlement_failed",
                 },
                 "http_status": http_status,

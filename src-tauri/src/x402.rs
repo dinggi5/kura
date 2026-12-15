@@ -219,9 +219,14 @@ pub(crate) async fn do_sign_x402(
     // 서명 내역을 저장하지 못하면 서명을 반환하지 않는다(기록 없는 서명은 중복 결제 감지를 우회함).
     // Err(None)은 미기록이므로 즉시 환불하고, Err(Some)은 파일에 남아 있으므로 이중 환불을 피하기 위해
     // 만료 후 confirm.rs의 1회 환불(`refund_once`)에 맡긴다.
-    if let Err(row) =
-        crate::history::log_signed("USDC", to, amt, &payment.authorization.nonce, &reservation)
-    {
+    if let Err(row) = crate::history::log_signed(
+        &payment.authorization.from,
+        "USDC",
+        to,
+        amt,
+        &payment.authorization.nonce,
+        &reservation,
+    ) {
         if row.is_none() {
             refund_reservation(&reservation).await;
         }

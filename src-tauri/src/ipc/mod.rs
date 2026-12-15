@@ -214,7 +214,8 @@ fn lease_lapsed(slot: &PaymentSlot, req: &PaymentRequest) -> bool {
         .and_then(|m| m.modified().ok())
         .and_then(|t| std::time::SystemTime::now().duration_since(t).ok())
         .map(|d| d.as_secs());
-    crate::policy::lease_lapsed(req.lease, age)
+    // 임대 요청은 파일이 사라져 갱신 시각을 확인할 수 없어도 승인을 막는다.
+    req.lease && (age.is_none() || crate::policy::lease_lapsed(true, age))
 }
 
 /// 유효한 승인 대기 요청 존재 여부(프론트 신호 대신 백엔드 상태에서 직접 파생해 경합을 차단).

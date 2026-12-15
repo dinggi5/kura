@@ -41,6 +41,7 @@ enum Mode {
 /// 로컬 목 x402 서버를 띄우고 `(URL, 서명자 복구 결과 채널)`을 반환한다.
 fn spawn_mock(
     mode: Mode,
+    paid_status: u16,
     receipt: String,
 ) -> (String, std::sync::mpsc::Receiver<Result<Address, String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -87,7 +88,19 @@ fn spawn_mock(
                         } else {
                             "X-PAYMENT-RESPONSE"
                         };
-                        write_response(&mut s, 200, "OK", PAID_BODY, settle_hdr, &receipt);
+                        let reason = match paid_status {
+                            200 => "OK",
+                            402 => "Payment Required",
+                            _ => unreachable!(),
+                        };
+                        write_response(
+                            &mut s,
+                            paid_status,
+                            reason,
+                            PAID_BODY,
+                            settle_hdr,
+                            &receipt,
+                        );
                         let _ = tx.send(Ok(signer));
                         break;
                     }
@@ -291,8 +304,10 @@ async fn drive_loop(mode: Mode) -> Address {
     // 로컬 settings.json과 무관하게 목 서버 기준 체인(Base Sepolia)으로 고정한다.
     std::env::set_var("KURA_CHAIN_ID", "84532");
     let tx = format!("0x{}", "ab".repeat(32));
-    let receipt = serde_json::json!({"success": true, "transaction": tx});
-    let (url, rx) = spawn_mock(mode, B64.encode(receipt.to_string()));
+    let receipt = serde_json::json!({
+        "success": true, "transaction": tx, "network": format!("eip155:{CHAIN_ID}"), "amount": MAX_AMOUNT
+    });
+    let (url, rx) = spawn_mock(mode, 200, B64.encode(receipt.to_string()));
     let client = reqwest::Client::new();
 
     // 1) 첫 GET → 402 파싱.
@@ -327,8 +342,9 @@ async fn drive_loop(mode: Mode) -> Address {
         .unwrap();
     assert_eq!(paid.status().as_u16(), 200, "서명 검증 후 200이어야 한다");
     let raw = paid.headers()[sub.response_header].to_str().unwrap();
+    let expect = x402::SettlementExpect::new(required.version, CHAIN_ID, &payment.authorization);
     assert_eq!(
-        x402::classify_settlement(paid.status().is_success(), raw),
+        x402::classify_settlement(paid.status().is_success(), raw, &expect),
         x402::SettlementEvidence::Verified { tx }
     );
     let content = paid.text().await.unwrap();
@@ -354,18 +370,35 @@ async fn x402_loop_v2_signs_and_settles() {
 
 #[cfg(unix)]
 #[test]
-fn x402_loop_unverified_content_does_not_trigger_cli_retry() {
+fn x402_loop_cli_distinguishes_unverified_and_pending_responses() {
     use kura_mcp::{payment, policy};
     use serde_json::{json, Value};
     use std::fs;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
-    for (mode, receipt) in [
-        (Mode::V1, String::new()),
-        (Mode::V2, B64.encode(r#"{"settled":true}"#)),
+    let tx = format!("0x{}", "ab".repeat(32));
+    let pending = B64.encode(
+        json!({
+            "success": false, "errorReason": "settlement_pending",
+            "network": format!("eip155:{CHAIN_ID}"), "transaction": tx, "amount": MAX_AMOUNT
+        })
+        .to_string(),
+    );
+    let unverified = B64.encode(r#"{"settled":true,"network":"eip155:84532"}"#);
+    for (mode, http_status, receipt, status, exit_code) in [
+        (Mode::V1, 200, "", "settlement_unverified", 0),
+        (
+            Mode::V2,
+            200,
+            unverified.as_str(),
+            "settlement_unverified",
+            0,
+        ),
+        (Mode::V2, 200, pending.as_str(), "settlement_pending", 0),
+        (Mode::V2, 402, pending.as_str(), "settlement_pending", 1),
     ] {
-        let (url, rx) = spawn_mock(mode, receipt.clone());
+        let (url, rx) = spawn_mock(mode, http_status, receipt.into());
         let signer = PrivateKeySigner::random();
         let signed = sign_for(&signer, PAY_TO, MAX_AMOUNT);
         // 실제 지갑과 분리한 홈에서 승인 결과를 모의한다.
@@ -416,17 +449,30 @@ fn x402_loop_unverified_content_does_not_trigger_cli_retry() {
             .exists();
         fs::remove_dir_all(home).unwrap();
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert_eq!(output.status.code(), Some(exit_code), "{stderr}");
         assert!(stderr.contains("Do not pay again"), "{stderr}");
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(result["status"], "settlement_unverified");
+        assert_eq!(result["status"], status);
+        assert_eq!(result["http_status"], http_status);
         assert_eq!(result["payment"], "unknown");
         assert_eq!(result["paid"], true);
         assert_eq!(result["body"], PAID_BODY);
         assert_eq!(result["content_type"], "application/json");
         assert_eq!(result["settlement"], receipt);
-        assert_eq!(result["settlement_tx"], "");
-        assert_eq!(result["settlement_explorer"], "");
+        if status == "settlement_pending" {
+            assert!(
+                stderr.contains(&tx) && stderr.contains("Never retry automatically"),
+                "{stderr}"
+            );
+            assert_eq!(result["settlement_tx"], tx);
+            assert_eq!(
+                result["settlement_explorer"],
+                format!("https://sepolia.basescan.org/tx/{tx}")
+            );
+        } else {
+            assert_eq!(result["settlement_tx"], "");
+            assert_eq!(result["settlement_explorer"], "");
+        }
         assert!(!recorded);
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap(),
