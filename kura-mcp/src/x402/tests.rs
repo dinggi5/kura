@@ -237,11 +237,15 @@ fn settlement_parse() {
     assert_eq!(parse_settlement(&v1), Some((h2, false)));
     let no_succ = B64.encode(format!(r#"{{"transaction":"{h3}"}}"#));
     assert_eq!(parse_settlement(&no_succ), Some((h3, true)));
-    // 해시 형식이 아닌 임의·비ASCII 문자열은 거부한다.
+    // 성공 응답의 비정상 해시는 거부하고, 실패 보고는 유효하지 않은 해시를 비운 채 유지한다.
     let non_hash = B64.encode(r#"{"success":true,"transaction":"가나다라마바사아자차카타파하"}"#);
     assert_eq!(parse_settlement(&non_hash), None);
     let short = B64.encode(r#"{"success":true,"transaction":"0xSETTLE"}"#);
     assert_eq!(parse_settlement(&short), None);
+    let fail_bad_tx = B64.encode(r#"{"success":false,"transaction":"0x1"}"#);
+    assert_eq!(parse_settlement(&fail_bad_tx), Some((String::new(), false)));
+    let fail_no_tx = B64.encode(r#"{"success":false}"#);
+    assert_eq!(parse_settlement(&fail_no_tx), Some((String::new(), false)));
     let no_tx = B64.encode(r#"{"success":true}"#);
     assert_eq!(parse_settlement(&no_tx), None);
     assert_eq!(parse_settlement("!!notb64!!"), None);

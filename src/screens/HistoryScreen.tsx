@@ -106,7 +106,21 @@ export function HistoryScreen({
                 ))}
               </ul>
             )}
-            {onMore && (
+            {error && (
+              <div className="mt-3 flex items-center justify-between gap-3 rounded-[var(--radius-card)] border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5 text-[11px] text-amber-700 dark:text-amber-400">
+                <span className="min-w-0 truncate">{error}</span>
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80 transition-opacity"
+                  >
+                    {t("다시 시도", "Retry")}
+                  </button>
+                )}
+              </div>
+            )}
+            {onMore && !error && (
               <button
                 type="button"
                 onClick={onMore}
