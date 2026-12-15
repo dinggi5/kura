@@ -31,8 +31,8 @@ fi
 SRC_NEWEST=""
 while IFS= read -r f; do
   [[ -z "$SRC_NEWEST" || "$f" -nt "$SRC_NEWEST" ]] && SRC_NEWEST="$f"
-# 스크립트 자체와 shared/(#[path] 로 공유되는 정책 모듈)도 입력에 포함해 변경 누락을 막는다.
-done < <(find kura-mcp/src shared kura-mcp/Cargo.toml kura-mcp/Cargo.lock scripts/build-sidecars.sh -type f)
+# 스크립트 자체와 packages/kura-shared(공유 정책 크레이트)도 입력에 포함해 변경 누락을 막는다.
+done < <(find kura-mcp/src packages/kura-shared/src packages/kura-shared/Cargo.toml kura-mcp/Cargo.toml kura-mcp/Cargo.lock scripts/build-sidecars.sh -type f)
 [[ -n "$SRC_NEWEST" ]] || die "kura-mcp 소스를 찾지 못했다 (리포 루트에서 도는 게 맞는지 확인)"
 
 needs_build() {

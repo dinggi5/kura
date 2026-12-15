@@ -11,9 +11,10 @@ description = "Kura 어댑터 — AI 에이전트(MCP)와 사람(CLI)이 로컬 
 default-run = "kura-mcp"
 
 # Tauri 의존성이 없는 독립 크레이트(파일 읽기·RPC·HTTP 전용).
-# 두 크레이트가 동일한 ~/.jigap 해석 규칙을 유지하도록 shared/policy.rs를 `#[path]` 모듈로 공유한다.
+# 두 크레이트가 동일한 ~/.jigap 해석 규칙을 유지하도록 공유 크레이트 `packages/kura-shared`를 의존한다.
 
 [dependencies]
+kura-shared = { path = "../packages/kura-shared" }
 # MCP 서버 (공식 Rust SDK). stdio 전송 + 매크로 기반 도구 정의.
 rmcp = { version = "0.16", features = ["server", "macros", "transport-io"] }
 # 비동기 런타임 (stdio I/O + RPC await).

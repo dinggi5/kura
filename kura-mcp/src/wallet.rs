@@ -1,6 +1,6 @@
 // 읽기 전용 지갑 상태·잔액·거래 내역 조회.
 // 비밀(니모닉·개인키)은 다루지 않고 공개 메타데이터와 RPC 잔액만 읽는다.
-// 활성 체인과 RPC 해석 규칙은 `shared/policy.rs`를 GUI와 공유한다.
+// 활성 체인과 RPC 해석 규칙은 `kura-shared` 크레이트를 GUI와 공유한다.
 
 use crate::{tf, ts};
 use alloy::primitives::{
@@ -59,7 +59,7 @@ fn history_account_index(
     }
 }
 
-/// 계정별 데이터 파일 이름(GUI와 `shared/policy.rs` 공유).
+/// 계정별 데이터 파일 이름(GUI와 `kura-shared` 공유).
 pub use crate::policy::account_file_name;
 
 fn settings_path() -> Result<PathBuf, String> {

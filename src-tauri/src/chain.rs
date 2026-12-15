@@ -1,5 +1,5 @@
 // 체인 설정 — Base(메인넷·Base Sepolia)의 식별 정보(RPC·USDC·chainId)를 정의한다.
-// 활성 체인 선택 규칙은 shared/policy.rs(`policy::chain_id_for`)를 정본으로 삼아 GUI와 MCP가 동일하게 해석한다.
+// 활성 체인 선택 규칙은 `kura-shared`(`policy::chain_id_for`)를 정본으로 삼아 GUI와 MCP가 동일하게 해석한다.
 
 use alloy::primitives::{address, Address};
 use alloy::sol;
