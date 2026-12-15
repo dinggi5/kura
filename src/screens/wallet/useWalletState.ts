@@ -71,6 +71,7 @@ export function useWalletState({
 
   const chain = chainFromId(settings?.chain_id);
 
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLimit, setHistoryLimit] = useState(HISTORY_PAGE);
   const historyLimitRef = useRef(HISTORY_PAGE);
   // 세대 번호로 늦게 도착한 이전 응답이 최신 응답을 덮어쓰지 않게 한다(최근 요청 실패 시 이전 정상 응답 보존).
@@ -80,26 +81,29 @@ export function useWalletState({
   const resetHistory = useCallback(() => {
     historyShown.current = ++historySeq.current;
     setHistory(null);
+    setHistoryError(null);
   }, []);
   const loadHistory = useCallback(() => {
     const seq = ++historySeq.current;
     invoke<HistoryEntry[]>("get_history", { limit: historyLimitRef.current })
       .then((list) => {
-        if (seq > historyShown.current) {
-          historyShown.current = seq;
-          setHistory(list);
-        }
+        if (seq <= historyShown.current) return;
+        historyShown.current = seq;
+        setHistory(list);
+        setHistoryError(null);
       })
-      .catch(() => {});
+      .catch((e) => {
+        if (seq <= historyShown.current) return;
+        historyShown.current = seq;
+        setHistoryError(String(e));
+      });
   }, []);
-  const setHistoryPage = useCallback(
-    (limit: number) => {
-      historyLimitRef.current = limit;
-      setHistoryLimit(limit);
-      loadHistory();
-    },
-    [loadHistory],
-  );
+  const retryHistory = useCallback(() => { setHistoryError(null); loadHistory(); }, [loadHistory]);
+  const setHistoryPage = useCallback((limit: number) => {
+    historyLimitRef.current = limit;
+    setHistoryLimit(limit);
+    loadHistory();
+  }, [loadHistory]);
 
   const toggleLock = useCallback(async () => {
     const next = !locked;
@@ -372,8 +376,10 @@ export function useWalletState({
     locked,
     toggleLock,
     history,
+    historyError,
     historyLimit,
     loadHistory,
+    retryHistory,
     setHistoryPage,
     update,
     pending,

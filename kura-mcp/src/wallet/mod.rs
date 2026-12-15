@@ -11,7 +11,7 @@ use alloy::providers::{Provider, ProviderBuilder};
 use alloy::sol;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::chain::{active_chain, chain_file};
 use crate::policy::{self, SettingsFile};
@@ -40,26 +40,6 @@ fn enc_path() -> Result<PathBuf, String> {
 
 fn legacy_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join("wallet.json"))
-}
-
-/// 활성 계정의 내역 파일 경로(체인별 + 계정별).
-/// `wallet.enc`가 없을 때만(평문 지갑) 계정 0으로 폴백하고, 파일이 손상·읽기 실패이면 에러를 반환해
-/// 다른 계정의 내역이 노출되는 것을 막는다.
-fn history_path() -> Result<PathBuf, String> {
-    let index = history_account_index(enc_path()?.exists(), active_account)?;
-    Ok(jigap_dir()?.join(account_file_name(&chain_file("history"), index)))
-}
-
-/// 내역 파일의 계정 인덱스를 결정한다(`wallet.enc`가 없을 때만 0 폴백).
-fn history_account_index(
-    enc_exists: bool,
-    active: impl FnOnce() -> Result<Account, String>,
-) -> Result<u32, String> {
-    if enc_exists {
-        Ok(active()?.index)
-    } else {
-        Ok(0)
-    }
 }
 
 /// 계정별 데이터 파일 이름(GUI와 `kura-shared` 공유).
@@ -308,25 +288,81 @@ pub async fn get_balances_on(
 pub use crate::policy::HistoryEntry;
 
 /// 활성 계정의 최근 거래 내역을 최신순으로 최대 `limit`건 읽는다(보낸 기록 + 입금 기록 병합).
-/// 본 파일이 부족하면 보관 파일까지 읽고, 소유자가 다른 기록은 제외하며 `detail`의 URL을 마스킹한다.
-pub fn read_history(limit: usize) -> Vec<HistoryEntry> {
-    let owner = active_account().map(|a| a.address).unwrap_or_default();
-    let mut entries: Vec<HistoryEntry> = history_path()
-        .map(|p| crate::policy::read_sent_history(&p, limit, &owner))
-        .unwrap_or_default();
+/// 활성 계정(암호화 지갑 또는 구 평문 지갑)을 확정하지 못하면 빈 소유자 폴백 없이 오류를 반환한다.
+pub fn read_history(limit: usize) -> Result<Vec<HistoryEntry>, String> {
+    let dir = jigap_dir()?;
+    read_history_in(&dir, chain_file, limit)
+}
+
+/// 지정 디렉터리에서 거래 내역 소유 계정을 한 번만 확정한다(암호화 지갑 우선, 구 평문 지갑 폴백).
+fn active_history_account_in(dir: &Path) -> Result<Account, String> {
+    let enc = dir.join("wallet.enc");
+    let acc = if enc.exists() {
+        let data = fs::read_to_string(&enc).map_err(|e| {
+            tf!(
+                "지갑 파일 읽기 실패: {e}",
+                "Couldn't read the wallet file: {e}"
+            )
+        })?;
+        let m: EncMeta = serde_json::from_str(&data).map_err(|e| {
+            tf!(
+                "지갑 파일 파싱 실패: {e}",
+                "Couldn't parse the wallet file: {e}"
+            )
+        })?;
+        m.active_account()
+    } else {
+        let legacy = dir.join("wallet.json");
+        if !legacy.exists() {
+            return Err(ts!(
+                "지갑이 아직 설정되지 않았습니다",
+                "No wallet is set up yet"
+            )
+            .into());
+        }
+        let data = fs::read_to_string(&legacy).map_err(|e| {
+            tf!(
+                "지갑 파일 읽기 실패: {e}",
+                "Couldn't read the wallet file: {e}"
+            )
+        })?;
+        let m: LegacyMeta = serde_json::from_str(&data).map_err(|e| {
+            tf!(
+                "지갑 파일 파싱 실패: {e}",
+                "Couldn't parse the wallet file: {e}"
+            )
+        })?;
+        Account {
+            index: 0,
+            address: m.address,
+            label: String::new(),
+        }
+    };
+    if acc.address.trim().is_empty() {
+        return Err(ts!(
+            "활성 계정 주소를 확인할 수 없어요",
+            "Couldn't determine the active account address"
+        )
+        .into());
+    }
+    Ok(acc)
+}
+
+fn read_history_in(
+    dir: &Path,
+    chain_file_fn: impl Fn(&str) -> String,
+    limit: usize,
+) -> Result<Vec<HistoryEntry>, String> {
+    let acc = active_history_account_in(dir)?;
+    let owner = acc.address.trim();
+    let hist_path = dir.join(account_file_name(&chain_file_fn("history"), acc.index));
+    let mut entries = crate::policy::read_sent_history(&hist_path, limit, owner);
     for e in &mut entries {
         e.detail = redact_urls(&e.detail);
     }
-    let mut list = crate::policy::merge_received(entries, &read_deposits());
+    let dep_path = dir.join(account_file_name(&chain_file_fn("deposits"), acc.index));
+    let deposits = crate::policy::deposits_of(&dep_path, owner);
+    let mut list = crate::policy::merge_received(entries, &deposits);
     list.truncate(limit);
-    list
-}
-
-/// 활성 계정의 입금 기록을 읽는다(`policy::deposits_of`, 소유자 주소 일치 항목만).
-fn read_deposits() -> Vec<crate::policy::Deposit> {
-    let (Ok(account), Ok(dir)) = (active_account(), jigap_dir()) else {
-        return Vec::new();
-    };
-    let path = dir.join(account_file_name(&chain_file("deposits"), account.index));
-    crate::policy::deposits_of(&path, &account.address)
+    Ok(list)
 }

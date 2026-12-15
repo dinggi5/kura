@@ -25,10 +25,14 @@ import { useWide } from "@/lib/win";
 
 export function HistoryScreen({
   entries,
+  error,
+  onRetry,
   onMore,
   onClose,
 }: {
   entries: HistoryEntry[] | null;
+  error?: string | null;
+  onRetry?: () => void;
   /** 더 오래된 기록이 남아 있을 때만 전달된다. */
   onMore?: () => void;
   onClose: () => void;
@@ -52,7 +56,26 @@ export function HistoryScreen({
       </header>
 
       <motion.section {...enter} className={cn(cardBase, "max-w-md md:max-w-3xl px-5 py-4 md:px-6")}>
-        {entries == null ? (
+        {entries == null && error ? (
+          <div className="flex flex-col items-center py-12 text-center">
+            <div className="w-12 h-12 rounded-full flex items-center justify-center bg-amber-500/10 text-amber-600 dark:text-amber-500">
+              <AlertTriangle size={20} />
+            </div>
+            <p className="mt-4 text-[13px] text-[var(--color-ink-700)] dark:text-[#E8E5DD]">
+              {t("거래 내역을 불러오지 못했어요.", "Couldn't load transaction history.")}
+            </p>
+            <p className="mt-1 text-[11px] text-[var(--color-ink-300)] break-all">{error}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="mt-4 px-3.5 py-1.5 rounded-[var(--radius-pill)] border border-[var(--color-ivory-300)] dark:border-[var(--color-night-700)] text-[12px] text-[var(--color-ink-700)] dark:text-[#E8E5DD] hover:border-[var(--color-accent)] transition-colors"
+              >
+                {t("다시 시도", "Retry")}
+              </button>
+            )}
+          </div>
+        ) : entries == null ? (
           <div className="flex flex-col items-center py-12">
             <Loader2 size={22} className="animate-spin text-[var(--color-accent)]" />
             <p className="mt-3 text-[13px] text-[var(--color-ink-500)]">{t("불러오는 중…", "Loading…")}</p>
@@ -108,7 +131,7 @@ const HISTORY_META: Record<string, { icon: React.ReactNode; ring: string; label:
   signed: { icon: <FileSignature size={15} />, ring: "bg-[var(--color-ink-500)]/10 text-[var(--color-ink-500)] dark:text-[#B5AFA2]", label: t("정산 대기", "Awaiting settlement"), labelColor: "text-[var(--color-ink-300)]" },
   blocked: { icon: <Ban size={15} />, ring: "bg-amber-500/10 text-amber-600 dark:text-amber-500", label: t("차단됨", "Blocked"), labelColor: "text-amber-600 dark:text-amber-500" },
   failed: { icon: <AlertTriangle size={15} />, ring: "bg-red-500/10 text-red-600 dark:text-red-500", label: t("실패", "Failed"), labelColor: "text-red-500/80" },
-  settle_failed: { icon: <AlertTriangle size={15} />, ring: "bg-red-500/10 text-red-600 dark:text-red-500", label: t("정산 실패", "Settlement failed"), labelColor: "text-red-500/80" },
+  settle_failed: { icon: <AlertTriangle size={15} />, ring: "bg-amber-500/10 text-amber-600 dark:text-amber-500", label: t("정산 미확인(실패 보고)", "Unconfirmed (reported failed)"), labelColor: "text-amber-600 dark:text-amber-500" },
   // 체인 수신 여부가 아직 확인되지 않은 송금이라 실패가 아닌 주의 색상으로 표시한다.
   unknown: { icon: <AlertTriangle size={15} />, ring: "bg-amber-500/10 text-amber-600 dark:text-amber-500", label: t("확인 필요", "Unconfirmed"), labelColor: "text-amber-600 dark:text-amber-500" },
   reverted: { icon: <Undo2 size={15} />, ring: "bg-[var(--color-ink-500)]/10 text-[var(--color-ink-500)] dark:text-[#B5AFA2]", label: t("되돌려짐", "Reverted"), labelColor: "text-[var(--color-ink-300)]" },
@@ -134,7 +157,7 @@ function rowFacts(entry: HistoryEntry) {
       : entry.status === "settled"
         ? entry.settle_tx ?? ""
         : "";
-  const hasLink = linkTx.length > 0;
+  const hasLink = /^0x[0-9a-fA-F]{64}$/.test(linkTx.trim());
   // signed/settled의 detail은 nonce이므로 차단·실패 사유만 표시한다.
   const showReason = (entry.status === "blocked" || entry.status === "failed") && !!entry.detail;
   return { meta, received, linkTx, hasLink, showReason };

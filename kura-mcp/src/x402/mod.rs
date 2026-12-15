@@ -295,8 +295,8 @@ pub fn base_units_to_usdc(base: &str) -> Result<String, String> {
     }
 }
 
-/// 정산 응답 헤더(base64 JSON)에서 tx 해시(`transaction` 또는 `txHash`)와 성공 여부를 추출한다.
-/// tx 해시가 없으면 `None`을 반환한다.
+/// 정산 응답 헤더(base64 JSON)에서 유효한 tx 해시(`transaction` 또는 `txHash`)와 성공 여부를 추출한다.
+/// `0x` + 16진수 64자 형식이 아니면 `None`을 반환한다.
 pub fn parse_settlement(b64: &str) -> Option<(String, bool)> {
     let bytes = B64.decode(b64.trim()).ok()?;
     let v: Value = serde_json::from_slice(&bytes).ok()?;
@@ -305,7 +305,7 @@ pub fn parse_settlement(b64: &str) -> Option<(String, bool)> {
         .or_else(|| v.get("txHash"))
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())?
+        .filter(|s| is_tx_hash(s))?
         .to_string();
     let success = v.get("success").and_then(Value::as_bool).unwrap_or(true);
     Some((tx, success))

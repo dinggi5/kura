@@ -111,7 +111,8 @@ impl WalletServer {
         &self,
         Parameters(args): Parameters<HistoryArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let list = wallet::read_history(clamp_history_limit(args.limit));
+        let list = wallet::read_history(clamp_history_limit(args.limit))
+            .map_err(|e| McpError::internal_error(e, None))?;
         json_result(&list)
     }
 
@@ -129,9 +130,9 @@ impl WalletServer {
         limits and the emergency lock are enforced by the app. Never send a password as an argument — the \
         user types it in the app. Returns: status, tx_hash, detail, and an explorer link. status is approved \
         (the chain accepted the transfer), rejected or failed (nothing was sent — safe to ask again), or \
-        unknown: the user approved but the wallet couldn't confirm whether the transfer reached the chain \
-        (tx_hash is set when known). unknown means it MAY have been sent — never ask again on your own; \
-        tell the user and have them check the history or the tx.",
+        unknown: the wallet couldn't confirm whether the request was cancelled before approval or whether \
+        the transfer reached the chain (tx_hash is set when known). unknown means it MAY have been sent — \
+        never ask again on your own; tell the user and have them check the history or the tx.",
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
     async fn request_payment(
