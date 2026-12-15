@@ -23,7 +23,7 @@ pub(crate) struct ChainConfig {
     pub(crate) usdc_eip712_version: &'static str,
 }
 
-/// Base Sepolia 테스트넷(기본 체인, 데이터 파일 접미사 없음).
+/// Base Sepolia 테스트넷(기존 파일명 호환을 위해 데이터 파일 접미사 생략).
 pub(crate) const BASE_SEPOLIA: ChainConfig = ChainConfig {
     chain_id: policy::BASE_SEPOLIA_ID,
     default_rpc: "https://sepolia.base.org",

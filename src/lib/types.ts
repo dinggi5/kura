@@ -63,12 +63,15 @@ export type SpendView = { usdc: string; eth: string };
 /** 체인 ID를 함께 각인한 신뢰 주소 스냅샷(다른 창 네트워크 전환 뒤 오철회 방지). */
 export type TrustedAddrs = { chain_id: number; addrs: string[] };
 
+/** 거래 내역 항목(상태·`detail` 계약의 정본은 `shared/policy.rs`의 `HistoryEntry` 참조). */
 export type HistoryEntry = {
   ts: number;
   token: string;
   to: string;
   amount: string;
+  /** "sent" | "settled" | "received" | "signed" | "blocked" | "failed" | "settle_failed" | "unknown" | "reverted" | "expired". */
   status: string;
+  /** 상태별 부가 값: sent·unknown·reverted·received=tx 해시, blocked·failed=사유, signed·settled·expired=인가 nonce. */
   detail: string;
   settle_tx?: string;
 };

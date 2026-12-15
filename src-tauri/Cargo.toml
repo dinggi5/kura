@@ -18,9 +18,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# tray-icon = 메뉴바 상주, image-png = 트레이 아이콘을 PNG 로 싣기,
-# macos-private-api = 투명 창(팝오버 둥근 모서리). App Store 심사에선 막히는 옵션이지만
-# 크립토 지갑은 어차피 심사 3.1.5(조직 계정 필수)로 못 올려 DMG/Homebrew 배포라 무관.
+# tray-icon: 메뉴바 상주, image-png: 트레이 아이콘 PNG 로드,
+# macos-private-api: 팝오버 둥근 모서리 투명 창(DMG·Homebrew 직접 배포 전용).
 tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-opener = "2"
 # 로그인 시 자동 시작 (상시 구동)
@@ -35,7 +34,7 @@ alloy = { version = "2.0.5", features = [
 ] }
 dirs = "6.0.0"
 rand = "0.8"
-# 키 암호화 (비번 → 키 유도 + AES-256-GCM)
+# 키 암호화(비밀번호 → 키 유도 + AES-256-GCM)
 argon2 = "0.5"
 aes-gcm = "0.10"
 base64 = "0.22"
@@ -50,14 +49,10 @@ tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros"] }
 # 서명된 tx 를 풀어 체인 ID 를 확인하는 테스트용. 앱 빌드엔 안 들어간다.
 alloy = { version = "2.0.5", features = ["consensus"] }
 
-# 인앱 자동 업데이트. 데스크톱 전용 — 모바일 타깃엔 안 들어간다.
-#
-# ⚠️ 지갑에서 자동 업데이트는 **두 번째 신뢰 뿌리**다. 업데이트 서명 개인키를 쥔 쪽은
-# 임의 코드를 이 앱으로 밀어넣을 수 있고, 그 코드는 ~/.jigap/wallet.enc 를 읽을 수 있다.
-# 그래서 (1) 서명 검증은 플러그인이 강제하고(minisign, 끌 수 없음),
-# (2) **조용한 설치는 하지 않는다** — 버전·릴리스 노트를 띄우고 사람이 눌러야 설치된다,
-# (3) 승인 대기 중인 결제가 있으면 재시작을 막는다(update.rs).
-# 자세한 근거는 SECURITY.md "업데이트" 절.
+# 인앱 자동 업데이트(데스크톱 전용).
+# 업데이트 서명 키는 임의 코드 배포 권한을 가지므로 다음 안전장치를 강제한다:
+# (1) minisign 서명 검증 필수, (2) 릴리스 노트 확인 후 사용자 수동 설치,
+# (3) 승인 대기 중 결제가 있으면 재시작 차단(update.rs, SECURITY.md 참조).
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-updater = "2.10.1"
 
