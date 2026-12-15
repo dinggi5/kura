@@ -3,10 +3,11 @@
 
 use kura_mcp::fetch::FetchRequest;
 use kura_mcp::flow::{self, X402Outcome};
+use kura_mcp::i18n::lang;
 use kura_mcp::{tf, ts};
 
 use crate::cli::{agent_opt, Cli};
-use crate::format::{agent_line, print_json, shorten, x402_json};
+use crate::format::{agent_line, format_x402_outcome, print_json, x402_json, OutputStream};
 
 /// 송금을 요청하고 승인(`approved`) 여부를 반환한다.
 pub(crate) async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> {
@@ -171,115 +172,10 @@ pub(crate) async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String
         } else if !agent_note.is_empty() {
             println!("{agent_note}");
         }
-        match out {
-            X402Outcome::NotPaid { http_status, body } => {
-                println!(
-                    "{}",
-                    tf!(
-                        "결제 불필요 (HTTP {http_status})\n",
-                        "No payment required (HTTP {http_status})\n"
-                    )
-                );
-                println!("{}", body.text);
-            }
-            X402Outcome::Declined { status, detail } => {
-                if status == "rejected" {
-                    eprintln!(
-                        "{}",
-                        ts!(
-                            "✗ 사용자가 결제를 거부했어요.",
-                            "✗ The user rejected the payment."
-                        )
-                    );
-                } else {
-                    eprintln!(
-                        "{}",
-                        tf!(
-                            "✗ 결제 실패: {}",
-                            "✗ Payment failed: {}",
-                            if detail.is_empty() {
-                                ts!("알 수 없는 오류", "unknown error")
-                            } else {
-                                &detail
-                            }
-                        )
-                    );
-                }
-            }
-            // 서명 전송 후 무응답(정산 여부 불명).
-            X402Outcome::PaidNoContent { reason: _, notice } => {
-                eprintln!(
-                    "{}",
-                    ts!(
-                        "△ 결제가 정산됐는지 확인하지 못했어요 — 정산됐을 수 있어요.",
-                        "△ Couldn't confirm whether the payment settled — it may have."
-                    )
-                );
-                eprintln!("{notice}");
-            }
-            X402Outcome::Paid {
-                notice,
-                http_status,
-                ok,
-                amount,
-                pay_to,
-                resource,
-                settlement,
-                settlement_tx,
-                settlement_explorer,
-                body,
-            } => {
-                if ok {
-                    println!(
-                        "{}",
-                        tf!(
-                            "✓ 결제 완료 — {amount} USDC → {}",
-                            "✓ Paid — {amount} USDC → {}",
-                            shorten(&pay_to)
-                        )
-                    );
-                } else {
-                    println!(
-                        "{}",
-                        tf!(
-                            "△ 서명·전송했으나 정산 실패 (HTTP {http_status})",
-                            "△ Signed and sent, but settlement failed (HTTP {http_status})"
-                        )
-                    );
-                }
-                println!("{}", tf!("  리소스  {resource}", "  resource  {resource}"));
-                // 판매자 증빙에 기재된 정산 tx(온체인 미검증).
-                if !settlement_tx.is_empty() {
-                    println!(
-                        "{}",
-                        tf!(
-                            "  정산 tx {settlement_tx} (판매자 증빙)",
-                            "  settle tx {settlement_tx} (seller's receipt)"
-                        )
-                    );
-                    println!(
-                        "{}",
-                        tf!(
-                            "  링크    {settlement_explorer}",
-                            "  link      {settlement_explorer}"
-                        )
-                    );
-                }
-                if !settlement.is_empty() {
-                    // settlement는 base64(ASCII)이므로 바이트 슬라이스가 안전하다.
-                    println!(
-                        "{}",
-                        tf!(
-                            "  정산증빙  {}…",
-                            "  receipt   {}…",
-                            &settlement[..settlement.len().min(24)]
-                        )
-                    );
-                }
-                if !notice.is_empty() {
-                    eprintln!("{notice}");
-                }
-                println!("\n{}", body.text);
+        for (stream, line) in format_x402_outcome(&out, lang()) {
+            match stream {
+                OutputStream::Stdout => println!("{line}"),
+                OutputStream::Stderr => eprintln!("{line}"),
             }
         }
     }

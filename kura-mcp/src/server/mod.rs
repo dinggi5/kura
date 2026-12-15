@@ -18,6 +18,17 @@ mod tests;
 
 use args::{AgentArgs, HistoryArgs, PayArgs, X402Args};
 
+/// MCP `get_history` 기본 조회 건수와 상한(응답 크기 폭주 방지).
+const DEFAULT_HISTORY_LIMIT: usize = 20;
+pub(super) const MAX_HISTORY_LIMIT: usize = 200;
+
+/// MCP `get_history`의 `limit` 인자를 기본값(20)과 상한(200) 범위로 제한한다.
+pub(super) fn clamp_history_limit(limit: Option<usize>) -> usize {
+    limit
+        .unwrap_or(DEFAULT_HISTORY_LIMIT)
+        .min(MAX_HISTORY_LIMIT)
+}
+
 #[derive(Clone)]
 pub(crate) struct WalletServer {
     tool_router: ToolRouter<WalletServer>,
@@ -93,14 +104,14 @@ impl WalletServer {
         reverted (mined but reverted on-chain — no money moved, only gas), expired (an x402 signature that was \
         never used before it expired — no money moved), or received (money that came in — to is the sender, detail the tx hash; both are \
         empty for ETH a contract sent; found on-chain by the wallet app while it runs, back to 90 days). \
-        Use limit to cap how many come back (default 20).",
+        Use limit to cap how many come back (default 20, max 200).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_history(
         &self,
         Parameters(args): Parameters<HistoryArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let list = wallet::read_history(args.limit.unwrap_or(20));
+        let list = wallet::read_history(clamp_history_limit(args.limit));
         json_result(&list)
     }
 
@@ -109,7 +120,8 @@ impl WalletServer {
         description = "Asks the user to make a payment. The wallet app opens an approval window, and the \
         payment is only sent once the user approves it with their password (it waits up to 5 minutes). The one \
         exception is autopay, which the user turns on themselves — only then can a payment be approved \
-        automatically, and only within an unlocked session, a small limit, and a trusted address. \
+        automatically, and only within an unlocked session and a small limit (and to trusted addresses by \
+        default, which the user can change in Settings). \
         Arguments: to (recipient address), amount (decimal string), token (USDC by default, or ETH), memo \
         (what the payment is for — the user reads it to decide, so always fill it in), and optionally \
         agent_id (the recipient's ERC-8004 number, if a service told you one — the wallet then shows the \
@@ -273,9 +285,10 @@ impl ServerHandler for WalletServer {
                  Paying: request_payment sends to an address; x402_fetch calls a URL or API (GET, or POST etc. \
                  with a JSON body) and pays only if the server answers 402. Either way the wallet app opens an approval window, and by default a \
                  human approves with their password (it waits up to 5 minutes). Only when the user has turned \
-                 autopay on can a payment go through by itself — within an unlocked session, a small limit, \
-                 and a trusted address — and even then the same payment again (same token, recipient and \
-                 amount) within 10 minutes goes to the human. Never ask for or accept a password in chat or \
+                 autopay on can a payment go through by itself — within an unlocked session and a small limit \
+                 (restricted to trusted addresses by default, which the user can change in Settings) — and even \
+                 then the same payment again (same token, recipient and amount) within 10 minutes goes to the \
+                 human. Never ask for or accept a password in chat or \
                  over MCP.\n\n\
                  The rule that matters most: when a result says the money MAY have moved — status unknown, \
                  or an x402 payment of \"confirmed\" or \"unknown\" that came back without content — do not \

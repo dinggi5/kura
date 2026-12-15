@@ -4,9 +4,17 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kura_mcp::erc8004::AgentTrust;
-use kura_mcp::flow::X402Outcome;
+use kura_mcp::flow::{X402Outcome, PAYMENT_CONFIRMED};
 use kura_mcp::i18n::Lang;
+use kura_mcp::wallet::HistoryEntry;
 use kura_mcp::{tf, ts};
+
+/// 일반(non-JSON) CLI 출력 대상 스트림.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputStream {
+    Stdout,
+    Stderr,
+}
 
 /// ERC-8004 대조 결과를 한 줄 요약으로 포맷한다(안전 판정 없이 사실만 표시).
 pub(crate) fn agent_line(a: &AgentTrust) -> String {
@@ -157,4 +165,174 @@ pub(crate) fn rel_time(now: u64, ts: u64, lang: Lang) -> String {
             }
         }
     }
+}
+
+/// x402 결과를 일반(non-JSON) CLI 출력 줄 목록으로 변환한다(테스트 결정성을 위해 언어를 인자로 받음).
+/// `payment_state() == "unknown"`인 결과는 정산 실패로 단정하지 않고 재결제 금지 경고를 함께 표시한다.
+pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputStream, String)> {
+    let mut lines = Vec::new();
+    match out {
+        X402Outcome::NotPaid { http_status, body } => {
+            lines.push((
+                OutputStream::Stdout,
+                match lang {
+                    Lang::Ko => format!("결제 불필요 (HTTP {http_status})\n"),
+                    Lang::En => format!("No payment required (HTTP {http_status})\n"),
+                },
+            ));
+            lines.push((OutputStream::Stdout, body.text.clone()));
+        }
+        X402Outcome::Declined { status, detail } => {
+            let line = if status == "rejected" {
+                match lang {
+                    Lang::Ko => "✗ 사용자가 결제를 거부했어요.".into(),
+                    Lang::En => "✗ The user rejected the payment.".into(),
+                }
+            } else {
+                let reason = if detail.is_empty() {
+                    match lang {
+                        Lang::Ko => "알 수 없는 오류",
+                        Lang::En => "unknown error",
+                    }
+                } else {
+                    detail.as_str()
+                };
+                match lang {
+                    Lang::Ko => format!("✗ 결제 실패: {reason}"),
+                    Lang::En => format!("✗ Payment failed: {reason}"),
+                }
+            };
+            lines.push((OutputStream::Stderr, line));
+        }
+        // 서명 전송 후 무응답(정산 여부 불명).
+        X402Outcome::PaidNoContent { notice, .. } => {
+            lines.push((
+                OutputStream::Stderr,
+                match lang {
+                    Lang::Ko => "△ 결제가 정산됐는지 확인하지 못했어요 — 정산됐을 수 있어요. 다시 결제하지 말고 지갑 내역을 먼저 확인하세요.".into(),
+                    Lang::En => "△ Couldn't confirm whether the payment settled — it may have. Do not pay again; check wallet history first.".into(),
+                },
+            ));
+            if !notice.is_empty() {
+                lines.push((OutputStream::Stderr, notice.clone()));
+            }
+        }
+        X402Outcome::Paid {
+            notice,
+            http_status,
+            amount,
+            pay_to,
+            resource,
+            settlement,
+            settlement_tx,
+            settlement_explorer,
+            body,
+            ..
+        } => {
+            if out.payment_state() == PAYMENT_CONFIRMED {
+                lines.push((
+                    OutputStream::Stdout,
+                    match lang {
+                        Lang::Ko => format!("✓ 결제 완료 — {amount} USDC → {}", shorten(pay_to)),
+                        Lang::En => format!("✓ Paid — {amount} USDC → {}", shorten(pay_to)),
+                    },
+                ));
+            } else {
+                // `payment_state() == "unknown"`: 서버 거절이나 실패 표시만으로 미정산을 단정할 수 없다.
+                lines.push((
+                    OutputStream::Stderr,
+                    match lang {
+                        Lang::Ko => format!(
+                            "△ 서명·전송했으나 정산 여부를 확인하지 못했어요 (HTTP {http_status}) — 정산됐을 수 있어요. 다시 결제하지 말고 지갑 내역을 먼저 확인하세요."
+                        ),
+                        Lang::En => format!(
+                            "△ Signed and sent, but settlement couldn't be confirmed (HTTP {http_status}) — it may have settled. Do not pay again; check wallet history first."
+                        ),
+                    },
+                ));
+            }
+            lines.push((
+                OutputStream::Stdout,
+                match lang {
+                    Lang::Ko => format!("  리소스  {resource}"),
+                    Lang::En => format!("  resource  {resource}"),
+                },
+            ));
+            // 판매자 증빙에 기재된 정산 tx(온체인 미검증).
+            if !settlement_tx.is_empty() {
+                lines.push((
+                    OutputStream::Stdout,
+                    match lang {
+                        Lang::Ko => format!("  정산 tx {settlement_tx} (판매자 증빙)"),
+                        Lang::En => format!("  settle tx {settlement_tx} (seller's receipt)"),
+                    },
+                ));
+                lines.push((
+                    OutputStream::Stdout,
+                    match lang {
+                        Lang::Ko => format!("  링크    {settlement_explorer}"),
+                        Lang::En => format!("  link      {settlement_explorer}"),
+                    },
+                ));
+            }
+            if !settlement.is_empty() {
+                let preview: String = settlement.chars().take(24).collect();
+                lines.push((
+                    OutputStream::Stdout,
+                    match lang {
+                        Lang::Ko => format!("  정산증빙  {preview}…"),
+                        Lang::En => format!("  receipt   {preview}…"),
+                    },
+                ));
+            }
+            if !notice.is_empty() {
+                lines.push((OutputStream::Stderr, notice.clone()));
+            }
+            lines.push((OutputStream::Stdout, format!("\n{}", body.text)));
+        }
+    }
+    lines
+}
+
+/// 거래 내역 항목에서 표시할 온체인 tx 해시를 선택한다(GUI `HistoryScreen.tsx`의 `rowFacts`와 동일 규칙).
+/// `signed`·`expired`·`settled` 등의 `detail`은 인가 nonce이므로 tx 해시로 폴백하지 않는다.
+pub(crate) fn history_tx_hash(e: &HistoryEntry) -> Option<&str> {
+    let raw = match e.status.as_str() {
+        "sent" | "unknown" | "reverted" | "received" => e.detail.trim(),
+        "settled" => e.settle_tx.trim(),
+        _ => "",
+    };
+    (!raw.is_empty()).then_some(raw)
+}
+
+/// 거래 내역 1건을 사람 읽기용 한 줄 문자열로 포맷한다(테스트 결정성을 위해 언어를 인자로 받음).
+pub(crate) fn format_history_line(e: &HistoryEntry, now: u64, lang: Lang) -> String {
+    // 입금(`received`)은 보낸 주소를 역방향 화살표로 표시한다.
+    let counterpart = if e.status == "received" {
+        if e.to.is_empty() {
+            format!(
+                "← {}",
+                match lang {
+                    Lang::Ko => "컨트랙트",
+                    Lang::En => "a contract",
+                }
+            )
+        } else {
+            format!("← {}", shorten(&e.to))
+        }
+    } else {
+        format!("→ {}", shorten(&e.to))
+    };
+    let mut line = format!(
+        "{}  ·  {} {}  ·  {}  ·  {}",
+        status_label(&e.status, lang),
+        e.token,
+        e.amount,
+        rel_time(now, e.ts, lang),
+        counterpart,
+    );
+    if let Some(hash) = history_tx_hash(e) {
+        line.push_str(&format!("  ·  tx {}", shorten(hash)));
+    }
+    line
 }
