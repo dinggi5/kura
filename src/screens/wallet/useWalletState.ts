@@ -10,6 +10,7 @@ import { chainFromId } from "@/lib/chain";
 import { useUpdate } from "@/lib/useUpdate";
 import { isWindow } from "@/lib/win";
 import { notifySync, useSync } from "@/lib/sync";
+import { useLockToggle } from "./useLockToggle";
 
 export const HISTORY_PAGE = 200;
 
@@ -36,7 +37,7 @@ export function useWalletState({
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsBroken, setSettingsBroken] = useState(false);
   const [spend, setSpend] = useState<SpendView | null>(null);
-  const [locked, setLocked] = useState(false);
+  const { reloadLock, ...lock } = useLockToggle(sendBusy, onResetMode);
   const [history, setHistory] = useState<HistoryEntry[] | null>(null);
   // 설정 화면을 여닫아도 업데이트 확인 결과·다운로드 진행을 유지하도록 상위에서 훅을 보관한다.
   const update = useUpdate();
@@ -98,19 +99,6 @@ export function useWalletState({
     setHistoryLimit(limit);
     loadHistory();
   }, [loadHistory]);
-
-  const toggleLock = useCallback(async () => {
-    let actual: boolean | null = !locked;
-    try {
-      await invoke("set_locked", { locked: actual });
-    } catch {
-      // 파일 저장에 실패해도 메모리에는 이미 잠금이 적용될 수 있다.
-      actual = await invoke<boolean>("is_locked").catch(() => null);
-    }
-    if (actual !== null) setLocked(actual);
-    if (actual && !sendBusy.current) onResetMode();
-    notifySync();
-  }, [locked, sendBusy, onResetMode]);
 
   // 수동·배경 잔액 조회를 공통 세대 번호로 직렬화해 체인 전환 직후 옛 응답 덮어쓰기를 막는다.
   const balanceReq = useRef(0);
@@ -190,8 +178,8 @@ export function useWalletState({
   useEffect(() => {
     void refreshBalances();
     loadLimits();
-    invoke<boolean>("is_locked").then(setLocked).catch(() => {});
-  }, [refreshBalances, loadLimits]);
+    void reloadLock();
+  }, [refreshBalances, loadLimits, reloadLock]);
 
   // 계정 전환 시 이전 계정의 잔액·내역이 남지 않도록 즉시 초기화한다.
   useEffect(() => {
@@ -266,7 +254,7 @@ export function useWalletState({
   useSync(() => {
     loadLimits();
     loadHistory();
-    invoke<boolean>("is_locked").then(setLocked).catch(() => {});
+    void reloadLock();
     void refreshBalancesSilent();
   });
 
@@ -390,7 +378,7 @@ export function useWalletState({
     balances, balanceError, refreshing, refreshBalances,
     backedUp, setBackedUp,
     settings, reloadSettings, reloadLimitsMeta, settingsBroken, spend, loadLimits,
-    locked, toggleLock,
+    ...lock,
     history, historyError, historyLimit, loadHistory, retryHistory, setHistoryPage,
     update, pending, setPending, agent, ready, loadReady,
     session, unlockSession, lockSession, chain,

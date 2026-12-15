@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 /// 현재 설정을 반환한다.
 #[tauri::command]
 pub(crate) fn get_settings() -> Settings {
+    let _guard = super::settings_guard();
     read_settings().for_form()
 }
 

@@ -20,7 +20,7 @@ use crate::ipc::{read_request, PaymentResult};
 use crate::limits::parse_usdc_nonneg;
 use crate::notify::{auto_pay_notice, show_notification};
 use crate::policy::WalletOwner;
-use crate::settings::{read_settings, Settings};
+use crate::settings::{read_settings, settings_guard, Settings};
 use crate::store::now_secs;
 use crate::transfer::do_send_usdc;
 use crate::trusted::is_trusted_for_owner;
@@ -158,13 +158,21 @@ pub(crate) struct SessionStatus {
     auto_limit: String,
 }
 
+// 설정을 읽고 소유자를 확인하는 사이에 다른 창이 초기화 대기 상태를 해제하지 못하게 한다.
+fn session_settings(owner: Option<&WalletOwner>) -> (Settings, bool) {
+    let _guard = settings_guard();
+    let settings = read_settings();
+    let matches = owner.is_some_and(|o| settings.wallet_owner_matches(o));
+    (settings, matches)
+}
+
 /// 현재 세션 상태를 반환한다. 호출 시점에 유휴 타임아웃이 지났으면 세션을 제거하며, 단순 조회이므로 `last_active`는 갱신하지 않는다.
 #[tauri::command]
 pub(crate) fn session_status() -> SessionStatus {
-    let settings = read_settings();
+    let owner = current_root_owner().ok();
+    let (settings, owner_matches) = session_settings(owner.as_ref());
     let idle = auto_lock_secs(&settings);
     let now = now_secs();
-    let owner = current_root_owner().ok();
     let (unlocked, remaining) = match SESSION.lock() {
         Ok(mut g) => match g.as_ref() {
             Some(inner)
@@ -189,10 +197,7 @@ pub(crate) fn session_status() -> SessionStatus {
     SessionStatus {
         unlocked,
         remaining_secs: remaining,
-        auto_limit: if owner
-            .as_ref()
-            .is_some_and(|o| settings.wallet_owner_matches(o))
-        {
+        auto_limit: if owner_matches {
             limits.auto_approve_usdc
         } else {
             "0".into()
@@ -244,7 +249,11 @@ async fn auto_approve_pinned(
     // USDC 자율 한도 검사(음수 한도는 비활성, 음수 금액은 오류 처리).
     let chain = active_chain();
     let dec = chain.usdc_decimals;
-    let settings = read_settings();
+    let root_owner = current_root_owner().map_err(|_| NEEDS_PASSWORD)?;
+    let (settings, owner_matches) = session_settings(Some(&root_owner));
+    if !owner_matches {
+        return Err(NEEDS_PASSWORD.into());
+    }
     let limits = settings.limits_for(chain.chain_id);
     let auto_limit: U256 = parse_usdc_nonneg(&limits.auto_approve_usdc, dec).unwrap_or(U256::ZERO);
     let amount: U256 = parse_usdc_nonneg(&req.amount, dec)?;
@@ -253,11 +262,7 @@ async fn auto_approve_pinned(
     }
 
     // 신뢰 주소 전용 모드에서는 사람 승인 이력이 없는 주소로 자율 결제하지 않는다.
-    let root_owner = current_root_owner().map_err(|_| NEEDS_PASSWORD)?;
-    if !settings.wallet_owner_matches(&root_owner)
-        || (settings.auto_trusted_only
-            && !is_trusted_for_owner(chain.chain_id, &root_owner, &req.to))
-    {
+    if settings.auto_trusted_only && !is_trusted_for_owner(chain.chain_id, &root_owner, &req.to) {
         return Err(NEEDS_PASSWORD.into());
     }
 
