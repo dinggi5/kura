@@ -1208,6 +1208,13 @@ fn idle_retry_wakes_for_changes_switch_and_timeout() {
     assert!(!retry.idle(&path, 103));
     fs::write(dir.0.join("wallet.enc"), "changed").unwrap();
     assert!(!retry.idle(&other, 103));
+
+    retry.block_load(&path, 104);
+    fs::write(dir.0.join("wallet.enc"), "another wallet").unwrap();
+    assert!(retry.idle(&path, 163));
+    assert!(!retry.idle(&path, 164));
+    fs::write(&path, "changed").unwrap();
+    assert!(!retry.idle(&path, 105));
 }
 
 #[tokio::test]
@@ -1341,7 +1348,7 @@ fn corrupt_pending_is_quarantined_before_applying_new_reports() {
 }
 
 #[test]
-fn incompatible_or_unreadable_store_preserves_claims_and_throttles() {
+fn incompatible_or_unreadable_store_preserves_inbox_and_throttles() {
     use super::pending::PendingLoadError;
     for io in [false, true] {
         let dir = crate::store::test_dir::use_temp("pending-unavailable");
@@ -1356,7 +1363,8 @@ fn incompatible_or_unreadable_store_preserves_claims_and_throttles() {
             PendingLoadError::UnsupportedVersion
         };
         assert_eq!(PendingStore::load(&pending).err(), Some(error));
-        fs::write(&inbox, r#"[{"nonce":"N","tx":"TX","success":true}]"#).unwrap();
+        let report = r#"[{"nonce":"N","tx":"TX","success":true}]"#;
+        fs::write(&inbox, report).unwrap();
         record_at(&dir.0.join("h-0.json"), signed("N", "A", "A"), 10).unwrap();
         let mut retry = Retry::default();
         for _ in 0..2 {
@@ -1365,7 +1373,8 @@ fn incompatible_or_unreadable_store_preserves_claims_and_throttles() {
                 0
             );
             assert!(retry.blocked && retry.idle(&pending, now_secs()));
-            assert_eq!(claimed_files(&dir.0).len(), 1);
+            assert!(claimed_files(&dir.0).is_empty());
+            assert_eq!(fs::read_to_string(&inbox).unwrap(), report);
         }
         if io {
             fs::remove_dir(&pending).unwrap();
@@ -1376,6 +1385,43 @@ fn incompatible_or_unreadable_store_preserves_claims_and_throttles() {
         assert_eq!(run_scan(&dir.0, &mut retry, vec![account(0, "A")]), 1);
         assert!(claimed_files(&dir.0).is_empty());
     }
+}
+
+#[test]
+fn unsupported_pending_version_leaves_new_batches_in_inbox_until_recovery() {
+    let dir = crate::store::test_dir::use_temp("pending-future");
+    let pending = dir.0.join("x402_pending.json");
+    let inbox = dir.0.join("x402_settlements.json");
+    let future = br#"{"v":99,"entries":[]}"#;
+    fs::write(&pending, future).unwrap();
+    let mut retry = Retry::default();
+    let mut batch = Vec::new();
+    for nonce in ["A", "B", "C"] {
+        batch.push(serde_json::json!({"nonce":nonce, "tx":"TX", "success":true}));
+        let raw = serde_json::to_vec(&batch).unwrap();
+        fs::write(&inbox, &raw).unwrap();
+        assert_eq!(
+            scan(&inbox, &pending, &mut retry, || panic!(), |_| panic!()),
+            0
+        );
+        assert!(retry.blocked && retry.idle(&pending, now_secs()));
+        assert!(claimed_files(&dir.0).is_empty());
+        assert_eq!(fs::read(&pending).unwrap(), future);
+        assert_eq!(fs::read(&inbox).unwrap(), raw);
+    }
+    fs::write(&pending, br#"{"v":1,"entries":[]}"#).unwrap();
+    assert!(!retry.idle(&pending, now_secs()));
+    assert_eq!(run_scan(&dir.0, &mut retry, vec![]), 0);
+    assert!(!inbox.exists() && claimed_files(&dir.0).is_empty());
+    let saved = PendingStore::load(&pending).unwrap();
+    assert_eq!(
+        saved
+            .entries
+            .iter()
+            .map(|s| s.nonce.as_str())
+            .collect::<Vec<_>>(),
+        ["A", "B", "C"]
+    );
 }
 
 #[test]

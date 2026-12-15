@@ -549,6 +549,62 @@ async fn historical_state_narrows_search_or_defers_without_refund() {
 }
 
 #[tokio::test]
+async fn unavailable_historical_state_retries_window_on_next_tick() {
+    let entry = rec(1000, "signed", HASH);
+    for error in ["historical state unavailable", "unsupported block range"] {
+        let mut cache = ScanCache::default();
+        let q = Asserter::new();
+        state(&q, true);
+        q.push_success(&Vec::<Log>::new());
+        q.push_success(&Vec::<Log>::new());
+        q.push_failure_msg(error);
+        assert_eq!(resolve(&q, &mut cache.budget(1, "rpc"), &entry).await, None);
+        assert!(q.read_q().is_empty());
+
+        state(&q, true);
+        q.push_success(&[auth_log(USED, 500)]);
+        assert_eq!(
+            resolve(&q, &mut cache.budget(1, "rpc"), &entry).await,
+            Some(used_verdict())
+        );
+        assert!(q.read_q().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn narrow_resumes_only_on_the_same_rpc_after_rate_limit() {
+    let mut cache = ScanCache::default();
+    let entry = rec(1000, "signed", HASH);
+    let q = Asserter::new();
+    state(&q, true);
+    q.push_success(&Vec::<Log>::new());
+    q.push_success(&Vec::<Log>::new());
+    q.push_failure_msg("429 rate limit");
+    assert_eq!(
+        resolve(&q, &mut cache.budget(1, "https://RPC.example:443"), &entry).await,
+        None
+    );
+    assert!(q.read_q().is_empty());
+
+    state(&q, true);
+    q.push_success(&[auth_log(USED, 500)]);
+    assert_eq!(
+        resolve(&q, &mut cache.budget(1, "https://other.example/"), &entry).await,
+        Some(used_verdict())
+    );
+    assert!(q.read_q().is_empty());
+
+    state(&q, true);
+    state(&q, false);
+    q.push_success(&[auth_log(USED, 1950)]);
+    assert_eq!(
+        resolve(&q, &mut cache.budget(1, "https://rpc.example/"), &entry).await,
+        Some(used_verdict())
+    );
+    assert!(q.read_q().is_empty());
+}
+
+#[tokio::test]
 async fn rate_limit_and_call_count_stop_extra_queries_across_jobs() {
     let entry = rec(1000, "signed", HASH);
     for limited in [true, false] {
@@ -740,7 +796,7 @@ async fn limited_scan(sig: B256, authorizer: Address) -> Verdict {
             }
             assert!(cache
                 .budget(1, "limited")
-                .resume((1, USDC, authorizer, NONCE))
+                .resume((USDC, authorizer, NONCE))
                 .is_none());
             assert_eq!(*cache.budget(1, "other").chunk, 1000);
             assert_eq!(*cache.budget(2, "limited").chunk, 1000);
@@ -814,7 +870,7 @@ async fn used_log_replaces_failed_or_missing_hash_and_rejects_late_report() {
 fn scan_cache_bounds_and_expires_unresolved_nonces() {
     use scan::{Cursor, Phase};
     let mut cache = ScanCache::default();
-    let key = |n: u64| (1, USDC, OWNER, B256::left_padding_from(&n.to_be_bytes()));
+    let key = |n: u64| (USDC, OWNER, B256::left_padding_from(&n.to_be_bytes()));
     let mut budget = cache.budget(1, "rpc");
     for n in 0..513 {
         budget.pause(
