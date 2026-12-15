@@ -2,9 +2,6 @@
 
 import { locale, t } from "./i18n";
 
-export const MAX_ETH = 0.05;
-export const MAX_USDC = 5;
-
 /** 결제 승인 대기 시간(초, 백엔드·MCP 와 일치). */
 export const PAYMENT_TTL = 300;
 
@@ -36,7 +33,7 @@ export function fmtAmount(s: string | undefined, maxFrac: number, minFrac = 0): 
   });
 }
 
-/** 승인 금액용 무반올림 십진 포맷터(Number 변환 시 정밀도 손실 방지). */
+/** 승인·보내기 금액용 무반올림 십진 포맷터(Number 변환 시 정밀도 손실 방지). */
 export function fmtExact(s: string | undefined): string {
   if (s == null) return "—";
   const m = /^(\d*)(?:\.(\d*))?$/.exec(s.trim());
@@ -44,6 +41,36 @@ export function fmtExact(s: string | undefined): string {
   const int = (m[1] || "0").replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   const frac = (m[2] ?? "").replace(/0+$/, "");
   return frac ? `${int}.${frac}` : int;
+}
+
+/**
+ * 십진 문자열을 토큰 decimals 기준 BigInt base unit 으로 변환한다(부동소수 정밀도 손실 방지).
+ * 음수·비숫자·토큰 자릿수 초과 소수(끝 0 제외)는 null 을 반환해 백엔드 검증과 일치시킨다.
+ */
+export function parseBaseUnits(decimal: string | undefined, decimals: number): bigint | null {
+  if (decimal == null) return null;
+  const s = decimal.trim();
+  const m = /^(\d*)(?:\.(\d*))?$/.exec(s);
+  if (!m || (m[1] === "" && !m[2])) return null;
+  const whole = m[1] || "0";
+  const fracTrimmed = (m[2] ?? "").replace(/0+$/, "");
+  if (fracTrimmed.length > decimals) return null;
+  try {
+    return BigInt(whole + fracTrimmed.padEnd(decimals, "0"));
+  } catch {
+    return null;
+  }
+}
+
+/** 비음수 BigInt base unit 을 반올림 없는 십진 문자열로 변환한다. */
+export function formatBaseUnits(units: bigint, decimals: number): string {
+  const neg = units < 0n;
+  const abs = neg ? -units : units;
+  if (decimals === 0) return (neg ? "-" : "") + abs.toString();
+  const raw = abs.toString().padStart(decimals + 1, "0");
+  const whole = raw.slice(0, -decimals);
+  const frac = raw.slice(-decimals).replace(/0+$/, "");
+  return `${neg ? "-" : ""}${frac ? `${whole}.${frac}` : whole}`;
 }
 
 export function isAddressLike(s: string): boolean {

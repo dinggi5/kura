@@ -129,9 +129,10 @@ async fn do_send_eth_inner(
     }
 
     // 단일·일일 한도 검사 및 낙관적 선예약(락은 파일 I/O 구간에만 유지).
-    let settings = read_settings();
-    let single = parse_limit_eth(&settings.single_eth)?;
-    let daily = parse_limit_eth(&settings.daily_eth)?;
+    let chain = active_chain();
+    let limits = read_settings().limits_for(chain.chain_id);
+    let single = parse_limit_eth(&limits.single_eth, chain.testnet)?;
+    let daily = parse_limit_eth(&limits.daily_eth, chain.testnet)?;
     let reserved_day = match reserve_spend("ETH", value, single, daily, 18).await {
         Ok(d) => d,
         Err(e) => {
@@ -264,9 +265,10 @@ async fn do_send_usdc_inner(
     }
 
     // 단일·일일 한도 검사 및 낙관적 선예약(락은 파일 I/O 구간에만 유지).
-    let settings = read_settings();
-    let single: U256 = parse_limit_usdc(&settings.single_usdc, dec)?;
-    let daily: U256 = parse_limit_usdc(&settings.daily_usdc, dec)?;
+    let chain = active_chain();
+    let limits = read_settings().limits_for(chain.chain_id);
+    let single: U256 = parse_limit_usdc(&limits.single_usdc, dec, chain.testnet)?;
+    let daily: U256 = parse_limit_usdc(&limits.daily_usdc, dec, chain.testnet)?;
     let reserved_day = match reserve_spend("USDC", value, single, daily, dec).await {
         Ok(d) => d,
         Err(e) => {

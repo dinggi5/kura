@@ -198,9 +198,10 @@ async fn do_sign_x402_inner(
     }
 
     // 단일·일일 한도 검사 및 선예약(서명도 인출 권한 부여이므로 송금과 동일하게 적용).
-    let settings = read_settings();
-    let single: U256 = parse_limit_usdc(&settings.single_usdc, dec)?;
-    let daily: U256 = parse_limit_usdc(&settings.daily_usdc, dec)?;
+    let chain = active_chain();
+    let limits = read_settings().limits_for(chain.chain_id);
+    let single: U256 = parse_limit_usdc(&limits.single_usdc, dec, chain.testnet)?;
+    let daily: U256 = parse_limit_usdc(&limits.daily_usdc, dec, chain.testnet)?;
     let reserved_day = match reserve_spend("USDC", value, single, daily, dec).await {
         Ok(d) => d,
         Err(e) => {
