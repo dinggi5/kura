@@ -1,10 +1,15 @@
 // Kura CLI 인자 파서·표시 포맷터·x402 JSON 가드 단위 테스트.
 
-use kura_mcp::flow::X402Outcome;
+use kura_mcp::fetch::FetchedBody;
+use kura_mcp::flow::{X402Outcome, PAYMENT_CONFIRMED, PAYMENT_UNKNOWN};
 use kura_mcp::i18n::Lang;
+use kura_mcp::wallet::HistoryEntry;
 
 use crate::cli::{parse, Parsed};
-use crate::format::{rel_time, shorten, status_label, trim_zeros, x402_outcome_json};
+use crate::format::{
+    format_history_line, format_x402_outcome, history_tx_hash, rel_time, shorten, status_label,
+    trim_zeros, x402_outcome_json, OutputStream,
+};
 
 /// 무응답(`PaidNoContent`)과 정산 실패 응답에서 `payment: "unknown"`, `paid: true`를 유지한다.
 #[test]
@@ -178,4 +183,154 @@ fn status_ko_maps_known_and_passthrough() {
     assert_eq!(status_label("settle_failed", Lang::En), "settlement failed");
     assert_eq!(status_label("weird", Lang::Ko), "weird");
     assert_eq!(status_label("weird", Lang::En), "weird");
+}
+
+/// `payment_state() == "unknown"`인 x402 결과의 일반 출력이 정산 실패로 단정하지 않고
+/// 정산 미확인 상태와 재결제 금지 경고를 한/영 모두 안내하는지 검증한다.
+#[test]
+fn x402_unknown_plain_output_warns_without_claiming_failure() {
+    let paid_unconfirmed = X402Outcome::Paid {
+        notice: String::new(),
+        http_status: 402,
+        ok: false,
+        amount: "0.03".into(),
+        pay_to: "0x8b7ba5077d261739f5FeBB31B10167671e590161".into(),
+        resource: "https://ex.com/a".into(),
+        settlement: String::new(),
+        settlement_tx: String::new(),
+        settlement_explorer: String::new(),
+        body: FetchedBody::text("nope"),
+    };
+    assert_eq!(paid_unconfirmed.payment_state(), PAYMENT_UNKNOWN);
+
+    let ko = format_x402_outcome(&paid_unconfirmed, Lang::Ko);
+    let ko_stderr: String = ko
+        .iter()
+        .filter(|(s, _)| *s == OutputStream::Stderr)
+        .map(|(_, line)| line.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let ko_all: String = ko
+        .iter()
+        .map(|(_, l)| l.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !ko_all.contains("정산 실패"),
+        "미확인 결과를 정산 실패로 단정함: {ko_all}"
+    );
+    assert!(ko_stderr.contains("HTTP 402"), "{ko_stderr}");
+    assert!(ko_stderr.contains("확인하지 못했어요"), "{ko_stderr}");
+    assert!(ko_stderr.contains("다시 결제하지 말고"), "{ko_stderr}");
+    assert!(ko_stderr.contains("내역"), "{ko_stderr}");
+
+    let en = format_x402_outcome(&paid_unconfirmed, Lang::En);
+    let en_stderr: String = en
+        .iter()
+        .filter(|(s, _)| *s == OutputStream::Stderr)
+        .map(|(_, line)| line.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let en_all: String = en
+        .iter()
+        .map(|(_, l)| l.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !en_all.to_ascii_lowercase().contains("settlement failed"),
+        "미확인 결과를 settlement failed로 단정함: {en_all}"
+    );
+    assert!(en_stderr.contains("HTTP 402"), "{en_stderr}");
+    assert!(en_stderr.contains("couldn't be confirmed"), "{en_stderr}");
+    assert!(en_stderr.contains("Do not pay again"), "{en_stderr}");
+    assert!(en_stderr.contains("history"), "{en_stderr}");
+
+    // 무응답(`PaidNoContent`) 역시 notice가 비어 있어도 정산 미확인·재결제 금지 경고를 출력한다.
+    let no_content = X402Outcome::PaidNoContent {
+        reason: "unknown".into(),
+        notice: String::new(),
+    };
+    assert_eq!(no_content.payment_state(), PAYMENT_UNKNOWN);
+    for (lang, expect) in [
+        (Lang::Ko, "다시 결제하지 말고"),
+        (Lang::En, "Do not pay again"),
+    ] {
+        let lines = format_x402_outcome(&no_content, lang);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].0, OutputStream::Stderr);
+        assert!(lines[0].1.contains(expect), "{}", lines[0].1);
+    }
+
+    // 정산 확정(`ok: true`)은 stdout 완료 헤더를 유지한다.
+    let paid_ok = X402Outcome::Paid {
+        notice: String::new(),
+        http_status: 200,
+        ok: true,
+        amount: "0.03".into(),
+        pay_to: "0x8b7ba5077d261739f5FeBB31B10167671e590161".into(),
+        resource: "https://ex.com/a".into(),
+        settlement: String::new(),
+        settlement_tx: String::new(),
+        settlement_explorer: String::new(),
+        body: FetchedBody::text("ok"),
+    };
+    assert_eq!(paid_ok.payment_state(), PAYMENT_CONFIRMED);
+    let ok_ko = format_x402_outcome(&paid_ok, Lang::Ko);
+    assert!(ok_ko.iter().all(|(s, _)| *s == OutputStream::Stdout));
+    assert!(ok_ko[0].1.starts_with("✓ 결제 완료"), "{}", ok_ko[0].1);
+}
+
+fn sample_history(status: &str, detail: &str, settle_tx: &str) -> HistoryEntry {
+    HistoryEntry {
+        ts: 1_000,
+        token: "USDC".into(),
+        to: "0x8b7ba5077d261739f5FeBB31B10167671e590161".into(),
+        amount: "0.05".into(),
+        status: status.into(),
+        detail: detail.into(),
+        settle_tx: settle_tx.into(),
+        ..Default::default()
+    }
+}
+
+/// CLI 거래 내역 tx 해시 선택이 GUI `HistoryScreen.tsx`의 `rowFacts` 규칙과 일치하는지 검증한다.
+#[test]
+fn history_tx_hash_and_line_match_gui_rules() {
+    let tx = "0x1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff";
+    let nonce = "0xaaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999";
+
+    // detail을 tx 해시로 사용하는 상태들.
+    for st in ["sent", "unknown", "reverted", "received"] {
+        let e = sample_history(st, tx, "");
+        assert_eq!(history_tx_hash(&e), Some(tx), "status={st}");
+        let line = format_history_line(&e, 1_000, Lang::Ko);
+        assert!(line.contains("·  tx 0x1111…ffff"), "status={st}: {line}");
+    }
+
+    // `received`의 컨트랙트 내부 입금 등 detail이 비어 있으면 tx를 표시하지 않는다.
+    let empty_received = sample_history("received", "", "");
+    assert_eq!(history_tx_hash(&empty_received), None);
+    assert!(!format_history_line(&empty_received, 1_000, Lang::Ko).contains("·  tx "));
+
+    // `settled`는 `settle_tx`가 있을 때만 tx로 표시하고, 없으면 `detail`(nonce)로 폴백하지 않는다.
+    let settled_with_tx = sample_history("settled", nonce, tx);
+    assert_eq!(history_tx_hash(&settled_with_tx), Some(tx));
+    let line = format_history_line(&settled_with_tx, 1_000, Lang::Ko);
+    assert!(line.contains("·  tx 0x1111…ffff"), "{line}");
+    assert!(!line.contains("0xaaaa"), "{line}");
+
+    let settled_without_tx = sample_history("settled", nonce, "");
+    assert_eq!(history_tx_hash(&settled_without_tx), None);
+    let line = format_history_line(&settled_without_tx, 1_000, Lang::Ko);
+    assert!(!line.contains("·  tx "), "{line}");
+    assert!(!line.contains("0xaaaa"), "{line}");
+
+    // 서명 대기·만료·차단·실패·정산 실패는 nonce나 부가 문자열을 tx로 표시하지 않는다.
+    for st in ["signed", "expired", "blocked", "failed", "settle_failed"] {
+        let e = sample_history(st, nonce, tx);
+        assert_eq!(history_tx_hash(&e), None, "status={st}");
+        let line = format_history_line(&e, 1_000, Lang::Ko);
+        assert!(!line.contains("·  tx "), "status={st}: {line}");
+        assert!(!line.contains("0xaaaa"), "status={st}: {line}");
+    }
 }

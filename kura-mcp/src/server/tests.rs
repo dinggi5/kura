@@ -1,7 +1,8 @@
 // MCP 도구 입력 인자 스키마·역직렬화 단위 테스트.
 
 use super::args::{AgentArgs, HistoryArgs, PayArgs, X402Args};
-use rmcp::handler::server::common::schema_for_type;
+use super::{clamp_history_limit, WalletServer, MAX_HISTORY_LIMIT};
+use rmcp::{handler::server::common::schema_for_type, ServerHandler};
 
 /// rmcp의 `schema_for_type` 결과에서 선택 인자에 `required`·`default: null`·`nullable`·배열 `type`이 없는지 검증한다.
 fn assert_optional_is_plain<T: schemars::JsonSchema + std::any::Any>(
@@ -117,4 +118,102 @@ fn required_args_stay_required() {
             );
         }
     }
+}
+
+/// MCP `get_history`의 `limit`이 기본값(20)과 상한(200)으로 클램핑되는지 검증한다.
+#[test]
+fn history_limit_clamps_default_and_maximum() {
+    assert_eq!(clamp_history_limit(None), 20);
+    assert_eq!(clamp_history_limit(Some(0)), 0);
+    assert_eq!(clamp_history_limit(Some(50)), 50);
+    assert_eq!(clamp_history_limit(Some(200)), MAX_HISTORY_LIMIT);
+
+    let over: HistoryArgs = serde_json::from_str(r#"{"limit":500}"#).unwrap();
+    assert_eq!(clamp_history_limit(over.limit), MAX_HISTORY_LIMIT);
+    assert_eq!(clamp_history_limit(Some(usize::MAX)), MAX_HISTORY_LIMIT);
+}
+
+/// `HistoryArgs.limit` 스키마와 `tools/list` 노출 스키마 모두 `maximum: 200`과 유효한 선택 인자 형식을 유지한다.
+#[test]
+fn history_schema_declares_maximum_200_in_type_and_tools_list() {
+    let type_schema = serde_json::Value::Object((*schema_for_type::<HistoryArgs>()).clone());
+    let type_limit = &type_schema["properties"]["limit"];
+    assert_eq!(type_limit["type"], "integer", "{type_schema}");
+    assert_eq!(type_limit["minimum"], 0, "{type_schema}");
+    assert_eq!(type_limit["maximum"], 200, "{type_schema}");
+    assert!(type_limit.get("nullable").is_none(), "{type_schema}");
+    assert!(type_limit.get("default").is_none(), "{type_schema}");
+    assert!(type_limit.get("anyOf").is_none(), "{type_schema}");
+    assert!(type_limit.get("oneOf").is_none(), "{type_schema}");
+
+    let server = WalletServer::new();
+    let tools = server.tool_router.list_all();
+    let history_tool = tools
+        .iter()
+        .find(|t| t.name == "get_history")
+        .expect("get_history 도구가 tools/list에 있어야 한다");
+    assert!(
+        history_tool
+            .description
+            .as_deref()
+            .is_some_and(|d| d.contains("max 200")),
+        "{:?}",
+        history_tool.description
+    );
+    let schema = serde_json::Value::Object((*history_tool.input_schema).clone());
+    let limit = &schema["properties"]["limit"];
+    assert_eq!(schema["type"], "object", "{schema}");
+    assert_eq!(limit["type"], "integer", "{schema}");
+    assert_eq!(limit["minimum"], 0, "{schema}");
+    assert_eq!(limit["maximum"], 200, "{schema}");
+    assert!(limit.get("nullable").is_none(), "{schema}");
+    assert!(limit.get("default").is_none(), "{schema}");
+    assert!(limit.get("anyOf").is_none(), "{schema}");
+    assert!(limit.get("oneOf").is_none(), "{schema}");
+    assert!(
+        schema
+            .get("required")
+            .and_then(|v| v.as_array())
+            .is_none_or(|r| !r.iter().any(|v| v == "limit")),
+        "{schema}"
+    );
+}
+
+/// `request_payment` 설명과 서버 `instructions`가 신뢰 주소 제한이 기본값(설정 변경 가능)임을 정확히 안내한다.
+#[test]
+fn autopay_descriptions_state_trusted_only_is_default_and_configurable() {
+    let server = WalletServer::new();
+    let tools = server.tool_router.list_all();
+    let pay_desc = tools
+        .iter()
+        .find(|t| t.name == "request_payment")
+        .and_then(|t| t.description.as_deref())
+        .expect("request_payment 설명이 있어야 한다");
+    assert!(
+        pay_desc.contains("trusted addresses by default"),
+        "{pay_desc}"
+    );
+    assert!(pay_desc.contains("change in Settings"), "{pay_desc}");
+    assert!(
+        !pay_desc.contains("and a trusted address."),
+        "신뢰 주소 제한을 무조건 필수로 서술함: {pay_desc}"
+    );
+
+    let info = server.get_info();
+    let instructions = info
+        .instructions
+        .as_deref()
+        .expect("서버 instructions가 있어야 한다");
+    assert!(
+        instructions.contains("trusted addresses by default"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("change in Settings"),
+        "{instructions}"
+    );
+    assert!(
+        !instructions.contains("and a trusted address —"),
+        "신뢰 주소 제한을 무조건 필수로 서술함: {instructions}"
+    );
 }
