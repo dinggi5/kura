@@ -2,20 +2,32 @@
 
 use super::HistoryEntry;
 use std::fs;
-use std::path::PathBuf;
+use std::path::Path;
 
-pub(super) fn read_history_at(path: &PathBuf) -> Vec<HistoryEntry> {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+/// 본 내역 파일 단일 읽기 결과(파일 없음·정상·읽기/파싱 실패를 구분).
+#[derive(Debug, PartialEq)]
+pub(super) enum HistoryRead {
+    Missing,
+    Loaded(Vec<HistoryEntry>),
+    Unreadable,
 }
 
-/// 내역 파일이 존재하지만 읽거나 파싱할 수 없는 상태인지 판별한다(파일 없음과 구분).
-pub(super) fn history_unreadable(path: &PathBuf) -> bool {
+/// 본 내역 파일을 한 번만 읽어 존재 여부와 파싱 결과를 함께 반환한다.
+pub(super) fn read_history_checked(path: &Path) -> HistoryRead {
     match fs::read_to_string(path) {
-        Ok(s) => serde_json::from_str::<Vec<HistoryEntry>>(&s).is_err(),
-        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(list) => HistoryRead::Loaded(list),
+            Err(_) => HistoryRead::Unreadable,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => HistoryRead::Missing,
+        Err(_) => HistoryRead::Unreadable,
+    }
+}
+
+pub(super) fn read_history_at(path: &Path) -> Vec<HistoryEntry> {
+    match read_history_checked(path) {
+        HistoryRead::Loaded(list) => list,
+        HistoryRead::Missing | HistoryRead::Unreadable => Vec::new(),
     }
 }
 

@@ -1,12 +1,14 @@
 // 온체인 결말 확인(`confirm`) 결과 반영 및 MCP x402 정산 파일 소비·반영.
 
-use super::archive::{archive_tail, history_unreadable, read_archive_rows, read_history_at};
+use super::archive::{
+    archive_tail, read_archive_rows, read_history_at, read_history_checked, HistoryRead,
+};
 use super::{history_guard, history_path_for, HistoryEntry};
 use crate::chain::chain_file;
 use crate::store::{jigap_dir, now_secs, write_json};
 use serde::Deserialize;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 지정 계정의 체인 확인 후보 목록(본 파일 + 보관 파일 끝 256KB)을 반환한다.
 pub(crate) fn read_account_history(index: u32) -> Vec<HistoryEntry> {
@@ -31,7 +33,7 @@ pub(crate) fn apply_confirmation(
 
 /// `apply_confirmation` 내부 구현(호출자가 잠금 보유).
 pub(super) fn confirm_at(
-    path: &PathBuf,
+    path: &Path,
     original: &HistoryEntry,
     verdict: crate::confirm::Verdict,
 ) -> Result<bool, String> {
@@ -79,7 +81,7 @@ pub(super) fn confirm_at(
         hot_changed |= crate::confirm::apply_verdict(&mut list[i], verdict).0;
     }
     if hot_changed {
-        write_json(path.clone(), &list)?;
+        write_json(path.to_path_buf(), &list)?;
     }
     let mut arch_changed = false;
     for &i in &arch_hits {
@@ -182,49 +184,40 @@ pub(super) fn claim_settlements(path: &std::path::Path) -> (Vec<Settlement>, Vec
     (settlements, consumed)
 }
 
-/// MCP 가 기록한 x402 정산 결과를 읽어 각 계정 내역에 반영하고 반영 건수를 반환한다.
-/// 정산 파일은 계정 공용이므로 활성 계정부터 확인한 뒤 미매칭 건은 나머지 계정과 보관 파일까지 순회한다.
-#[tauri::command]
-pub(crate) fn apply_x402_settlements() -> u32 {
-    let path = match settlements_path() {
-        Ok(p) => p,
-        Err(_) => return 0,
-    };
-    // 잠금 안에서 정산 파일을 먼저 rename 으로 분리해, 반영 도중 MCP 가 추가하는 새 정산이 유실되지 않게 한다.
-    let _g = history_guard();
-    let (settlements, consumed) = claim_settlements(&path);
+/// 정산 파일을 가져와 `indices` 순으로 본 파일·보관 파일에 반영한다(호출자가 `history_guard` 보유).
+/// 읽기·쓰기 실패가 있거나, 계정 열거·경로 계산 실패로 탐색이 불완전한 상태에서 미매칭 정산이 남으면
+/// 소비 파일을 유지해 다음 폴링에서 재시도한다.
+pub(super) fn apply_settlements_in(
+    settlements_path: &Path,
+    indices: &[u32],
+    accounts_incomplete: bool,
+    path_for: impl Fn(u32) -> Result<PathBuf, String>,
+) -> u32 {
+    let (settlements, consumed) = claim_settlements(settlements_path);
     if consumed.is_empty() {
         return 0;
     }
-    // 활성 계정을 우선 탐색하고 나머지를 이어서 확인한다.
-    let active = crate::wallet::active_account_index();
-    let mut indices: Vec<u32> = vec![active];
-    if let Ok(w) = crate::wallet::read_encrypted() {
-        indices.extend(
-            w.accounts()
-                .iter()
-                .map(|a| a.index)
-                .filter(|i| *i != active),
-        );
-    }
-    let all_indices = indices.clone();
     let mut pending: Vec<&Settlement> = settlements.iter().collect();
     let mut applied = 0u32;
-    // 읽기·쓰기 실패가 하나라도 있으면 소비 파일을 남겨 다음 폴링에서 재시도한다.
     let mut write_failed = false;
-    for index in indices {
+    let mut scan_incomplete = accounts_incomplete;
+    for &index in indices {
         if pending.is_empty() {
             break;
         }
-        let Ok(hp) = history_path_for(index) else {
+        let Ok(hp) = path_for(index) else {
+            scan_incomplete = true;
             continue;
         };
-        let mut list = read_history_at(&hp);
-        if list.is_empty() {
-            // 파일이 존재하지만 손상된 경우 정산 묶음을 유지한다.
-            if history_unreadable(&hp) {
+        let mut list = match read_history_checked(&hp) {
+            HistoryRead::Loaded(list) => list,
+            HistoryRead::Missing => continue,
+            HistoryRead::Unreadable => {
                 write_failed = true;
+                continue;
             }
+        };
+        if list.is_empty() {
             continue;
         }
         let before = pending.len();
@@ -239,11 +232,12 @@ pub(crate) fn apply_x402_settlements() -> u32 {
     }
     // 본 파일에 없는 미매칭 정산은 보관 파일로 밀려난 "signed" 항목에서 찾는다.
     if !pending.is_empty() {
-        for index in all_indices {
+        for &index in indices {
             if pending.is_empty() {
                 break;
             }
-            let Ok(hp) = history_path_for(index) else {
+            let Ok(hp) = path_for(index) else {
+                scan_incomplete = true;
                 continue;
             };
             match settle_in_archive(&crate::policy::history_archive_path(&hp), &mut pending) {
@@ -252,13 +246,40 @@ pub(crate) fn apply_x402_settlements() -> u32 {
             }
         }
     }
-    if write_failed {
+    if write_failed || (scan_incomplete && !pending.is_empty()) {
         return applied;
     }
     for p in consumed {
         let _ = fs::remove_file(p);
     }
     applied
+}
+
+/// MCP 가 기록한 x402 정산 결과를 읽어 각 계정 내역에 반영하고 반영 건수를 반환한다.
+/// 정산 파일은 계정 공용이므로 활성 계정부터 확인한 뒤 미매칭 건은 나머지 계정과 보관 파일까지 순회한다.
+#[tauri::command]
+pub(crate) fn apply_x402_settlements() -> u32 {
+    let Ok(path) = settlements_path() else {
+        return 0;
+    };
+    // 잠금 안에서 정산 파일을 먼저 rename 으로 분리해, 반영 도중 MCP 가 추가하는 새 정산이 유실되지 않게 한다.
+    let _g = history_guard();
+    // 활성 계정을 우선 탐색하고 나머지를 이어서 확인한다.
+    let active = crate::wallet::active_account_index();
+    let mut indices: Vec<u32> = vec![active];
+    let accounts_incomplete = match crate::wallet::read_encrypted() {
+        Ok(w) => {
+            indices.extend(
+                w.accounts()
+                    .iter()
+                    .map(|a| a.index)
+                    .filter(|i| *i != active),
+            );
+            false
+        }
+        Err(_) => true,
+    };
+    apply_settlements_in(&path, &indices, accounts_incomplete, history_path_for)
 }
 
 /// 보관 파일에서 정산 대상을 찾아 반영하고 원자 교체한다(파싱 불가 줄은 원시 바이트 유지).
