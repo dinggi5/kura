@@ -1,4 +1,4 @@
-// 긴급 잠금 — 켜지면 모든 송금·서명이 차단된다 (AI 폭주·키 노출 대비 비상 스위치).
+// 긴급 잠금 — 활성화 시 모든 송금과 서명을 차단한다.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -16,9 +16,8 @@ fn lock_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join("lock.json"))
 }
 
-/// 긴급 잠금 상태를 읽는다. 파일이 없으면 "해제"(한 번도 안 켰다).
-/// 🔴 **있는데 못 읽거나 깨졌으면 "잠금"** — 예전엔 "해제"로 봐서, 잠금을 켠 뒤 파일이 상하면
-/// 비상 스위치가 조용히 풀렸다. 갇히지는 않는다: 해제 버튼(`set_locked(false)`)이 새 파일을 쓴다.
+/// 긴급 잠금 상태를 읽는다.
+/// 파일이 없으면 해제, 파일이 존재하지만 읽거나 파싱할 수 없으면 안전 측(잠금)으로 실패한다.
 pub(crate) fn read_lock() -> bool {
     lock_path().map(|p| lock_at(&p)).unwrap_or(true)
 }
@@ -32,15 +31,14 @@ fn lock_at(path: &std::path::Path) -> bool {
     }
 }
 
-/// 긴급 잠금 상태를 알려준다 (비번 불필요).
+/// 긴급 잠금 상태를 반환한다.
 #[tauri::command]
 pub(crate) fn is_locked() -> bool {
     read_lock()
 }
 
-/// 긴급 잠금을 켜고 끈다. 켜져 있으면 send_eth/send_usdc가 즉시 거부한다.
-/// 켤 때는 자율 결제용 세션 키도 즉시 메모리에서 소멸시킨다(비상 스위치 = 자율 결제도 멈춤).
-/// 저장에 성공하면 메뉴바 아이콘도 잠금/해제 모양으로 바꾼다.
+/// 긴급 잠금을 전환한다.
+/// 잠금 시 자율 결제 세션 키를 메모리에서 즉시 소멸시키고, 저장 후 트레이 아이콘을 갱신한다.
 #[tauri::command]
 pub(crate) fn set_locked(
     app: tauri::AppHandle,
@@ -57,8 +55,8 @@ pub(crate) fn set_locked(
     Ok(())
 }
 
-/// 잠금 상태를 쓴다. 그 자리에 **파일이 아닌 것**(디렉터리 등)이 있으면 옆으로 치우고 쓴다 — 읽기는 그걸 「잠금」으로 보는데(닫힌 쪽 실패) 쓰기는 디렉터리 위로 rename 을 못 해, 해제 버튼이 영영
-/// 안 들었다. 치우지도 못하면 그대로 오류 — 잠금은 닫힌 채로 남는다.
+/// 잠금 상태를 기록한다. 경로에 일반 파일이 아닌 항목(디렉터리 등)이 있으면
+/// 이름 변경으로 치운 뒤 기록해 잠금 해제가 영구 차단되지 않도록 한다.
 fn write_lock_at(path: &std::path::Path, locked: bool) -> Result<(), String> {
     if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
         let aside = path.with_extension(format!("broken.{}", crate::store::now_secs()));
@@ -71,13 +69,12 @@ fn write_lock_at(path: &std::path::Path, locked: bool) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    // 긴급 잠금 기본값은 "해제".
     #[test]
     fn lock_state_default_is_unlocked() {
         assert!(!LockState::default().locked);
     }
 
-    // 없으면 해제, 깨졌으면 잠금(비상 스위치는 닫힌 쪽으로 실패한다).
+    // 파일 부재는 해제, 손상된 파일은 잠금으로 처리한다.
     #[test]
     fn missing_is_unlocked_broken_is_locked() {
         let dir = std::env::temp_dir().join(format!("kura-lock-{}", std::process::id()));
@@ -94,7 +91,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // 🔴 그 자리에 디렉터리가 있으면 읽기는 「잠금」, 해제(쓰기)는 그걸 치우고 된다.
+    // 경로에 디렉터리가 있어도 잠금으로 읽고 쓰기 시 치운 뒤 복구한다.
     #[test]
     fn directory_in_place_can_be_unlocked() {
         let dir = std::env::temp_dir().join(format!("kura-lockdir-{}", std::process::id()));

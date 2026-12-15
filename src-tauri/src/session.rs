@@ -1,14 +1,10 @@
-// 자율 결제 — 세션 잠금 해제 + 소액 자동 승인.
-//
-// 컨셉: 쿠라 = AI 에이전트 전용 지갑, 사람은 수호자. 매 결제마다 비번을 누르면 자율성이 없다.
-// → 보호자가 비번을 "한 번" 입력해 세션을 잠금 해제하면, 그 키를 GUI 프로세스 "메모리에만"
-//   (zeroize 보호) 들고 있다가, 자율 한도 이하의 AI 결제 요청은 비번 없이 자동 승인한다.
+// 자율 결제 세션 — 메모리 내 복호화 키 관리 및 소액 자동 승인.
 //
 // 보안 불변식:
-//   - 키(니모닉)는 디스크에 평문으로 절대 안 나간다. 잠금 해제 동안만 RAM에 존재.
-//   - 앱 종료 → 메모리 소멸. 긴급 잠금 → 즉시 소멸(set_locked). 유휴 타임아웃 → 자동 소멸.
-//   - 한도 초과·ETH 송금은 자율 불가 → 항상 사람 비번(기존 모달). 자율 한도 0 = 자율 꺼짐(=기존 동작).
-//   - 자율 승인도 do_send_usdc/do_sign_x402 를 그대로 거치므로 긴급잠금·단일/일일 한도·내역이 동일 적용.
+//   - 복호화된 니모닉은 `Zeroizing`으로 RAM에만 보관하며 디스크에 평문 저장하지 않는다.
+//   - 앱 종료·긴급 잠금·유휴 타임아웃 시 메모리에서 즉시 소멸시킨다.
+//   - 한도 초과·ETH 송금·미신뢰 주소·반복 결제·에이전트 불일치 요청은 사람 승인으로 넘긴다.
+//   - 자율 승인도 `do_send_usdc`/`do_sign_x402`를 거쳐 긴급 잠금·단일/일일 한도·내역 기록이 동일하게 적용된다.
 
 use crate::i18n::ts;
 use alloy::primitives::U256;
@@ -30,22 +26,21 @@ use crate::wallet::{
 };
 use crate::x402::do_sign_x402;
 
-/// 자율 승인 불가(세션 잠김·한도 초과·자율 꺼짐) 신호. 프론트가 이걸 보면 사람 승인 모달을 띄운다.
+/// 자율 승인 불가 신호(프론트엔드가 사람 승인 모달로 전환한다).
 pub(crate) const NEEDS_PASSWORD: &str = "NEEDS_PASSWORD";
 
-/// 잠금 해제된 세션 키(니모닉)를 메모리에만 보관한다. 디스크에 절대 쓰지 않는다.
+/// 잠금 해제된 세션 키를 메모리에만 보관한다.
 #[derive(Default)]
 pub(crate) struct SessionKey(pub(crate) Mutex<Option<SessionInner>>);
 
 pub(crate) struct SessionInner {
-    /// 복호화된 12단어 니모닉. Drop 시 메모리를 0으로 지운다(zeroize).
+    /// 복호화된 니모닉(Drop 시 메모리 zeroize).
     mnemonic: Zeroizing<String>,
-    /// 마지막 자율 결제 시각(유닉스 초). 유휴 타임아웃 계산용.
+    /// 마지막 자율 결제 시각(유닉스 초, 유휴 타임아웃 계산용).
     last_active: u64,
 }
 
-/// 설정의 자동 잠금(분)을 초로 환산한다. 0이면 유휴 잠금 안 함.
-/// 깨진 값(수동 편집 등)이면 기본 30분 — 보안 기능의 실패 방향이 "조용히 꺼짐"이면 안 된다.
+/// 자동 잠금 시간(분)을 초로 변환한다. 0은 비활성, 파싱 실패 시 안전 측 기본값(30분)을 사용한다.
 fn auto_lock_secs(settings: &Settings) -> u64 {
     settings
         .auto_lock_mins
@@ -55,14 +50,13 @@ fn auto_lock_secs(settings: &Settings) -> u64 {
         .saturating_mul(60)
 }
 
-/// 자율 한도 이하인지 — 순수 판정(테스트용). USDC 표시 결제만, 한도>0, 금액≤한도.
+/// USDC 결제이며 자율 한도(0 초과) 이하인지 판정한다.
 fn within_auto_limit(token: &str, amount: U256, auto_limit: U256) -> bool {
     token == "USDC" && !auto_limit.is_zero() && amount <= auto_limit
 }
 
-/// 세션에 보관된 키로 **활성 계정**(작업이 고정했으면 그 계정)의 서명자를 만든다.
-/// 세션은 지갑 하나에 하나다 — 비번 한 번이면 어느 계정이든 자율 결제가 된다. 유휴 타임아웃이
-/// 지났으면 자동 잠그고 None. 성공 시 마지막 활동 시각을 갱신한다(MutexGuard 는 .await 전에 반드시 해제).
+/// 세션 키로 활성 계정의 서명자를 생성한다.
+/// 유휴 타임아웃 경과 시 세션을 잠그고 None을 반환하며, 성공 시 마지막 활동 시각을 갱신한다.
 fn session_signer(state: &SessionKey, idle_secs: u64) -> Option<PrivateKeySigner> {
     let phrase = {
         let mut g = state.0.lock().ok()?;
@@ -81,8 +75,7 @@ fn session_signer(state: &SessionKey, idle_secs: u64) -> Option<PrivateKeySigner
     signer_for_account(&phrase, active_account_index()).ok()
 }
 
-/// 비번으로 세션을 잠금 해제한다 — 복호화한 니모닉을 메모리에만 보관(디스크 X).
-/// 이후 자율 한도 이하 결제는 비번 없이 자동 승인된다. 비번이 틀리면 복호화에서 거부.
+/// 비밀번호를 검증해 세션을 잠금 해제하고 니모닉을 메모리에 보관한다.
 #[tauri::command]
 pub(crate) fn unlock_session(
     password: String,
@@ -90,8 +83,8 @@ pub(crate) fn unlock_session(
 ) -> Result<(), String> {
     let password = Zeroizing::new(password);
     let w = read_encrypted()?;
-    let phrase = decrypt_wallet(&w, &password)?; // 비번 검증(틀리면 GCM 실패)
-    crate::wallet::maybe_upgrade_kdf(&w, &phrase, &password); // 옛 KDF(v2)면 v3로 강화
+    let phrase = decrypt_wallet(&w, &password)?;
+    crate::wallet::maybe_upgrade_kdf(&w, &phrase, &password); // 구 KDF(v2)면 v3로 업그레이드
     let mut g = session
         .0
         .lock()
@@ -103,7 +96,7 @@ pub(crate) fn unlock_session(
     Ok(())
 }
 
-/// 세션을 수동으로 잠근다 — 메모리의 키를 즉시 소멸시킨다.
+/// 세션을 수동으로 잠그고 메모리의 키를 즉시 소멸시킨다.
 #[tauri::command]
 pub(crate) fn lock_session(session: tauri::State<'_, SessionKey>) {
     if let Ok(mut g) = session.0.lock() {
@@ -111,19 +104,17 @@ pub(crate) fn lock_session(session: tauri::State<'_, SessionKey>) {
     }
 }
 
-/// 프론트로 주는 자율 결제 세션 상태.
+/// 프론트엔드용 자율 결제 세션 상태.
 #[derive(Serialize)]
 pub(crate) struct SessionStatus {
-    /// 세션이 잠금 해제돼 있는지(=자율 결제 가능).
     unlocked: bool,
-    /// 자동 잠금까지 남은 초. 유휴 타임아웃 0이거나 잠겨 있으면 0.
+    /// 자동 잠금까지 남은 초(유휴 잠금 비활성 또는 잠금 상태면 0).
     remaining_secs: u64,
-    /// 자율 결제 한도(USDC, 십진수). "0"이면 자율 결제 꺼짐.
+    /// 자율 결제 한도(USDC, "0"이면 비활성).
     auto_limit: String,
 }
 
-/// 세션 상태를 알려준다(프론트 1초 폴링). 유휴 타임아웃이 지났으면 여기서도 자동 잠근다.
-/// 단순 조회이므로 last_active 는 갱신하지 않는다(폴링이 세션을 영원히 살리지 않게).
+/// 현재 세션 상태를 반환한다. 유휴 타임아웃 경과 시 잠그며, 단순 조회이므로 `last_active`는 갱신하지 않는다.
 #[tauri::command]
 pub(crate) fn session_status(session: tauri::State<'_, SessionKey>) -> SessionStatus {
     let settings = read_settings();
@@ -133,7 +124,7 @@ pub(crate) fn session_status(session: tauri::State<'_, SessionKey>) -> SessionSt
             Some(inner) => {
                 let elapsed = now_secs().saturating_sub(inner.last_active);
                 if idle > 0 && elapsed > idle {
-                    *g = None; // 유휴 → 자동 잠금
+                    *g = None;
                     (false, 0)
                 } else {
                     let rem = if idle > 0 {
@@ -155,9 +146,8 @@ pub(crate) fn session_status(session: tauri::State<'_, SessionKey>) -> SessionSt
     }
 }
 
-/// 대기 중인 AI 결제 요청을 "자율 승인"으로 처리 시도한다(비번 없이).
-/// 자율 불가(세션 잠김·한도 초과·자율 꺼짐·ETH 송금)면 NEEDS_PASSWORD 를 돌려준다
-/// → 프론트가 사람 승인 모달을 띄운다. do_* 가 긴급잠금·한도·내역을 그대로 적용한다.
+/// 대기 중인 AI 결제 요청을 자율 승인으로 처리한다.
+/// 조건을 충족하지 못하면 `NEEDS_PASSWORD`를 반환해 사람 승인 모달로 넘긴다.
 #[tauri::command]
 pub(crate) async fn auto_approve_payment(
     id: String,
@@ -174,21 +164,16 @@ pub(crate) async fn auto_approve_payment(
         )
         .into());
     }
-    crate::ipc::ensure_request_chain(&req)?; // 요청 시점 체인 ≠ 현재 체인이면 거부(자율 경로도 동일)
-    crate::ipc::ensure_request_account(&req)?; // 요청 시점 계정 ≠ 현재 계정이면 거부
+    crate::ipc::ensure_request_chain(&req)?;
+    crate::ipc::ensure_request_account(&req)?;
 
-    // 🔴 **여기서부터 체인을 못박는다**. 위 검사는 *그 순간*만 본다 —
-    // 그 뒤로 서명·전송에 `.await` 가 있고, 그동안 사용자가 네트워크를 바꾸면
-    // `do_send_usdc` 가 **그때 활성인 체인**을 고정해 버린다. 테스트넷용으로 만든 자율 결제가
-    // 비번 없이 메인넷으로 나갈 수 없도록 작업 전체를 요청의 체인으로 묶는다.
-    // chain_id 0 = 옛 미각인 요청 → 예전대로 활성 체인을 쓴다.
+    // 요청 시점의 체인·계정을 태스크 전체에 고정한다(await 도중 설정 변경으로 다른 체인·계정에 서명되는 것을 방지).
+    // chain_id 0인 구 요청은 현재 활성 체인을 사용한다.
     let pinned = if req.chain_id != 0 {
         req.chain_id
     } else {
         active_chain().chain_id
     };
-    // 계정도 같은 이유로 못박는다 — 자율 경로는 창이 없어 사용자가 계정을 바꾸는 사이에
-    // 조용히 지나간다. 요청의 계정으로 묶으면 세션 키에서 파생하는 서명자와 내역 파일이 그 계정이다.
     let account = crate::ipc::request_account_index(&req);
     crate::chain::with_pinned_chain(
         pinned,
@@ -197,13 +182,12 @@ pub(crate) async fn auto_approve_payment(
     .await
 }
 
-/// 체인이 고정된 채로 도는 자율 승인 본체 — 한도·잔액·서명·전송·장부가 모두 같은 체인을 본다.
+/// 체인·계정이 고정된 상태에서 자율 승인 조건을 검사하고 실행한다.
 async fn auto_approve_pinned(
     req: crate::ipc::PaymentRequest,
     session: tauri::State<'_, SessionKey>,
 ) -> Result<PaymentResult, String> {
-    // 자율 한도 판정 — USDC 표시 결제(x402 서명·USDC 송금)만, 한도 이하만.
-    // 음수 한도는 0(자율 꺼짐)으로, 음수 금액은 오류로 — 거대 U256 둔갑 함정 차단(parse_usdc_nonneg).
+    // USDC 자율 한도 검사(음수 한도는 비활성, 음수 금액은 오류 처리).
     let dec = active_chain().usdc_decimals;
     let settings = read_settings();
     let auto_limit: U256 =
@@ -213,39 +197,28 @@ async fn auto_approve_pinned(
         return Err(NEEDS_PASSWORD.into());
     }
 
-    // 신뢰 주소 가드 — 사람이 비번으로 승인한 적 없는 새 주소는 자율 대상이
-    // 아니다(금액 한도만으로는 처음 보는 주소로도 비번 없이 나가는 구멍). 첫 1회만 비번.
+    // 신뢰 주소 전용 모드에서는 사람 승인 이력이 없는 주소로 자율 결제하지 않는다.
     if settings.auto_trusted_only && !is_trusted(&req.to) {
         return Err(NEEDS_PASSWORD.into());
     }
 
-    // ERC-8004 대조가 어긋난 결제는 자율 대상이 아니다.
-    // 승인 창에 경고를 만들어 두고 그 창을 건너뛰면 경고가 없는 것과 같다 → 사람 앞으로 돌린다.
-    // 주장이 없는 결제(대다수)는 이 조건에 걸리지 않아 예전 동작 그대로다.
+    // ERC-8004 에이전트 대조가 불일치하면 경고 확인을 위해 사람 승인으로 넘긴다.
     if crate::ipc::agent_contradicts(req.agent.as_ref()) {
         return Err(NEEDS_PASSWORD.into());
     }
 
-    // 🔴 **같은 결제를 짧은 시간에 두 번이면 사람에게 묻는다**.
-    // 자율 결제가 성공한 뒤 AI 가 그 응답을 못 받으면(죽었다 켜짐·시간 초과) 「아까 실패했다」고 알고 같은 결제를 또
-    // 요청한다 — 겹침 거절(`begin_approval`)은 **겹치는 창**만 닫고, 끝난 뒤의 재요청은 한도 안이면 조용히 또 나갔다.
-    // 같은 토큰·받는 곳·금액이 10분 안에 나갔으면(나갔을 수 있는 「불명」 포함) 자율로 처리하지 않는다 —
-    // 막는 게 아니라 사람이 승인 창에서 그 사실을 보고 정한다. 내역을 못 읽어 모르는 것도 사람에게.
+    // 최근 동일 결제(불명 상태 포함) 반복 또는 내역 읽기 실패 시 이중 지출 방지를 위해 사람 승인으로 넘긴다.
     if crate::history::autopay_needs_human_for_repeat(&req.token, &req.to, &req.amount) {
         return Err(NEEDS_PASSWORD.into());
     }
 
-    // 여기서부터는 돈이 나갈 수 있는 구간 — 감시 스레드가 이 요청을 실패로 끝내면 안 된다
-    // (자율 경로는 창이 없어 「프론트가 잔다」와 구별이 더 어렵다).
+    // 결제 실행 중 워치독이 타임아웃 처리하지 않도록 진행 중 상태를 등록한다.
     let _in_flight = crate::ipc::begin_approval(&req)?;
-    // 여기서부터의 결말은 전부 결제 시도 기록에 남는다(ipc::finish_approval) — 사람 승인과
-    // **같은 함수**로 끝낸다. NEEDS_PASSWORD 도 기록상 「실패(안 나감)」라 곧이어 사람이 승인할 수 있다.
+    // 모든 실행 결과는 사람 승인과 동일하게 finish_approval로 기록한다.
     let outcome = auto_work(&req, &session, &settings).await;
     let result = crate::ipc::finish_approval(&req, outcome)?;
 
-    // 자율 결제 사후 통지 — 비번 없이 돈이 나간 유일한 경로이므로,
-    // 보호자가 자리에 없어도 OS 알림으로 인지하게 한다. 알림 실패가 결제를 막으면 안 된다.
-    // 불명(unknown)은 전송 쪽이 이미 「확인 필요」 알림을 띄웠다 — 「자동으로 결제했어요」를 겹쳐 말하지 않는다.
+    // 승인 완료 시 OS 사후 알림을 표시한다(unknown 상태는 전송 측이 별도 경고 알림을 띄우므로 제외).
     if settings.notify_auto && result.status == "approved" {
         let notice = auto_pay_notice(
             &req.kind,
@@ -260,17 +233,16 @@ async fn auto_approve_pinned(
     Ok(result)
 }
 
-/// 승인이 시작된 뒤의 자율 처리 본체 — 세션 키·재확인·전송. 결말은 호출자가 기록한다.
+/// 진행 중 잠금을 획득한 뒤 세션 키로 실제 서명·송금을 수행한다.
 async fn auto_work(
     req: &crate::ipc::PaymentRequest,
     session: &tauri::State<'_, SessionKey>,
     settings: &Settings,
 ) -> Result<PaymentResult, String> {
-    // 세션이 잠금 해제돼 있어야 키가 메모리에 있다(유휴 타임아웃도 여기서 검사).
     let idle = auto_lock_secs(settings);
     let signer = session_signer(session, idle).ok_or_else(|| NEEDS_PASSWORD.to_string())?;
 
-    // 요청이 아직 대기 중인지 다시 본다. 사라졌거나 다른 요청으로 바뀌었으면 여기서 멈춘다.
+    // 요청이 취소되거나 교체되지 않았는지 재확인한다.
     if read_request().map(|r| r.id).as_deref() != Some(req.id.as_str()) {
         return Err(ts!(
             "결제 요청이 이미 취소됐거나 시간이 지났어요.",
@@ -279,8 +251,7 @@ async fn auto_work(
         .into());
     }
 
-    // 실제 처리 — 긴급잠금·단일/일일 한도·내역·누적은 do_* 가 송금과 동일하게 적용.
-    // 여기서 Err(잠금·한도 등)이면 요청을 치우지 않는다 → 프론트가 모달로 사람에게 넘긴다.
+    // 실제 실행(긴급 잠금·한도·내역은 do_*가 동일하게 적용).
     use crate::policy::{KIND_TRANSFER, KIND_X402};
     match req.kind.as_str() {
         KIND_X402 => {
@@ -293,8 +264,7 @@ async fn auto_work(
                 x402: Some(payment),
             })
         }
-        // 🔴 모르는 kind 를 송금으로 떨어뜨리지 않는다(ipc::approve_pinned 와 같은 이유).
-        // 자율 경로는 **창이 없어서** 사람이 «이상한 결제»를 볼 기회조차 없다.
+        // 알 수 없는 kind는 송금으로 폴백하지 않고 사람 승인으로 넘긴다.
         KIND_TRANSFER => crate::ipc::result_from_send(
             &req.id,
             do_send_usdc(&signer, req.to.clone(), req.amount.clone()).await,
@@ -307,24 +277,19 @@ async fn auto_work(
 mod tests {
     use super::*;
 
-    // 자율 한도 판정: USDC 표시 + 한도>0 + 금액≤한도 일 때만 자율 가능.
+    // USDC 결제이고 한도(>0) 이하일 때만 자율 승인을 허용한다.
     #[test]
     fn within_auto_limit_gating() {
-        let one = U256::from(1_000_000u64); // 1 USDC
-        let two = U256::from(2_000_000u64); // 2 USDC
-                                            // 한도 2, 금액 1 → 자율 가능
+        let one = U256::from(1_000_000u64);
+        let two = U256::from(2_000_000u64);
         assert!(within_auto_limit("USDC", one, two));
-        // 한도 2, 금액 정확히 2 → 가능(이하 포함)
         assert!(within_auto_limit("USDC", two, two));
-        // 한도 1, 금액 2 → 초과 → 사람 승인 필요
         assert!(!within_auto_limit("USDC", two, one));
-        // 한도 0 = 자율 꺼짐 → 항상 불가
         assert!(!within_auto_limit("USDC", one, U256::ZERO));
-        // ETH 송금은 자율 대상 아님(USDC만)
         assert!(!within_auto_limit("ETH", one, two));
     }
 
-    // 자동 잠금(분) → 초 환산. 0이면 유휴 잠금 안 함.
+    // 자동 잠금(분) 초 환산 및 파싱 실패 시 기본값(30분) 폴백을 검증한다.
     #[test]
     fn auto_lock_secs_converts_minutes() {
         let mut s = Settings {
@@ -333,8 +298,8 @@ mod tests {
         };
         assert_eq!(auto_lock_secs(&s), 1800);
         s.auto_lock_mins = "0".into();
-        assert_eq!(auto_lock_secs(&s), 0); // 명시적 0 = 사용자가 끈 것 → 존중
-        s.auto_lock_mins = "쓰레기".into(); // 깨진 값 → 기본 30분(잠금이 조용히 꺼지면 안 됨)
+        assert_eq!(auto_lock_secs(&s), 0);
+        s.auto_lock_mins = "쓰레기".into();
         assert_eq!(auto_lock_secs(&s), 1800);
     }
 }

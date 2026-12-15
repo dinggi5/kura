@@ -74,14 +74,7 @@ export function LegacyArcBanner({ onOpenSettings }: { onOpenSettings: () => void
   );
 }
 
-/** 설정 파일을 못 읽어 기본값으로 도는 중.
- *
- *  백엔드는 깨진 settings.json 의 한도·옵션을 보수적 기본값으로 조용히 접는다 — 앱이 안 뜨는
- *  것보단 낫지만 사용자가 고른 값이 아니다. 체인과 RPC 는 다르다: 파일의 그 두 필드만
- *  따로 읽어 화면·송금·MCP 가 같은 값을 쓴다 — 그래서 문구는 「화면에 보이는 대로」 라고만
- *  말한다(chain_id 까지 깨졌으면 연습용 체인·공식 RPC 로 접히고 화면도 그렇게 보인다).
- *  동작은 그대로 두고 그 사실만 알린다. 버튼은 없다 — 설정
- *  화면의 저장도 같은 이유로 막혀 있어서(read_settings_for_update) 안에서 할 수 있는 게 없다. */
+/** settings.json 파싱 실패 안내 배너(한도·옵션은 보수적 기본값으로 동작). */
 export function SettingsBrokenBanner() {
   return (
     <motion.div
@@ -104,15 +97,7 @@ export function SettingsBrokenBanner() {
   );
 }
 
-/** 업데이트 알림.
- *
- *  메뉴바 상주 앱이라 사용자가 설정 화면을 안 열면 새 버전이 나온 걸 영영 모른다 —
- *  그러면 자동 업데이트를 넣은 이유(보안 수정판이 사용자에게 닿는 것)가 그대로 사라진다.
- *  그래서 지갑 화면에도 한 줄 띄운다.
- *
- *  다만 **여기서 바로 설치되지 않는다.** 버튼은 설정의 정보 카드로 보낸다 —
- *  버전과 릴리스 노트를 본 뒤 누르는 게 설치 승인이어야 한다(update.rs 의 정책과 같은 결).
- *  경고가 아니라 안내라서 색도 강조색 계열로, 접을 수 있게 둔다. */
+/** 업데이트 알림 배너(릴리스 노트 확인 후 수동 설치하도록 설정의 정보 카드로 이동). */
 export function UpdateBanner({
   version,
   onOpen,
@@ -203,11 +188,7 @@ export function LockBanner({ onUnlock }: { onUnlock: () => void }) {
   );
 }
 
-/** 큰 창에서 결제 승인 요청이 기다리는 중.
- *
- *  승인은 메뉴바 팝오버만 한다(src-tauri/src/appwin.rs 머리) — 보통은 요청이 오는 순간 팝오버가 늘 위로
- *  뜨니 이 띠가 할 일이 없다. 있는 이유는 사람이 그 팝오버를 일부러 닫아 둔 경우: 그러면
- *  만료 1분 전까지 다시 안 뜨는데, 사람은 지금 이 큰 창을 보고 있다. 버튼이 팝오버를 다시 띄운다. */
+/** 큰 창에서 대기 중인 결제 승인을 팝오버로 유도하는 배너. */
 export function ApprovalElsewhereBanner() {
   return (
     <motion.div

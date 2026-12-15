@@ -1,6 +1,4 @@
-// 첫 실행 환영 투어 — 지갑 생성 직후 1회. 페이지형(컨셉→충전→AI연결→안전→시작).
-// 충전·안전 페이지 콘텐츠는 helpContent.tsx 의 HELP_SECTIONS 를 재사용한다(도움말과 한 벌).
-// AI 연결 페이지만 읽을거리가 아니라 **그 자리에서 연결하는** 단계다(ConnectStep).
+// 첫 실행 환영 투어(지갑 생성 직후 1회). 충전·안전 콘텐츠는 helpContent.tsx 를 공유한다.
 
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -20,7 +18,6 @@ type Page =
   | { kind: "connect" }
   | { kind: "outro" };
 
-// 순서 보장. 컨셉은 인트로가, 백업은 직전 백업 플로우가 다뤘다.
 const PAGES: Page[] = [
   { kind: "intro" },
   { kind: "section", section: byId("fund") },
@@ -31,7 +28,6 @@ const PAGES: Page[] = [
 
 const em = "text-[var(--color-ink-700)] dark:text-[#E8E5DD]";
 
-/** 연결 단계의 한 줄 — 이미 돼 있으면 ✓, 아니면 스위치(기본 켬). */
 function StepRow({
   title,
   desc,
@@ -45,7 +41,6 @@ function StepRow({
   desc: string;
   done: boolean;
   doneLabel?: string;
-  /** 앱이 대신 해 줄 수 없는 일 — 스위치 대신 할 일을 적는다(예: 꺼 둔 확장). */
   hint?: string;
   checked: boolean;
   onToggle: () => void;
@@ -73,16 +68,8 @@ function StepRow({
   );
 }
 
-/** 「Claude 와 연결할까요?」 — 지갑을 만든 직후 한 번 묻는 자리.
- *
- *  전엔 투어가 연결 **방법**만 읽어 주고, 실제 연결은 사람이 「AI 연결」 화면을 스스로 찾아가야 했다.
- *  여기서는 이 맥에서 찾은 것만 줄로 보여 주고(못 찾은 건 아예 안 그린다), 「연결하기」 한 번에 끝낸다.
- *  스위치 기본값은 켬이지만 **누르기 전엔 아무것도 안 한다** — 남의 설정(~/.claude.json·로그인 항목)을
- *  동의 없이 만들지 않는다. 건너뛰기(아래 「다음」)도 그대로 열려 있다.
- *
- *  데스크톱 확장은 맨 마지막에 연다 — Claude 앱이 앞으로 나와 설치 창을 띄우므로, 그 뒤의 일은 이 창이
- *  못 본다. 자동 시작도 같이 묻는 이유: 앱이 떠 있어야 입금이 기록되고 승인 창이 바로 뜬다(꺼져 있으면
- *  결제 요청 때 Claude 가 깨우긴 한다). */
+/** 투어 내 원클릭 AI 연결 단계. 사용자가 "연결하기"를 누를 때만 설정을 변경하며,
+ *  Claude 데스크톱 설치 창이 포커스를 가져가므로 데스크톱 연결을 마지막에 실행한다. */
 function ConnectStep({ onSettled }: { onSettled: () => void }) {
   const [status, setStatus] = useState<ConnectStatus | null>(null);
   const [autostartOn, setAutostartOn] = useState<boolean | null>(null);
@@ -90,7 +77,6 @@ function ConnectStep({ onSettled }: { onSettled: () => void }) {
   const [pickDesktop, setPickDesktop] = useState(true);
   const [pickAutostart, setPickAutostart] = useState(true);
   const [busy, setBusy] = useState(false);
-  // 누른 뒤의 결과. 실행한 줄은 스위치 대신 결과를 보인다 — 남은 스위치는 「아직 할 일」처럼 읽힌다.
   const [result, setResult] = useState<{
     errors: string[];
     codeOk: boolean;
@@ -102,7 +88,6 @@ function ConnectStep({ onSettled }: { onSettled: () => void }) {
     invoke<boolean>("get_autostart").then(setAutostartOn).catch(() => setAutostartOn(false));
   }, []);
 
-  // 처음부터 할 일이 없으면(다 돼 있음·Claude 못 찾음) 「나중에」라 부를 것도 없다 — 아래 버튼을 「다음」으로.
   const loaded = !!status && autostartOn !== null;
   const actionable =
     loaded &&
@@ -111,7 +96,7 @@ function ConnectStep({ onSettled }: { onSettled: () => void }) {
       !autostartOn);
   useEffect(() => {
     if (loaded && !actionable && !result) onSettled();
-    // 첫 감지 한 번만 본다 — 스위치를 다 꺼서 할 일이 없어진 건 「나중에」가 맞다.
+    // 초기 감지 시점 1회만 판정(사용자가 스위치를 꺼서 비활성화한 경우와 구분).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded]);
 
@@ -126,8 +111,6 @@ function ConnectStep({ onSettled }: { onSettled: () => void }) {
   const tempNoPath = status.temp_location && !status.mcp_path;
   const codeDone = status.cli_registered;
   const codeShown = codeDone || (!!status.cli_path && !tempNoPath);
-  // 깔려 있어도 Claude 설정에서 꺼 뒀으면 Claude 를 켜도 우리를 안 띄운다 — 「돼 있어요」가 아니다.
-  // 다시 설치 창을 여는 건 답이 아니라(켜고 끄는 건 Claude 쪽 스위치) 할 일을 적는다.
   const desktopOff = status.desktop_ext_installed && status.desktop_ext_disabled;
   const desktopDone = status.desktop_ext_installed && !status.desktop_ext_disabled;
   const desktopShown = status.desktop_installed;
@@ -265,7 +248,6 @@ function ConnectStep({ onSettled }: { onSettled: () => void }) {
   );
 }
 
-// 페이지 전환 — 진행 방향(dir)에 따라 들어오고 나가는 쪽을 바꾼다(dynamic variants).
 const slide = {
   enter: (d: number) => ({ opacity: 0, x: d * 24 }),
   center: { opacity: 1, x: 0 },
@@ -277,13 +259,10 @@ export function WelcomeTour({
   inert,
 }: {
   onDone: () => void;
-  // true면 투어를 비활성(결제 승인 모달이 위에 떴을 때 — 동시에 두 모달이 활성되지 않게).
   inert?: boolean;
 }) {
   const [i, setI] = useState(0);
   const [dir, setDir] = useState(1);
-  // 연결 단계에서 「연결하기」를 눌렀나. 누르기 전엔 아래 버튼이 「나중에」(보조) — 파란 버튼이 둘이면
-  // 어느 쪽이 연결인지 흐려진다.
   const [connectSettled, setConnectSettled] = useState(false);
   const page = PAGES[i];
   const deferring = page.kind === "connect" && !connectSettled;
@@ -383,7 +362,6 @@ export function WelcomeTour({
               </div>
             )}
 
-            {/* 연결 단계는 줄·버튼이 붙어 다른 페이지보다 길다 — 아이콘을 빼고 여백을 줄여 팝오버(640) 안에 담는다. */}
             {page.kind === "connect" && (
               <div>
                 <h1 className="text-center text-[19px] tracking-tight">
@@ -424,7 +402,6 @@ export function WelcomeTour({
       </div>
 
       <div className="w-full max-w-md flex flex-col gap-5">
-        {/* 진행 점 */}
         <div className="flex justify-center gap-1.5">
           {PAGES.map((_, idx) => (
             <button
