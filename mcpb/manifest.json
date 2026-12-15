@@ -3,7 +3,7 @@
   "name": "kura",
   "display_name": "Kura",
   "version": "0.5.2",
-  "description": "A wallet on your Mac that lets AI agents pay with USDC over x402, on Base or Arc. By default you approve each payment, and the key stays on your Mac.",
+  "description": "A wallet on your Mac that lets AI agents pay with USDC over x402 on Base. By default you approve each payment, and the key stays on your Mac.",
   "long_description": "Connects to the installed Kura app to read balances and history and to request payments. A payment goes out only after the app shows an approval window and a person approves it with their password. The one exception is autopay, which the user has to turn on, and which covers only an unlocked session, a small limit and trusted addresses. Passwords and recovery words are typed only in the app, never in a conversation or a config file.\n\nThis extension contains no executable. It checks the signed, notarized binary inside the installed Kura.app and runs it, so install Kura first: https://github.com/dinggi5/kura",
   "author": {
     "name": "dinggi5",
@@ -33,7 +33,7 @@
     },
     {
       "name": "get_balances",
-      "description": "USDC and gas balances (read only). On chains where gas is USDC itself, there is no separate gas balance."
+      "description": "USDC and ETH (gas) balances (read only)"
     },
     {
       "name": "get_history",
@@ -48,10 +48,6 @@
       "description": "Fetch a URL or API that may charge over x402. If it asks for payment, the same approval rules apply"
     },
     {
-      "name": "x402_resubmit",
-      "description": "Re-send the proof of an x402 payment the wallet already put on-chain, to get the content. No new payment"
-    },
-    {
       "name": "lookup_agent",
       "description": "Read an agent's ERC-8004 record on-chain (read only). Anyone can register, so a record is a claim, not proof of safety"
     }
@@ -63,7 +59,6 @@
     "x402",
     "payments",
     "usdc",
-    "arc",
     "circle",
     "stablecoin",
     "ai-agents",

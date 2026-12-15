@@ -40,6 +40,40 @@ export function BackupNag({ onBackup }: { onBackup: () => void }) {
   );
 }
 
+/** 지원이 종료된 Arc 네트워크가 settings.json 에 남아 있어 안전하게 Base Sepolia 로 동작 중. */
+export function LegacyArcBanner({ onOpenSettings }: { onOpenSettings: () => void }) {
+  return (
+    <motion.div
+      {...enter}
+      className={cn(
+        "w-full max-w-md flex items-center gap-3 px-4 py-3",
+        "rounded-[var(--radius-card)]",
+        "bg-amber-50 dark:bg-amber-950/30",
+        "border border-amber-200 dark:border-amber-900/50",
+      )}
+    >
+      <AlertTriangle size={16} className="shrink-0 text-amber-600 dark:text-amber-500" />
+      <p className="flex-1 min-w-0 text-[12px] leading-snug text-amber-800 dark:text-amber-300">
+        {t(
+          "Arc 네트워크 지원이 종료되어 안전을 위해 Base Sepolia(테스트넷)로 동작 중이에요. 설정에서 Base 네트워크를 골라 저장하세요.",
+          "Arc network support has ended, so Kura is safely on Base Sepolia (testnet). Pick a Base network in Settings and save.",
+        )}
+      </p>
+      <button
+        type="button"
+        onClick={onOpenSettings}
+        className={cn(
+          "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-[12px] tracking-tight",
+          "bg-amber-600 text-white hover:bg-amber-700",
+          "transition-colors duration-[var(--duration-base)]",
+        )}
+      >
+        {t("설정 열기", "Settings")}
+      </button>
+    </motion.div>
+  );
+}
+
 /** 설정 파일을 못 읽어 기본값으로 도는 중.
  *
  *  백엔드는 깨진 settings.json 의 한도·옵션을 보수적 기본값으로 조용히 접는다 — 앱이 안 뜨는

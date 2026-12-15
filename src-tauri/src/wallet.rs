@@ -1228,14 +1228,12 @@ mod tests {
             memo: String::new(),
             created: crate::store::now_secs(),
             kind: "transfer".into(),
-            nonce: String::new(),
             resource: String::new(),
             chain_id: 0,
             account: 1,
             from: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8".into(),
             agent: None,
             lease: false,
-            approve_by: 0,
         };
         assert!(crate::ipc::ensure_request_account(&req).is_err());
         switch_account(1).unwrap();

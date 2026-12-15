@@ -9,12 +9,10 @@ export const MAX_USDC = 5;
 /** 결제 승인 대기 시간(초). MCP/백엔드 타임아웃과 일치(5분). */
 export const PAYMENT_TTL = 300;
 
-/** 남은 승인 시간(초). `approveBy`가 있으면 그 마감까지 — seed 모드 결제는 5분보다 짧다.
- *  없으면 요청 생성 시각 + 5분. */
-export function secsLeft(created: number, approveBy?: number): number {
+/** 남은 승인 시간(초). 요청 생성 시각 + 5분 기준. */
+export function secsLeft(created: number): number {
   const now = Math.floor(Date.now() / 1000);
-  const end = approveBy ? Math.min(approveBy, created + PAYMENT_TTL) : created + PAYMENT_TTL;
-  return Math.max(0, end - now);
+  return Math.max(0, created + PAYMENT_TTL - now);
 }
 
 /** 남은 초를 m:ss 로. */

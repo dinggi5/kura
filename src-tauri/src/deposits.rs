@@ -4,15 +4,11 @@
 // 「언제 누구에게서 얼마」를 볼 수 없었다(0.5.0 세금용 내보내기의 선행 조건).
 //
 // **데이터 출처는 이미 쓰는 RPC 하나뿐이다.** 익스플로러 API(Blockscout 등)는 과거를 한 번에 주지만
-// 제3자에게 주소를 한 번 더 알리고, 체인마다 있다 없다 한다(실측: Arc 메인넷 익스플로러 API = 403).
-// 공개 RPC 로 되는 두 갈래:
+// 제3자에게 주소를 한 번 더 알린다. 공개 RPC 로 되는 두 갈래:
 //
 // ① **토큰 입금 = Transfer 로그** (`eth_getLogs`, to = 나). 공개 RPC 의 조회 범위 상한(실측):
-//    Base 메인넷 2,000 블록 · Base Sepolia 1,000 · Arc 9,999. 넘으면 에러 → 청크를 반으로 줄여 다시.
-//    - Base: USDC 컨트랙트의 로그(6dp).
-//    - 🔴 Arc: USDC 가 네이티브라 **`0xff…fe` 미러의 로그(18dp)만** 본다. 실측(Arc 테스트넷):
-//      ERC-20 transfer 는 로그를 둘 낸다(`0x3600…` 6dp + 미러 18dp) · **네이티브 value 송금은 미러 하나뿐**.
-//      `0x3600…` 만 보면 거래소 출금 같은 네이티브 입금을 통째로 놓치고, 둘 다 보면 같은 돈을 두 번 센다.
+//    Base 메인넷 2,000 블록 · Base Sepolia 1,000. 넘으면 에러 → 청크를 반으로 줄여 다시.
+//    Base USDC 컨트랙트의 로그(6dp)를 읽는다.
 // ② **ETH 입금(Base 가스용) = 로그가 없다.** 대신 논스로 가른 잔액 이분 탐색:
 //    블록 a·b 사이에 내 논스가 그대로면 내가 보낸 거래가 없다 → 그 사이 ETH 는 **늘기만** 한다.
 //    그러니 잔액까지 같으면 입금 0 이 확정이고, 다르면 반으로 쪼개 한 블록까지 내려간다. 그 블록의 거래 중
@@ -28,7 +24,7 @@
 //   잔액 차이가 내 지출과 섞여서, 거래 목록에 보이는 직접 입금만 센다.
 // - 0 원 Transfer 는 버린다(주소 오염 공격의 전형). 아주 작은 금액은 그대로 남긴다(x402 소액 수입일 수 있다).
 
-use alloy::primitives::{address, utils::format_units, Address, B256, U256};
+use alloy::primitives::{utils::format_units, Address, B256, U256};
 use alloy::providers::{Provider, ProviderBuilder};
 use alloy::rpc::types::{Filter, Log};
 use serde::{Deserialize, Serialize};
@@ -41,25 +37,19 @@ use crate::policy;
 use crate::settings::effective_rpc;
 use crate::store::{jigap_dir, write_json};
 
-/// Arc 의 네이티브 USDC 미러 — 네이티브 이동마다 여기서 18dp Transfer 로그가 나온다(위 주석 ①).
-const ARC_NATIVE_MIRROR: Address = address!("0xfffffffffffffffffffffffffffffffffffffffe");
 /// keccak256("Transfer(address,address,uint256)").
 const TRANSFER_TOPIC: B256 =
     alloy::primitives::b256!("0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef");
 
 /// 뒤로 채우는 깊이.
 const BACKFILL_SECS: u64 = 90 * 24 * 60 * 60;
-/// 맨 끝 블록은 뒤집힐 수 있다 — 이만큼 뒤까지만 본다(Base 2초 × 3 = 6초. Arc 는 즉시 확정이라 무해).
+/// 맨 끝 블록은 뒤집힐 수 있다 — 이만큼 뒤까지만 본다(Base 2초 × 3 = 6초).
 const CONFIRMATIONS: u64 = 3;
 /// ETH 이분 탐색 한 창의 최대 폭(블록). Base 2초 기준 하루. 창이 끝나야 커서가 옮겨진다.
 const ETH_WINDOW: u64 = 43_200;
 /// 한 번 돌 때 쓰는 시간 상한 — 넘으면 다음 차례로 넘긴다(커서는 끝난 청크까지만 옮긴다).
 const TICK_BUDGET: Duration = Duration::from_secs(20);
-/// RPC 호출 사이 최소 간격의 바닥값. 🔴 고정값으로는 안 된다(실측): Arc 테스트넷 공개 RPC 가
-/// 80ms 간격의 `eth_getLogs` 에 2초 만에 429 를 냈는데, `eth_blockNumber` 는 100ms 간격 60번에도 멀쩡했다 —
-/// 제한이 호출 수가 아니라 **호출 무게**에 걸린다. Base 메인넷은 100ms 간격 `eth_getLogs` 30번에 429 가 0건.
-/// 그래서 간격을 **체인마다** 배운다: 429 를 받으면 두 배(최대 2초), 20번 연달아 무사하면 3/4 로 줄인다.
-/// 🔴 한때 이 값이 체인 공용이었다 — Arc 에서 2초로 늘어난 간격이 Base 로 옮겨 가 청크마다 ~4초가 걸렸다.
+/// RPC 호출 사이 최소 간격의 바닥값. 429 를 받으면 체인별로 두 배(최대 2초) 늘리고, 20번 연달아 무사하면 3/4 로 줄인다.
 const CALL_GAP: Duration = Duration::from_millis(80);
 const MAX_GAP: Duration = Duration::from_secs(2);
 /// 체인 ID → 배운 간격(ms). 앱이 떠 있는 동안 유지한다.
@@ -111,7 +101,7 @@ struct ScanState {
     floor: u64,
     /// 토큰 로그 커서.
     logs: Span,
-    /// ETH 이분 탐색 커서(네이티브가 USDC 인 체인은 안 쓴다).
+    /// ETH 이분 탐색 커서.
     eth: Span,
 }
 
@@ -546,8 +536,8 @@ impl<P: Provider> EthView for Rpc<P> {
     }
 }
 
-/// 조회 범위 초과 에러인가 — 공급자마다 문구가 다르다(실측:
-/// Base 「eth_getLogs is limited to a 2,000 range」, Arc 「requested range too large」).
+/// 조회 범위 초과 에러인가 — 공급자마다 문구가 다르다(예:
+/// 「eth_getLogs is limited to a 2,000 range」, 「requested range too large」).
 fn is_range_error(e: &str) -> bool {
     // 「limit」 만으로 잡으면 초당 제한(rate limit)을 범위 초과로 읽고 청크를 1 까지 깎는다.
     let e = e.to_ascii_lowercase();
@@ -558,8 +548,7 @@ fn is_range_error(e: &str) -> bool {
 fn initial_chunk(chain: &ChainConfig) -> u64 {
     match chain.chain_id {
         policy::BASE_MAINNET_ID => 2_000,
-        policy::BASE_SEPOLIA_ID => 1_000,
-        _ => 9_999,
+        _ => 1_000,
     }
 }
 
@@ -671,16 +660,8 @@ async fn scan_with(
         write_json(sp.clone(), &st)?;
     }
 
-    let token = if chain.native_is_usdc {
-        ARC_NATIVE_MIRROR
-    } else {
-        chain.usdc_address
-    };
-    let decimals = if chain.native_is_usdc {
-        18
-    } else {
-        chain.usdc_decimals
-    };
+    let token = chain.usdc_address;
+    let decimals = chain.usdc_decimals;
     let mut chunk = initial_chunk(&chain);
     let mut added = 0usize;
 
@@ -757,10 +738,8 @@ async fn scan_with(
                 }
             }
 
-            // ── ETH(Base 만) 한 창. 창의 끝점·중간 상태는 Rpc 가 기억해서 이웃 창·다시 할 때 다시 안 묻는다.
-            let next = if chain.native_is_usdc {
-                None
-            } else if st.eth.high < tip {
+            // ── ETH 한 창. 창의 끝점·중간 상태는 Rpc 가 기억해서 이웃 창·다시 할 때 다시 안 묻는다.
+            let next = if st.eth.high < tip {
                 Some((st.eth.high, tip.min(st.eth.high + ETH_WINDOW), true))
             } else if !forward_only && st.eth.low > st.floor {
                 Some((
@@ -799,7 +778,7 @@ async fn scan_with(
         }
     }
 
-    let eth_done = chain.native_is_usdc || (st.eth.low <= st.floor && st.eth.high >= tip);
+    let eth_done = st.eth.low <= st.floor && st.eth.high >= tip;
     Ok(TickResult {
         added,
         caught_up: st.logs.low <= st.floor && st.logs.high >= tip && eth_done,
@@ -840,7 +819,7 @@ pub(crate) fn spawn(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy::primitives::{Bytes, LogData};
+    use alloy::primitives::{address, Bytes, LogData};
 
     fn me() -> Address {
         address!("0x1111111111111111111111111111111111111111")
@@ -851,7 +830,7 @@ mod tests {
 
     fn transfer_log(from: Address, to: Address, value: u64, tx: u8, idx: u64) -> Log {
         let inner = alloy::primitives::Log {
-            address: ARC_NATIVE_MIRROR,
+            address: crate::chain::BASE_MAINNET.usdc_address,
             data: LogData::new_unchecked(
                 vec![TRANSFER_TOPIC, from.into_word(), to.into_word()],
                 Bytes::from(U256::from(value).to_be_bytes::<32>().to_vec()),
@@ -866,7 +845,7 @@ mod tests {
         }
     }
 
-    // 로그 → 입금: 나에게 온 것만, 0 원·내가 나에게는 버린다. Arc 미러는 18dp 라 10^12 배로 온다.
+    // 로그 → 입금: 나에게 온 것만, 0 원·내가 나에게는 버린다.
     #[test]
     fn log_to_deposit_filters_and_scales() {
         let d =
@@ -875,15 +854,6 @@ mod tests {
         assert_eq!(d.from, other().to_checksum(None));
         assert_eq!(d.ts, 7);
         assert_eq!(d.block, 10);
-        // 🔴 Arc 미러: 0.01 USDC = 10^16 (18dp). 6 으로 풀면 1조 배가 된다.
-        let arc = deposit_from_log(
-            &transfer_log(other(), me(), 10_000_000_000_000_000, 2, 1),
-            me(),
-            18,
-            0,
-        )
-        .unwrap();
-        assert_eq!(arc.amount, "0.01");
         assert!(deposit_from_log(&transfer_log(other(), me(), 0, 3, 0), me(), 6, 0).is_none());
         assert!(deposit_from_log(&transfer_log(me(), me(), 5, 4, 0), me(), 6, 0).is_none());
         assert!(deposit_from_log(&transfer_log(other(), other(), 5, 5, 0), me(), 6, 0).is_none());
@@ -1141,20 +1111,6 @@ mod tests {
             "0xb420222f559c9639fdd19ad1accf7a118b99af18871df234b7fa1e60a151fbaa"
         );
         assert_eq!(hit[0].amount, "0.00057697247943057");
-
-        // ③ Arc 테스트넷: x402 직접 제출(0xfc59…) — 받는 쪽에 0.01 USDC 가 **한 번만** 잡힌다
-        //    (그 거래는 `0x3600…` 과 미러에 로그를 하나씩 냈다. 미러만 보니 하나).
-        let payee = address!("0x039b1e021c0b4b62df22bf380fcadf34bf1f7778");
-        let mut r = live("https://rpc.testnet.arc.network", payee).await;
-        let blk = 0x3c9ab4a;
-        let logs = r.logs(ARC_NATIVE_MIRROR, blk - 10, blk + 10).await.unwrap();
-        let deps: Vec<_> = logs
-            .iter()
-            .filter_map(|l| deposit_from_log(l, payee, 18, 0))
-            .filter(|d| d.tx.starts_with("0xfc59f0b8"))
-            .collect();
-        assert_eq!(deps.len(), 1, "{deps:?}");
-        assert_eq!(deps[0].amount, "0.01");
     }
 
     /// 실제 돌기(`scan_with`)를 끝까지 — 임시 HOME 에서만(실지갑 `~/.jigap` 을 안 건드린다). 커서를 이어 가며
@@ -1169,16 +1125,9 @@ mod tests {
         std::env::set_var("HOME", &home);
         assert!(jigap_dir().unwrap().starts_with(&home));
 
-        use crate::chain::{ARC_TESTNET, BASE_MAINNET};
+        use crate::chain::BASE_MAINNET;
         let cases = [
             // (체인, 주소, 찾을 해시 앞부분, 금액, 토큰)
-            (
-                ARC_TESTNET,
-                "0x039b1e021c0b4b62df22bf380fcadf34bf1f7778",
-                "0xfc59f0b8",
-                "0.01",
-                "USDC",
-            ),
             (
                 BASE_MAINNET,
                 "0x3e578d1b67ed1cca5e827db5aaf8fb4b1c39c7f3",
@@ -1232,7 +1181,7 @@ mod tests {
                     "[{}] rerun {n}: {r:?} logs {:?} eth {:?}",
                     chain.chain_id, again.logs, again.eth
                 );
-                if again.logs.low < d.block && (chain.native_is_usdc || again.eth.low < d.block) {
+                if again.logs.low < d.block && again.eth.low < d.block {
                     break;
                 }
                 assert!(n < 6, "되감은 구간을 다시 안 봤다");
@@ -1253,7 +1202,6 @@ mod tests {
         assert!(is_range_error("requested range too large"));
         assert!(!is_range_error("connection refused"));
         assert!(!is_range_error("rate limit exceeded"));
-        // 실측 문구(Arc 테스트넷).
         assert!(is_rate_limited(
             r#"HTTP error 429 with body: {"jsonrpc":"2.0","id":10,"error":{"code":-32005,"message":"rate limit exceeded"}}"#
         ));

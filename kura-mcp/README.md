@@ -27,7 +27,6 @@ RPC로 잔액을 조회하며, 결제는 GUI 앱에 "요청"만 한다. **비밀
 | 거래 내역 | `get_history` | `kura history [--limit N]` | 불필요 |
 | 송금 요청 | `request_payment` | `kura pay <주소> <금액> [--token USDC\|ETH] [--memo "사유"] [--agent N]` | **GUI 승인** |
 | x402 유료 리소스 | `x402_fetch` (method·headers·body 선택) | `kura fetch <URL> [--method POST] [--data '{...}'] [--memo "사유"]` | **GUI 승인** |
-| 결제 증거 다시 내기 | `x402_resubmit` | (CLI 없음) | 불필요(새 결제 없음) |
 | 에이전트 신원 조회 | `lookup_agent` | (CLI 없음 — `pay`/`fetch` 의 `--agent N` 으로 대조) | 불필요 |
 
 읽기 명령은 즉시. 결제 명령(`pay`/`fetch`)은 지갑 앱이 팝업으로 사람 승인을 받아야만
@@ -69,11 +68,10 @@ kura pay 0xRecipient... 1.5 --agent 1          # 송금도 마찬가지 — 받�
 
 ```bash
 KURA_CHAIN_ID=84532 kura balance       # 강제로 Base Sepolia 에서 조회
-KURA_CHAIN_ID=5042002 kura balance    # Arc 테스트넷 (가스도 USDC — 잔액에 ETH 줄이 없다)
-KURA_CHAIN_ID=5042 kura balance       # Arc 메인넷 (실제 자금)
+KURA_CHAIN_ID=8453 kura balance        # 강제로 Base 메인넷에서 조회 (실제 자금)
 ```
 
-지원 값은 `8453`(Base 메인넷) · `5042`(Arc 메인넷) · `84532`(Base Sepolia) · `5042002`(Arc 테스트넷) 넷뿐이고,
+지원 값은 `8453`(Base 메인넷) · `84532`(Base Sepolia) 둘뿐이고,
 그 밖의 값은 **조용히 폴백하지 않고 즉시 종료**한다(오타가 실돈 체인으로 도는 것 방지).
 
 GUI 와 다른 체인을 가리켜도, 결제 요청에 각인된 chain_id 를 GUI 가 승인 시 대조해 거부하므로 잘못된 체인으로 송금되지 않는다.
@@ -91,10 +89,9 @@ GUI 와 다른 체인을 가리켜도, 결제 요청에 각인된 chain_id 를 G
   `kura-<시각>.<확장자>` — 서버가 준 파일 이름은 쓰지 않는다.
 - 저장 파일은 0600, macOS 에선 `com.apple.quarantine` 표시를 붙인다. 저장이 20초 안에 안 끝나면(권한 창 등)
   기다리지 않고 그렇게 알린다.
-- 서명 갈래의 결제 재요청은 180초까지 기다린다(이미지 생성 등). 결제 뒤 응답이 중간에 끊기면 받은 만큼을 남기고
+- 결제 재요청은 180초까지 기다린다(이미지 생성 등). 결제 뒤 응답이 중간에 끊기면 받은 만큼을 남기고
   `notice` 에 「다시 요청하면 또 결제될 수 있다」를 싣는다.
-- `Accept-Encoding` 등 연결·결제 헤더는 `headers` 로 줄 수 없다. 증거 기록(`<id>.proof.json`, 0600)엔 보낸 헤더도
-  남는다(재제출이 같은 요청을 보내야 해서) — API 키를 헤더로 준 경우 그 값도 7일간 남는다.
+- `Accept-Encoding` 등 연결·결제 헤더는 `headers` 로 줄 수 없다.
 
 ## Claude Code에 연결 (MCP)
 

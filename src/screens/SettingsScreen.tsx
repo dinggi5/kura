@@ -24,7 +24,7 @@ import {
   Zap,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { CHAINS, chainFromId, type ChainConfig } from "@/lib/chain";
+import { CHAINS, chainFromId, isLegacyArcChain, isSupportedChainId, type ChainConfig } from "@/lib/chain";
 import { fmtAmount, fmtExact, shortenAddress } from "@/lib/format";
 import { GITHUB_URL } from "@/lib/helpContent";
 import type { Settings, SpendView } from "@/lib/types";
@@ -47,19 +47,22 @@ type BoolSettingKey =
 // "공식"의 url 은 빈 값 = "활성 체인의 공식 RPC를 따라간다"(백엔드 effective_rpc 가 해석). 구체 URL 을
 // 저장하면 체인을 바꿔도 옛 RPC 에 고정되는 함정이 생긴다.
 function rpcPresets(chain: ChainConfig): { label: string; url: string }[] {
-  const presets = [{ label: t(`${chain.name} 공식`, `${chain.name} official`), url: "" }];
-  // PublicNode 가 없는 체인(Arc)은 이 줄 자체를 안 만든다 — 없는 대체 RPC 를 있는 척 채우면
-  // "로그 안 남김"이라는 프라이버시 약속이 거짓이 된다. 그 체인은 공식 / 직접 입력 둘뿐.
-  if (chain.publicNode) {
-    presets.push({ label: t("PublicNode (로그 없음 표방)", "PublicNode (claims no logs)"), url: chain.publicNode });
-  }
-  return presets;
+  return [
+    { label: t(`${chain.name} 공식`, `${chain.name} official`), url: "" },
+    { label: t("PublicNode (로그 없음 표방)", "PublicNode (claims no logs)"), url: chain.publicNode },
+  ];
 }
 
 // 저장된 rpc_url 을 프리셋 표현으로 정규화. 옛 설정이 구체 공식 URL 을 박아 뒀어도 "공식"(빈 값)으로
 // 인식되게 해, 드롭다운이 "직접 입력"으로 잘못 보이지 않게 한다.
 function presetUrl(rpc: string | undefined, chain: ChainConfig): string {
   return !rpc || rpc === chain.defaultRpc ? "" : rpc;
+}
+
+// 지원 종료된 체인(예: Arc)이 디스크에 남아 있으면 화면엔 안전 폴백 체인(Base Sepolia)이 선택된 상태로 보여 준다.
+function normalizeForm(settings: Settings | null): Settings | null {
+  if (!settings || isSupportedChainId(settings.chain_id)) return settings;
+  return { ...settings, chain_id: chainFromId(settings.chain_id).id };
 }
 
 export function SettingsScreen({
@@ -75,11 +78,13 @@ export function SettingsScreen({
   update: UpdateHook;
   onClose: () => void;
 }) {
-  const [s, setS] = useState<Settings | null>(current);
+  const [s, setS] = useState<Settings | null>(() => normalizeForm(current));
   // 폼을 채운 원본 — 저장할 때 「이 창에서 바꾼 칸」만 골라내는 기준.
   // 창이 둘이면 다른 창이 그 사이 저장했을 수 있다. 예전처럼 폼 전체를 보내면, 손대지도 않은 자율 결제·한도·
   // 네트워크가 이 창이 열릴 때의 옛 값으로 **조용히 되돌아갔다**.
   const base = useRef<Settings | null>(current);
+  // 지원 종료된 체인(Arc)에서 표시용으로 Base Sepolia 를 선택한 것과, 사용자가 네트워크 버튼을 직접 누른 것을 가른다.
+  const chainPicked = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -149,7 +154,8 @@ export function SettingsScreen({
   useEffect(() => {
     if (current && s && !dirty && !busy && current !== base.current) {
       base.current = current;
-      setS(current);
+      chainPicked.current = false;
+      setS(normalizeForm(current));
       const c = chainFromId(current.chain_id);
       setRpcCustom(!rpcPresets(c).some((p) => p.url === presetUrl(current.rpc_url, c)));
     }
@@ -158,7 +164,8 @@ export function SettingsScreen({
   useEffect(() => {
     if (current && !s) {
       base.current = current;
-      setS(current);
+      chainPicked.current = false;
+      setS(normalizeForm(current));
       const c = chainFromId(current.chain_id);
       setRpcCustom(!rpcPresets(c).some((p) => p.url === presetUrl(current.rpc_url, c)));
     }
@@ -186,12 +193,13 @@ export function SettingsScreen({
   // 취지는 그대로 유지(커스텀만 리셋, 프리셋은 안전하게 재매핑). 저장해야 적용.
   function selectChain(id: number) {
     const next = chainFromId(id);
+    chainPicked.current = true;
     setS((prev) => {
       if (!prev) return prev;
       const rpc_url = rpcCustom
         ? "" // 커스텀 → 새 체인 공식 (옛 체인 전용 URL 은 못 옮긴다)
-        : chain.publicNode && presetUrl(prev.rpc_url, chain) === chain.publicNode
-          ? (next.publicNode ?? "") // PublicNode 선택 유지 (없는 체인이면 그 체인 공식으로)
+        : presetUrl(prev.rpc_url, chain) === chain.publicNode
+          ? next.publicNode // PublicNode 선택 유지
           : ""; // 공식 유지
       return { ...prev, chain_id: id, rpc_url };
     });
@@ -208,7 +216,15 @@ export function SettingsScreen({
       // 바꾼 칸만 보낸다 — 합치기는 백엔드가 한 줄로 서서 한다(settings.rs `save_settings_edit`).
       // 폼을 채운 원본이 없으면(있을 수 없지만) 전부 바꾼 것으로 — 예전 동작.
       const from = base.current;
-      const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => !from || s[k] !== from[k]);
+      const changed = (Object.keys(s) as (keyof Settings)[]).filter((k) => {
+        if (!from) return true;
+        if (k === "chain_id" && !isSupportedChainId(from.chain_id)) {
+          // 지원 종료된 체인에서 표시용 정규화만 된 상태는 "네트워크 변경"으로 치지 않는다 —
+          // 다른 창이 그사이 메인넷으로 바꿨을 때 백엔드의 드리프트 검사가 막아 주게 하기 위해.
+          return chainPicked.current;
+        }
+        return s[k] !== from[k];
+      });
       await invoke("save_settings_edit", {
         form: s,
         changed,
@@ -290,19 +306,15 @@ export function SettingsScreen({
                   onDaily={(v) => field("daily_usdc", v)}
                   usedToday={spend?.usdc}
                 />
-                {/* ETH 한도는 ETH 를 보낼 수 있는 체인에서만. 가스가 곧 USDC 인 체인(Arc)엔
-                    네이티브 송금 경로 자체가 없어서(백엔드가 막는다) 걸 한도도 없다. */}
-                {!chain.nativeIsUsdc && (
-                  <LimitGroup
-                    token="ETH"
-                    single={s.single_eth}
-                    daily={s.daily_eth}
-                    onSingle={(v) => field("single_eth", v)}
-                    onDaily={(v) => field("daily_eth", v)}
-                    usedToday={spend?.eth}
-                    frac={5}
-                  />
-                )}
+                <LimitGroup
+                  token="ETH"
+                  single={s.single_eth}
+                  daily={s.daily_eth}
+                  onSingle={(v) => field("single_eth", v)}
+                  onDaily={(v) => field("daily_eth", v)}
+                  usedToday={spend?.eth}
+                  frac={5}
+                />
               </div>
             </Section>
 
@@ -422,10 +434,7 @@ export function SettingsScreen({
               </RowGroup>
             </Section>
 
-            {/* 네트워크 — 메인넷 ↔ 테스트넷 런타임 전환. 지금은 메인넷이
-                왼쪽·기본(CHAINS 순서). 메인넷 선택 시엔 실돈 경고를 콜아웃으로 올려 위계를 준다.
-                지금은 넷 — 420px 창에 네 칸을 한 줄로 두면 «Base Sepolia» 가 접혀서 2×2
-                (윗줄 실제 자금 · 아랫줄 연습용, 열은 같은 체인 계열). */}
+            {/* 네트워크 — Base 메인넷 ↔ Base Sepolia 런타임 전환. 메인넷이 왼쪽·기본(CHAINS 순서). */}
             <Section
               icon={<Network size={13} className="text-[var(--color-accent)]" />}
               title={t("네트워크", "Network")}
@@ -437,6 +446,16 @@ export function SettingsScreen({
                   "The blockchain your balance and payments live on. Mainnet moves real funds; the testnet is practice with fake coins. Spending, history, and trusted addresses are kept per chain; limits apply to every chain.",
                 )}
               </p>
+              {isLegacyArcChain(current?.chain_id) && (
+                <div className="mt-3 rounded-[var(--radius-card)] border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5">
+                  <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
+                    {t(
+                      "기존 설정이 지원 종료된 Arc 네트워크로 되어 있어 안전을 위해 Base Sepolia(테스트넷)로 동작 중이에요. 아래에서 Base 네트워크를 골라 저장하세요. Arc에 남겨 둔 자산이 있다면 12단어 복구 구문으로 표준 EVM 지갑에서 언제든 접근할 수 있어요.",
+                      "Your saved settings still point to Arc, which is no longer supported, so Kura fell back safely to Base Sepolia (testnet). Pick a Base network below and save. Any funds left on Arc remain accessible with your 12 recovery words in any standard EVM wallet.",
+                    )}
+                  </p>
+                </div>
+              )}
               <div className="mt-4 grid grid-cols-2 gap-2">
                 {CHAINS.map((c) => {
                   const active = c.id === s.chain_id;
@@ -468,29 +487,12 @@ export function SettingsScreen({
                 // 실돈 경고는 문장 한 줄이 아니라 콜아웃 — 일상 설정과 위험 설정의 시각 위계 분리.
                 <div className="mt-2.5 rounded-[var(--radius-card)] border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5">
                   <p className="text-[11px] leading-relaxed text-amber-600 dark:text-amber-500">
-                    {chain.nativeIsUsdc
-                      ? // 가스가 곧 USDC 인 체인(Arc)엔 ETH 가 없다 — «USDC·ETH» 라고 쓰면 없는 걸 있다고 하는 셈.
-                        t(
-                          "메인넷은 실제 USDC가 오가요. 운영 예산만 소액 충전하고, 위의 한도를 확인해 두세요. 바꾼 뒤 저장을 누르면 적용돼요.",
-                          "Mainnet moves real USDC. Top up only what the agent needs, and check your limits above. Press save to apply the change.",
-                        )
-                      : t(
-                          "메인넷은 실제 USDC·ETH가 오가요. 운영 예산만 소액 충전하고, 위의 한도를 확인해 두세요. 바꾼 뒤 저장을 누르면 적용돼요.",
-                          "Mainnet moves real USDC and ETH. Top up only what the agent needs, and check your limits above. Press save to apply the change.",
-                        )}
+                    {t(
+                      "메인넷은 실제 USDC·ETH가 오가요. 운영 예산만 소액 충전하고, 위의 한도를 확인해 두세요. 바꾼 뒤 저장을 누르면 적용돼요.",
+                      "Mainnet moves real USDC and ETH. Top up only what the agent needs, and check your limits above. Press save to apply the change.",
+                    )}
                   </p>
                 </div>
-              )}
-              {/* Arc 직접 제출의 위험 — 가스가 곧 USDC 인 체인에서만 지갑이 x402 를
-                  직접 올린다(x402.rs 가 native_is_usdc 로 거른다). 문구는 구조와 수수료만 러프하게.
-                  경고가 아니라 사실이라 콜아웃 없이 흐린 글씨로. */}
-              {chain.nativeIsUsdc && (
-                <p className="mt-2.5 text-[11px] leading-relaxed text-[var(--color-ink-300)]">
-                  {t(
-                    "Arc에선 지갑이 x402 결제를 직접 체인에 올려요. 수수료도 잔액의 USDC에서 나가요.",
-                    "On Arc, the wallet submits x402 payments to the chain itself. The fee also comes out of your USDC balance.",
-                  )}
-                </p>
               )}
 
               {/* ERC-8004 신원 조회 — 레지스트리가 배포된 체인에서만 보여준다.
