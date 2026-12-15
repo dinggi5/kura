@@ -1,8 +1,8 @@
 // IPC Tauri 커맨드 — 대기 요청 폴링, 비밀번호 승인·거부 처리 및 AI 연결 상태 조회.
 
 use super::approval::{
-    approval_in_flight, begin_approval, finish_approval, result_from_send, settled_attempt_result,
-    APPROVAL_ARBITER,
+    approval_in_flight, begin_approval, finish_approval, record_terminal_attempt,
+    result_from_send, settled_attempt_result, APPROVAL_ARBITER,
 };
 use super::watchdog::record_front_poll;
 use super::{
@@ -155,14 +155,17 @@ pub(crate) fn reject_payment(id: String, reason: Option<String>) -> Result<(), S
             .into());
         }
     }
-    resolve_request(&PaymentResult {
-        id: req.id,
+    let res = PaymentResult {
+        id: req.id.clone(),
         status: "rejected".into(),
         tx_hash: String::new(),
         detail: reason
             .unwrap_or_else(|| ts!("사용자가 거부했습니다", "Rejected by the user").into()),
         x402: None,
-    })
+    };
+    // 결과 전달 뒤 요청 회수에 실패해도 재승인되지 않도록 종결 시도 기록을 먼저 남긴다.
+    record_terminal_attempt(&req, &res)?;
+    resolve_request(&res)
 }
 
 /// MCP 서버의 생존 하트비트.

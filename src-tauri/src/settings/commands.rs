@@ -7,6 +7,7 @@ use super::{
 use crate::chain::{chain_by_id, BASE_SEPOLIA};
 use crate::i18n::ts;
 use crate::limits::{parse_eth_nonneg, parse_usdc_nonneg};
+use std::collections::BTreeMap;
 
 /// 현재 설정을 반환한다.
 #[tauri::command]
@@ -138,9 +139,12 @@ pub(super) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Resu
     Ok(())
 }
 
-/// 설정 값을 검증한 뒤 저장한다.
-#[tauri::command]
-pub(crate) fn set_settings(mut settings: Settings) -> Result<(), String> {
+/// 설정 저장 전 체인·한도·자동 잠금·RPC 를 검증하고 체인별 한도 맵을 정규화한다.
+/// `preserved_unknown` 에 포함된 미수정 비활성 체인의 미확인 한도는 기본값으로 완화하지 않고 그대로 보존한다.
+pub(super) fn validate_for_save(
+    mut settings: Settings,
+    preserved_unknown: &BTreeMap<String, ChainLimits>,
+) -> Result<Settings, String> {
     // 체인을 먼저 검증하고, 활성 체인의 최상위 폼 필드를 체인별 한도 맵과 동기화한다.
     let active_chain = chain_by_id(settings.chain_id).ok_or(ts!(
         "지원하지 않는 체인입니다",
@@ -163,25 +167,28 @@ pub(crate) fn set_settings(mut settings: Settings) -> Result<(), String> {
                 "지원하지 않는 체인입니다",
                 "That chain isn't supported"
             ))?;
-        // 손상 파일 복구 중 편집하지 않은 비활성 체인의 미확인 한도는 안전 기본값으로 교체한다.
-        if key != active_key
-            && settings
-                .limits_by_chain
-                .get(&key)
-                .is_some_and(ChainLimits::is_all_unknown)
-        {
-            settings.limits_by_chain.insert(key, ChainLimits::default());
-            continue;
+        // 기존·손상 파일에서 복구되지 않았고 사용자가 편집하지 않은 비활성 체인의 미확인 한도는
+        // 기본값으로 완화하지 않고 미확인(차단) 상태를 그대로 유지한다.
+        if key != active_key {
+            if let Some(keep) = preserved_unknown.get(&key) {
+                settings.limits_by_chain.insert(key, keep.clone());
+                continue;
+            }
         }
         if let Some(lim) = settings.limits_by_chain.get(&key) {
             validate_chain_limits(cid, lim)?;
         }
     }
     for id in SUPPORTED_CHAIN_IDS {
-        settings
-            .limits_by_chain
-            .entry(id.to_string())
-            .or_default();
+        let key = id.to_string();
+        if let Some(keep) = preserved_unknown.get(&key) {
+            settings
+                .limits_by_chain
+                .entry(key)
+                .or_insert_with(|| keep.clone());
+        } else {
+            settings.limits_by_chain.entry(key).or_default();
+        }
     }
     settings.auto_lock_mins.trim().parse::<u64>().map_err(|_| {
         ts!(
@@ -198,6 +205,43 @@ pub(crate) fn set_settings(mut settings: Settings) -> Result<(), String> {
         )
         .into());
     }
+    Ok(settings)
+}
+
+/// 편집하지 않은 비활성 체인 중 기존 상태가 미확인(`has_unknown`)인 항목을 수집한다.
+pub(super) fn preserved_unknown_for(
+    baseline: &Settings,
+    active_chain_id: u64,
+    changed: &[String],
+) -> BTreeMap<String, ChainLimits> {
+    let mut out = BTreeMap::new();
+    for id in SUPPORTED_CHAIN_IDS {
+        if id == active_chain_id {
+            continue;
+        }
+        let prefix = format!("limits:{id}:");
+        if changed.iter().any(|k| k.starts_with(&prefix)) {
+            continue;
+        }
+        let lim = baseline.limits_for(id);
+        if lim.has_unknown() {
+            out.insert(id.to_string(), lim);
+        }
+    }
+    out
+}
+
+/// 설정 값을 검증한 뒤 저장한다.
+#[tauri::command]
+pub(crate) fn set_settings(settings: Settings) -> Result<(), String> {
+    set_settings_with_preserved(settings, &BTreeMap::new())
+}
+
+fn set_settings_with_preserved(
+    settings: Settings,
+    preserved_unknown: &BTreeMap<String, ChainLimits>,
+) -> Result<(), String> {
+    let mut settings = validate_for_save(settings, preserved_unknown)?;
     // 프론트 폼에 없는 앱 관리 필드는 디스크 값을 보존한다.
     preserve_managed(&mut settings, &read_settings());
     save_settings(&settings)
@@ -243,10 +287,13 @@ pub(crate) fn save_settings_edit(
     base_chain_id: u64,
 ) -> Result<(), String> {
     let Some(cur) = read_settings_for_update() else {
-        return set_settings(form);
+        let salvaged = read_settings();
+        let preserved = preserved_unknown_for(&salvaged, form.chain_id, &changed);
+        return set_settings_with_preserved(form, &preserved);
     };
     let merged = merge_edit(&cur, &form, &changed, base_chain_id)?;
-    set_settings(merged)
+    let preserved = preserved_unknown_for(&cur, merged.chain_id, &changed);
+    set_settings_with_preserved(merged, &preserved)
 }
 
 /// `save_settings_edit` 의 순수 병합 함수.

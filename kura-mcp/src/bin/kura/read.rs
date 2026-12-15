@@ -120,7 +120,7 @@ pub(crate) async fn cmd_history(cli: &Cli) -> Result<(), String> {
         })?,
         None => 20,
     };
-    let list = wallet::read_history(limit);
+    let list = wallet::read_history(limit)?;
     if cli.json {
         print_json(&list)?;
         return Ok(());

@@ -62,8 +62,8 @@ impl ChainLimits {
         }
     }
 
-    /// 네 결제 한도 칸이 모두 미확인(`LIMIT_UNKNOWN`)이고 자율 한도가 기본값("0" 또는 공백)인지 판정한다.
-    pub(super) fn is_all_unknown(&self) -> bool {
+    /// 네 결제 한도 칸 중 하나라도 미확인(`LIMIT_UNKNOWN`)인지 판정한다.
+    pub(super) fn has_unknown(&self) -> bool {
         [
             self.single_usdc.as_str(),
             self.daily_usdc.as_str(),
@@ -71,8 +71,7 @@ impl ChainLimits {
             self.daily_eth.as_str(),
         ]
         .iter()
-        .all(|v| v.trim() == crate::limits::LIMIT_UNKNOWN)
-            && matches!(self.auto_approve_usdc.trim(), "" | "0")
+        .any(|v| v.trim() == crate::limits::LIMIT_UNKNOWN)
     }
 }
 

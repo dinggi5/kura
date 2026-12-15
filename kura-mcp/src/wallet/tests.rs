@@ -52,20 +52,59 @@ fn enc_meta_accounts_normalize_like_gui() {
     assert_eq!(gone.active_account().index, 0);
 }
 
-/// `wallet.enc`가 없을 때만 계정 0으로 폴백하고 파일 오류는 에러로 유지한다.
+/// 지갑 부재·손상·빈 주소에서는 빈 소유자 폴백 없이 오류를 반환하고,
+/// 평문/암호화 지갑 모두 활성 계정 주소로만 내역을 필터링한다.
 #[test]
-fn history_account_index_falls_back_to_zero_only_without_enc() {
-    let broken = || Err::<Account, String>("broken".into());
-    assert_eq!(history_account_index(false, broken), Ok(0));
-    assert!(history_account_index(true, broken).is_err());
-    let active = || {
-        Ok(Account {
-            index: 2,
-            address: "0xabc".into(),
-            label: String::new(),
-        })
-    };
-    assert_eq!(history_account_index(true, active), Ok(2));
+fn read_history_requires_verified_owner_and_filters_by_account() {
+    let dir = std::env::temp_dir().join(format!("kura-mcp-hist-owner-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let cf = |name: &str| format!("{name}.json");
+
+    // 이전 지갑 내역이 남아 있어도 지갑 파일이 없으면 조회를 거절한다(빈 소유자 누출 방지).
+    fs::write(
+        dir.join("history.json"),
+        r#"[
+          {"ts":1,"token":"USDC","to":"0xto","amount":"1","status":"sent","detail":"0x1","from":"0xOLD"},
+          {"ts":2,"token":"USDC","to":"0xto","amount":"2","status":"sent","detail":"0x2","from":"0xLEGACY"}
+        ]"#,
+    )
+    .unwrap();
+    assert!(read_history_in(&dir, cf, 20).is_err());
+
+    // 구 평문 지갑(wallet.json)은 명시적 주소로만 필터링한다.
+    fs::write(dir.join("wallet.json"), r#"{"address":"0xLEGACY"}"#).unwrap();
+    let legacy_list = read_history_in(&dir, cf, 20).unwrap();
+    assert_eq!(legacy_list.len(), 1);
+    assert_eq!(legacy_list[0].amount, "2");
+
+    // 빈 주소 지갑은 거절한다.
+    fs::write(dir.join("wallet.json"), r#"{"address":"   "}"#).unwrap();
+    assert!(read_history_in(&dir, cf, 20).is_err());
+
+    // 손상된 wallet.enc 는 평문 지갑이나 계정 0으로 폴백하지 않고 거절한다.
+    fs::write(dir.join("wallet.enc"), "{broken").unwrap();
+    assert!(read_history_in(&dir, cf, 20).is_err());
+
+    // 정상 wallet.enc 의 활성 계정(인덱스 2)만 해당 파일과 주소로 조회한다.
+    fs::write(
+        dir.join("wallet.enc"),
+        r#"{"address":"0xA0","active":2,"accounts":[{"index":0,"address":"0xA0","label":""},{"index":2,"address":"0xA2","label":""}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("history-a2.json"),
+        r#"[
+          {"ts":3,"token":"USDC","to":"0xto","amount":"3","status":"sent","detail":"0x3","from":"0xA0"},
+          {"ts":4,"token":"USDC","to":"0xto","amount":"4","status":"sent","detail":"0x4","from":"0xA2"}
+        ]"#,
+    )
+    .unwrap();
+    let enc_list = read_history_in(&dir, cf, 20).unwrap();
+    assert_eq!(enc_list.len(), 1);
+    assert_eq!(enc_list[0].amount, "4");
+
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// `backed_up`이 없는 구버전 `wallet.enc`는 기본값 `false`로 로드된다.

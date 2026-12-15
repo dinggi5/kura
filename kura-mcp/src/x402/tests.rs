@@ -223,15 +223,25 @@ fn reject_solana_only() {
     assert!(pick_requirement(&pr).is_err());
 }
 
-/// 정산 응답의 V1/V2 tx 키, `success` 기본값, 오류 처리를 검증한다.
+/// 정산 응답의 V1/V2 tx 키, 해시 형식 검증, `success` 기본값, 오류 처리를 검증한다.
 #[test]
 fn settlement_parse() {
-    let v2 = B64.encode(r#"{"success":true,"transaction":"0xSETTLE","network":"eip155:84532"}"#);
-    assert_eq!(parse_settlement(&v2), Some(("0xSETTLE".into(), true)));
-    let v1 = B64.encode(r#"{"success":false,"txHash":"0xT1"}"#);
-    assert_eq!(parse_settlement(&v1), Some(("0xT1".into(), false)));
-    let no_succ = B64.encode(r#"{"transaction":"0xT2"}"#);
-    assert_eq!(parse_settlement(&no_succ), Some(("0xT2".into(), true)));
+    let h1 = format!("0x{}", "a1".repeat(32));
+    let h2 = format!("0x{}", "b2".repeat(32));
+    let h3 = format!("0x{}", "c3".repeat(32));
+    let v2 = B64.encode(format!(
+        r#"{{"success":true,"transaction":"{h1}","network":"eip155:84532"}}"#
+    ));
+    assert_eq!(parse_settlement(&v2), Some((h1, true)));
+    let v1 = B64.encode(format!(r#"{{"success":false,"txHash":"{h2}"}}"#));
+    assert_eq!(parse_settlement(&v1), Some((h2, false)));
+    let no_succ = B64.encode(format!(r#"{{"transaction":"{h3}"}}"#));
+    assert_eq!(parse_settlement(&no_succ), Some((h3, true)));
+    // 해시 형식이 아닌 임의·비ASCII 문자열은 거부한다.
+    let non_hash = B64.encode(r#"{"success":true,"transaction":"가나다라마바사아자차카타파하"}"#);
+    assert_eq!(parse_settlement(&non_hash), None);
+    let short = B64.encode(r#"{"success":true,"transaction":"0xSETTLE"}"#);
+    assert_eq!(parse_settlement(&short), None);
     let no_tx = B64.encode(r#"{"success":true}"#);
     assert_eq!(parse_settlement(&no_tx), None);
     assert_eq!(parse_settlement("!!notb64!!"), None);

@@ -99,7 +99,7 @@ pub(crate) fn status_label(status: &str, lang: Lang) -> &str {
         "failed" => ("실패", "failed"),
         "signed" => ("서명됨(정산대기)", "signed (awaiting settlement)"),
         "settled" => ("정산됨", "settled"),
-        "settle_failed" => ("정산실패", "settlement failed"),
+        "settle_failed" => ("정산 미확인(실패 보고)", "unconfirmed (reported failed)"),
         "unknown" => ("확인 필요", "unconfirmed"),
         "received" => ("받음", "received"),
         "reverted" => ("되돌려짐", "reverted"),
@@ -126,16 +126,19 @@ pub(crate) fn trim_zeros(s: &str) -> String {
     }
 }
 
-/// 0x 주소·해시를 앞 6자·뒤 4자로 축약한다.
+/// 0x 주소·해시를 앞 6자·뒤 4자로 축약한다(비ASCII UTF-8 경계 안전).
 pub(crate) fn shorten(s: &str) -> String {
     let s = s.trim();
     if s.is_empty() {
         return "-".into();
     }
-    if s.len() <= 12 {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= 12 {
         return s.to_string();
     }
-    format!("{}…{}", &s[..6], &s[s.len() - 4..])
+    let head: String = chars[..6].iter().collect();
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    format!("{head}…{tail}")
 }
 
 /// `now - ts`를 상대 시간 문자열로 변환한다(테스트 결정성을 위해 언어를 인자로 받음).
@@ -294,15 +297,16 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
     lines
 }
 
-/// 거래 내역 항목에서 표시할 온체인 tx 해시를 선택한다(GUI `HistoryScreen.tsx`의 `rowFacts`와 동일 규칙).
-/// `signed`·`expired`·`settled` 등의 `detail`은 인가 nonce이므로 tx 해시로 폴백하지 않는다.
+/// 거래 내역 항목에서 표시할 유효한 온체인 tx 해시를 선택한다(GUI `HistoryScreen.tsx`의 `rowFacts`와 동일 규칙).
+/// `signed`·`expired`·`settled` 등의 `detail`은 인가 nonce이므로 tx 해시로 폴백하지 않으며,
+/// 66자 `0x` 16진수 형식이 아닌 문자열도 해시로 출력하지 않는다.
 pub(crate) fn history_tx_hash(e: &HistoryEntry) -> Option<&str> {
     let raw = match e.status.as_str() {
         "sent" | "unknown" | "reverted" | "received" => e.detail.trim(),
         "settled" => e.settle_tx.trim(),
         _ => "",
     };
-    (!raw.is_empty()).then_some(raw)
+    kura_mcp::x402::is_tx_hash(raw).then_some(raw)
 }
 
 /// 거래 내역 1건을 사람 읽기용 한 줄 문자열로 포맷한다(테스트 결정성을 위해 언어를 인자로 받음).

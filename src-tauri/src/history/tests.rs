@@ -849,3 +849,46 @@ fn get_history_redacts_leaked_url_in_detail() {
     );
     assert_eq!(out[0].detail, "RPC 연결 실패: [RPC]");
 }
+
+// 본 내역 파일 저장(`write_json`)이 실패하면 반영 건수를 증가시키지 않고 정산 파일을 보존한다.
+#[test]
+fn settlement_write_failure_does_not_increment_applied_count() {
+    let dir = std::env::temp_dir().join(format!("kura-settle-wf-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let hist = dir.join("history.json");
+    write_json(
+        hist.clone(),
+        &vec![HistoryEntry {
+            ts: 1,
+            token: "USDC".into(),
+            to: "0xto".into(),
+            amount: "1".into(),
+            status: "signed".into(),
+            detail: "0xnonce-wf".into(),
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    let settle_path = dir.join("x402_settlements.json");
+    fs::write(
+        &settle_path,
+        r#"[{"nonce":"0xnonce-wf","tx":"0x1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff","success":true}]"#,
+    )
+    .unwrap();
+
+    crate::store::fault::fail_next_atomic();
+    let applied = apply_settlements_in(&settle_path, &[0], false, |_| Ok(hist.clone()));
+
+    assert_eq!(applied, 0, "쓰기 실패 시 반영 건수를 올리면 안 된다");
+    let claimed_left = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().contains(".claimed."));
+    assert!(claimed_left, "쓰기 실패 시 정산 파일을 보존해야 한다");
+
+    // 다음 시도에서 저장이 성공하면 정상 반영(1건)되고 정산 파일이 정리된다.
+    let applied2 = apply_settlements_in(&settle_path, &[0], false, |_| Ok(hist.clone()));
+    assert_eq!(applied2, 1);
+    let _ = fs::remove_dir_all(&dir);
+}

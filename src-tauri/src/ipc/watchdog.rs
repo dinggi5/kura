@@ -1,7 +1,10 @@
 // 생존 감시 스레드 — GUI 하트비트 기록, 고아/손상 요청 정리, 잠든 WebView 깨우기 및 무응답 복구.
 // 메뉴바 상주 앱은 창이 숨겨진 동안 WebView 타이머가 억제돼 프론트 폴링이 멈출 수 있어 독립 스레드가 감시한다.
 
-use super::approval::{approval_in_flight, dead_window_result, prune_attempts, APPROVAL_ARBITER};
+use super::approval::{
+    approval_in_flight, dead_window_result, prune_attempts, record_terminal_attempt,
+    APPROVAL_ARBITER,
+};
 use super::{
     heartbeat_path, live_request, read_request, request_path, resolve_request, secs_left,
     PaymentRequest, APPROVAL_WINDOW_SECS, STALE_GRACE_SECS,
@@ -174,9 +177,12 @@ fn watchdog(app: tauri::AppHandle) {
             if let Ok(_lock) = APPROVAL_ARBITER.lock() {
                 if !approval_in_flight() {
                     if let Some(req) = live_request() {
-                        if let Some((r, failed)) = dead_window_result(req.id) {
-                            told_dead = failed;
-                            let _ = resolve_request(&r);
+                        if let Some((r, failed)) = dead_window_result(req.id.clone()) {
+                            // 신규 무응답 실패는 종결 시도 기록을 먼저 영속화한 뒤에만 결과를 전달한다.
+                            if !failed || record_terminal_attempt(&req, &r).is_ok() {
+                                told_dead = failed;
+                                let _ = resolve_request(&r);
+                            }
                         }
                     }
                 }

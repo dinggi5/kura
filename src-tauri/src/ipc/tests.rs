@@ -580,3 +580,35 @@ fn mcp_alive_parses() {
     let b: McpAlive = serde_json::from_str(r#"{"ts":1}"#).unwrap();
     assert!(b.client.is_empty());
 }
+
+// 거부·감시 실패 종결 기록이 남겨지면 요청 파일이 남아 있어도 재승인이 차단되고 MCP 타임아웃이 종결 결과를 본다.
+#[test]
+fn terminal_attempt_blocks_retry_after_reject_or_dead_window() {
+    use super::approval::record_terminal_attempt_in;
+    let dir = std::env::temp_dir().join(format!("kura-ipc-term-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut req = req_created(100);
+    req.id = "reject01".into();
+    let res = PaymentResult {
+        id: req.id.clone(),
+        status: "rejected".into(),
+        tx_hash: String::new(),
+        detail: "사용자가 거부함".into(),
+        x402: None,
+    };
+    record_terminal_attempt_in(&dir, &req, &res).unwrap();
+    let rec = crate::policy::read_attempt_at(&dir, &req.id)
+        .unwrap()
+        .expect("종결 시도 기록");
+    assert_eq!(rec.state, crate::policy::ATTEMPT_DONE);
+    assert_eq!(rec.status, "rejected");
+    assert!(!crate::policy::attempt_allows_retry(Some(&rec)));
+    assert_eq!(
+        crate::policy::after_timeout(Some(&rec)),
+        crate::policy::AfterTimeout::Finished
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

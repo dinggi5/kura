@@ -1,6 +1,8 @@
 // 설정 읽기·복구·병합·유효성 검증 단위 테스트.
 
-use super::commands::{merge_edit, preserve_managed, validate_chain_limits};
+use super::commands::{
+    merge_edit, preserve_managed, preserved_unknown_for, validate_chain_limits, validate_for_save,
+};
 use super::storage::{settings_for_read, settings_for_update};
 use super::*;
 use crate::policy::SettingsFile;
@@ -636,4 +638,90 @@ fn unreadable_and_partial_corrupt_files_keep_other_chains_unknown() {
     let s = settings_for_read(&bad_map, true);
     assert_eq!(s.limits_for(BASE_MAINNET.chain_id).single_usdc, crate::limits::LIMIT_UNKNOWN);
     assert_eq!(s.limits_for(BASE_SEPOLIA.chain_id).single_usdc, crate::limits::LIMIT_UNKNOWN);
+}
+
+// 비활성 체인의 미확인 한도는 다른 체인을 저장해도 기본값으로 완화되지 않고 차단 상태를 유지한다.
+#[test]
+fn saving_one_chain_never_relaxes_other_chain_unknown_limits_to_defaults() {
+    // 1) 손상 파일에서 메인넷 한도를 복구하지 못한 상태에서 Sepolia 만 복구 저장.
+    let salvaged = settings_for_read(
+        &SettingsFile::Text(
+            r#"{"single_usdc":"0.5","daily_usdc":"1","single_eth":"0.001","daily_eth":"0.002","auto_lock_mins":42}"#
+                .into(),
+        ),
+        true,
+    );
+    assert!(salvaged.limits_for(BASE_MAINNET.chain_id).has_unknown());
+    let mut form = salvaged.clone();
+    form.chain_id = BASE_SEPOLIA.chain_id;
+    form.auto_lock_mins = "30".into();
+    let changed = vec!["auto_lock_mins".to_string()];
+    let preserved = preserved_unknown_for(&salvaged, form.chain_id, &changed);
+    let saved = validate_for_save(form, &preserved).unwrap();
+    // 메인넷 한도는 5/20 기본값으로 완화되지 않고 LIMIT_UNKNOWN 으로 유지돼 결제가 차단된다.
+    let main = saved.limits_for(BASE_MAINNET.chain_id);
+    assert_eq!(main.single_usdc, crate::limits::LIMIT_UNKNOWN);
+    assert_eq!(main.daily_usdc, crate::limits::LIMIT_UNKNOWN);
+    assert!(crate::limits::parse_limit_usdc(&main.single_usdc, 6, false).is_err());
+
+    // 2) 정상 파일에서 메인넷 4칸을 모두 지운 뒤 Sepolia 로 전환해 저장하면 완화하지 않고 거절한다.
+    let cur = Settings {
+        chain_id: BASE_MAINNET.chain_id,
+        single_usdc: "1".into(),
+        daily_usdc: "2".into(),
+        ..Default::default()
+    }
+    .hydrated();
+    let mut cleared = cur.clone();
+    cleared.chain_id = BASE_SEPOLIA.chain_id;
+    cleared
+        .limits_by_chain
+        .insert(BASE_MAINNET.chain_id.to_string(), ChainLimits::unknown());
+    let blank_changed = vec![
+        "chain_id".into(),
+        format!("limits:{}:single_usdc", BASE_MAINNET.chain_id),
+        format!("limits:{}:daily_usdc", BASE_MAINNET.chain_id),
+        format!("limits:{}:single_eth", BASE_MAINNET.chain_id),
+        format!("limits:{}:daily_eth", BASE_MAINNET.chain_id),
+    ];
+    let merged = merge_edit(&cur, &cleared, &blank_changed, BASE_MAINNET.chain_id).unwrap();
+    let preserved_normal = preserved_unknown_for(&cur, merged.chain_id, &blank_changed);
+    assert!(validate_for_save(merged, &preserved_normal).is_err());
+
+    // 3) 직접 set_settings 호출에서도 빈 비활성 체인을 기본값으로 완화하지 않고 거절한다.
+    let mut direct = Settings {
+        chain_id: BASE_SEPOLIA.chain_id,
+        ..Default::default()
+    };
+    direct
+        .limits_by_chain
+        .insert(BASE_MAINNET.chain_id.to_string(), ChainLimits::unknown());
+    assert!(set_settings(direct).is_err());
+
+    // 4) 이후 사용자가 메인넷을 열어 명시적으로 한도를 저장하면 정상 해제된다.
+    let new_main = ChainLimits {
+        single_usdc: "2".into(),
+        daily_usdc: "10".into(),
+        single_eth: "0.01".into(),
+        daily_eth: "0.05".into(),
+        auto_approve_usdc: "0".into(),
+    };
+    let mut confirm_main = saved.clone();
+    confirm_main.chain_id = BASE_MAINNET.chain_id;
+    confirm_main.apply_top_limits(&new_main);
+    confirm_main
+        .limits_by_chain
+        .insert(BASE_MAINNET.chain_id.to_string(), new_main);
+    let confirm_changed = vec![
+        "chain_id".into(),
+        format!("limits:{}:single_usdc", BASE_MAINNET.chain_id),
+        format!("limits:{}:daily_usdc", BASE_MAINNET.chain_id),
+        format!("limits:{}:single_eth", BASE_MAINNET.chain_id),
+        format!("limits:{}:daily_eth", BASE_MAINNET.chain_id),
+    ];
+    let merged2 = merge_edit(&saved, &confirm_main, &confirm_changed, BASE_SEPOLIA.chain_id).unwrap();
+    let preserved2 = preserved_unknown_for(&saved, merged2.chain_id, &confirm_changed);
+    let saved2 = validate_for_save(merged2, &preserved2).unwrap();
+    assert_eq!(saved2.limits_for(BASE_MAINNET.chain_id).single_usdc, "2");
+    assert_eq!(saved2.limits_for(BASE_SEPOLIA.chain_id).single_usdc, "0.5");
 }

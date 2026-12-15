@@ -180,7 +180,14 @@ fn status_ko_maps_known_and_passthrough() {
     assert_eq!(status_label("sent", Lang::Ko), "보냄");
     assert_eq!(status_label("settled", Lang::Ko), "정산됨");
     assert_eq!(status_label("sent", Lang::En), "sent");
-    assert_eq!(status_label("settle_failed", Lang::En), "settlement failed");
+    assert_eq!(
+        status_label("settle_failed", Lang::Ko),
+        "정산 미확인(실패 보고)"
+    );
+    assert_eq!(
+        status_label("settle_failed", Lang::En),
+        "unconfirmed (reported failed)"
+    );
     assert_eq!(status_label("weird", Lang::Ko), "weird");
     assert_eq!(status_label("weird", Lang::En), "weird");
 }
@@ -333,4 +340,14 @@ fn history_tx_hash_and_line_match_gui_rules() {
         assert!(!line.contains("·  tx "), "status={st}: {line}");
         assert!(!line.contains("0xaaaa"), "status={st}: {line}");
     }
+
+    // 비ASCII·비정상 해시 문자열이 들어와도 panic 없이 tx 표시를 생략한다.
+    let bad_utf8 = "가나다라마바사아자차카타파하";
+    assert_eq!(shorten(bad_utf8), "가나다라마바…카타파하");
+    let mut odd = sample_history("settled", nonce, bad_utf8);
+    odd.to = bad_utf8.into();
+    assert_eq!(history_tx_hash(&odd), None);
+    let line = format_history_line(&odd, 1_000, Lang::Ko);
+    assert!(!line.contains("·  tx "), "{line}");
+    assert!(line.contains("가나다라마바…카타파하"), "{line}");
 }

@@ -120,6 +120,10 @@ pub(crate) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
         // 쓰기 전 디렉터리 권한을 0700으로 제한한다.
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
     }
+    #[cfg(test)]
+    if fault::take_atomic() {
+        return Err("주입된 원자 쓰기 실패".into());
+    }
     let tmp = unique_tmp(path);
     write_file_private(&tmp, bytes)?;
     fs::rename(&tmp, path).map_err(|e| tf!("파일 교체 실패: {e}", "Couldn't replace the file: {e}"))
@@ -247,6 +251,7 @@ pub(crate) mod fault {
     }
 
     thread_local!(static NEXT: Cell<Fail> = const { Cell::new(Fail::None) });
+    thread_local!(static NEXT_ATOMIC: Cell<bool> = const { Cell::new(false) });
 
     /// 현재 스레드의 다음 durable 쓰기 1회를 지정한 오류로 실패시킨다.
     pub(crate) fn next(f: Fail) {
@@ -255,6 +260,15 @@ pub(crate) mod fault {
 
     pub(super) fn take() -> Fail {
         NEXT.with(|c| c.replace(Fail::None))
+    }
+
+    /// 현재 스레드의 다음 `write_atomic` 1회를 실패시킨다.
+    pub(crate) fn fail_next_atomic() {
+        NEXT_ATOMIC.with(|c| c.set(true));
+    }
+
+    pub(super) fn take_atomic() -> bool {
+        NEXT_ATOMIC.with(|c| c.replace(false))
     }
 }
 
