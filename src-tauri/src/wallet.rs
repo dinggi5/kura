@@ -25,7 +25,8 @@ use crate::store::jigap_dir;
 /// 계정 라벨 최대 글자 수.
 const LABEL_MAX_CHARS: usize = 24;
 
-/// Argon2id KDF 파라미터(wallet.enc v3, RFC 9106 권장 64 MiB / t=3 / p=1).
+/// wallet.enc v3의 Argon2id 설정. 메모리와 반복 횟수는 RFC 9106 §4의
+/// 메모리 제약 환경 권장값을 따르며 병렬도는 1로 설정한다.
 const KDF_M_V3: u32 = 65536; // KiB = 64 MiB
 const KDF_T_V3: u32 = 3;
 const KDF_P_V3: u32 = 1;

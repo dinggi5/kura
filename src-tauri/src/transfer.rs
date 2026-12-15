@@ -1,5 +1,5 @@
 // 온체인 송금 + 잔액 조회.
-// 서명자를 받는 `do_send_*` 코어와 비밀번호 래퍼를 분리해 자율 승인 경로와 공유한다.
+// 서명자를 받는 `do_send_*` 코어와 비밀번호 래퍼를 분리해 수동 송금·AI 승인 경로가 공유한다(자율 승인은 USDC만 사용).
 // 긴급 잠금·단일/일일 한도·내역·누적 기록은 모두 코어에서 일괄 적용한다.
 
 use crate::i18n::{tf, ts};
@@ -639,7 +639,7 @@ async fn send_eth_pinned(
     Ok(hash)
 }
 
-/// ETH 송금 코어(수동 송금과 자율 승인 공용). 잠금·한도·내역을 모두 적용한다.
+/// ETH 송금 코어(수동 송금과 비밀번호로 승인한 AI 결제 요청 공용). 잠금·한도·내역을 모두 적용한다.
 pub(crate) async fn do_send_eth(
     signer: &PrivateKeySigner,
     to: String,

@@ -31,7 +31,7 @@ pub struct ChainConfig {
     pub erc8004_reputation: Option<Address>,
 }
 
-/// Base Sepolia(테스트넷). 기본 체인으로 데이터 파일에 접미사가 붙지 않는다.
+/// Base Sepolia(테스트넷). 기존 파일명 호환을 위해 데이터 파일에 접미사를 생략한다.
 pub const BASE_SEPOLIA: ChainConfig = ChainConfig {
     chain_id: policy::BASE_SEPOLIA_ID,
     default_rpc: "https://sepolia.base.org",

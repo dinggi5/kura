@@ -62,7 +62,7 @@ pub(crate) async fn reserve_spend(
     enforce_caps(value, single, spent, daily, token, decimals)?;
     let before = serde_json::to_string_pretty(&spend).map_err(|e| e.to_string())?;
     set_spent(&mut spend, token, spent.saturating_add(value));
-    // 자금 이동 전 예약 내역을 디스크까지 영속화한다(실패 시 헛환불 방지를 위해 Err 반환).
+    // 자금 이동 전 예약 내역을 디스크까지 영속화한다(실패 시 잘못된 한도 환불 방지를 위해 Err 반환).
     let json = serde_json::to_string_pretty(&spend).map_err(|e| e.to_string())?;
     commit_reservation(&spend_path()?, &before, &json).map(|()| spend.day)
 }

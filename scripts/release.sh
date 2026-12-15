@@ -1074,7 +1074,7 @@ def one(pattern, repl, what):
 one(r'^(\s*version\s+")[^"]*(")$', lambda m: m.group(1) + version + m.group(2), "version")
 one(r'^(\s*sha256\s+")[^"]*(")$', lambda m: m.group(1) + sha + m.group(2), "sha256")
 
-# 인앱 업데이터가 도입된 0.1.2 이상부터 auto_updates true 를 유지한다.
+# 인앱 업데이터는 0.1.1에 도입되었고, Homebrew 캐스크의 auto_updates true 는 0.1.2부터 적용한다.
 def parse(v):
     return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
 

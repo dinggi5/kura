@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 // --- 체인 ID ---
 
-/// Base Sepolia (테스트넷). 기본 체인으로 데이터 파일에 접미사가 붙지 않는다.
+/// Base Sepolia (테스트넷). 기존 파일명 호환을 위해 데이터 파일에 접미사를 생략한다.
 pub const BASE_SEPOLIA_ID: u64 = 84_532;
-/// Base 메인넷 (실제 자금). 신규 설치의 기본 체인.
+/// Base 메인넷 (실제 자금). 신규 설치의 기본 체인(선택 규칙은 `chain_id_for` 참조).
 pub const BASE_MAINNET_ID: u64 = 8453;
 /// 지원하는 체인 ID 목록. 체인을 추가하면 양쪽 크레이트의 ChainConfig 탐색과 함께 갱신한다.
 pub const SUPPORTED_CHAIN_IDS: [u64; 2] = [BASE_SEPOLIA_ID, BASE_MAINNET_ID];
@@ -175,7 +175,8 @@ pub fn agent_lookup_for(file: &SettingsFile) -> bool {
 
 // --- 데이터 파일 이름 ---
 
-/// 체인별 데이터 파일 이름을 반환한다. 기본 체인(Base Sepolia)은 접미사 없이, 그 외는 `-{chain_id}`를 붙인다.
+/// 체인별 데이터 파일 이름을 반환한다.
+/// 기존 파일명 호환을 위해 Base Sepolia는 접미사를 생략하고, 그 외 체인은 `-{chain_id}`를 붙인다.
 /// 호출자는 정규화된 지원 `chain_id`를 넘겨야 하며, 미지원 ID가 넘어오면 한도·신뢰 목록 파일이 분리된다.
 pub fn chain_file_name(chain_id: u64, stem: &str) -> String {
     if chain_id == BASE_SEPOLIA_ID {
@@ -247,9 +248,14 @@ pub struct HistoryEntry {
     pub to: String,
     /// 십진수 금액 문자열.
     pub amount: String,
-    /// "sent" | "blocked" | "failed" | "signed" | "settled" | "settle_failed" | "unknown" | "received".
+    /// 상태 값:
+    /// - `"sent"` | `"settled"` | `"received"`: 온체인 반영 완료
+    /// - `"signed"`: x402 서명 완료, 정산 대기
+    /// - `"blocked"` | `"failed"` | `"settle_failed"`: 차단·실패
+    /// - `"unknown"`: 제출·정산 결과 미확인(한도 미환불)
+    /// - `"reverted"` | `"expired"`: 온체인 미반영 확정(한도 환불 검토 대상)
     pub status: String,
-    /// sent·unknown=tx 해시, blocked·failed=사유, signed=인가 nonce.
+    /// 상태별 부가 값: `sent`·`unknown`·`reverted`·`received`=tx 해시, `blocked`·`failed`=사유, `signed`·`settled`·`expired`=인가 nonce.
     pub detail: String,
     /// x402 정산 tx 해시(정산 전에는 빈 문자열).
     #[serde(default)]
@@ -462,7 +468,9 @@ pub fn kinds_supported() -> Vec<String> {
 
 /// 요청 파일의 `id`가 일치할 때만 삭제하고 삭제 여부를 반환한다.
 /// 읽기→삭제 사이의 TOCTOU로 다른 요청이 지워지지 않도록 먼저 고유 이름으로 원자적 rename한 뒤
-/// id를 확인하고, 내 것이 아니면 `hard_link`로 원복한다(이미 새 파일이 생겼으면 덮어쓰지 않는다).
+/// id를 확인하고, 내 것이 아니면 `hard_link`로 원복한다.
+/// 다른 요청을 원복하기 전에 새 요청이 등록되면 새 파일을 보존하며,
+/// 원복하지 못한 요청은 대기 측에서 시간 초과로 처리된다.
 pub fn remove_request_if_mine(path: &Path, id: &str) -> bool {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -472,7 +480,7 @@ pub fn remove_request_if_mine(path: &Path, id: &str) -> bool {
         .unwrap_or_default();
     let taken = path.with_file_name(format!(".{name}.taking.{}.{n}", std::process::id()));
     if std::fs::rename(path, &taken).is_err() {
-        return false; // 이미 제거됨
+        return false; // 이미 제거되었거나 IO 오류로 이동 실패
     }
     let mine = std::fs::read_to_string(&taken)
         .ok()
@@ -488,10 +496,10 @@ pub fn remove_request_if_mine(path: &Path, id: &str) -> bool {
 
 // --- 결제 시도 기록 (~/.jigap/approvals/<id>.json) ---
 // GUI만 작성하며 요청별 승인 상태(sending → done | failed | unknown)와 결과를 영속화한다.
-// 잠금 없는 두 프로세스 간 경합을 닫는 순서 규약:
+// 잠금 없는 두 프로세스 간 경합을 줄이는 순서 규약:
 //   GUI: 기록을 `sending`으로 먼저 기록 → 요청 파일 존재 확인 → 진행(없으면 롤백)
-//   MCP: 시간 초과 시 요청 파일을 먼저 삭제 → 기록 확인
-// 따라서 GUI가 진행한 승인은 MCP가 요청을 지운 뒤 반드시 기록에서 관측한다.
+//   MCP: 시간 초과 시 요청 파일을 먼저 회수 시도 → 기록 확인
+// 요청 회수가 정상 완료되면, GUI가 진행한 승인은 이후 기록에서 관측된다.
 
 /// 결제 시도 기록 디렉터리 이름.
 pub const APPROVALS_DIR: &str = "approvals";

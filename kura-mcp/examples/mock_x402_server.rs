@@ -1,14 +1,7 @@
-// 로컬 목 x402 서버 — 라이브 데모/수동 검증용.
-//
-// 실제 x402 유료 엔드포인트를 흉내낸다. 페이실리테이터 없이 우리가 직접 EIP-3009 서명을
-// 복구·검증하므로, "지갑이 만든 서명이 온체인에서도 통과할지"를 로컬에서 결정적으로 확인할 수 있다.
-//
-//   1) GET /article (X-PAYMENT 없음)      → 402 + accepts (exact·base-sepolia·USDC)
-//   2) GET /article (X-PAYMENT: base64)   → 서명 복구 → from 일치하면 200 + 콘텐츠, 아니면 402
-//
-// 실행:   cargo run --example mock_x402_server --manifest-path kura-mcp/Cargo.toml
-// 호출:   MCP 도구 x402_fetch 에 url=http://127.0.0.1:4021/article 전달
-//         → 지갑 앱 팝업 → 비번 승인 → 서명 → 200 콘텐츠 반환.
+// 로컬 목 x402 서버(수동 검증용).
+// 페이실리테이터 없이 EIP-3009 서명을 직접 복구·검증한다.
+// 실행: cargo run --example mock_x402_server --manifest-path kura-mcp/Cargo.toml
+// 호출: MCP 도구 x402_fetch 에 http://127.0.0.1:4021/article 전달 후 비밀번호로 승인.
 
 use alloy::primitives::{address, Address, B256, U256};
 use alloy::sol;

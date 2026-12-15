@@ -504,7 +504,8 @@ fn claim_request_file(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
-/// `id`가 일치할 때만 요청 파일을 원자적으로 삭제한다(`policy::remove_request_if_mine`).
+/// `id`가 일치할 때만 요청 파일 삭제를 시도한다(`policy::remove_request_if_mine`).
+/// 다른 요청을 원복하기 전에 새 요청이 등록되면 새 파일을 보존하며, 원복하지 못한 요청은 대기 측에서 시간 초과로 처리된다.
 fn cancel_request_at(path: &Path, id: &str) {
     crate::policy::remove_request_if_mine(path, id);
 }
@@ -529,14 +530,14 @@ impl Drop for CancelOnDrop<'_> {
     }
 }
 
-/// 결제 결과를 `timeout`까지 폴링한다. 결과 수신 시 `Some`, 미전송 확정 타임아웃 시 `None`.
+/// 결제 결과를 `timeout`까지 폴링한다. 결과 수신 시 `Some`, 시도 기록상 미진행 타임아웃 시 `None`.
 ///
 /// 타임아웃 시 경합 규약(`shared/policy.rs`):
-/// 1) 요청 파일을 먼저 회수해 새 승인 시작을 막고,
+/// 1) 요청 파일 회수를 먼저 시도하고,
 /// 2) GUI의 시도 기록을 확인해 진행 중(`sending`)이면 `LATE_SEND_WAIT`까지 추가 대기 후
 ///    완료 결과 또는 `status = "unknown"`을 반환한다.
 ///
-/// future가 중도 drop되면 `CancelOnDrop`이 내 요청 파일을 회수한다.
+/// future가 중도 drop되면 `CancelOnDrop`이 요청 파일 회수를 시도한다.
 pub async fn await_result(id: &str, timeout: Duration) -> Option<PaymentResult> {
     // 홈 디렉터리를 못 찾으면 요청도 쓰지 못한 상태이므로 빈 경로로 위임한다.
     let dir = jigap_dir().unwrap_or_default();
@@ -578,7 +579,7 @@ async fn await_result_in(
         }
         tokio::time::sleep(Duration::from_millis(700)).await;
     }
-    // 1) 요청 회수(이후 GUI의 신규 승인 시작 차단).
+    // 1) 요청 파일 회수 시도(정상 회수 시 이후 GUI의 신규 승인 시작 차단).
     cancel_request_at(&req_path, id);
     guard.armed = false;
     // MCP stdout 오염 방지를 위해 로그는 stderr로 출력한다.

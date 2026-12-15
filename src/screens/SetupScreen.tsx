@@ -69,7 +69,7 @@ export function SetupScreen({
     setError(null);
     try {
       const w = await invoke<WalletInfo>("import_wallet", { password: pw, phrase });
-      // create 경로는 BackupFlow가 비번을 써야 하므로 import 경로에서만 민감 상태를 비운다.
+      // create 경로는 BackupFlow가 비밀번호를 사용하므로 import 경로에서만 민감 상태를 비운다.
       setPhrase("");
       setPw("");
       setPw2("");

@@ -2,8 +2,9 @@
 //
 // 보안 불변식:
 //   - 복호화된 니모닉은 `Zeroizing`으로 RAM에만 보관하며 디스크에 평문 저장하지 않는다.
-//   - 앱 종료·긴급 잠금·유휴 타임아웃 시 메모리에서 즉시 소멸시킨다.
-//   - 한도 초과·ETH 송금·미신뢰 주소·반복 결제·에이전트 불일치 요청은 사람 승인으로 넘긴다.
+//   - 한 번 잠금 해제된 세션은 같은 지갑에서 파생되는 모든 계정에 공통 적용된다.
+//   - 앱 종료·긴급 잠금·수동 잠금 시 즉시 소멸하며, 유휴 타임아웃은 다음 `session_signer`/`session_status` 호출 시 검사해 제거한다.
+//   - 한도 초과·ETH 송금·`auto_trusted_only` 활성화 시 미신뢰 주소·반복 결제·에이전트 불일치 요청은 사람 승인으로 넘긴다.
 //   - 자율 승인도 `do_send_usdc`/`do_sign_x402`를 거쳐 긴급 잠금·단일/일일 한도·내역 기록이 동일하게 적용된다.
 
 use crate::i18n::ts;
@@ -55,8 +56,8 @@ fn within_auto_limit(token: &str, amount: U256, auto_limit: U256) -> bool {
     token == "USDC" && !auto_limit.is_zero() && amount <= auto_limit
 }
 
-/// 세션 키로 활성 계정의 서명자를 생성한다.
-/// 유휴 타임아웃 경과 시 세션을 잠그고 None을 반환하며, 성공 시 마지막 활동 시각을 갱신한다.
+/// 세션에 보관된 니모닉으로 현재 활성 계정의 서명자를 생성한다(세션은 지갑의 모든 파생 계정에 공통 적용).
+/// 호출 시점에 유휴 타임아웃이 지났으면 세션을 제거하고 None을 반환하며, 유효하면 마지막 활동 시각을 갱신한다.
 fn session_signer(state: &SessionKey, idle_secs: u64) -> Option<PrivateKeySigner> {
     let phrase = {
         let mut g = state.0.lock().ok()?;
@@ -114,7 +115,7 @@ pub(crate) struct SessionStatus {
     auto_limit: String,
 }
 
-/// 현재 세션 상태를 반환한다. 유휴 타임아웃 경과 시 잠그며, 단순 조회이므로 `last_active`는 갱신하지 않는다.
+/// 현재 세션 상태를 반환한다. 호출 시점에 유휴 타임아웃이 지났으면 세션을 제거하며, 단순 조회이므로 `last_active`는 갱신하지 않는다.
 #[tauri::command]
 pub(crate) fn session_status(session: tauri::State<'_, SessionKey>) -> SessionStatus {
     let settings = read_settings();
