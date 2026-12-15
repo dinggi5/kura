@@ -50,13 +50,13 @@ function comparison(agent: AgentTrust): { warn: boolean; text: string } {
 
 /** ERC-8004 대조 표시. 사칭·시빌 위험 때문에 자기신고 이름과 피드백 건수는 노출하지 않는다. */
 export function AgentTrustLines({ agent }: { agent: AgentTrust }) {
-  const gray = "mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--color-ink-300)]";
-  const amber = "mt-1.5 flex items-center gap-1.5 text-[11px] text-amber-600 dark:text-amber-500";
+  const neutral = "mt-2 flex items-center gap-1.5 text-sm text-ink-500";
+  const warnCls = "mt-2 flex items-center gap-1.5 text-sm text-danger text-center";
 
   if (!agent.registered) {
     return (
-      <p className={amber}>
-        <AlertTriangle size={11} className="shrink-0" />
+      <p className={warnCls}>
+        <AlertTriangle size={12} className="shrink-0" />
         {t(
           `온체인에 없는 에이전트 번호예요 · #${agent.agent_id}`,
           `No agent #${agent.agent_id} exists on-chain`,
@@ -70,8 +70,8 @@ export function AgentTrustLines({ agent }: { agent: AgentTrust }) {
   const domainCompared = agent.domain_check === "match" || agent.domain_check === "differs";
   return (
     <>
-      <p className={cn(gray, "max-w-full break-all text-center")}>
-        <Fingerprint size={11} className="shrink-0" />
+      <p className={cn(neutral, "max-w-full break-all text-center")}>
+        <Fingerprint size={12} className="shrink-0" />
         <span>
           {t("온체인 기재", "On-chain record")} · #{agent.agent_id}
           {domainCompared && agent.uri_domain && ` · ${agent.uri_domain}`}
@@ -79,8 +79,8 @@ export function AgentTrustLines({ agent }: { agent: AgentTrust }) {
         </span>
       </p>
       {cmp.warn && (
-        <p className={amber}>
-          <AlertTriangle size={11} className="shrink-0" />
+        <p className={warnCls}>
+          <AlertTriangle size={12} className="shrink-0" />
           {cmp.text}
         </p>
       )}

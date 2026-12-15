@@ -8,6 +8,7 @@ import { fmtExact } from "@/lib/format";
 import type { ChainLimits, Settings } from "@/lib/types";
 import { cardBase, enter, inputBase, Switch } from "@/components/ui";
 import { chooseLang, lang, t, type Lang } from "@/lib/i18n";
+import { isWindow } from "@/lib/win";
 
 export const RPC_CUSTOM = "__custom__";
 
@@ -109,26 +110,25 @@ export function Section({
     <motion.section
       {...enter}
       transition={{ ...enter.transition, delay }}
-      className={cn(cardBase, "px-6 py-5")}
+      className={cn(!isWindow && cn(cardBase, "px-5 py-5"))}
     >
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-2">
         {icon}
-        <span className="text-[13px] tracking-tight">{title}</span>
-        {badge && (
-          <span className="ml-auto text-[11px] text-[var(--color-ink-300)]">{badge}</span>
-        )}
+        <h2 className="text-md font-semibold tracking-tight text-ink-900">{title}</h2>
+        {badge && <span className="ml-auto text-sm text-ink-500">{badge}</span>}
       </div>
       <div className="mt-3">{children}</div>
     </motion.section>
   );
 }
 
+/** 구분선 없이 여백과 색면 위계로만 행을 묶는 그룹 컨테이너. */
 export function RowGroup({ children }: { children: ReactNode }) {
   return (
     <div
       className={cn(
-        "mt-4 rounded-[var(--radius-card)] border border-[var(--color-ivory-300)] dark:border-[var(--color-night-700)]",
-        "divide-y divide-[var(--color-ivory-300)] dark:divide-[var(--color-night-700)]",
+        "mt-4 flex flex-col gap-1 p-1.5",
+        isWindow ? "rounded-[var(--radius-card)] bg-surface" : "rounded-[var(--radius-control)] bg-bg",
       )}
     >
       {children}
@@ -148,10 +148,10 @@ export function ToggleRow({
   onToggle: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between px-4 py-3.5">
+    <div className="flex items-center justify-between px-3.5 py-3">
       <div className="min-w-0 pr-3">
-        <p className="text-[13px] tracking-tight">{title}</p>
-        <p className="mt-0.5 text-[11px] leading-snug text-[var(--color-ink-300)]">{desc}</p>
+        <p className="text-md font-medium tracking-tight text-ink-900">{title}</p>
+        <p className="mt-0.5 text-sm leading-snug text-ink-500">{desc}</p>
       </div>
       <Switch checked={checked} onToggle={onToggle} label={title} />
     </div>
@@ -175,15 +175,10 @@ export function LanguageRow({ dirty }: { dirty: boolean }) {
   }
 
   return (
-    <div className="flex items-center justify-between px-4 py-3.5">
+    <div className="flex items-center justify-between px-3.5 py-3">
       <div className="min-w-0 pr-3">
-        <p className="text-[13px] tracking-tight">{t("언어", "Language")}</p>
-        <p
-          className={cn(
-            "mt-0.5 text-[11px] leading-snug",
-            failed ? "text-red-500/90" : "text-[var(--color-ink-300)]",
-          )}
-        >
+        <p className="text-md font-medium tracking-tight text-ink-900">{t("언어", "Language")}</p>
+        <p className={cn("mt-0.5 text-sm leading-snug", failed ? "text-danger" : "text-ink-500")}>
           {failed
             ? t("언어를 저장하지 못했어요. 그대로 뒀어요.", "Couldn't save the language, so nothing changed.")
             : dirty
@@ -194,7 +189,12 @@ export function LanguageRow({ dirty }: { dirty: boolean }) {
               : t("고르면 창이 새 언어로 다시 열려요.", "Picking one reopens the window in that language.")}
         </p>
       </div>
-      <div className="shrink-0 flex gap-1 p-1 rounded-[var(--radius-pill)] bg-[var(--color-ivory-200)] dark:bg-[var(--color-night-900)]">
+      <div
+        className={cn(
+          "shrink-0 flex gap-1 p-1 rounded-[var(--radius-pill)]",
+          isWindow ? "bg-bg" : "bg-surface",
+        )}
+      >
         {(
           [
             { code: "ko", label: "한국어" },
@@ -208,12 +208,12 @@ export function LanguageRow({ dirty }: { dirty: boolean }) {
             aria-pressed={o.code === current}
             disabled={dirty}
             className={cn(
-              "h-7 px-3 rounded-[var(--radius-pill)] text-[12px] tracking-tight",
+              "h-7 px-3 rounded-[var(--radius-pill)] text-sm tracking-tight",
               "transition-colors duration-[var(--duration-base)]",
               "disabled:opacity-40 disabled:cursor-not-allowed",
               o.code === current
-                ? "bg-[var(--color-ivory-50)] dark:bg-[var(--color-night-700)] text-[var(--color-ink-900)] dark:text-[#E8E5DD] shadow-[var(--shadow-soft)]"
-                : "text-[var(--color-ink-500)] hover:text-[var(--color-ink-700)]",
+                ? "bg-ok-tint text-ok font-medium"
+                : "text-ink-500 hover:text-ink-900",
             )}
           >
             {o.label}
@@ -239,17 +239,17 @@ export function UnitInput({
 }) {
   return (
     <label className="block">
-      <span className="text-[11px] text-[var(--color-ink-500)]">{label}</span>
+      <span className="text-sm text-ink-500">{label}</span>
       <span className="relative block mt-1.5">
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
           inputMode={intOnly ? "numeric" : "decimal"}
-          className={cn(inputBase, "num text-[14px] pr-14")}
+          className={cn(inputBase, "num text-md pr-14")}
         />
         <span
           aria-hidden
-          className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] text-[var(--color-ink-300)]"
+          className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-300"
         >
           {unit}
         </span>
@@ -275,10 +275,16 @@ export function LimitGroup({
 }) {
   const used = fmtExact(usedToday);
   return (
-    <div className="rounded-[var(--radius-card)] border border-[var(--color-ivory-300)] dark:border-[var(--color-night-700)] px-4 py-4">
+    <div
+      className={cn(
+        isWindow
+          ? "rounded-[var(--radius-card)] bg-surface px-5 py-4"
+          : "rounded-[var(--radius-control)] bg-bg px-4 py-4",
+      )}
+    >
       <div className="flex items-center justify-between">
-        <span className="text-[13px] tracking-tight">{token}</span>
-        <span className="text-[11px] text-[var(--color-ink-300)] num">
+        <span className="text-md font-medium tracking-tight text-ink-900">{token}</span>
+        <span className="text-sm text-ink-500 num">
           {t(`오늘 ${used} 사용`, `${used} used today`)}
         </span>
       </div>

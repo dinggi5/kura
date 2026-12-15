@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="144" height="44" viewBox="0 0 144 44" role="img" aria-label="View Roadmap">
   <title>View Roadmap</title>
-  <rect x="0.75" y="0.75" width="142.5" height="42.5" rx="10.5" fill="#FFFFFF" stroke="#D8D8D2" stroke-width="1.5"/>
-  <text x="72" y="26.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600" fill="#1A1A19">View Roadmap</text>
+  <rect x="0.75" y="0.75" width="142.5" height="42.5" rx="11.25" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1.5"/>
+  <text x="72" y="26.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600" fill="#1D1D1F">View Roadmap</text>
 </svg>
