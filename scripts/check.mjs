@@ -1,10 +1,6 @@
 #!/usr/bin/env node
-// 저장소 전체 검사 한 줄 — `npm run check` (`--lint` / `--test` 모드 지원)
-//
-// 핵심 문서 링크·앵커·마크다운 → 프런트 빌드(tsc · vite build) →
-// kura-mcp(clippy --locked · test --locked) → 사이드카·mcpb 최신화 →
-// src-tauri(clippy --locked · test --locked)
-// (디자인 규칙 자동 검사는 0.6 디자인 시스템 개편 시 활성화)
+// 저장소 전체 검사 — `npm run check` (`--lint` / `--test` 모드 지원)
+// 핵심 문서 → 프런트 빌드 → kura-mcp(clippy/test) → 사이드카·mcpb → src-tauri(clippy/test)
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -164,8 +160,7 @@ if (!lintOnly) {
   run("cargo", ["test", "--locked", "--quiet"], { cwd: mcpDir });
 }
 
-// build-sidecars.sh · build-mcpb.sh 자체가 소스 mtime·바이트 신선도 검사를 수행하므로
-// 오래된 바이너리를 그대로 통과시키지 않고 최신이면 재컴파일을 생략한다.
+// build-sidecars.sh · build-mcpb.sh 가 신선도 검사를 수행하므로 최신이면 재컴파일을 생략한다.
 step("사이드카 및 .mcpb 확장 검증");
 run("bash", [path.join(root, "scripts", "build-sidecars.sh")]);
 run("bash", [path.join(root, "scripts", "build-mcpb.sh")]);

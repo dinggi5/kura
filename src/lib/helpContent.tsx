@@ -1,21 +1,16 @@
-// 도움말 콘텐츠 — 인앱 도움말 화면(HelpScreen)과 첫 실행 환영 투어(WelcomeTour)가 공유하는 한 벌.
-// "사람 말로" 원칙: 전문용어 최소화, 처음 켠 사람이 바로 이해하게.
-//
-// 두 언어를 한 섹션 안에 나란히 둔다 — 문서 성격의 글이라 한쪽만 고치면 금세 어긋난다.
-// 번역이 아니라 **같은 말을 그 언어로** 쓴다: 영어 쪽도 짧은 문장, 조용한 톤, 느낌표 없이.
+// 인앱 도움말(HelpScreen)과 환영 투어(WelcomeTour)가 공유하는 도움말 본문.
+// 두 언어의 내용이 어긋나지 않도록 섹션마다 나란히 둔다.
 
 import { ArrowDownLeft, Bot, Compass, KeyRound, Plug, ShieldCheck, Stamp } from "lucide-react";
 
 import { t } from "./i18n";
 
-/** 배포 문서·정확한 설정값이 있는 곳. 공개 저장소라 누구나 열린다. */
 export const GITHUB_URL = "https://github.com/dinggi5/kura";
 
 export type HelpSection = {
   id: string;
   icon: React.ReactNode;
   title: string;
-  /** 도움말 화면·투어에 그대로 들어가는 본문. */
   body: React.ReactNode;
 };
 

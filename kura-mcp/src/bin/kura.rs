@@ -1,12 +1,5 @@
-// Kura CLI 어댑터 — 터미널/스크립트에서 로컬 지갑을 다룬다.
-//
-// 코어 설계 `[Rust 코어] ← MCP / CLI / App Intents` 의 CLI 자리. MCP 서버(main.rs)와 **같은 lib**
-// (kura_mcp::{wallet, flow, payment, chain})을 공유하므로 결제·보안 로직이 한 벌이다(분기 없음).
-//
-// 핵심 보안: 비밀번호는 절대 CLI/인자로 받지 않는다. 결제(pay/fetch)는 지갑 앱(GUI)이 팝업으로
-// 사람 승인을 받아야만 실행된다. 한도·긴급잠금·신뢰 주소는 앱이 강제한다.
-//
-// 읽기 명령(status/balance/history)은 비번 없이 즉시. 결제 명령은 GUI 승인을 최대 5분 기다린다.
+// Kura CLI 어댑터. MCP 서버와 `kura_mcp` 코어 모듈을 공유한다.
+// 비밀번호는 인자로 받지 않으며, 결제 명령은 GUI 파일 IPC 승인을 거쳐 실행한다.
 
 use std::collections::HashMap;
 use std::process::ExitCode;
@@ -75,19 +68,19 @@ approve it in the wallet app (it waits up to 5 minutes; automatic approval happe
 the limit you set if you turned autopay on), and the app enforces the per-payment and daily
 limits, the emergency lock, and trusted addresses.";
 
-/// 도움말은 사람이 읽는 화면이라 언어를 탄다. 상수는 두 벌로 두고 여기서 고른다.
+/// 현재 언어에 맞는 도움말 문자열을 반환한다.
 fn help() -> &'static str {
     ts!(HELP_KO, HELP_EN)
 }
 
-/// 파싱된 명령줄 — 전역 플래그 + 위치 인자 + 값 옵션.
+/// 파싱된 CLI 인자.
 struct Cli {
     json: bool,
     positionals: Vec<String>,
     opts: HashMap<String, String>,
 }
 
-/// 값을 받는 옵션들(`--key value` 또는 `--key=value`). 나머지 `--flag` 는 불리언.
+/// 값을 받는 옵션 목록(`--key value` 또는 `--key=value`).
 const VALUE_OPTS: [&str; 6] = ["token", "memo", "limit", "agent", "method", "data"];
 
 enum Parsed {
@@ -97,8 +90,7 @@ enum Parsed {
     Error(String),
 }
 
-/// 인자를 파싱한다. `--help`/`--version` 은 어디에 있어도 즉시 처리. `--key value` 와
-/// `--key=value` 둘 다 지원. 알 수 없는 옵션은 오류(오타를 조용히 삼키지 않게).
+/// 명령줄 인자를 파싱한다(`-h`/`--help`·`-V`/`--version` 즉시 처리, 미정의 옵션 거부).
 fn parse(args: &[String]) -> Parsed {
     let mut cli = Cli {
         json: false,
@@ -114,7 +106,6 @@ fn parse(args: &[String]) -> Parsed {
             "--json" => cli.json = true,
             _ if a.starts_with("--") => {
                 let body = &a[2..];
-                // --key=value 형태.
                 if let Some((k, v)) = body.split_once('=') {
                     if !VALUE_OPTS.contains(&k) {
                         return Parsed::Error(tf!(
@@ -124,9 +115,7 @@ fn parse(args: &[String]) -> Parsed {
                     }
                     cli.opts.insert(k.to_string(), v.to_string());
                 } else if VALUE_OPTS.contains(&body) {
-                    // --key value 형태: 다음 인자가 값. 값이 옵션처럼(--) 시작하면 값 누락으로 본다
-                    // (예: `--memo --json` 이 --json 을 memo 로 삼키는 실수 방지). 의도적으로 --로
-                    // 시작하는 값을 주려면 `--key=값` 형태를 쓴다.
+                    // `--`로 시작하는 다음 토큰은 값 누락으로 거부한다(`--key=값` 형식 사용).
                     match args.get(i + 1) {
                         Some(v) if !v.starts_with("--") => {
                             cli.opts.insert(body.to_string(), v.clone());
@@ -174,8 +163,7 @@ async fn main() -> ExitCode {
         println!("{}", help());
         return ExitCode::SUCCESS;
     }
-    // 잘못된 KURA_CHAIN_ID 면 어떤 출력보다 먼저 즉시 종료한다(부분 출력 방지 — 검증은 active_chain
-    // 안에 있고 lazy 라서, 명시적으로 한 번 당겨 fail-fast 시킨다).
+    // 잘못된 `KURA_CHAIN_ID`를 출력 전에 즉시 검증한다(`active_chain`은 지연 호출).
     let _ = active_chain();
     if kura_mcp::chain::fell_back_from_legacy_arc() {
         eprintln!(
@@ -188,9 +176,7 @@ async fn main() -> ExitCode {
     }
     let rest = &cli.positionals[cli.positionals.len().min(1)..];
 
-    // 결제 명령은 성공 여부(bool)를 돌려준다. 읽기 명령은 성공하면 true.
-    // ⚠️ stdout 출력 뒤 process::exit 를 쓰지 않는다 — 그러면 파이프/리다이렉트 시 버퍼가 flush 안
-    //    돼 결과가 유실될 수 있다. main 이 ExitCode 를 정상 반환하면 런타임이 stdout 을 flush 한다.
+    // 파이프 출력 시 stdout 버퍼 flush를 보장하기 위해 `process::exit` 대신 `ExitCode`를 반환한다.
     let result: Result<bool, String> = match cmd {
         "status" => cmd_status(&cli).await.map(|_| true),
         "balance" | "balances" => cmd_balance(&cli).await.map(|_| true),
@@ -208,7 +194,7 @@ async fn main() -> ExitCode {
 
     match result {
         Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE, // 결제 거부/실패 — 출력은 이미 했고 정상 리턴이라 flush 보장
+        Ok(false) => ExitCode::FAILURE, // 결제 거부·실패
         Err(msg) => {
             eprintln!("{msg}");
             ExitCode::FAILURE
@@ -216,7 +202,7 @@ async fn main() -> ExitCode {
     }
 }
 
-// ── 읽기 명령 (비번 불필요, 즉시) ───────────────────────────────────────────
+// --- 읽기 명령 ---
 
 async fn cmd_status(cli: &Cli) -> Result<(), String> {
     let s = wallet::wallet_status()?;
@@ -238,7 +224,7 @@ async fn cmd_status(cli: &Cli) -> Result<(), String> {
     println!("{}", tf!("지갑      {state}", "Wallet    {state}"));
     if let Some(addr) = &s.address {
         println!("{}", tf!("주소      {addr}", "Address   {addr}"));
-        // 계정이 둘 이상일 때만 어느 계정인지 말한다 — 하나뿐이면 말할 게 없다.
+        // 계정이 둘 이상일 때만 활성 계정 정보를 표시한다.
         if s.accounts.len() > 1 {
             let label = s
                 .accounts
@@ -319,7 +305,7 @@ async fn cmd_balance(cli: &Cli) -> Result<(), String> {
 }
 
 async fn cmd_history(cli: &Cli) -> Result<(), String> {
-    // 상한 없음 — 200건을 넘친 기록도 보관 파일에 남는다(예전엔 200 으로 클램프했다).
+    // 보관 파일까지 조회하므로 상한을 두지 않는다.
     let limit = match cli.opts.get("limit") {
         Some(v) => v.parse::<usize>().map_err(|_| {
             tf!(
@@ -343,13 +329,13 @@ async fn cmd_history(cli: &Cli) -> Result<(), String> {
     }
     let now = now_secs();
     for e in &list {
-        // 정산된 x402 는 정산 tx, 그 외는 detail(보통 tx 해시)을 증빙으로 보여준다.
+        // 정산된 x402는 `settle_tx`, 그 외는 `detail`을 트랜잭션 증빙으로 표시한다.
         let hash = if !e.settle_tx.is_empty() {
             &e.settle_tx
         } else {
             &e.detail
         };
-        // 받음은 상대가 보낸 사람이라 화살표가 반대다. 컨트랙트 내부 전송이면 보낸 주소를 모른다.
+        // 입금(`received`)은 보낸 주소를 역방향 화살표로 표시한다.
         let counterpart = if e.status == "received" {
             if e.to.is_empty() {
                 format!("← {}", ts!("컨트랙트", "a contract"))
@@ -375,9 +361,9 @@ async fn cmd_history(cli: &Cli) -> Result<(), String> {
     Ok(())
 }
 
-// ── 결제 명령 (지갑 앱 승인 필요, 최대 5분 대기) ────────────────────────────
+// --- 결제 명령 ---
 
-/// 반환: 결제 성공(approved) 여부. 거부/실패면 false → main 이 종료코드 1.
+/// 송금을 요청하고 승인(`approved`) 여부를 반환한다.
 async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> {
     let to = rest.first().ok_or_else(|| {
         ts!(
@@ -397,16 +383,12 @@ async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> {
     let memo = cli.opts.get("memo").map(String::as_str).unwrap_or("");
     let agent_id = agent_opt(cli)?;
 
-    // 「기다리는 중」은 **요청이 실제로 나간 뒤** 찍는다. 예전엔 이 줄이 먼저라,
-    // 토큰이 틀렸거나 앱이 꺼져 있어 요청이 나가지도 않았는데 기다린다고 말했다.
+    // 요청 파일이 실제로 작성된 뒤 대기 안내를 출력한다.
     let quiet = cli.json;
     let out = flow::run_payment(token, to, amount, memo, agent_id, || {
         if !quiet {
-            // 🔴 `println!` 을 쓰면 안 된다. 이 콜백은 **요청 파일을 이미
-            // 만든 뒤**에 불린다 — stdout 이 닫혀 있으면(`kura pay … | head -1`) println! 이
-            // 패닉하고, 그 되감기가 await_result·cancel_request 를 건너뛰어 **요청 파일이 고아로
-            // 남는다**. MCP 의 `has_pending()` 은 파일 존재만 보므로 그 뒤 모든 결제가 막힌다.
-            // 실패해도 무시하는 쓰기로 바꾼다 — 안내 한 줄 때문에 지갑이 잠기면 안 된다.
+            // 요청 파일 생성 후 호출되므로 파이프 종료 시 패닉으로 취소 가드를 건너뛰어
+            // 고아 요청이 남지 않도록 `println!` 대신 오류를 무시하는 `writeln!`을 사용한다.
             use std::io::Write;
             let _ = writeln!(
                 std::io::stdout(),
@@ -455,7 +437,7 @@ async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> {
                 "{}",
                 ts!("✗ 사용자가 거부했어요.", "✗ The user rejected it.")
             ),
-            // 🔴 나갔는지 모른다 — 「실패」로 찍으면 사람이 다시 보낸다. tx 를 먼저 보여 준다.
+            // 전송 여부 불명 시 재송금을 막기 위해 실패와 구분해 tx를 먼저 안내한다.
             "unknown" => {
                 eprintln!(
                     "{}",
@@ -488,12 +470,11 @@ async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> {
             ),
         }
     }
-    // 거부/실패는 종료코드 1(json/사람 모드 동일). process::exit 대신 bool 을 올려 main 이 정상
-    // 반환하게 한다 — stdout 이 flush 되도록(파이프에서도 결과 유실 없음).
+    // 거부·실패는 `false`를 반환해 `main`이 stdout flush 후 종료코드 1로 종료하게 한다.
     Ok(success)
 }
 
-/// 반환: 성공 여부(결제 불필요로 콘텐츠 수신 또는 결제·정산 완료). 거부/실패/정산실패면 false.
+/// x402 리소스를 가져오고 성공(미결제 수신 또는 정산 완료) 여부를 반환한다.
 async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
     let url = rest.first().ok_or_else(|| {
         ts!(
@@ -503,9 +484,8 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
         .to_string()
     })?;
     let memo = cli.opts.get("memo").map(String::as_str);
-    // --agent N: 상대의 ERC-8004 번호(선택). 주면 온체인 기록과 대조해 사실 한 줄을 덧붙인다.
     let agent_id = agent_opt(cli)?;
-    // --method / --data. 못 읽으면 아무것도 보내기 전에 멈춘다.
+    // 전송 전에 `--method`·`--data`를 검증한다.
     let data = match cli.opts.get("data") {
         Some(d) => Some(serde_json::from_str::<serde_json::Value>(d).map_err(|e| {
             tf!(
@@ -532,8 +512,7 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
     }
     let res = flow::run_x402(url, &request, memo, agent_id).await?;
     let (agent, agent_note, out) = (res.agent, res.agent_note, res.outcome);
-    // 성공 = 결제 불필요(콘텐츠 받음) 또는 결제·정산까지 완료. 거부/실패/정산실패는 종료코드 1.
-    // **신원 조회 결과는 성공 판정에 넣지 않는다** — 사실을 보여줄 뿐 결제를 막지 않는다.
+    // 에이전트 조회 결과는 정보 표시용이며 종료코드 판정에 영향을 주지 않는다.
     let success = matches!(
         out,
         X402Outcome::NotPaid { .. } | X402Outcome::Paid { ok: true, .. }
@@ -582,7 +561,7 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
                     );
                 }
             }
-            // 🔴 서명한 결제 인가를 보냈는데 응답을 못 받은 갈래 — 정산 여부 불명.
+            // 서명 전송 후 무응답(정산 여부 불명).
             X402Outcome::PaidNoContent { reason: _, notice } => {
                 eprintln!(
                     "{}",
@@ -624,7 +603,7 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
                     );
                 }
                 println!("{}", tf!("  리소스  {resource}", "  resource  {resource}"));
-                // 판매자가 증빙에 적은 정산 tx — 지갑이 확인한 값이 아니라 그렇게 적는다.
+                // 판매자 증빙에 기재된 정산 tx(온체인 미검증).
                 if !settlement_tx.is_empty() {
                     println!(
                         "{}",
@@ -639,7 +618,7 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
                     );
                 }
                 if !settlement.is_empty() {
-                    // settlement 은 base64(ASCII) → 바이트 슬라이스 안전. 앞부분만 미리보기.
+                    // settlement는 base64(ASCII)이므로 바이트 슬라이스가 안전하다.
                     println!(
                         "{}",
                         tf!(
@@ -659,8 +638,7 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
     Ok(success)
 }
 
-/// X402Outcome → MCP 와 동일한 JSON 형태(스크립트가 두 어댑터를 같게 다루게).
-/// ERC-8004 대조를 사람이 읽을 한 줄로. **판정하지 않는다** — 일치/다름/모름만.
+/// ERC-8004 대조 결과를 한 줄 요약으로 포맷한다(안전 판정 없이 사실만 표시).
 fn agent_line(a: &AgentTrust) -> String {
     if !a.registered {
         return tf!(
@@ -675,8 +653,7 @@ fn agent_line(a: &AgentTrust) -> String {
         "unset" => ts!("등록 지갑 없음", "no wallet on record"),
         _ => ts!("등록 지갑 모름", "wallet unknown"),
     };
-    // 대조할 도메인이 **아예 없는** 경우(직접 송금 — 요청 URL 이라는 게 없다)엔 그 칸을 안 쓴다.
-    // "모름"을 찍으면 「알아보려다 실패했다」로 읽히는데, 여기선 알아볼 대상 자체가 없다.
+    // 요청 URL이 없는 직접 송금에서는 도메인 대조 항목을 생략한다.
     if a.resource_domain.trim().is_empty() {
         return tf!("에이전트 #{} · {}", "Agent #{} · {}", a.agent_id, w);
     }
@@ -694,8 +671,7 @@ fn agent_line(a: &AgentTrust) -> String {
     )
 }
 
-/// `--agent N` 파싱 (pay·fetch 공용). 숫자가 아니면 **조용히 무시하지 않고** 바로 알린다 —
-/// 오타가 "조회 안 함"으로 묻히면 사용자는 대조가 된 줄 안다.
+/// `--agent` 옵션을 정수로 파싱한다(오타가 미조회로 묻히지 않도록 즉시 오류 반환).
 fn agent_opt(cli: &Cli) -> Result<Option<u64>, String> {
     match cli.opts.get("agent") {
         Some(v) => Ok(Some(v.trim().parse::<u64>().map_err(|_| {
@@ -720,10 +696,10 @@ fn x402_json(out: &X402Outcome, agent: Option<&AgentTrust>, agent_note: &str) ->
 }
 
 fn x402_outcome_json(out: &X402Outcome) -> serde_json::Value {
-    out.to_json() // MCP 와 같은 모양 — 한 곳(flow)에서 만든다.
+    out.to_json()
 }
 
-// ── 표시 헬퍼 (순수 함수 — 테스트됨) ────────────────────────────────────────
+// --- 표시 헬퍼 ---
 
 fn print_json<T: serde::Serialize>(v: &T) -> Result<(), String> {
     let s = serde_json::to_string_pretty(v)
@@ -739,7 +715,7 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// 활성 체인의 사람용 라벨. 메인넷은 실제 자금임을 강조한다.
+/// 체인 ID에 대응하는 표시 라벨을 반환한다.
 fn network_label_for(chain_id: u64) -> String {
     match chain_id {
         84_532 => ts!("Base Sepolia (테스트넷)", "Base Sepolia (testnet)").into(),
@@ -748,10 +724,7 @@ fn network_label_for(chain_id: u64) -> String {
     }
 }
 
-/// 내역 status 코드를 사람 말로.
-///
-/// `rel_time` 과 같은 이유로 언어를 인자로 받는다 — 테스트가 값으로 검증하는 순수 함수라,
-/// 전역 언어를 읽으면 사용자가 앱을 영어로 바꾼 순간 `cargo test` 가 깨진다.
+/// 내역 `status` 코드를 지정 언어 라벨로 변환한다(테스트 결정성을 위해 언어를 인자로 받음).
 fn status_label(status: &str, lang: Lang) -> &str {
     let (ko, en) = match status {
         "sent" => ("보냄", "sent"),
@@ -762,10 +735,9 @@ fn status_label(status: &str, lang: Lang) -> &str {
         "settle_failed" => ("정산실패", "settlement failed"),
         "unknown" => ("확인 필요", "unconfirmed"),
         "received" => ("받음", "received"),
-        // 지갑 앱이 체인에서 결말을 확인한 뒤 적는 둘.
         "reverted" => ("되돌려짐", "reverted"),
         "expired" => ("만료(안 나감)", "expired (not paid)"),
-        // 모르는 코드는 그대로 — 새 status 가 생겨도 원문이 보이는 편이 낫다(옛 status_ko 와 같다).
+        // 미정의 상태 코드는 원문을 그대로 표시한다.
         other => return other,
     };
     match lang {
@@ -774,8 +746,7 @@ fn status_label(status: &str, lang: Lang) -> &str {
     }
 }
 
-/// 사람용 금액 표시 — 소수점 뒤 꼬리 0 을 정리한다("0.000000"→"0", "1.50"→"1.5").
-/// JSON 출력엔 쓰지 않는다(MCP 와 동일한 raw 값 유지).
+/// 사람 표시용 소수점 끝 0 제거(JSON 출력에는 raw 값 유지).
 fn trim_zeros(s: &str) -> String {
     if !s.contains('.') {
         return s.to_string();
@@ -788,7 +759,7 @@ fn trim_zeros(s: &str) -> String {
     }
 }
 
-/// 0x주소/해시를 0x1234…abcd 로 줄인다. 짧으면 그대로, 비었으면 "-".
+/// 0x 주소·해시를 앞 6자·뒤 4자로 축약한다.
 fn shorten(s: &str) -> String {
     let s = s.trim();
     if s.is_empty() {
@@ -800,10 +771,7 @@ fn shorten(s: &str) -> String {
     format!("{}…{}", &s[..6], &s[s.len() - 4..])
 }
 
-/// now-ts 를 사람용 상대 시간으로(달력 변환 불필요 — 타임존 함정 회피). 미래면 "방금".
-///
-/// 언어를 전역에서 읽지 않고 **인자로 받는다** — 이 함수는 테스트가 값으로 검증하는
-/// 순수 함수라, 전역을 보면 테스트 결과가 사용자의 settings.json 에 좌우된다.
+/// `now - ts`를 상대 시간 문자열로 변환한다(테스트 결정성을 위해 언어를 인자로 받음).
 fn rel_time(now: u64, ts: u64, lang: Lang) -> String {
     let d = now.saturating_sub(ts);
     match lang {
@@ -836,8 +804,7 @@ fn rel_time(now: u64, ts: u64, lang: Lang) -> String {
 mod tests {
     use super::*;
 
-    /// 서명한 인가를 보낸 뒤 응답을 못 받거나 정산 실패로 끝났으면 재시도를 막기 위해
-    /// `payment: "unknown"`, `paid: true` 를 유지한다.
+    /// 무응답(`PaidNoContent`)과 정산 실패 응답에서 `payment: "unknown"`, `paid: true`를 유지한다.
     #[test]
     fn unknown_and_settlement_failure_keep_paid_guard() {
         let no_content = x402_outcome_json(&X402Outcome::PaidNoContent {
@@ -880,7 +847,6 @@ mod tests {
 
     #[test]
     fn parse_value_opts_both_forms() {
-        // --key value 와 --key=value 가 같게 파싱된다.
         let a = vec![
             "pay".into(),
             "0xabc".into(),
@@ -914,15 +880,13 @@ mod tests {
         assert!(matches!(parse(&["-h".into()]), Parsed::Help));
         assert!(matches!(parse(&["--version".into()]), Parsed::Version));
         assert!(matches!(parse(&["-V".into()]), Parsed::Version));
-        // 하위명령보다 우선.
         assert!(matches!(
             parse(&["pay".into(), "--help".into()]),
             Parsed::Help
         ));
     }
 
-    /// `--agent` 는 값을 받는 옵션이다 — VALUE_OPTS 에 없으면 두 형태 모두 "알 수 없는 옵션"
-    /// 으로 튕겨서, 사용법에 적어 둔 명령이 통째로 죽는다(실제로 죽어 있었다).
+    /// `--agent` 옵션이 공백·`=` 두 형식 모두 파싱되는지 검증한다.
     #[test]
     fn parse_agent_option_both_forms() {
         for a in [
@@ -947,7 +911,6 @@ mod tests {
 
     #[test]
     fn parse_missing_value_errors() {
-        // --token 이 마지막이라 값이 없음.
         assert!(matches!(
             parse(&["pay".into(), "--token".into()]),
             Parsed::Error(_)
@@ -956,7 +919,7 @@ mod tests {
 
     #[test]
     fn parse_value_opt_rejects_dashed_next() {
-        // `--memo --json` 은 --json 을 memo 로 삼키지 않고 값 누락 오류로 본다.
+        // `--`로 시작하는 다음 인자는 값 누락으로 거부하고 `--key=값`만 허용한다.
         let a = vec![
             "pay".into(),
             "a".into(),
@@ -965,7 +928,6 @@ mod tests {
             "--json".into(),
         ];
         assert!(matches!(parse(&a), Parsed::Error(_)));
-        // 의도적 --값은 = 형태로 허용.
         match parse(&["pay".into(), "a".into(), "1".into(), "--memo=--keep".into()]) {
             Parsed::Run(c) => assert_eq!(c.opts.get("memo").unwrap(), "--keep"),
             _ => panic!("Run"),
@@ -978,7 +940,7 @@ mod tests {
         assert_eq!(trim_zeros("0.000000"), "0");
         assert_eq!(trim_zeros("19.920000"), "19.92");
         assert_eq!(trim_zeros("1.50"), "1.5");
-        assert_eq!(trim_zeros("100"), "100"); // 소수점 없으면 그대로
+        assert_eq!(trim_zeros("100"), "100");
         assert_eq!(trim_zeros("0"), "0");
     }
 
@@ -995,12 +957,11 @@ mod tests {
     #[test]
     fn rel_time_buckets() {
         assert_eq!(rel_time(1000, 1000, Lang::Ko), "방금");
-        assert_eq!(rel_time(1000, 970, Lang::Ko), "방금"); // 30초
-        assert_eq!(rel_time(1000, 880, Lang::Ko), "2분 전"); // 120초
-        assert_eq!(rel_time(10_000, 2_800, Lang::Ko), "2시간 전"); // 7200초
-        assert_eq!(rel_time(200_000, 27_200, Lang::Ko), "2일 전"); // 172800초
-        assert_eq!(rel_time(1000, 2000, Lang::Ko), "방금"); // 미래(시계 역전)도 방금
-                                                            // 영어도 같은 경계로 갈린다.
+        assert_eq!(rel_time(1000, 970, Lang::Ko), "방금");
+        assert_eq!(rel_time(1000, 880, Lang::Ko), "2분 전");
+        assert_eq!(rel_time(10_000, 2_800, Lang::Ko), "2시간 전");
+        assert_eq!(rel_time(200_000, 27_200, Lang::Ko), "2일 전");
+        assert_eq!(rel_time(1000, 2000, Lang::Ko), "방금");
         assert_eq!(rel_time(1000, 1000, Lang::En), "just now");
         assert_eq!(rel_time(1000, 880, Lang::En), "2m ago");
         assert_eq!(rel_time(10_000, 2_800, Lang::En), "2h ago");
@@ -1013,7 +974,6 @@ mod tests {
         assert_eq!(status_label("settled", Lang::Ko), "정산됨");
         assert_eq!(status_label("sent", Lang::En), "sent");
         assert_eq!(status_label("settle_failed", Lang::En), "settlement failed");
-        // 모르는 코드는 그대로 통과한다(언어와 무관).
         assert_eq!(status_label("weird", Lang::Ko), "weird");
         assert_eq!(status_label("weird", Lang::En), "weird");
     }

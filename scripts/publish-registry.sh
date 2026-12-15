@@ -1,17 +1,11 @@
 #!/usr/bin/env bash
-# MCP 공식 레지스트리 발행.
+# MCP 공식 레지스트리 발행 (release.sh --publish 완료 후 실행).
 #
-#   ./scripts/publish-registry.sh            → server.json 갱신 + 검증 + 발행
-#   ./scripts/publish-registry.sh --dry-run  → 발행만 빼고 전부 (로그인 불필요)
+#   ./scripts/publish-registry.sh            server.json 갱신 + 검증 + 발행
+#   ./scripts/publish-registry.sh --dry-run  발행 제외 검증만 수행
 #
-# server.json 은 릴리스된 .mcpb 를 가리킨다 — 로컬 빌드물이 아니라 **GitHub 릴리스에
-# 실제로 올라간 자산**을 내려받아 sha256 을 계산한다. 클라이언트가 받게 될 바로 그
-# 바이트를 재는 것이고, 로컬에 뭐가 남아 있든 결과가 갈릴 수 없다.
-#
-# 순서: 릴리스(release.sh --publish)가 끝난 뒤에 돌린다. 자산이 없으면 여기서 죽는다.
-# 발행 계정: 네임스페이스 io.github.dinggi5 는 GitHub 로그인(dinggi5)으로 증명한다.
-# 로그인은 **이 스크립트가 발행 직전에 직접** 한다 — 토큰 수명이 5분뿐이라
-# 사람이 먼저 로그인해 두면 그사이 다른 걸 하다 만료된다.
+# 로컬 산출물이 아니라 GitHub 릴리스에 올라간 .mcpb 를 내려받아 sha256 을 계산한다.
+# 레지스트리 토큰 수명이 5분이므로 발행 직전에 스크립트가 직접 로그인을 수행한다.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -20,8 +14,7 @@ ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
 die()  { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
-# 발행은 취소 불가능한 원격 부작용이다 — 오타난 플래그가 조용히 무시된 채 발행으로
-# 흘러가지 않게, 모르는 인자는 전부 거부한다.
+# 발행은 되돌릴 수 없는 원격 작업이므로 알 수 없는 인자는 모두 거부한다.
 DRY_RUN=0
 for arg in "$@"; do
   case "$arg" in
@@ -37,19 +30,16 @@ command -v mcp-publisher >/dev/null || die \
   "mcp-publisher 가 없다. 설치할 것:  brew install mcp-publisher"
 [[ -f server.json ]] || die "server.json 이 없다 (레포 루트에서 관리한다)"
 
-# ── 버전 = mcpb/manifest.json (릴리스 검사 여섯 곳과 같은 정본 계열) ──────────
+# mcpb/manifest.json 의 버전을 기준으로 릴리스 자산 URL 을 구성한다.
 VERSION="$(python3 -c 'import json;print(json.load(open("mcpb/manifest.json"))["version"])')"
 ASSET_URL="https://github.com/$REPO/releases/download/v$VERSION/kura-$VERSION.mcpb"
 
-# ── 아이콘 드리프트 가드 ────────────────────────────────────────────────────
-# server.json 의 아이콘은 GitHub Pages(docs/icon.png)를 가리킨다. 정본은 앱 아이콘
-# 하나(src-tauri/icons/icon.png)다 — 앱 아이콘만 바뀌고 레지스트리 아이콘이 옛것으로
-# 남는 드리프트를 바이트 비교로 막는다.
+# GitHub Pages 아이콘(docs/icon.png)이 앱 아이콘과 일치하는지 바이트 비교로 확인한다.
 cmp -s docs/icon.png src-tauri/icons/icon.png || die \
   "docs/icon.png 이 앱 아이콘과 다르다. 갱신할 것:  cp src-tauri/icons/icon.png docs/icon.png"
 ok "아이콘 동기화 확인 (docs/icon.png = 앱 아이콘)"
 
-# ── 릴리스 자산을 내려받아 sha256 계산 ─────────────────────────────────────
+# 릴리스 자산 다운로드 및 sha256 계산.
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 curl -fsSL "$ASSET_URL" -o "$TMP_DIR/kura.mcpb" || die \
@@ -58,7 +48,7 @@ curl -fsSL "$ASSET_URL" -o "$TMP_DIR/kura.mcpb" || die \
 SHA256="$(shasum -a 256 "$TMP_DIR/kura.mcpb" | cut -d' ' -f1)"
 ok "릴리스 자산 sha256: $SHA256"
 
-# ── server.json 의 릴리스 종속 필드 갱신 (메타데이터는 파일에 있는 그대로) ──
+# server.json 의 릴리스 종속 필드 갱신.
 python3 - "$VERSION" "$ASSET_URL" "$SHA256" <<'EOF'
 import json, sys
 version, url, sha = sys.argv[1:4]
@@ -81,7 +71,7 @@ else
   info "server.json 갱신됨 (v$VERSION) — 발행 후 커밋할 것:  git add server.json"
 fi
 
-# ── 로컬 검증 → 발행 ───────────────────────────────────────────────────────
+# 스키마 검증.
 mcp-publisher validate server.json || die "server.json 검증 실패"
 ok "server.json 스키마 검증 통과"
 
@@ -90,12 +80,10 @@ if [[ "$DRY_RUN" == "1" ]]; then
   exit 0
 fi
 
-# 같은 이름+버전은 레지스트리가 재발행을 거부한다. 지난 실행이 발행까지 하고 확인만
-# 실패했으면, 무조건 다시 발행하려는 스크립트는 자기 검증 경로에 영영 못 간다
-# — 그래서 발행 전에 원격을 먼저 본다.
+# 동일 버전 재발행은 레지스트리가 거부하므로 발행 전에 원격 등록 여부를 먼저 확인한다.
 LOOKUP="https://registry.modelcontextprotocol.io/v0.1/servers/${REGISTRY_NAME/\//%2F}/versions/$VERSION"
 fetch_remote_sha() {
-  # 미발행(404)이든 일시 장애든 빈 문자열 — 어느 쪽이어도 발행 시도로 진행하면 된다.
+  # 미발행(404) 또는 일시 오류 시 빈 문자열을 반환해 발행 단계로 진행한다.
   curl -fsSL "$LOOKUP" 2>/dev/null | python3 -c '
 import json, sys
 doc = json.load(sys.stdin)
@@ -112,21 +100,11 @@ if [[ -n "$REMOTE_SHA" ]]; then
   exit 0
 fi
 
-# ── 로그인 — 발행 직전에, 스크립트가 직접 ────────────────────────
-# 토큰은 JWT 고 수명이 5분이다(exp - iat 실측). "발행 직전에 로그인"으로
-# 정리했는데 또 밟았다 — 로그인해 두고 그사이 앱 확인을 하나 끼웠더니 만료.
-# 사람이 두 명령 사이에 아무것도 안 끼우기를 바라는 대신, 여기서 붙여 버린다.
-#
-# 만료를 "발행이 실패하면 안다"로 두지 않고 **미리 재는** 이유: 발행은 되돌릴 수 없는
-# 원격 부작용이라, 만료된 토큰으로 절반쯤 나가는 것보다 쏘기 전에 아는 게 낫다.
-# 🔴 XDG_CONFIG_HOME 을 존중하면 **안 된다**. mcp-publisher 1.8.1 은 그 변수를 무시하고
-# 언제나 ~/.config/mcp-publisher/token.json 을 읽고 쓴다(임시 HOME·XDG 로
-# 실측했다: XDG 쪽에만 토큰을 두면 "not authenticated" + "token storage moved to
-# ~/.config/mcp-publisher/" 를 뱉는다). XDG 를 쓰는 환경에서 이 경로를 XDG 로 잡으면,
-# 로그인은 성공하는데 우리가 엉뚱한 파일을 다시 재서 0 이 나오고 **발행이 영영 막힌다.**
+# 발행 직전 JWT 토큰 만료 여부를 확인하고 필요 시 재로그인한다(수명 5분).
+# mcp-publisher 는 XDG_CONFIG_HOME 을 무시하고 ~/.config/mcp-publisher/token.json 만 사용한다.
 TOKEN_FILE="$HOME/.config/mcp-publisher/token.json"
 
-# 남은 수명(초). 파일이 없거나 모양이 다르면 0 = "없는 것으로 친다" → 로그인시킨다.
+# 토큰 남은 수명(초)을 반환하며, 파일 누락·파싱 실패 시 0으로 처리한다.
 token_seconds_left() {
   [[ -f "$TOKEN_FILE" ]] || { echo 0; return; }
   python3 - "$TOKEN_FILE" <<'EOF' 2>/dev/null || echo 0
@@ -143,7 +121,7 @@ else:
 EOF
 }
 
-# 발행 왕복(네트워크 + 사후 검증)에 쓸 여유. 5분짜리 토큰에서 2분은 넉넉한 마진이다.
+# 발행 및 사후 검증 왕복을 고려한 최소 잔여 수명(초).
 NEED_SECONDS=120
 LEFT="$(token_seconds_left)"
 if [[ "$LEFT" -lt "$NEED_SECONDS" ]]; then
@@ -162,7 +140,7 @@ ok "레지스트리 토큰 유효 (${LEFT}초 남음)"
 mcp-publisher publish server.json || die \
   "발행 실패. 토큰이 만료됐으면 다시 돌릴 것 (이 스크립트가 로그인부터 다시 한다)"
 
-# ── 사후 검증: 레지스트리가 실제로 이 버전을 광고하는지 (우리 손 밖 API 기준) ──
+# 사후 검증: 레지스트리 API 응답의 sha256 일치 확인.
 REMOTE_SHA="$(fetch_remote_sha || true)"
 [[ -n "$REMOTE_SHA" ]] || die "발행 확인 실패: $LOOKUP  (다시 돌리면 확인만 재시도한다)"
 [[ "$REMOTE_SHA" == "$SHA256" ]] || die \

@@ -1,13 +1,6 @@
-// 언어 — **사람이 읽는 문자열만** 두 벌로 둔다.
-//
-// 이 크레이트에는 독자가 둘이다:
-//   · MCP 서버(main.rs) — 읽는 쪽이 모델이다. `#[tool(description = …)]` 이 컴파일 타임
-//     리터럴이라 런타임 전환도 안 되고, 무엇보다 모델은 영어로 읽고 사용자 언어로 답한다.
-//     → **영어 한 벌.**
-//   · CLI(bin/kura.rs) — 읽는 쪽이 사람이다. → **GUI 와 같은 언어를 따라간다.**
-//
-// 언어는 GUI 와 같은 `~/.jigap/settings.json` 의 `lang` 을 읽어 정한다(체인을 그렇게 맞추는
-// 것과 같은 결 — 두 프로세스가 공유 파일 하나로 자동 일치한다). 값이 없으면 시스템 언어.
+// CLI용 다국어 선택(한국어·영어).
+// MCP 도구 설명은 모델 대상 영어로 고정하고, CLI 출력은 GUI와 공유하는 `~/.jigap/settings.json`의
+// `lang` 필드를 따른다(미설정 시 시스템 언어).
 
 use std::sync::OnceLock;
 
@@ -17,7 +10,7 @@ pub enum Lang {
     En,
 }
 
-/// 프로세스 수명 동안 한 번만 정한다 — CLI 는 한 번 실행에 한 화면이라 중간에 바뀔 일이 없다.
+/// 프로세스 수명 동안 한 번 결정되는 언어 캐시.
 static LANG: OnceLock<Lang> = OnceLock::new();
 
 pub fn lang() -> Lang {
@@ -33,7 +26,7 @@ fn parse(code: &str) -> Lang {
 }
 
 fn resolve() -> Lang {
-    // 테스트·스크립트가 사용자의 라이브 설정에 의존하지 않게 환경변수를 먼저 본다(체인과 같은 규칙).
+    // 환경변수가 있으면 로컬 settings.json보다 우선한다.
     if let Ok(v) = std::env::var("KURA_LANG") {
         if !v.trim().is_empty() {
             return parse(&v);
@@ -44,12 +37,8 @@ fn resolve() -> Lang {
         #[serde(default)]
         lang: Option<String>,
     }
-    // 🔴 여기서는 **i18n 을 쓰는 함수를 부르면 안 된다.** `wallet::jigap_dir()` 은 에러 문구에
-    // ts! 를 쓰는데, 그게 다시 lang() 을 부른다 → OnceLock 초기화 중 재진입 = 영구 정지.
-    // (실제로 그렇게 짰다가 테스트가 멈춰서 알았다. KURA_LANG 없이 돌리면 CLI 가 통째로 멈춘다.)
-    // 그래서 경로만 여기서 직접 만든다 — 이름은 `policy::jigap_dir_in`(정본)에서 온다.
-    // 그건 순수 경로 결합이라 i18n 을 안 부른다(재진입 없음) — 리터럴을 두면 디렉터리 이름을
-    // 바꿀 때 여기만 옛 경로에 남아 **언어·지갑 유무만 딴 폴더에서** 판정한다.
+    // `OnceLock` 초기화 중 재진입 데드락을 막기 위해 `ts!`/`tf!`를 호출하는 `wallet::jigap_dir()` 대신
+    // 순수 경로 결합 함수 `policy::jigap_dir_in`을 직접 호출한다.
     let Some(dir) = dirs::home_dir().map(|h| crate::policy::jigap_dir_in(&h)) else {
         return Lang::Ko;
     };
@@ -59,9 +48,7 @@ fn resolve() -> Lang {
         .and_then(|s| s.lang);
     match chosen.as_deref() {
         Some(c) if !c.trim().is_empty() => parse(c),
-        // 아직 안 고름 — GUI(i18n::init)와 **같은 규칙**으로 가른다: 지갑이 이미 있으면
-        // 이 패치 전부터 쓰던 사람이라 한국어, 지갑도 없으면 진짜 첫 실행이라 시스템 언어.
-        // (GUI 가 한 번이라도 뜨면 그쪽이 값을 못박으므로, 여기 폴백은 그 전 짧은 구간용이다.)
+        // 미설정 시 GUI(`i18n::init`)와 동일하게 기존 지갑이 있으면 한국어, 신규는 시스템 언어를 사용한다.
         _ => {
             if crate::policy::wallet_exists_in(&dir) {
                 Lang::Ko
@@ -72,7 +59,7 @@ fn resolve() -> Lang {
     }
 }
 
-/// macOS 선호 언어. 못 읽으면 한국어(기존 사용자 전원이 한국어라, 모를 때의 안전한 쪽).
+/// macOS 선호 언어를 읽는다(조회 실패 시 한국어).
 fn detect_system() -> Lang {
     let out = std::process::Command::new("defaults")
         .args(["read", "-g", "AppleLanguages"])
@@ -89,7 +76,7 @@ fn detect_system() -> Lang {
     }
 }
 
-/// 현재 언어의 문구 (포맷 인자 없음).
+/// 현재 언어의 문자열을 반환한다.
 #[macro_export]
 macro_rules! ts {
     ($ko:expr, $en:expr $(,)?) => {
@@ -100,7 +87,7 @@ macro_rules! ts {
     };
 }
 
-/// 현재 언어의 문구를 `format!` 한다.
+/// 현재 언어의 문자열을 `format!`한다.
 #[macro_export]
 macro_rules! tf {
     ($ko:literal, $en:literal $(, $arg:expr)* $(,)?) => {
@@ -115,9 +102,7 @@ macro_rules! tf {
 mod tests {
     use super::*;
 
-    // 🔴 회귀 방지: `resolve()` 가 i18n 을 쓰는 함수를 부르면 lang() 이 자기 초기화 중에
-    // 자신을 다시 불러 **영구 정지**한다(OnceLock 재진입). 이 테스트는 그때 멈춘다 —
-    // 값이 뭔지는 환경마다 달라 검사하지 않고, "돌아온다"만 본다.
+    // `resolve()`가 i18n 매크로를 재진입해 데드락되지 않는지 검증한다.
     #[test]
     fn resolve_does_not_reenter_i18n() {
         let _ = resolve();
