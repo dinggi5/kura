@@ -36,6 +36,7 @@ export function SettingsScreen({
   spend,
   update,
   onBusyChange,
+  onModalOpenChange,
   onSaved,
   onClose,
 }: {
@@ -43,7 +44,8 @@ export function SettingsScreen({
   spend: SpendView | null;
   update: UpdateHook;
   onBusyChange?: (busy: boolean) => void;
-  onSaved?: () => void;
+  onModalOpenChange?: (open: boolean) => void;
+  onSaved?: (fresh?: Settings | null) => void;
   onClose: () => void;
 }) {
   const [s, setS] = useState<Settings | null>(() => normalizeForm(current));
@@ -72,6 +74,10 @@ export function SettingsScreen({
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+  useEffect(() => {
+    onModalOpenChange?.(showTrusted);
+  }, [showTrusted, onModalOpenChange]);
+  useEffect(() => () => onModalOpenChange?.(false), [onModalOpenChange]);
 
   useEffect(() => {
     invoke<boolean>("get_autostart")
@@ -269,7 +275,7 @@ export function SettingsScreen({
         setSaved(true);
         setDirty(false);
         setBusy(false);
-        onSaved?.();
+        onSaved?.(fresh);
         if (closeTimer.current) clearTimeout(closeTimer.current);
         closeTimer.current = setTimeout(() => {
           if (!closed.current) setSaved(false);
@@ -295,6 +301,7 @@ export function SettingsScreen({
 
   return (
     <>
+      <div inert={showTrusted ? true : undefined}>
       <SubPageShell
         icon={<SettingsIcon size={isWindow ? 18 : 13} />}
         title={t("설정", "Settings")}
@@ -369,6 +376,7 @@ export function SettingsScreen({
           <AboutSection update={update} autoCheck={current?.auto_check_update ?? false} />
         </div>
       </SubPageShell>
+      </div>
 
       <AnimatePresence>
         {showTrusted && trusted && (

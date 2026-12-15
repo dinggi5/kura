@@ -68,7 +68,7 @@ function AppView() {
     return (
       <main className={shell}>
         <div />
-        <span className="text-sm text-ink-300 font-mono">
+        <span className="text-sm text-ink-500 font-mono">
           {t("지갑 여는 중…", "Opening your wallet…")}
         </span>
         <div />

@@ -48,7 +48,7 @@ export function LimitsSection({
           "Anything over the per-payment or daily limit is blocked. This is the guardrail against a big spend by the AI.",
         )}
       </p>
-      <p className="mt-1.5 text-sm text-ink-300">
+      <p className="mt-1.5 text-sm text-ink-500">
         {chain.testnet
           ? t(
               "테스트넷에서는 0으로 두면 무제한이에요. 한도는 체인별로 따로 저장돼요.",
@@ -107,7 +107,7 @@ export function AutopaySection({
           "With the session unlocked, AI payments at or under this amount go through without your password. Anything larger always asks.",
         )}
       </p>
-      <p className="mt-1.5 text-sm text-ink-300">
+      <p className="mt-1.5 text-sm text-ink-500">
         {t(
           "한도를 0으로 두면 자율 결제가 꺼져요(항상 비번). 자율 한도와 신뢰 주소는 체인별로 따로 적용돼요.",
           "Set the limit to 0 to turn autopay off (always ask). The autopay limit and trusted addresses are kept per chain.",
@@ -253,14 +253,14 @@ export function NetworkSection({
               className={cn(
                 "rounded-[var(--radius-control)] px-3 py-3.5 text-md tracking-tight transition-colors",
                 active
-                  ? "bg-ok-tint text-ok font-medium"
+                  ? "bg-ok-tint text-ink-900 font-semibold ring-1 ring-inset ring-ok"
                   : isWindow
                     ? "bg-surface text-ink-700 hover:bg-surface-hover"
                     : "bg-bg text-ink-700 hover:bg-surface-hover",
               )}
             >
               {c.name}
-              <span className={cn("block mt-0.5 text-sm", active ? "text-ok" : "text-ink-500")}>
+              <span className={cn("block mt-0.5 text-sm font-normal", active ? "text-ink-700" : "text-ink-500")}>
                 {c.testnet ? t("연습용", "Practice") : t("실제 자금", "Real funds")}
               </span>
             </button>

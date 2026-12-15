@@ -255,7 +255,7 @@ function StatusLabel({ entry }: { entry: HistoryEntry }) {
 }
 
 function HistoryTable({ entries }: { entries: HistoryEntry[] }) {
-  const th = "pb-3 text-left font-normal text-sm text-ink-300";
+  const th = "pb-3 text-left font-normal text-sm text-ink-500";
   return (
     <table className="w-full table-fixed border-collapse">
       <colgroup>
@@ -341,7 +341,7 @@ function HistoryRow({ entry }: { entry: HistoryEntry }) {
       </div>
 
       <div className="shrink-0 flex flex-col items-end gap-0.5">
-        <span className="text-sm text-ink-300 num">{fmtRelTime(entry.ts)}</span>
+        <span className="text-sm text-ink-500 num">{fmtRelTime(entry.ts)}</span>
         <StatusLabel entry={entry} />
       </div>
     </li>
