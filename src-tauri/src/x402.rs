@@ -44,7 +44,7 @@ pub(crate) struct X402Payment {
     pub(crate) authorization: X402Authorization,
 }
 
-/// x402 인가의 고정 유효 시간(초). `confirm.rs`가 온체인 만료 판정에 동일한 값을 사용한다.
+/// x402 인가의 고정 유효 시간(초). `confirm` 모듈이 온체인 만료 판정에 동일한 값을 사용한다.
 pub(crate) const DEFAULT_VALID_SECS: u64 = 600;
 
 fn random_nonce() -> B256 {
@@ -111,7 +111,7 @@ async fn sign_authorization(
 
 /// 비밀번호로 서명자를 복호화해 x402 EIP-3009 인가에 서명한다.
 /// Tauri 커맨드로 노출하지 않고 승인 경로(`approve_payment`)만 거치며, 유효 시간은 항상 `DEFAULT_VALID_SECS`로 고정한다
-/// (임의의 긴 유효 시간이 섞이면 `confirm.rs`가 미만료 인가를 만료로 오판해 환불할 수 있다).
+/// (임의의 긴 유효 시간이 섞이면 `confirm` 모듈이 미만료 인가를 만료로 오판해 환불할 수 있다).
 pub(crate) async fn sign_x402_payment(
     password: String,
     to: String,

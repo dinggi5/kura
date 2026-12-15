@@ -3,6 +3,11 @@
 /.github/CODEOWNERS           @dinggi5
 /package.json                 @dinggi5
 /package-lock.json            @dinggi5
+/packages/kura-shared/        @dinggi5
+/kura-mcp/Cargo.toml          @dinggi5
+/kura-mcp/Cargo.lock          @dinggi5
+/src-tauri/Cargo.toml         @dinggi5
+/src-tauri/Cargo.lock         @dinggi5
 /scripts/check.mjs            @dinggi5
 /scripts/build-sidecars.sh    @dinggi5
 /scripts/build-mcpb.sh        @dinggi5

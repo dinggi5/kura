@@ -80,7 +80,7 @@ pub struct PaymentResult {
 
 impl PaymentResult {
     /// 요청 회수 후 결과 파일이 없을 때 GUI의 시도 기록에서 결과를 복원한다.
-    pub(super) fn from_record(r: crate::policy::AttemptRecord) -> Self {
+    fn from_record(r: crate::policy::AttemptRecord) -> Self {
         PaymentResult {
             id: r.id,
             status: r.status,
@@ -91,7 +91,7 @@ impl PaymentResult {
     }
 
     /// 추가 대기까지 초과했으나 GUI가 처리 중일 때 반환할 불명 결과.
-    pub(super) fn still_sending(id: &str, rec: Option<crate::policy::AttemptRecord>) -> Self {
+    fn still_sending(id: &str, rec: Option<crate::policy::AttemptRecord>) -> Self {
         PaymentResult {
             id: id.to_string(),
             status: "unknown".into(),
@@ -106,24 +106,24 @@ impl PaymentResult {
     }
 }
 
-pub(super) fn request_path() -> Result<PathBuf, String> {
+fn request_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join("payment_request.json"))
 }
 
-pub(super) fn result_path() -> Result<PathBuf, String> {
+fn result_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join("payment_result.json"))
 }
 
-pub(super) fn heartbeat_path() -> Result<PathBuf, String> {
+fn heartbeat_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join("app_alive.json"))
 }
 
-pub(super) fn mcp_alive_path() -> Result<PathBuf, String> {
+fn mcp_alive_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join("mcp_alive.json"))
 }
 
 /// 결제 시점 `chain_id`에 해당하는 정산 기록 파일 경로.
-pub(super) fn settlements_path(chain_id: u64) -> Result<PathBuf, String> {
+fn settlements_path(chain_id: u64) -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join(crate::policy::chain_file_name(chain_id, "x402_settlements")))
 }
 

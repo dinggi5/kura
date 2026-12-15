@@ -1,8 +1,7 @@
 // 암호화 지갑 파일(~/.jigap/wallet.enc) 직렬화 저장·읽기, v2→v3 KDF 업그레이드 및 서명자 잠금 해제.
 
-use super::accounts::pinned_account_index;
 use super::crypto::{decrypt_wallet, encrypt_wallet, signer_for_account};
-use super::EncryptedWallet;
+use super::{pinned_account_index, EncryptedWallet};
 use crate::i18n::tf;
 use crate::store::jigap_dir;
 use alloy::signers::local::PrivateKeySigner;

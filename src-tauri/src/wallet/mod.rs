@@ -27,6 +27,22 @@ use storage::{
 };
 use zeroize::Zeroizing;
 
+tokio::task_local! {
+    /// 단일 송금·서명·승인 작업 동안 고정되는 계정 인덱스.
+    /// 작업 도중 사용자가 계정을 전환해도 서명 키와 내역 파일이 요청 계정에 고정된다.
+    static PINNED_ACCOUNT: u32;
+}
+
+/// 비동기 작업 동안 계정 인덱스를 고정해 실행한다.
+pub(crate) async fn with_pinned_account<F: std::future::Future>(index: u32, fut: F) -> F::Output {
+    PINNED_ACCOUNT.scope(index, fut).await
+}
+
+/// 현재 태스크에 고정된 계정 인덱스가 있으면 반환한다.
+fn pinned_account_index() -> Option<u32> {
+    PINNED_ACCOUNT.try_with(|i| *i).ok()
+}
+
 /// 프론트로 전달하는 지갑 정보(비밀 정보 제외).
 #[derive(Serialize)]
 pub(crate) struct WalletInfo {

@@ -14,7 +14,7 @@ RPC로 잔액을 조회하며, 결제는 GUI 앱에 "요청"만 한다. **비밀
 | 바이너리 | 대상 | 진입점 |
 |---------|------|--------|
 | `kura-mcp` | AI 에이전트 (stdio MCP 서버) | `src/main.rs` |
-| `kura` | 사람·스크립트 (터미널 CLI) | `src/bin/kura.rs` |
+| `kura` | 사람·스크립트 (터미널 CLI) | `src/bin/kura/main.rs` |
 
 `default-run = "kura-mcp"` 이므로 `cargo run`(--bin 없음)은 MCP 서버를 띄운다.
 
@@ -122,6 +122,6 @@ cargo clippy --all-targets  # 경고 0
 
 - `RPC_URL` / `USDC_ADDRESS` 등 체인 상수는 `src-tauri` 와 평행 사본(`chain.rs`)으로 관리한다.
   `~/.jigap` 파일 해석 규칙(settings.json → 체인·지정 RPC·조회 스위치, wallet.enc → 계정, 데이터 파일·디렉터리 이름, history·입금·시도 기록 형식)과 URL 마스킹(`redact_urls`)은 공유 크레이트 `packages/kura-shared` 에 단일 정본으로 모아 두 프로세스가 항상 같은 규칙을 따르도록 했다.
-- HTTP·결제 오케스트레이션(리다이렉트 가드·정산 게이팅·single-flight)은 `flow.rs` 한 곳에
+- HTTP·결제 오케스트레이션(리다이렉트 가드·정산 게이팅·single-flight)은 `src/flow/` 한 곳에
   모아 MCP·CLI 두 어댑터가 공유한다(로직 분기 방지).
 - MCP SDK: [`rmcp`](https://crates.io/crates/rmcp) 0.16 (stdio 전송, 매크로 기반).

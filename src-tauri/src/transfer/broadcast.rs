@@ -131,7 +131,7 @@ pub(crate) async fn broadcast(
 
 /// 송금 제출과 거래 내역을 연결하는 저널.
 /// 서명 직후·제출 직전에 "unknown"+해시로 선기록(`signed`)해 제출 중 앱이 종료돼도
-/// 체인 확인(`confirm.rs`)이 해시로 최종 상태를 추적할 수 있게 한다.
+/// 체인 확인(`confirm`)이 해시로 최종 상태를 추적할 수 있게 한다.
 pub(crate) struct Journal {
     pub(crate) token: String,
     to: String,

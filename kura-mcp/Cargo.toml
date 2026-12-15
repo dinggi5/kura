@@ -6,7 +6,7 @@ description = "Kura 어댑터 — AI 에이전트(MCP)와 사람(CLI)이 로컬 
 
 # 두 바이너리가 같은 lib(wallet/flow/payment/x402/chain)을 공유한다:
 #   kura-mcp : stdio MCP 서버 (AI 에이전트용, src/main.rs)
-#   kura     : 터미널 CLI 어댑터 (사람·스크립트용, src/bin/kura.rs)
+#   kura     : 터미널 CLI 어댑터 (사람·스크립트용, src/bin/kura/main.rs)
 # default-run = "kura-mcp" → .mcp.json 의 `cargo run`(--bin 없음)이 계속 MCP 서버를 띄운다.
 default-run = "kura-mcp"
 
