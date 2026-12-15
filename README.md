@@ -42,7 +42,7 @@ Kura는 macOS에서 **AI 에이전트에게 유료 API 호출을 맡기면서도
     </tr>
     <tr>
       <td nowrap><strong>결제 네트워크</strong></td>
-      <td><strong>Base</strong> USDC (<code>x402</code> · EIP-3009 서명 · 페이실리테이터 가스 대납) — 기존 Arc 지원은 다음 마이너 버전에서 종료하고 Base에 집중할 예정입니다</td>
+      <td><strong>Base</strong> USDC (<code>x402</code> · EIP-3009 서명 · 페이실리테이터 가스 대납)</td>
     </tr>
     <tr>
       <td nowrap><strong>프로세스 분리</strong></td>
@@ -128,7 +128,7 @@ kura status
 
 ### Tools
 
-AI 에이전트가 호출할 수 있는 MCP 도구 7종입니다. 읽기 전용 도구는 자금을 움직이지 않으며 별도 승인 없이 동작합니다.
+AI 에이전트가 호출할 수 있는 MCP 도구 6종입니다. 읽기 전용 도구는 자금을 움직이지 않으며 별도 승인 없이 동작합니다.
 
 | 도구 | 하는 일 |
 | :--- | :--- |
@@ -137,7 +137,6 @@ AI 에이전트가 호출할 수 있는 MCP 도구 7종입니다. 읽기 전용 
 | `get_history` | 결제·송금·차단 내역을 조회합니다 |
 | `request_payment` | 지정 주소로 송금을 요청합니다(앱 승인 필요) |
 | `x402_fetch` | 유료 URL·API를 호출하고 402 응답 시 결제를 요청합니다(GET·POST JSON 및 이미지 등 파일 저장 지원) |
-| `x402_resubmit` | 지갑이 직접 체인에 제출한 `x402` 결제의 증명을 재전송해 결과를 받습니다(현재 Arc 직접 제출 경로 전용 · 중복 결제 없음 · 증명 7일 보관) |
 | `lookup_agent` | 온체인 ERC-8004 에이전트 등록 정보를 조회합니다 |
 
 예시로 [Exa](https://exa.ai/docs/reference/x402-guide) 검색이나 [AiSpace](https://x402.aispace.bot/) 이미지 생성 같은 Base `x402` 서비스를 가입·API 키 없이 건당 결제해 쓸 수 있습니다(이미지 결과는 `~/Downloads/Kura/`에 저장).

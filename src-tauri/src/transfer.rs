@@ -26,16 +26,10 @@ use crate::trusted::record_trusted;
 use crate::wallet::{active_account_index, unlock_signer, with_pinned_account};
 use alloy::sol_types::SolCall;
 
-/// 잔액 — 보기 좋게 다듬기 전의 십진수 문자열.
-///
-/// `eth` = **네이티브(가스) 토큰 잔액. 그게 USDC 와 다른 자산인 체인에서만 있다**.
-/// Arc 처럼 네이티브가 곧 USDC 인 체인에선 아예 내보내지 않는다 — 같은 잔액을 18dp 뷰로 한 번 더
-/// 담으면 화면이든 AI 든 **같은 돈을 두 번 세기** 때문이다. "보내 놓고 안 보여주기"가 아니라
-/// 애초에 안 만드는 쪽을 골랐다(빠뜨리기 쉬운 곳을 구조로 없앤다).
+/// 잔액 — 보기 좋게 다듬기 전의 십진수 문자열 (ETH 가스용 + USDC 결제용).
 #[derive(Serialize)]
 pub(crate) struct Balances {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    eth: Option<String>,
+    eth: String,
     usdc: String,
 }
 
@@ -55,17 +49,8 @@ pub(crate) fn humanize_chain_error(raw: &str, token: &str) -> String {
         )
         .into();
     }
-    // 가스(또는 ETH 송금액) 부족 — 트랜잭션을 낼 가스 토큰이 모자람(토큰 인자와 무관 — 가스 토큰의 문제다).
-    // 🔴 가스가 곧 USDC 인 체인(Arc)에선 「ETH가 부족해요」가 틀린 말이다(실물 RPC 하네스에서 발견) —
-    // 사용자는 가진 적도 없는 ETH 를 사러 간다.
+    // 가스(또는 ETH 송금액) 부족 — 트랜잭션을 낼 ETH 가 모자람.
     if low.contains("insufficient funds") {
-        if active_chain().native_is_usdc {
-            return ts!(
-                "USDC가 부족해요(가스 포함). 이 체인은 가스도 USDC로 내요 — 조금 충전한 뒤 다시 시도하세요.",
-                "Not enough USDC (gas included). Gas on this chain is paid in USDC — add a little and try again."
-            )
-            .into();
-        }
         return ts!(
             "ETH가 부족해요(가스 포함). ETH를 조금 충전한 뒤 다시 시도하세요.",
             "Not enough ETH (gas included). Add a little ETH and try again."
@@ -143,14 +128,10 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
         })?;
 
     // ETH와 USDC 잔액을 동시에 조회 (순차 2번 → RPC 왕복 1번 분량).
-    // 네이티브가 곧 USDC 인 체인(Arc)에선 네이티브 조회를 **아예 하지 않는다** — 같은 잔액이라
-    // 쓸 데가 없고, RPC 왕복도 하나 준다.
     let chain = active_chain();
     let usdc_contract = IERC20::new(chain.usdc_address, &provider);
-    // 🔴 지정 RPC 가 **다른 체인**이면 잔액을 내지 않는다. Arc 테스트넷·메인넷은 USDC 주소가
-    // 같아(0x3600…) 테스트넷을 고르고 메인넷 RPC 를 적으면 조회가 「성공」하며 남의 체인 잔액을 이 체인 것으로 보인다.
-    // 입금 찾기(deposits)·체인 확인(confirm)은 이미 이 대조를 한다 — 잔액만 빠져 있었다. 왕복은 병렬이라 늘지 않는다.
-    let (_, wei, raw): ((), Option<U256>, U256) = tokio::try_join!(
+    // 🔴 지정 RPC 가 **다른 체인**이면 잔액을 내지 않는다 — 입금 찾기(deposits)·체인 확인(confirm)과 같은 대조.
+    let (_, wei, raw): ((), U256, U256) = tokio::try_join!(
         async {
             let got = provider.get_chain_id().await.map_err(|e| {
                 tf!(
@@ -162,10 +143,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
             rpc_chain_matches(got, chain.chain_id)
         },
         async {
-            if chain.native_is_usdc {
-                return Ok(None);
-            }
-            provider.get_balance(addr).await.map(Some).map_err(|e| {
+            provider.get_balance(addr).await.map_err(|e| {
                 tf!(
                     "ETH 잔액 조회 실패: {}",
                     "Couldn't read your ETH balance: {}",
@@ -184,7 +162,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
         },
     )?;
 
-    let eth = wei.map(format_ether);
+    let eth = format_ether(wei);
     let usdc = format_units(raw, chain.usdc_decimals).map_err(|e| {
         tf!(
             "USDC 단위 변환 실패: {e}",
@@ -193,32 +171,6 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
     })?;
 
     Ok(Balances { eth, usdc })
-}
-
-/// 활성 체인의 USDC 잔액을 **base unit 정수**로 읽는다 (표시용 문자열 X — 비교에 쓰는 값).
-/// 자율 승인의 가스 여유분 검사(session.rs)가 쓴다. `get_balances` 와 달리 네이티브는 안 읽는다.
-pub(crate) async fn usdc_balance_units(addr: Address) -> Result<U256, String> {
-    let provider = ProviderBuilder::new()
-        .connect(&effective_rpc())
-        .await
-        .map_err(|e| {
-            tf!(
-                "RPC 연결 실패: {}",
-                "Couldn't reach the RPC server: {}",
-                redact_urls(&e.to_string())
-            )
-        })?;
-    IERC20::new(active_chain().usdc_address, &provider)
-        .balanceOf(addr)
-        .call()
-        .await
-        .map_err(|e| {
-            tf!(
-                "USDC 잔액 조회 실패: {}",
-                "Couldn't read your USDC balance: {}",
-                redact_urls(&e.to_string())
-            )
-        })
 }
 
 /// 받는 주소 문자열을 파싱한다 (ETH/USDC 송금·x402 서명 공용).
@@ -233,7 +185,7 @@ pub(crate) fn parse_to_addr(to: &str) -> Result<Address, String> {
 
 // ---------- 전송: 「확실히 안 나감」과 「나갔는지 모름」을 가른다 ----------
 //
-// 예전엔 송금 세 갈래(ETH·USDC·x402 직접 제출)는 `.send()` 하나로 채우기·서명·제출을 한꺼번에
+// 예전엔 송금 두 갈래(ETH·USDC)는 `.send()` 하나로 채우기·서명·제출을 한꺼번에
 // 했고, 오류가 나면 전부 「안 나갔다」로 보고 한도를 환불하고 "failed" 로 적었다. 그런데 오류가
 // **제출 뒤**에 났다면 — RPC 가 tx 를 받아 퍼뜨린 뒤 응답만 유실됐다면 — 돈은 나갔다. 그걸 실패라고
 // 말하면 사람은 다시 누르고 AI 는 다시 요청한다. 새 nonce 로 **한 번 더** 나간다.
@@ -278,14 +230,6 @@ impl std::fmt::Display for SendError {
             SendError::Failed(m) => f.write_str(m),
             SendError::Unknown { msg, .. } => f.write_str(msg),
         }
-    }
-}
-
-impl SendError {
-    /// 사람이 읽을 문장(빌림) — 테스트·로그용.
-    #[cfg(test)]
-    pub(crate) fn contains(&self, pat: &str) -> bool {
-        self.to_string().contains(pat)
     }
 }
 
@@ -394,8 +338,6 @@ pub(crate) struct Journal {
     reserved_day: u64,
     /// false = 내역을 안 건드린다(실 RPC 를 부르는 무시된 테스트용).
     record: bool,
-    /// true = 먼저 적은 뒤 그 해시를 지금 승인의 결제 시도 기록에도 적는다(x402 직접 제출 — 재제출이 그걸로 증거를 찾는다).
-    note_attempt: bool,
     id: std::sync::Mutex<Option<String>>,
 }
 
@@ -408,16 +350,7 @@ impl Journal {
             amt: amt.into(),
             reserved_day,
             record: true,
-            note_attempt: false,
             id: std::sync::Mutex::new(None),
-        }
-    }
-
-    /// x402 직접 제출용 — `new` 와 같고, 먼저 적은 해시를 결제 시도 기록에도 남긴다.
-    pub(crate) fn for_x402_direct(token: &str, to: &str, amt: &str, reserved_day: u64) -> Self {
-        Journal {
-            note_attempt: true,
-            ..Journal::new(token, to, amt, reserved_day)
         }
     }
 
@@ -446,10 +379,6 @@ impl Journal {
             Err(id) => (id, false),
         };
         *self.id.lock().unwrap_or_else(|e| e.into_inner()) = id;
-        // 재제출 연결을 못 적으면 제출하지 않는다 — false 면 `finish("failed")` 가 먼저 적은 줄을 마무리하고 환불한다.
-        if ok && self.note_attempt {
-            return crate::ipc::note_inflight_tx(hash);
-        }
         ok
     }
 
@@ -469,30 +398,6 @@ impl Journal {
 
 /// 제출 줄 — `broadcast` 주석 참고.
 static SUBMIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// `broadcast` 와 같되 **줄을 기다리지 않는다** — 앞에 다른 제출이 있으면 아무것도 안 하고 확실한 실패로 끝낸다.
-/// x402 직접 제출이 쓴다: 그 결제엔 seed 만료가 있고, MCP 는 승인 뒤 채우기·제출·영수증·증거
-/// 시간만 남겨 둔다(kura-mcp `BROADCAST_TAIL_SECS`). 줄에서 기다린 시간은 그 계산에 없다 — 기다렸다 나가면 돈은
-/// 나가고 증거는 만료 뒤에 도착할 수 있다. 서명 전에 멈추니 「안 나감」이 확실하고, AI 는 새 챌린지로 다시 하면 된다.
-pub(crate) async fn broadcast_now(
-    signer: &PrivateKeySigner,
-    tx: TransactionRequest,
-    journal: &Journal,
-) -> Result<String, SendError> {
-    let Ok(_turn) = SUBMIT.try_lock() else {
-        return Err(SendError::Failed(
-            ts!(
-                "다른 송금이 나가는 중이라 이 결제는 내지 않았어요. 아무것도 보내지 않았습니다 — 잠시 뒤 다시 시도하세요.",
-                "Another transfer is going out, so this payment wasn't sent. Nothing was sent — try again shortly."
-            )
-            .into(),
-        ));
-    };
-    broadcast_via(&effective_rpc(), signer, tx, &journal.token, read_lock, |h| {
-        journal.signed(h)
-    })
-    .await
-}
 
 /// 긴급 잠금으로 제출 직전에 멈췄을 때의 문구.
 fn locked_before_submit() -> SendError {
@@ -731,7 +636,6 @@ pub(crate) fn manual_send_in_flight() -> bool {
 }
 
 /// 비번으로 키를 복호화해 활성 체인에서 ETH(가스 토큰)를 송금한다. tx 해시를 돌려준다.
-/// 가스가 곧 USDC 인 체인(Arc)에선 이 경로가 막혀 있다 — do_send_eth_inner 주석 참고.
 #[tauri::command]
 pub(crate) async fn send_eth(
     password: String,
@@ -818,19 +722,6 @@ async fn do_send_eth_inner(
     amount_eth: String,
 ) -> Result<String, SendError> {
     let amt = amount_eth.trim();
-    // 🔴 네이티브가 곧 USDC 인 체인(Arc)에선 네이티브 송금 경로를 닫는다.
-    // 여기서 보내는 "1"은 1 ETH 가 아니라 **1 USDC 를 18dp 로** 옮기는 것이라, 6dp 로 세는 한도·
-    // 오늘 사용액·내역과 전부 어긋난다(같은 돈이 두 장부에 다르게 남는다). 같은 일을 USDC 송금이
-    // 이미 정확히 해 주므로 막는 게 기능 상실이 아니다.
-    if active_chain().native_is_usdc {
-        let msg = ts!(
-            "이 체인은 가스도 USDC로 내요. ETH 송금 대신 USDC로 보내세요.",
-            "On this chain gas is paid in USDC — send USDC instead of ETH."
-        )
-        .to_string();
-        log_attempt("ETH", to.trim(), amt, "failed", &msg);
-        return Err(msg.into());
-    }
     let value = parse_eth_nonneg(amt)?;
     if value.is_zero() {
         return Err(ts!(
@@ -886,7 +777,7 @@ async fn do_send_eth_inner(
     Ok(hash)
 }
 
-/// 제출 결과를 내역·한도에 반영한다 — 송금 세 갈래(ETH·USDC·x402 직접 제출)가 **이 함수 하나**를 쓴다
+/// 제출 결과를 내역·한도에 반영한다 — 송금 두 갈래(ETH·USDC)가 **이 함수 하나**를 쓴다
 /// (같은 규칙을 갈래마다 두면 한쪽이 뒤처진다).
 ///   받힘 → 내역 "sent" + 해시(누적 사용액은 예약 단계에서 이미 기록됨)
 ///   확실한 실패 → 한도 환불 + 내역 "failed"
@@ -1070,12 +961,13 @@ async fn do_send_usdc_inner(
 mod tests {
     use super::*;
 
-    /// 지정 RPC 의 체인이 고른 체인과 다르면 잔액을 내지 않는다(Arc 테스트넷·메인넷은 USDC 주소가 같다).
+    /// 지정 RPC 의 체인이 고른 체인과 다르면 잔액을 내지 않는다.
     #[test]
     fn balance_refuses_other_chain_rpc() {
-        assert!(rpc_chain_matches(5042002, 5042002).is_ok());
-        assert!(rpc_chain_matches(5042, 5042002).is_err());
-        assert!(rpc_chain_matches(8453, 84532).is_err());
+        assert!(rpc_chain_matches(84_532, 84_532).is_ok());
+        assert!(rpc_chain_matches(8453, 8453).is_ok());
+        assert!(rpc_chain_matches(8453, 84_532).is_err());
+        assert!(rpc_chain_matches(1, 8453).is_err());
     }
     use alloy::primitives::address;
 
@@ -1209,7 +1101,7 @@ mod tests {
                 let method = req["method"].as_str().unwrap_or("").to_string();
                 let ok = |result: serde_json::Value| serde_json::json!({"jsonrpc":"2.0","id":id,"result":result});
                 let reply: Option<(u16, serde_json::Value)> = match method.as_str() {
-                    "eth_chainId" => Some((200, ok("0x4cf2c2".into()))),
+                    "eth_chainId" => Some((200, ok("0x1".into()))),
                     "eth_getTransactionCount" => Some((200, ok("0x7".into()))),
                     "eth_estimateGas" => Some((200, ok("0x5208".into()))),
                     "eth_gasPrice" | "eth_maxPriorityFeePerGas" => {
@@ -1385,8 +1277,8 @@ mod tests {
         assert_eq!(f.raws.lock().unwrap().len(), 1);
     }
 
-    /// 🔴 RPC 가 다른 체인을 말해도 서명은 **선택한 체인**으로 한다. 가짜 RPC 는 Arc 테스트넷
-    /// (0x4cf2c2)이라고 답하고, 활성 체인은 Base Sepolia 로 고정한다 → 서명된 tx 의 체인 ID 는 84532 여야 한다.
+    /// 🔴 RPC 가 다른 체인을 말해도 서명은 **선택한 체인**으로 한다. 가짜 RPC 는 이더리움 메인넷
+    /// (0x1)이라고 답하고, 활성 체인은 Base Sepolia 로 고정한다 → 서명된 tx 의 체인 ID 는 84532 여야 한다.
     #[tokio::test]
     async fn signs_for_the_selected_chain_not_the_rpcs() {
         use alloy::consensus::{Transaction, TxEnvelope};
@@ -1423,15 +1315,15 @@ mod tests {
     /// 어느 쪽도 불명으로 나오면 안 된다(그러면 사람에게 「나갔을 수 있다」는 거짓 경고가 뜬다).
     /// ⚠️ `effective_rpc` 가 실제 ~/.jigap/settings.json 의 사용자 RPC 를 읽는다(읽기만 한다).
     #[tokio::test]
-    #[ignore = "네트워크 필요 — Arc 테스트넷 RPC (잔액 0 키, 돈 안 듦)"]
+    #[ignore = "네트워크 필요 — Base Sepolia RPC (잔액 0 키, 돈 안 듦)"]
     async fn broadcast_from_an_empty_key_is_a_definite_failure() {
-        use crate::chain::ARC_TESTNET;
+        use crate::chain::BASE_SEPOLIA;
         let signer = PrivateKeySigner::random();
         let to = Address::from([0x11u8; 20]);
-        with_pinned_chain(ARC_TESTNET.chain_id, async {
+        with_pinned_chain(BASE_SEPOLIA.chain_id, async {
             // ① USDC 0.01 — 가스 추정이 revert.
             let tx = TransactionRequest::default()
-                .with_to(ARC_TESTNET.usdc_address)
+                .with_to(BASE_SEPOLIA.usdc_address)
                 .with_input(
                     IERC20::transferCall {
                         to,
@@ -1447,7 +1339,7 @@ mod tests {
             let tx = TransactionRequest::default()
                 .with_to(to)
                 .with_value(U256::ZERO);
-            match broadcast(&signer, tx, &Journal::unrecorded("USDC")).await {
+            match broadcast(&signer, tx, &Journal::unrecorded("ETH")).await {
                 Err(SendError::Failed(m)) => println!("② Failed: {m}"),
                 other => panic!("② 확실한 실패여야 한다: {other:?}"),
             }
@@ -1455,21 +1347,12 @@ mod tests {
         .await;
     }
 
-    /// 가스 부족 문구는 **가스 토큰**을 말한다 — Arc 에선 USDC.
-    #[tokio::test]
-    async fn insufficient_gas_names_the_gas_token() {
+    /// 가스 부족 문구는 가스 토큰(ETH)을 말한다.
+    #[test]
+    fn insufficient_gas_names_the_gas_token() {
         let raw = "insufficient funds for gas * price + value: have 0 want 1";
-        // 체인은 명시적으로 고정한다 — 고정하지 않은 테스트의 활성 체인은 **실제 settings.json** 을 따라간다.
-        let base = with_pinned_chain(crate::chain::BASE_SEPOLIA.chain_id, async {
-            humanize_chain_error(raw, "USDC")
-        })
-        .await;
+        let base = humanize_chain_error(raw, "USDC");
         assert!(base.contains("ETH"), "{base}");
-        let arc = with_pinned_chain(crate::chain::ARC_TESTNET.chain_id, async {
-            humanize_chain_error(raw, "USDC")
-        })
-        .await;
-        assert!(arc.contains("USDC") && !arc.contains("ETH"), "{arc}");
     }
 
     /// 불명 문구는 tx 해시와 「다시 보내기 전에 확인」을 싣는다.
@@ -1508,24 +1391,8 @@ mod tests {
     }
 
     // 날것 revert 에러를 사람이 읽을 수 있는 한국어로 매핑하고, hex data 노이즈를 떼어낸다.
-    // 체인을 고정한다 — 가스 부족 문구가 활성 체인에 따라 갈려서, 개발 기기 설정이 Arc 면
-    // 이 테스트가 깨져 release.sh 를 멈췄다.
-    #[tokio::test]
-    async fn humanize_maps_common_chain_errors() {
-        crate::chain::with_pinned_chain(crate::chain::BASE_SEPOLIA.chain_id, async {
-            humanize_maps_common_chain_errors_on_base()
-        })
-        .await;
-        crate::chain::with_pinned_chain(crate::chain::ARC_TESTNET.chain_id, async {
-            assert!(
-                humanize_chain_error("insufficient funds for gas * price + value", "USDC")
-                    .starts_with("USDC가 부족해요")
-            );
-        })
-        .await;
-    }
-
-    fn humanize_maps_common_chain_errors_on_base() {
+    #[test]
+    fn humanize_maps_common_chain_errors() {
         let raw = "server returned an error response: error code 3: execution reverted: \
                    ERC20: transfer amount exceeds balance, data: \"0x08c379a0...\"";
         assert_eq!(
@@ -1554,78 +1421,6 @@ mod tests {
         );
     }
 
-    /// 🔴 **Arc 의 네이티브 잔액과 ERC-20 잔액이 "같은 돈"인지** 체인에 확인한다.
-    ///
-    /// Arc UI 결정(가스 줄 감춤·ETH 탭 제거·네이티브 송금 차단)이 통째로 이 사실 하나 위에 서 있다.
-    /// 만약 둘이 **다른 자산**이라면 우리는 진짜 가스 잔액을 숨겨 사용자가 송금을 못 하게 만든 셈이다.
-    /// 검증하는 식: `balanceOf(a)` == `floor(eth_getBalance(a) / 10^12)`
-    /// (6dp 뷰는 18dp 를 자른다 — 실측 예: 253271474403192451 → 253271).
-    /// 두 조회를 **같은 블록에 고정**해서 그 사이 입금이 들어와도 흔들리지 않게 한다.
-    /// 잔액이 0인 주소는 이 식이 그냥 성립하므로, 최근 블록에서 **실제로 움직인 주소**를 골라 쓴다.
-    #[tokio::test]
-    #[ignore = "네트워크 필요 (Arc 테스트넷·메인넷 공개 RPC)"]
-    async fn arc_native_and_erc20_are_the_same_money() {
-        use crate::chain::{ARC_MAINNET, ARC_TESTNET};
-        // 메인넷도 같은 질문이다 — UI 결정이 체인 하나가 아니라 «Arc 라는 설계» 위에 서 있으니
-        // 두 체인 모두에서 성립해야 한다.
-        for chain in [ARC_TESTNET, ARC_MAINNET] {
-            arc_same_money_on(chain).await;
-        }
-    }
-
-    async fn arc_same_money_on(chain: crate::chain::ChainConfig) {
-        use alloy::eips::BlockId;
-        use alloy::providers::Provider;
-
-        let provider = ProviderBuilder::new()
-            .connect(chain.default_rpc)
-            .await
-            .expect("Arc RPC 연결");
-        let n = provider.get_block_number().await.expect("블록 번호");
-        let at = BlockId::number(n);
-        let block = provider
-            .get_block(at)
-            .full()
-            .await
-            .expect("블록 조회")
-            .expect("블록 존재");
-        let addr = block
-            .transactions
-            .txns()
-            .next()
-            .map(|t| t.inner.signer())
-            .expect("이 블록에 트랜잭션이 있어야 표본이 된다");
-
-        let native = provider
-            .get_balance(addr)
-            .block_id(at)
-            .await
-            .expect("네이티브 잔액");
-        let erc20 = IERC20::new(chain.usdc_address, &provider)
-            .balanceOf(addr)
-            .block(at)
-            .call()
-            .await
-            .expect("ERC-20 잔액");
-
-        // 18dp → 6dp 는 10^12 로 나눈 몫(내림).
-        let scale = U256::from(10u64).pow(U256::from(12u64));
-        println!(
-            "Arc {} {addr} @ block {n}: native={native}  erc20={erc20}  native/1e12={}",
-            chain.chain_id,
-            native / scale
-        );
-        assert!(
-            !native.is_zero(),
-            "표본 주소의 잔액이 0이라 아무것도 못 본다"
-        );
-        assert_eq!(
-            erc20,
-            native / scale,
-            "Arc 의 네이티브 잔액과 ERC-20 잔액이 같은 돈이 아니다 — 가스 줄을 감춘 판단이 틀렸다는 뜻"
-        );
-    }
-
     // 실제 Base Sepolia RPC로 잔액 조회 (네트워크 필요).
     #[tokio::test]
     #[ignore = "네트워크 필요 (Base Sepolia 공개 RPC)"]
@@ -1633,8 +1428,8 @@ mod tests {
         let b = get_balances("0x8b7ba5077d261739f5FeBB31B10167671e590161".into())
             .await
             .expect("잔액 조회 성공");
-        println!("ETH = {:?}  USDC = {}", b.eth, b.usdc);
-        assert!(b.eth.as_deref().unwrap().parse::<f64>().is_ok());
+        println!("ETH = {}  USDC = {}", b.eth, b.usdc);
+        assert!(b.eth.parse::<f64>().is_ok());
         assert!(b.usdc.parse::<f64>().is_ok());
     }
 }

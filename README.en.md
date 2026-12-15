@@ -42,7 +42,7 @@ Kura is a non-custodial macOS desktop wallet that lets **AI agents pay for APIs 
     </tr>
     <tr>
       <td nowrap><strong>Network</strong></td>
-      <td><strong>Base</strong> USDC (<code>x402</code> · EIP-3009 signatures · gasless facilitator settlement) — legacy Arc support is scheduled for removal in the next minor release to focus exclusively on Base</td>
+      <td><strong>Base</strong> USDC (<code>x402</code> · EIP-3009 signatures · gasless facilitator settlement)</td>
     </tr>
     <tr>
       <td nowrap><strong>Trust Boundary</strong></td>
@@ -126,7 +126,7 @@ Removing the app (`brew uninstall --cask dinggi5/tap/kura` or dragging Kura to t
 
 ## Tools
 
-The AI gets seven MCP tools. Read-only tools never move money and need no approval.
+The AI gets six MCP tools. Read-only tools never move money and need no approval.
 
 | Tool | What it does |
 | :--- | :--- |
@@ -135,7 +135,6 @@ The AI gets seven MCP tools. Read-only tools never move money and need no approv
 | `get_history` | Reads payment, transfer, and blocked attempt history |
 | `request_payment` | Requests a transfer to an address (requires app approval) |
 | `x402_fetch` | Calls a URL or API and requests payment on HTTP 402 (supports GET, POST JSON, and saving binary files such as images) |
-| `x402_resubmit` | Re-sends proof of an `x402` payment the wallet submitted directly on-chain without paying again (currently Arc direct-submission only · proof kept 7 days) |
 | `lookup_agent` | Reads an on-chain ERC-8004 agent record |
 
 Works out of the box with Base `x402` services such as [Exa](https://exa.ai/docs/reference/x402-guide) search and [AiSpace](https://x402.aispace.bot/) image generation (saved to `~/Downloads/Kura/`).

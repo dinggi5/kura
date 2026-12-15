@@ -33,16 +33,10 @@ pub(crate) struct PaymentRequest {
     pub(crate) memo: String,
     /// 요청 생성 유닉스 초 (타임아웃 카운트다운용).
     pub(crate) created: u64,
-    /// "transfer"(온체인 송금, 기본) | "x402"(EIP-3009 오프체인 서명) |
-    /// "x402-direct"(EIP-3009 인가를 **우리가 직접 체인에 올린다**, 가스가 USDC 인 체인).
+    /// "transfer"(온체인 송금, 기본) | "x402"(EIP-3009 오프체인 서명).
     /// 기존 요청 파일 호환을 위해 default = "transfer".
     #[serde(default = "default_kind")]
     pub(crate) kind: String,
-    /// `x402-direct` 일 때 **서명에 쓸 EIP-3009 nonce**(0x + 32바이트 hex). 다른 kind 면 빈 값.
-    /// MCP 가 서버 요구사항에서 규격대로 유도한 값이라 우리가 랜덤으로 만들면 안 된다 — 서버가
-    /// 같은 값을 다시 만들어 «이 결제가 그 요청의 결제인가»를 판정한다.
-    #[serde(default)]
-    pub(crate) nonce: String,
     /// x402일 때 결제 대상 리소스 URL (팝업 표시용). transfer면 빈 문자열.
     #[serde(default)]
     pub(crate) resource: String,
@@ -68,11 +62,6 @@ pub(crate) struct PaymentRequest {
     /// 없다(false) → 예전 규칙(5분+유예) 그대로다.
     #[serde(default)]
     pub(crate) lease: bool,
-    /// **이 시각(유닉스 초)이 지나면 제출하지 않는다**. x402 직접 제출의 seed 모드에서 MCP 가
-    /// 「seed 만료 − (채우기·제출·영수증·증거 꼬리)」로 계산해 싣는다. 승인 창 카운트다운도 이걸 쓴다.
-    /// 0 = 없음(다른 결제·옛 MCP) → 예전 그대로 만든 시각 + 5분.
-    #[serde(default)]
-    pub(crate) approve_by: u64,
 }
 
 /// MCP 가 온체인에서 읽어 **대조까지 마친 사실**. GUI 는 판정하지 않고 그대로 보여준다.
@@ -198,13 +187,8 @@ struct Heartbeat {
     #[serde(default = "ui_ok_default")]
     ui_ok: bool,
     /// 🔴 **이 앱이 처리할 수 있는 결제 방식들**. MCP 가 요청을 쓰기 전에 본다.
-    ///
-    /// 왜 필요한가: MCP 사이드카는 앱 번들 안에 함께 실려 보통 앱과 같은 버전이지만, 소스 빌드로
-    /// 등록했거나 앱만 옛것인 조합이 있을 수 있다. 그때 **새 MCP + 옛 앱**이면 옛 앱은
-    /// `x402-direct` 를 모른 채 그 요청을 **평범한 송금으로 처리**했다(옛 코드의 `_ =>` 갈래).
-    /// 돈은 나가는데 서버가 알아볼 수 없는 전송이라 결제는 성립하지 않는다 — 가장 나쁜 조합이다.
-    /// 이제 앱은 모르는 kind 를 거절하고, MCP 는 **여기에 없는 방식이면 요청 자체를 안 쓴다**.
-    /// 필드가 없으면(옛 앱) 예전 두 가지만 할 수 있는 것으로 본다.
+    /// 앱과 MCP 버전이 어긋난 조합에서 앱이 모르는 결제 방식을 송금으로 오인하지 않도록,
+    /// 앱은 모르는 kind 를 거절하고 하트비트에 지원하는 방식만 적는다.
     #[serde(default = "kinds_default")]
     kinds: Vec<String>,
 }
@@ -344,40 +328,6 @@ static APPROVAL_ARBITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// 승인 처리 구간을 표시하는 RAII 가드. 중간에 `?` 로 빠져나가도 Drop 이 카운터를 되돌린다.
 pub(crate) struct ApprovalGuard;
 
-/// 지금 처리 중인 승인의 요청 id — 겹침 거절로 늘 하나다. x402 직접 제출이 제출 직전에 tx 해시를 그 결제 시도
-/// 기록에 적을 때 쓴다(`note_inflight_tx`). `ApprovalGuard` 가 놓일 때 비운다.
-static INFLIGHT_ID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-/// x402 직접 제출의 tx 해시를 **제출 전에** 지금 승인의 결제 시도 기록에 적는다.
-/// 예전엔 해시가 결말(`finish_approval`)에서야 기록에 들어갔다 — 노드가 tx 를 받은 뒤 앱이 죽으면 기록은 `sending`·해시 없음으로
-/// 남고, MCP 의 `x402_resubmit(tx)` 는 기록의 해시로 증거를 찾으므로 증거·온체인 결제가 다 있는데도 「증거 없음」이었다.
-/// 내역의 「확인 필요」 줄(`Journal`)을 적은 **뒤에** 부른다. **디스크까지 못 적으면 false — 호출자는 제출하지 않는다**:
-/// 재제출 연결 없이 나간 직접 제출은 앱이 죽으면 콘텐츠를 되찾을 길이 없다. 승인 밖(승인 id 없음)도 false — 직접 제출은
-/// 늘 `begin_approval` 안에서만 나간다.
-pub(crate) fn note_inflight_tx(hash: &str) -> bool {
-    let Some(id) = INFLIGHT_ID.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
-        return false;
-    };
-    let Ok(Some(mut rec)) = read_attempt(&id) else {
-        return false;
-    };
-    if rec.state != crate::policy::ATTEMPT_SENDING || !rec.tx_hash.is_empty() {
-        return false;
-    }
-    rec.tx_hash = hash.into();
-    rec.updated = now_secs();
-    let written = (|| {
-        let path = crate::policy::attempt_path(&jigap_dir()?, &rec.id)
-            .ok_or_else(|| String::from("bad id"))?;
-        let json = serde_json::to_vec_pretty(&rec).map_err(|e| e.to_string())?;
-        crate::store::write_atomic_durable(&path, &json).map_err(|e| format!("{e:?}"))
-    })();
-    if let Err(e) = &written {
-        eprintln!("[ipc] 결제 시도 기록에 tx 를 못 적음: {e}");
-    }
-    written.is_ok()
-}
-
 impl ApprovalGuard {
     /// 카운터만 올린다. **`begin_approval` 안에서만 쓴다** — 밖에서 쓰면 「요청이 아직 대기
     /// 중인가」 확인과 잠금을 건너뛰어 감시 스레드와의 경합이 되살아난다.
@@ -389,7 +339,6 @@ impl ApprovalGuard {
 
 impl Drop for ApprovalGuard {
     fn drop(&mut self) {
-        *INFLIGHT_ID.lock().unwrap_or_else(|e| e.into_inner()) = None;
         APPROVALS_IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
     }
 }
@@ -476,7 +425,6 @@ pub(crate) fn begin_approval(req: &PaymentRequest) -> Result<ApprovalGuard, Stri
         restore_attempt(&req.id, prev.as_ref());
         return Err(e);
     }
-    *INFLIGHT_ID.lock().unwrap_or_else(|e| e.into_inner()) = Some(req.id.clone());
     Ok(ApprovalGuard::acquire())
 }
 
@@ -1082,10 +1030,8 @@ pub(crate) async fn approve_payment(id: String, password: String) -> Result<Paym
     // 🔴 **여기서부터 계정을 못박는다**. 위 검사는 *그 순간*만 본다 — 아래 비번 검증·
     // RPC 왕복 사이에 사용자가 계정을 바꾸면 `unlock_signer` 가 **그때 활성인 계정의 키**로
     // 서명하고 내역도 그 계정 파일에 적힌다. 요청의 계정으로 작업 전체를 묶으면 그 창이 사라진다.
-    // 🔴 **체인도 여기서 못박는다**. 예전엔 「안쪽 do_* 가 진입 시 고정한다」에 맡겼는데,
-    // 위 검사와 그 고정 사이에 비번 복호화가 끼어 있어 그 틈에 설정에서 체인을 바꾸면 do_* 가 **바뀐**
-    // 체인을 고정했다 — Arc 두 체인은 USDC 주소까지 같아 테스트넷 요청이 메인넷에서 조용히 나간다.
-    // 자율 경로(session.rs)와 같은 모양: 요청의 체인으로 작업 전체를 묶는다(0 = 옛 미각인 요청 → 지금 체인).
+    // 🔴 **체인도 여기서 못박는다**. 비번 복호화 사이에 설정에서 체인을 바꾸면 do_* 가 바뀐
+    // 체인을 고정할 수 있으므로, 자율 경로(session.rs)와 같이 요청의 체인으로 작업 전체를 묶는다.
     let chain = if req.chain_id != 0 {
         req.chain_id
     } else {
@@ -1111,7 +1057,7 @@ async fn approve_pinned(req: PaymentRequest, password: String) -> Result<Payment
 /// kind 에 따라 처리한다. 둘 다 잠금·한도·내역을 자동 적용한다(같은 하부 함수 재사용).
 /// `Err` = 확실히 안 나감(요청 유지 → 팝업에서 재시도/거부 가능). 불명은 `Ok(status: "unknown")`.
 async fn approve_kind(req: &PaymentRequest, password: String) -> Result<PaymentResult, String> {
-    use crate::policy::{KIND_TRANSFER, KIND_X402, KIND_X402_DIRECT};
+    use crate::policy::{KIND_TRANSFER, KIND_X402};
     match req.kind.as_str() {
         // x402: 온체인 전송이 아니라 EIP-3009 인가를 서명만 한다(페이실리테이터가 정산).
         KIND_X402 => {
@@ -1124,22 +1070,8 @@ async fn approve_kind(req: &PaymentRequest, password: String) -> Result<PaymentR
                 x402: Some(payment),
             })
         }
-        // x402-direct: 서명 + **우리가 직접 전송**. 송금과 같은 규칙(한도·잠금·내역 "sent").
-        KIND_X402_DIRECT => result_from_send(
-            &req.id,
-            crate::x402::x402_direct_payment(
-                password,
-                req.to.clone(),
-                req.amount.clone(),
-                req.nonce.clone(),
-                req.approve_by,
-            )
-            .await,
-        ),
         // transfer(기본): 실제 온체인 송금 — 기존 경로 재사용.
-        // 🔴 **모르는 kind 는 여기로 오면 안 된다**. 예전엔 `_` 가 전부 송금으로 떨어져서,
-        // 새 kind 를 아는 MCP + 옛 앱 조합이면 「서버가 알아볼 수 없는 평범한 송금」이 나갔다 —
-        // 돈은 나가고 결제는 성립하지 않는 최악의 조합이다. 모르면 거절하고 이유를 말한다.
+        // 🔴 **모르는 kind 는 여기로 오면 안 된다**. 모르면 거절하고 이유를 말한다.
         KIND_TRANSFER => {
             let sent = match req.token.as_str() {
                 "USDC" => send_usdc_checked(password, req.to.clone(), req.amount.clone()).await,
@@ -1377,9 +1309,8 @@ mod tests {
     #[test]
     fn heartbeat_advertises_every_kind_we_handle() {
         let kinds = supported_kinds();
-        for k in ["transfer", "x402", "x402-direct"] {
-            assert!(kinds.contains(&k.to_string()), "{k} 가 하트비트에 없다");
-        }
+        assert_eq!(kinds, vec!["transfer".to_string(), "x402".to_string()]);
+        assert!(!kinds.iter().any(|k| k == "x402-direct"));
         // 하트비트 JSON 에 실제로 실리는지(직렬화 누락 방지).
         let json = serde_json::to_string(&Heartbeat {
             ts: 1,
@@ -1387,7 +1318,8 @@ mod tests {
             kinds: supported_kinds(),
         })
         .unwrap();
-        assert!(json.contains("x402-direct"), "{json}");
+        assert!(json.contains("\"x402\""), "{json}");
+        assert!(!json.contains("x402-direct"), "{json}");
     }
 
 
@@ -1499,54 +1431,18 @@ mod tests {
         assert!(dead_window_result("33".into()).is_none(), "나가는 중 → 손대지 않는다");
     }
 
-    /// 🔴 재제출 연결 — x402 직접 제출의 tx 해시를 제출 **전에** 결제 시도 기록에 디스크까지 적는다.
-    /// 못 적으면 false(호출자는 제출하지 않는다). 승인 밖·이미 해시가 있음·`sending` 아님도 false.
-    #[test]
-    fn note_inflight_tx_links_the_attempt_or_refuses() {
-        let _g = globals();
-        let _d = crate::store::test_dir::use_temp("inflight");
-        assert!(!note_inflight_tx("0x1"), "승인 밖");
-
-        put_request("41");
-        let mut req = req_created(now_secs());
-        req.id = "41".into();
-        let guard = begin_approval(&req).expect("승인 시작");
-        let read = || read_attempt("41").unwrap().unwrap();
-        assert_eq!(read().state, crate::policy::ATTEMPT_SENDING);
-
-        // 디스크에 못 내렸다 → false, 기록은 해시 없이 그대로(제출 안 함).
-        crate::store::fault::next(crate::store::fault::Fail::NotWritten);
-        assert!(!note_inflight_tx("0xA"));
-        assert_eq!(read().tx_hash, "");
-        // 디렉터리 동기화만 실패해도 false — 「디스크까지」가 약속이다. 파일엔 이미 해시가 들어갔지만 제출하지 않으니
-        // `finish_approval` 의 실패 갈래가 기록을 `failed`·해시 비움으로 새로 쓴다(아래에서 확인).
-        crate::store::fault::next(crate::store::fault::Fail::NotDurable);
-        assert!(!note_inflight_tx("0xA"));
-        assert_eq!(read().tx_hash, "0xA", "제자리엔 들어갔다");
-        assert!(matches!(finish_approval(&req, Err("제출 안 함".into())), Err(e) if e == "제출 안 함"));
-        let r = read();
-        assert_eq!((r.state.as_str(), r.tx_hash.as_str()), (crate::policy::ATTEMPT_FAILED, ""));
-        assert!(crate::policy::attempt_allows_retry(Some(&r)), "안 나갔으니 다시 승인해도 된다");
-        // 같은 요청으로 다시 시작(실패 기록은 다시 승인할 수 있다).
-        drop(guard);
-        let guard = begin_approval(&req).expect("다시 승인");
-
-        assert!(note_inflight_tx("0xB"));
-        assert_eq!(read().tx_hash, "0xB");
-        assert!(!note_inflight_tx("0xC"), "이미 해시가 있으면 덮지 않는다");
-        assert_eq!(read().tx_hash, "0xB");
-        drop(guard);
-        assert!(!note_inflight_tx("0xD"), "승인이 끝나면 연결할 곳이 없다");
-
-        // `sending` 이 아닌 기록(이미 끝남)에도 안 적는다.
-        put_request("42");
-        req.id = "42".into();
-        let guard = begin_approval(&req).unwrap();
-        let mut done = read_attempt("42").unwrap().unwrap();
-        done.state = crate::policy::ATTEMPT_DONE.into();
-        write_attempt(&done).unwrap();
-        assert!(!note_inflight_tx("0xE"));
-        drop(guard);
+    /// 제거된 `x402-direct` 를 포함해 알 수 없는 결제 방식은 송금으로 떨어지지 않고 즉시 거절된다.
+    #[tokio::test]
+    async fn unknown_kind_is_rejected() {
+        for kind in ["x402-direct", "unknown-future-kind"] {
+            let mut req = req_created(now_secs());
+            req.kind = kind.into();
+            let err = approve_kind(&req, String::new())
+                .await
+                .err()
+                .expect("알 수 없는 kind 가 통과했다");
+            assert!(err.contains(kind), "{err}");
+        }
     }
 
     use crate::x402::X402Authorization;
@@ -1560,14 +1456,12 @@ mod tests {
             memo: String::new(),
             created,
             kind: "transfer".into(),
-            nonce: String::new(),
             resource: String::new(),
             chain_id: 0,
             account: 0,
             from: String::new(),
             agent: None,
             lease: false,
-            approve_by: 0,
         }
     }
 
@@ -1621,7 +1515,7 @@ mod tests {
         );
     }
 
-    /// 승인 카운터·`INFLIGHT_ID` 는 프로세스 전역이다 — 그걸 보는 테스트끼리는 한 줄로 선다.
+    /// 승인 카운터는 프로세스 전역이다 — 그걸 보는 테스트끼리는 한 줄로 선다.
     static GLOBALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn globals() -> std::sync::MutexGuard<'static, ()> {
@@ -1823,14 +1717,12 @@ mod tests {
             memo: "데이터 API 1회 호출".into(),
             created: 1780623842,
             kind: "transfer".into(),
-            nonce: String::new(),
             resource: String::new(),
             chain_id: 84_532,
             account: 2,
             from: "0xF39f".into(),
             agent: None,
             lease: false,
-            approve_by: 0,
         };
         let json = serde_json::to_string(&r).unwrap();
         let back: PaymentRequest = serde_json::from_str(&json).unwrap();
@@ -1840,22 +1732,6 @@ mod tests {
         assert_eq!(back.memo, "데이터 API 1회 호출");
         assert_eq!(back.created, 1780623842);
         assert_eq!(back.kind, "transfer");
-    }
-
-    /// 🔴 MCP 가 쓰는 `x402-direct` 요청을 그대로 읽는다. **이 둘은 파일 JSON 이 계약**이라
-    /// (두 크레이트가 타입을 공유하지 않는다) 한쪽만 고치면 조용히 어긋난다. nonce 가 빠지면 서명이
-    /// 서버가 기대하는 것과 달라져 결제가 전부 거절된다.
-    #[test]
-    fn x402_direct_request_parses_with_nonce() {
-        let json = r#"{"id":"1","token":"USDC","to":"0xabc","amount":"0.03","memo":"","created":1,
-          "kind":"x402-direct","resource":"https://ex.com/a","chain_id":5042,"account":0,
-          "from":"0xdef","nonce":"0x82fc16dbda29c8d2e5305f4226e34d1c253abaca86030b6acaf681a081397e3b"}"#;
-        let r: PaymentRequest = serde_json::from_str(json).unwrap();
-        assert_eq!(r.kind, "x402-direct");
-        assert_eq!(
-            r.nonce,
-            "0x82fc16dbda29c8d2e5305f4226e34d1c253abaca86030b6acaf681a081397e3b"
-        );
     }
 
     // 기존 요청 파일은 kind/resource 가 없다 → default 로 채워진다(무손실 호환).

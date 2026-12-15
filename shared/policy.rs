@@ -24,24 +24,21 @@ use std::path::{Path, PathBuf};
 
 // ── 체인 ID 정본 ────────────────────────────────────────────────────────────────────────────
 // 두 크레이트의 ChainConfig 상수가 이 값을 쓴다. 폴백 판정(아래 chain_id_for)이 테스트넷/메인넷을
-// 가리키므로 최소 그 둘은 여기 있어야 하고, Arc 는 짝을 맞추려고 함께 둔다.
+// 가리키므로 Base 두 체인을 여기서 정본으로 둔다.
 
 /// Base Sepolia (테스트넷) — 기본 체인. 데이터 파일이 접미사 없이 저장되는 「원본」 체인.
 pub const BASE_SEPOLIA_ID: u64 = 84_532;
 /// Base 메인넷 (실제 자금). 진짜 신규 설치의 기본.
 pub const BASE_MAINNET_ID: u64 = 8453;
-/// Arc 테스트넷 (Circle L1).
-pub const ARC_TESTNET_ID: u64 = 5_042_002;
-/// Arc 메인넷 (실제 자금). 2026-09-16 공개 — `eth_chainId` = 0x13b2 실응답.
-pub const ARC_MAINNET_ID: u64 = 5042;
 /// 두 크레이트가 아는 체인 전부 — settings.json 의 chain_id 가 이 밖이면 크레이트가 Base Sepolia 로 접는다.
 /// 체인을 추가하면 여기와 양쪽 ChainConfig 탐색에 같이 넣는다(각 크레이트 테스트가 짝을 검사한다).
-pub const SUPPORTED_CHAIN_IDS: [u64; 4] = [
-    BASE_SEPOLIA_ID,
-    BASE_MAINNET_ID,
-    ARC_TESTNET_ID,
-    ARC_MAINNET_ID,
-];
+pub const SUPPORTED_CHAIN_IDS: [u64; 2] = [BASE_SEPOLIA_ID, BASE_MAINNET_ID];
+
+/// 지원이 종료된 옛 Arc 체인 ID 인가 — 기존 settings.json 감지 및 Base 안전 폴백 안내 전용.
+#[allow(dead_code)]
+pub fn is_legacy_arc_chain(chain_id: u64) -> bool {
+    matches!(chain_id, 5042 | 5_042_002)
+}
 
 // ── ~/.jigap ────────────────────────────────────────────────────────────────────────────────
 
@@ -532,35 +529,23 @@ fn scheme_start(s: &str, min: usize, sep: usize) -> Option<usize> {
 }
 
 // ── 결제 방식(kind) ───────────────────────────────────────────────────────────────────
-// 요청 파일의 `kind` 값. 예전엔 `"x402-direct"` 리터럴이 두 크레이트 여섯 곳에, 「옛 앱이 할 수 있던 것」 목록이
-// 두 벌 있었다. 하나를 틀리게 고치면 새 MCP 가 옛 앱에 모르는 방식을 보낸다(그 앱은 송금으로 처리했다). 이제 여기 한 곳이다.
+// 요청 파일의 `kind` 값과 하트비트가 알리는 지원 방식 목록의 정본.
 
 /// 온체인 송금(기본 — 필드가 없던 옛 요청 파일도 이것).
 pub const KIND_TRANSFER: &str = "transfer";
 /// x402 서명만(정산은 페이실리테이터).
 pub const KIND_X402: &str = "x402";
-/// x402 인가를 지갑이 직접 체인에 올린다(Arc).
-pub const KIND_X402_DIRECT: &str = "x402-direct";
 
-/// 결제 방식이 아니라 **능력** 표식 — 앱이 요청의 `approve_by`(제출 마감)를 보고 지났으면 안 낸다.
-/// 하트비트 `kinds` 목록에 같이 싣는다(새 칸을 만들면 옛 MCP·옛 앱 조합이 하나 더 생긴다). 이게 없는 앱(0.4.x)은 x402-direct 를
-/// 알지만 마감을 무시한다 → MCP 는 마감이 있는 요청을 그 앱에 보내지 않는다.
-pub const CAP_APPROVE_BY: &str = "approve-by";
-
-/// 하트비트에 `kinds` 가 없던 시절의 앱이 할 수 있던 것 — 송금과 x402 서명 둘뿐.
+/// 하트비트에 `kinds` 가 없던 시절의 앱이 할 수 있던 것 — 송금과 x402 서명 둘.
 pub fn kinds_legacy() -> Vec<String> {
     vec![KIND_TRANSFER.into(), KIND_X402.into()]
 }
 
 /// 지금 빌드의 앱이 처리하는 방식 전부 — GUI 가 하트비트에 싣는다. 승인 경로(`approve_kind`·`auto_work`)의
 /// match 팔과 같이 움직여야 한다.
+#[allow(dead_code)]
 pub fn kinds_supported() -> Vec<String> {
-    vec![
-        KIND_TRANSFER.into(),
-        KIND_X402.into(),
-        KIND_X402_DIRECT.into(),
-        CAP_APPROVE_BY.into(),
-    ]
+    vec![KIND_TRANSFER.into(), KIND_X402.into()]
 }
 
 // ── 요청 파일 거두기 ──────────────────────────────────────────────────────────────────
@@ -603,10 +588,7 @@ pub fn remove_request_if_mine(path: &Path, id: &str) -> bool {
 // GUI 가 **전송 중**이어도 — 요청을 거두고 「사용자가 응답하지 않았어요」라고 답했다. 돈은 나가고,
 // GUI 의 결과는 요청이 사라졌다고 버려지고, AI 는 재시도한다 = 이중 결제.
 //
-// 요청 id 하나에 파일 둘. **파일마다 쓰는 쪽은 하나뿐이다**(두 프로세스가 같은 파일을 고치지 않는다):
-//   - `<id>.json`       — GUI 가 쓴다. 승인 처리의 상태(sending → done | failed | unknown)와 결과.
-//   - `<id>.proof.json` — MCP 가 쓴다. x402 직접 제출의 증거 재료(뒤늦게 서버에 낼 수 있게 —
-//                          읽는 쪽은 재제출 경로).
+// 요청 id 하나당 `<id>.json` 하나 — GUI 만 쓴다. 승인 처리의 상태(sending → done | failed | unknown)와 결과.
 //
 // 순서 규약(경합을 닫는 것은 이 순서다 — 두 프로세스 사이엔 잠금이 없다):
 //   GUI  : 기록을 `sending` 으로 **먼저 쓰고** → 그다음 요청 파일이 아직 있는지 본다 → 있으면 진행.
@@ -617,8 +599,8 @@ pub fn remove_request_if_mine(path: &Path, id: &str) -> bool {
 /// 결제 시도 기록 디렉터리 이름.
 pub const APPROVALS_DIR: &str = "approvals";
 
-/// 기록을 남겨 두는 기간(초). 뒤늦은 증거 제출 창(상대 서버 600초)과 사람이 내역을 보고 따져 볼 시간을
-/// 넉넉히 덮는다. 파일은 수백 바이트라 7일치여도 작다.
+/// 기록을 남겨 두는 기간(초). 사람이 내역을 보고 따져 볼 시간을 넉넉히 덮는다.
+/// 파일은 수백 바이트라 7일치여도 작다.
 pub const APPROVAL_KEEP_SECS: u64 = 7 * 24 * 3600;
 
 /// 승인 처리를 시작했다(GUI). 아직 체인으로 나갔는지 모른다 — **이 상태로 멈춰 있으면 「불명」이다**
@@ -646,12 +628,6 @@ pub fn attempt_path(dir: &Path, id: &str) -> Option<PathBuf> {
     attempt_id_ok(id).then(|| dir.join(APPROVALS_DIR).join(format!("{id}.json")))
 }
 
-/// MCP 가 쓰는 증거 재료 경로. (GUI 는 안 쓴다 — 디렉터리째 청소만 한다.)
-#[allow(dead_code)]
-pub fn proof_path(dir: &Path, id: &str) -> Option<PathBuf> {
-    attempt_id_ok(id).then(|| dir.join(APPROVALS_DIR).join(format!("{id}.proof.json")))
-}
-
 /// GUI 의 승인 처리 기록 1건 — `PaymentResult`(결과 파일)와 같은 필드를 싣는다. 결과 파일은 **한 칸뿐**이라
 /// 요청이 사라지면 GUI 가 결과를 안 쓴다(남의 결과를 덮지 않으려고). 이 기록은 id 마다 따로라
 /// 그 제약이 없다 — MCP 는 시간 초과 뒤에도 여기서 결말을 읽는다.
@@ -662,7 +638,7 @@ pub struct AttemptRecord {
     pub id: String,
     /// `ATTEMPT_*` 중 하나.
     pub state: String,
-    /// 요청의 kind(transfer | x402 | x402-direct) — 읽는 쪽이 「서명만 했나, 전송했나」를 가른다.
+    /// 요청의 kind(transfer | x402) — 읽는 쪽이 「서명만 했나, 전송했나」를 가른다.
     pub kind: String,
     pub chain_id: u64,
     pub started: u64,
@@ -942,13 +918,15 @@ mod tests {
             chain_id_in(r#"{"single_usdc":5,"chain_id":8453}"#),
             BASE_MAINNET_ID
         );
-        assert_eq!(
-            chain_id_in(r#"{"daily_usdc":"20","chain_id":5042002}"#),
-            ARC_TESTNET_ID
-        );
-        assert_eq!(chain_id_in(r#"{"chain_id":5042}"#), ARC_MAINNET_ID);
-        // 정규화하지 않는다 — 미지원 id 는 그대로(지원 판단은 ChainConfig 탐색 몫).
+        // 정규화하지 않는다 — 미지원·종료 체인 id 도 그대로 돌려줘야 화면이 폴백 안내를 띄울 수 있다.
+        assert_eq!(chain_id_in(r#"{"daily_usdc":"20","chain_id":5042002}"#), 5_042_002);
+        assert_eq!(chain_id_in(r#"{"chain_id":5042}"#), 5042);
         assert_eq!(chain_id_in(r#"{"chain_id":1}"#), 1);
+        assert!(is_legacy_arc_chain(5042));
+        assert!(is_legacy_arc_chain(5_042_002));
+        assert!(!is_legacy_arc_chain(BASE_MAINNET_ID));
+        assert!(!is_legacy_arc_chain(BASE_SEPOLIA_ID));
+        assert!(!is_legacy_arc_chain(1));
     }
 
     // 🔴 신규(파일 없음)와 깨진 파일(있는데 못 읽음)은 다른 답이어야 한다. 신규 기본이
@@ -1018,6 +996,8 @@ mod tests {
         );
         assert_eq!(rpc_url_in(&format!(r#"{{"chain_id":null,{custom}}}"#)), "");
         assert_eq!(rpc_url_in(&format!(r#"{{"chain_id":1,{custom}}}"#)), ""); // 미지원
+        assert_eq!(rpc_url_in(&format!(r#"{{"chain_id":5042,{custom}}}"#)), ""); // 지원 종료된 Arc → RPC 도 버린다
+        assert_eq!(rpc_url_in(&format!(r#"{{"chain_id":5042002,{custom}}}"#)), "");
         assert_eq!(rpc_url_in(&format!(r#"{{"chain_id":-1,{custom}}}"#)), "");
         // 키 중복·실수 — Value 로 읽으면 마지막 값이 조용히 이기지만 파생은 거부한다.
         assert_eq!(
@@ -1141,16 +1121,6 @@ mod tests {
             chain_file_name(BASE_MAINNET_ID, "history"),
             "history-8453.json"
         );
-        assert_eq!(
-            chain_file_name(ARC_TESTNET_ID, "spend"),
-            "spend-5042002.json"
-        );
-        // Arc 메인넷(5042)은 테스트넷(5042002)과 접두가 같다 — 접미사가 통째로 달라야 파일이 안 섞인다.
-        assert_eq!(chain_file_name(ARC_MAINNET_ID, "spend"), "spend-5042.json");
-        assert_ne!(
-            chain_file_name(ARC_MAINNET_ID, "history"),
-            chain_file_name(ARC_TESTNET_ID, "history")
-        );
         assert_eq!(account_file_name("history.json", 0), "history.json");
         assert_eq!(
             account_file_name("history-8453.json", 0),
@@ -1230,7 +1200,7 @@ mod tests {
             id: "1".into(),
             state: state.into(),
             kind: "transfer".into(),
-            chain_id: 5042,
+            chain_id: BASE_MAINNET_ID,
             started: 1,
             updated: 1,
             status: String::new(),
@@ -1296,10 +1266,6 @@ mod tests {
         assert_eq!(
             attempt_path(d, "1789").unwrap(),
             PathBuf::from("/h/.jigap/approvals/1789.json")
-        );
-        assert_eq!(
-            proof_path(d, "1789").unwrap(),
-            PathBuf::from("/h/.jigap/approvals/1789.proof.json")
         );
         for bad in ["", "../x", "a/b", "1.json", &"9".repeat(65)] {
             assert!(attempt_path(d, bad).is_none(), "{bad}");

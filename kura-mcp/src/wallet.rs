@@ -211,15 +211,10 @@ pub fn wallet_status() -> Result<WalletStatus, String> {
     })
 }
 
-/// 잔액 — 십진수 문자열.
-///
-/// `eth` = **네이티브(가스) 토큰이 USDC 와 다른 자산인 체인에서만 있다**. Arc 처럼
-/// 네이티브가 곧 USDC 인 체인에선 아예 안 내보낸다 — 같은 잔액의 18dp 뷰를 나란히 주면 읽는 쪽
-/// (여기선 AI 모델)이 **같은 돈을 두 몫으로 센다**. src-tauri/src/transfer.rs 의 Balances 와 같은 규칙.
+/// 잔액 — 십진수 문자열 (ETH 가스용 + USDC 결제용).
 #[derive(Serialize)]
 pub struct Balances {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub eth: Option<String>,
+    pub eth: String,
     pub usdc: String,
 }
 
@@ -253,9 +248,8 @@ pub async fn get_balances(addr_hex: &str) -> Result<Balances, String> {
 
     let usdc_contract = IERC20::new(active_chain().usdc_address, &provider);
     // 🔴 지정 RPC 가 다른 체인이면 잔액을 내지 않는다 — 앱 `transfer::get_balances` 와 같은 대조.
-    // Arc 테스트넷·메인넷은 USDC 주소가 같아 조회가 「성공」하며 남의 체인 잔액을 AI 에게 말하게 된다.
     let want = active_chain().chain_id;
-    let (_, wei, raw): ((), Option<U256>, U256) = tokio::try_join!(
+    let (_, wei, raw): ((), U256, U256) = tokio::try_join!(
         async {
             let got = provider.get_chain_id().await.map_err(|e| {
                 tf!(
@@ -267,11 +261,7 @@ pub async fn get_balances(addr_hex: &str) -> Result<Balances, String> {
             rpc_chain_matches(got, want)
         },
         async {
-            // 네이티브가 곧 USDC 인 체인(Arc)에선 네이티브 조회를 아예 건너뛴다 — 같은 잔액이다.
-            if active_chain().native_is_usdc {
-                return Ok(None);
-            }
-            provider.get_balance(addr).await.map(Some).map_err(|e| {
+            provider.get_balance(addr).await.map_err(|e| {
                 tf!(
                     "ETH 잔액 조회 실패: {}",
                     "Couldn't read the ETH balance: {}",
@@ -291,7 +281,7 @@ pub async fn get_balances(addr_hex: &str) -> Result<Balances, String> {
     )?;
 
     Ok(Balances {
-        eth: wei.map(format_ether),
+        eth: format_ether(wei),
         usdc: format_units(raw, active_chain().usdc_decimals).map_err(|e| {
             tf!(
                 "USDC 단위 변환 실패: {e}",
@@ -343,12 +333,13 @@ fn read_deposits() -> Vec<crate::policy::Deposit> {
 mod tests {
     use super::*;
 
-    /// 지정 RPC 의 체인이 고른 체인과 다르면 잔액을 내지 않는다(Arc 테스트넷·메인넷은 USDC 주소가 같다).
+    /// 지정 RPC 의 체인이 고른 체인과 다르면 잔액을 내지 않는다.
     #[test]
     fn balance_refuses_other_chain_rpc() {
-        assert!(rpc_chain_matches(5042002, 5042002).is_ok());
-        assert!(rpc_chain_matches(5042, 5042002).is_err());
-        assert!(rpc_chain_matches(8453, 84532).is_err());
+        assert!(rpc_chain_matches(84_532, 84_532).is_ok());
+        assert!(rpc_chain_matches(8453, 8453).is_ok());
+        assert!(rpc_chain_matches(8453, 84_532).is_err());
+        assert!(rpc_chain_matches(1, 8453).is_err());
     }
 
     // RPC 선택(pick_rpc)·rpc_url 읽기 테스트는 policy::tests 가 본다(정본이 그쪽으로 갔다).

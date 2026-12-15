@@ -29,7 +29,7 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { accountName } from "@/lib/format";
-import { chainFromId, ChainProvider } from "@/lib/chain";
+import { chainFromId, ChainProvider, isLegacyArcChain } from "@/lib/chain";
 import { useCopy } from "@/lib/useCopy";
 import { clearWelcomePending, isWelcomePending } from "@/lib/welcome";
 import { shell, ActionButton, AgentBadge, HeaderIconButton } from "@/components/ui";
@@ -38,7 +38,14 @@ import { BalanceCard } from "@/components/BalanceCard";
 import { ReceiveCard } from "@/components/ReceiveCard";
 import { SendCard } from "@/components/SendCard";
 import { PaymentApprovalModal } from "@/components/PaymentApprovalModal";
-import { BackupNag, LockBanner, SettingsBrokenBanner, UpdateBanner } from "@/components/banners";
+import {
+  ApprovalElsewhereBanner,
+  BackupNag,
+  LegacyArcBanner,
+  LockBanner,
+  SettingsBrokenBanner,
+  UpdateBanner,
+} from "@/components/banners";
 import { useUpdate } from "@/lib/useUpdate";
 import { SessionBar, UnlockSessionModal } from "@/components/SessionBar";
 import { BackupFlow } from "@/screens/BackupFlow";
@@ -50,7 +57,6 @@ import { WelcomeTour } from "@/screens/WelcomeTour";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 import { notifySync, useSync } from "@/lib/sync";
-import { ApprovalElsewhereBanner } from "@/components/banners";
 
 type Mode = "balance" | "receive" | "send";
 
@@ -692,6 +698,9 @@ export function WalletScreen({
           />
         )}
         {!backedUp && <BackupNag onBackup={unlessSending(() => setShowBackup(true))} />}
+        {isLegacyArcChain(settings?.chain_id) && (
+          <LegacyArcBanner onOpenSettings={unlessSending(() => setShowSettings(true))} />
+        )}
         {/* 설정 파일 못 읽음 — 백업보다 아래, 업데이트보다 위. 돈은 안 걸렸지만
             「고른 RPC 가 안 쓰인다」는 프라이버시 사실이라 새 버전 안내보다 먼저다. */}
         {settingsBroken && <SettingsBrokenBanner />}

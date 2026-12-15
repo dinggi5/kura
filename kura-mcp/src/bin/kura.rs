@@ -27,7 +27,7 @@ Kura — AI 에이전트 전용 로컬 지갑 CLI
 
 사용법:
   kura status                  지갑 상태와 주소
-  kura balance                 USDC(결제) · 가스 잔액 (Arc 는 가스도 USDC)
+  kura balance                 USDC(결제) · ETH(가스) 잔액
   kura history [--limit N]     최근 거래 내역 (기본 20)
   kura pay <주소> <금액> [옵션]    결제(송금) 요청 → 지갑 앱에서 비번 승인
        --token USDC|ETH        토큰 (기본 USDC)
@@ -53,7 +53,7 @@ Kura — a local wallet CLI for AI agents
 
 Usage:
   kura status                     wallet state and address
-  kura balance                    USDC (payments) and gas balances (on Arc, gas is USDC too)
+  kura balance                    USDC (payments) and ETH (gas) balances
   kura history [--limit N]        recent transactions (default 20)
   kura pay <address> <amount>     ask to pay → approve with your password in the app
        --token USDC|ETH           token (USDC by default)
@@ -177,6 +177,15 @@ async fn main() -> ExitCode {
     // 잘못된 KURA_CHAIN_ID 면 어떤 출력보다 먼저 즉시 종료한다(부분 출력 방지 — 검증은 active_chain
     // 안에 있고 lazy 라서, 명시적으로 한 번 당겨 fail-fast 시킨다).
     let _ = active_chain();
+    if kura_mcp::chain::fell_back_from_legacy_arc() {
+        eprintln!(
+            "{}",
+            ts!(
+                "안내: Arc 네트워크 지원이 종료되어 안전을 위해 Base Sepolia(테스트넷)로 동작 중입니다. 지갑 앱 설정에서 Base 네트워크를 선택해 저장하세요.",
+                "Notice: Arc network support has ended, so Kura is safely running on Base Sepolia (testnet). Pick a Base network in the wallet app Settings and save."
+            )
+        );
+    }
     let rest = &cli.positionals[cli.positionals.len().min(1)..];
 
     // 결제 명령은 성공 여부(bool)를 돌려준다. 읽기 명령은 성공하면 true.
@@ -286,21 +295,10 @@ async fn cmd_balance(cli: &Cli) -> Result<(), String> {
             trim_zeros(&b.usdc)
         )
     );
-    // 네이티브가 곧 USDC 인 체인(Arc)엔 따로 셀 가스 잔액이 없다 — 줄을 지우는 대신
-    // "가스도 여기서 나간다"를 한 줄로 말해 준다(빈자리보다 사실이 낫다).
-    match &b.eth {
-        Some(eth) => println!(
-            "{}",
-            tf!("ETH   {}  (가스용)", "ETH   {}  (for gas)", trim_zeros(eth))
-        ),
-        None => println!(
-            "{}",
-            ts!(
-                "가스   위 USDC 에서 나가요 (이 체인은 가스도 USDC)",
-                "Gas    comes out of the USDC above (this chain pays gas in USDC)"
-            )
-        ),
-    }
+    println!(
+        "{}",
+        tf!("ETH   {}  (가스용)", "ETH   {}  (for gas)", trim_zeros(&b.eth))
+    );
     println!("{}", tf!("네트워크  {}", "Network   {}", network_label()));
     Ok(())
 }
@@ -569,50 +567,19 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
                     );
                 }
             }
-            // 🔴 돈은 나갔는데 콘텐츠를 못 받은 갈래(직접 제출). 「거부됨」과 붙여 놓으면
-            // 사람이 «안 나갔구나» 로 읽는다 — tx 를 먼저 보여 준다.
-            X402Outcome::PaidNoContent {
-                tx,
-                explorer,
-                reason,
-                notice,
-            } => {
+            // 🔴 서명한 결제 인가를 보냈는데 응답을 못 받은 갈래 — 정산 여부 불명.
+            X402Outcome::PaidNoContent { reason: _, notice } => {
                 eprintln!(
                     "{}",
-                    if reason == "reverted" {
-                        ts!(
-                            "✗ 결제 트랜잭션이 체인에서 실패했어요 (가스만 소모).",
-                            "✗ The payment transaction reverted on-chain (only gas was spent)."
-                        )
-                    } else if reason == "undelivered" {
-                        ts!(
-                            "△ 결제는 끝났는데 그 증거를 서버에 보내지 못했어요.",
-                            "△ The payment completed, but its proof never reached the server."
-                        )
-                    } else if reason == "unknown" {
-                        ts!(
-                            "△ 결제가 나갔는지 확인하지 못했어요 — 나갔을 수 있어요.",
-                            "△ Couldn't confirm whether the payment went out — it may have."
-                        )
-                    } else {
-                        ts!(
-                            "△ 결제는 나갔는데 확인이 늦어 콘텐츠를 못 받았어요.",
-                            "△ The payment went out, but the receipt didn't confirm in time — no content."
-                        )
-                    }
+                    ts!(
+                        "△ 결제가 정산됐는지 확인하지 못했어요 — 정산됐을 수 있어요.",
+                        "△ Couldn't confirm whether the payment settled — it may have."
+                    )
                 );
-                if !tx.is_empty() {
-                    eprintln!("{}", tf!("  tx  {tx}", "  tx  {tx}"));
-                }
-                if !explorer.is_empty() {
-                    eprintln!("{}", tf!("  링크  {explorer}", "  link  {explorer}"));
-                }
                 eprintln!("{notice}");
             }
             X402Outcome::Paid {
                 notice,
-                tx,
-                explorer,
                 http_status,
                 ok,
                 amount,
@@ -642,14 +609,7 @@ async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
                     );
                 }
                 println!("{}", tf!("  리소스  {resource}", "  resource  {resource}"));
-                // 직접 제출이면 우리가 올린 tx — 정산이 거절돼도 돈의 행방은 남아야 한다.
-                if !tx.is_empty() {
-                    println!("{}", tf!("  tx      {tx}", "  tx        {tx}"));
-                    if !explorer.is_empty() {
-                        println!("{}", tf!("  링크    {explorer}", "  link      {explorer}"));
-                    }
-                }
-                // 서명 갈래: 판매자가 증빙에 적은 정산 tx — 지갑이 확인한 값이 아니라 그렇게 적는다.
+                // 판매자가 증빙에 적은 정산 tx — 지갑이 확인한 값이 아니라 그렇게 적는다.
                 if !settlement_tx.is_empty() {
                     println!(
                         "{}",
@@ -769,8 +729,6 @@ fn network_label() -> String {
     match active_chain().chain_id {
         84_532 => ts!("Base Sepolia (테스트넷)", "Base Sepolia (testnet)").into(),
         8453 => ts!("Base 메인넷 · 실제 자금 ⚠️", "Base mainnet · real funds ⚠️").into(),
-        5_042_002 => ts!("Arc 테스트넷", "Arc testnet").into(),
-        5042 => ts!("Arc 메인넷 · 실제 자금 ⚠️", "Arc mainnet · real funds ⚠️").into(),
         id => tf!("체인 {id}", "chain {id}"),
     }
 }
@@ -863,38 +821,21 @@ fn rel_time(now: u64, ts: u64, lang: Lang) -> String {
 mod tests {
     use super::*;
 
-    /// 🔴 **`reverted` 와 `pending` 은 반대말이다.** revert 는 체인이 거절해 결제액이
-    /// 그대로 있는 것(가스만 나갔다)이고, pending 은 나갔는데 확인을 못 한 것이다. 둘을 같은
-    /// `paid` 로 내보내면 한쪽이 반드시 거짓말이 된다 — 안 나간 걸 「나갔다」 하면 살 수 있는 걸
-    /// 못 사게 막고, 나간 걸 「안 나갔다」 하면 자동화가 두 번 결제한다.
+    /// 서명한 인가를 보낸 뒤 응답을 못 받거나 정산 실패로 끝났으면 재시도를 막기 위해
+    /// `payment: "unknown"`, `paid: true` 를 유지한다.
     #[test]
-    fn paid_flag_splits_pending_from_reverted() {
-        let mk = |reason: &str| X402Outcome::PaidNoContent {
-            tx: "0xTX".into(),
-            explorer: "https://x/tx/0xTX".into(),
-            reason: reason.into(),
-            notice: "n".into(),
-        };
-        let pending = x402_outcome_json(&mk("pending"));
-        assert_eq!(pending["paid"], true);
-        assert_eq!(pending["tx"], "0xTX");
-        let reverted = x402_outcome_json(&mk("reverted"));
-        assert_eq!(reverted["paid"], false);
-        assert_eq!(reverted["status"], "reverted");
-        // 🔴 「증거를 보내지도 못했다」도 **돈은 나간 것**이다. revert 만 예외다.
-        let undelivered = x402_outcome_json(&mk("undelivered"));
-        assert_eq!(undelivered["paid"], true);
-        assert_eq!(undelivered["tx"], "0xTX");
-    }
+    fn unknown_and_settlement_failure_keep_paid_guard() {
+        let no_content = x402_outcome_json(&X402Outcome::PaidNoContent {
+            reason: "unknown".into(),
+            notice: "정산됐을 수 있어요".into(),
+        });
+        assert_eq!(no_content["paid"], true);
+        assert_eq!(no_content["payment"], "unknown");
+        assert_eq!(no_content["status"], "unknown");
+        assert_eq!(no_content["notice"], "정산됐을 수 있어요");
 
-    /// 직접 제출이 서버에 거절당해도(`settlement_failed`) **tx 는 응답에 남아야 한다** — 돈은
-    /// 이미 나갔고, 그 자리에 해시가 없으면 어디로 갔는지 찾을 방법이 없다.
-    #[test]
-    fn settlement_failure_still_carries_the_tx() {
-        let v = x402_outcome_json(&X402Outcome::Paid {
-            notice: "돈은 나갔어요".into(),
-            tx: "0xSENT".into(),
-            explorer: "https://x/tx/0xSENT".into(),
+        let failed = x402_outcome_json(&X402Outcome::Paid {
+            notice: String::new(),
             http_status: 402,
             ok: false,
             amount: "0.03".into(),
@@ -905,10 +846,9 @@ mod tests {
             settlement_explorer: String::new(),
             body: kura_mcp::fetch::FetchedBody::text("nope"),
         });
-        assert_eq!(v["status"], "settlement_failed");
-        assert_eq!(v["tx"], "0xSENT");
-        // 🔴 「재시도하면 또 결제된다」는 말이 응답에 실려야 한다 — 이 갈래는 돈이 이미 나갔다.
-        assert_eq!(v["notice"], "돈은 나갔어요");
+        assert_eq!(failed["paid"], true);
+        assert_eq!(failed["payment"], "unknown");
+        assert_eq!(failed["status"], "settlement_failed");
     }
 
     #[test]

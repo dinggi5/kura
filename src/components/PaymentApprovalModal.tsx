@@ -62,15 +62,15 @@ export function PaymentApprovalModal({
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [remaining, setRemaining] = useState(() => secsLeft(request.created, request.approve_by));
+  const [remaining, setRemaining] = useState(() => secsLeft(request.created));
   // 받는 주소가 이전에 비번으로 승인된 적 있는지 (null = 조회 중).
   const [trusted, setTrusted] = useState<boolean | null>(null);
 
-  // 카운트다운(보통 5분, seed 결제는 마감까지). 0이 되면 MCP가 요청을 거둬가고 폴링이 팝업을 닫는다.
+  // 카운트다운(5분). 0이 되면 MCP가 요청을 거둬가고 폴링이 팝업을 닫는다.
   useEffect(() => {
-    const h = setInterval(() => setRemaining(secsLeft(request.created, request.approve_by)), 1000);
+    const h = setInterval(() => setRemaining(secsLeft(request.created)), 1000);
     return () => clearInterval(h);
-  }, [request.created, request.approve_by]);
+  }, [request.created]);
 
   useEffect(() => {
     invoke<boolean>("is_trusted_addr", { to: request.to })
@@ -91,18 +91,11 @@ export function PaymentApprovalModal({
       .catch(() => setRepeatSecs(null));
   }, [request.token, request.to, request.amount]);
 
-  // x402 는 두 갈래다:
-  //  · "x402"        = 서명만. 온체인 제출·가스는 페이실리테이터 몫 → 우리 잔액에서 가스가 안 나간다.
-  //  · "x402-direct" = **우리가 직접 올린다**(가스가 곧 USDC 인 체인). 결제액 + 가스가 우리 잔액에서 나간다.
-  // 표시(제목·리소스 URL)는 둘이 같고, **잔액 검사만 갈린다** — 그게 실제로 다른 유일한 사실이다.
-  const isX402Sign = request.kind === "x402";
-  const isX402Direct = request.kind === "x402-direct";
-  const isX402 = isX402Sign || isX402Direct;
-  // x402는 USDC 결제만(서명이든 직접 제출이든). transfer는 USDC/ETH 송금 — 단 가스가 곧 USDC 인
-  // 체인(Arc)엔 보낼 ETH 라는 게 없다(백엔드도 막는다). 여기서 걸러야 "승인할 수 없는 요청"으로 정직하게 뜬다.
-  const tokenOk = isX402
-    ? request.token === "USDC"
-    : request.token === "USDC" || (request.token === "ETH" && !chain.nativeIsUsdc);
+  const isX402 = request.kind === "x402";
+  const kindOk = !request.kind || request.kind === "transfer" || request.kind === "x402";
+  // x402는 USDC 결제만, transfer는 USDC/ETH 송금.
+  const tokenOk =
+    kindOk && (isX402 ? request.token === "USDC" : request.token === "USDC" || request.token === "ETH");
 
   // 사전 잔액 검사 — 거부밖에 못 누르는 막다른 길(잔액 부족 revert)을 미리 막는다. 잔액을 아직
   // 못 읽었으면(balances=null)·파싱 실패면 검사를 생략한다. ⚠️ 이건 UX 가드일 뿐 보안 경계가
@@ -110,25 +103,10 @@ export function PaymentApprovalModal({
   // 실제 방어선은 백엔드의 한도·긴급잠금·체인 revert. x402 도 USDC 부족이면 정산이 실패하므로 동일 검사.
   // 비교는 토큰 decimals 기준 base unit BigInt 로 — JS Number 는 18자리 ETH·큰 수에서 정밀도 손실.
   const haveStr = request.token === "ETH" ? balances?.eth : balances?.usdc;
-  const decimals = request.token === "ETH" ? 18 : 6; // USDC 는 세 체인 모두 6 (Arc 의 ERC-20 뷰 포함)
+  const decimals = request.token === "ETH" ? 18 : 6;
   const needUnits = toBaseUnits(request.amount, decimals);
   const haveUnits = haveStr != null ? toBaseUnits(haveStr, decimals) : null;
-  // 가스가 곧 USDC 인 체인(Arc)에선 **보낼 금액과 가스가 같은 잔액에서 나간다** → 잔액을 딱 맞게
-  // 보내면 가스를 못 내 체인에서 실패한다. 보내기 화면은 이미 여유분을 빼는데(SendCard) 승인 창은
-  // 안 빼서, MCP `request_payment` 로 온 「잔액 전부」가 이 검사만 통과하고 실패했다.
-  //
-  // **서명만 하는 x402 엔 안 건다** — 온체인 제출·가스가 페이실리테이터 몫이라 우리 가스가 안 나간다.
-  // 여기에 여유분을 걸면 낼 수 있는 결제를 막는다. 🔴 반대로 **직접 제출(x402-direct)엔 건다**
-  // — 그 갈래는 우리가 올리므로 송금과 똑같이 가스가 이 잔액에서 나간다.
-  const reserveUnits =
-    isX402Sign || request.token === "ETH"
-      ? 0n
-      : (toBaseUnits(String(chain.gasReserveUsdc ?? 0), decimals) ?? 0n);
-  const insufficient =
-    needUnits != null && haveUnits != null && needUnits + reserveUnits > haveUnits;
-  /** 잔액 자체는 넘지 않는데 가스 여유분에 걸린 경우 — 이유가 다르니 문구도 달라야 한다. */
-  const onlyOverReserve =
-    insufficient && needUnits != null && haveUnits != null && needUnits <= haveUnits;
+  const insufficient = needUnits != null && haveUnits != null && needUnits > haveUnits;
 
   async function approve() {
     setBusy(true);
@@ -262,25 +240,12 @@ export function PaymentApprovalModal({
           {/* ERC-8004 대조 — AI 가 에이전트 번호를 준 결제에만 붙는다.
               번호가 없으면 아무것도 안 붙고 창은 예전 그대로다: 말할 사실이 있을 때만 말한다. */}
           {request.agent && <AgentTrustLines agent={request.agent} />}
-          {/* 🔴 이 줄은 **이 결제가 어떻게 나가는가**를 말한다 — x402 라고 다 같지 않다.
-              서명 갈래는 우리 가스가 안 나가고, 직접 제출 갈래는 지갑이 그 자리에서 올린다.
-              한 승인 화면에 「가스 없음」과 「수수료도 이 잔액에서 나가요」가 같이 뜨면 사람이 무엇을
-              믿어야 할지 모른다 — 말은 한 자리에서 한 번만 한다. */}
-          {isX402Sign && (
+          {isX402 && (
             <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--color-ink-300)]">
               <FileSignature size={11} />
               {t(
                 "오프체인 서명 · 가스 없음 (정산은 페이실리테이터)",
                 "Off-chain signature · no gas (the facilitator settles it)",
-              )}
-            </p>
-          )}
-          {isX402Direct && (
-            <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--color-ink-300)]">
-              <ArrowUpRight size={11} />
-              {t(
-                "지갑이 직접 체인에 올려요 · 수수료도 이 잔액에서 나가요",
-                "This wallet broadcasts it · the fee comes out of this balance",
               )}
             </p>
           )}
@@ -295,7 +260,12 @@ export function PaymentApprovalModal({
             )}
           </p>
         )}
-        {!tokenOk && (
+        {!kindOk && (
+          <p className="mt-1 text-[11px] text-red-500">
+            {t(`지원하지 않는 결제 방식: ${request.kind}`, `Unsupported payment kind: ${request.kind}`)}
+          </p>
+        )}
+        {kindOk && !tokenOk && (
           <p className="mt-1 text-[11px] text-red-500">
             {t(`알 수 없는 토큰: ${request.token}`, `Unknown token: ${request.token}`)}
           </p>
@@ -303,16 +273,11 @@ export function PaymentApprovalModal({
         {insufficient && (
           <p className="mt-1 flex items-center gap-1.5 text-[11px] text-red-600 dark:text-red-500">
             <AlertTriangle size={12} className="shrink-0" />
-            {onlyOverReserve
-              ? t(
-                  `가스도 이 USDC에서 나가요 · 보유 ${fmtAmount(haveStr ?? "0", 6)} / 필요 ${fmtAmount(request.amount, 6)} + 가스 ${chain.gasReserveUsdc}`,
-                  `Gas comes out of this USDC too · you have ${fmtAmount(haveStr ?? "0", 6)}, this needs ${fmtAmount(request.amount, 6)} + ${chain.gasReserveUsdc} for gas`,
-                )
-              : t(
-                  `${request.token} 잔액이 부족해요 · 보유 ${fmtAmount(haveStr ?? "0", 6)} / 필요 ${fmtAmount(request.amount, 6)}`,
-                  `Not enough ${request.token} · you have ${fmtAmount(haveStr ?? "0", 6)}, this needs ${fmtAmount(request.amount, 6)}`,
-                )}
-            {isX402Sign && t(" (정산 시 실패)", " (settlement would fail)")}
+            {t(
+              `${request.token} 잔액이 부족해요 · 보유 ${fmtAmount(haveStr ?? "0", 6)} / 필요 ${fmtAmount(request.amount, 6)}`,
+              `Not enough ${request.token} · you have ${fmtAmount(haveStr ?? "0", 6)}, this needs ${fmtAmount(request.amount, 6)}`,
+            )}
+            {isX402 && t(" (정산 시 실패)", " (settlement would fail)")}
           </p>
         )}
 
@@ -321,7 +286,7 @@ export function PaymentApprovalModal({
             value={pw}
             onChange={setPw}
             placeholder={
-              isX402Sign
+              isX402
                 ? t("비밀번호로 서명 승인", "Password to approve the signature")
                 : t("비밀번호로 승인", "Password to approve")
             }
@@ -344,12 +309,12 @@ export function PaymentApprovalModal({
           >
             {busy ? (
               <Loader2 size={15} className="animate-spin" />
-            ) : isX402Sign ? (
+            ) : isX402 ? (
               <FileSignature size={15} />
             ) : (
               <Lock size={15} />
             )}
-            {isX402Sign ? t("승인하고 서명", "Approve and sign") : t("승인하고 보내기", "Approve and send")}
+            {isX402 ? t("승인하고 서명", "Approve and sign") : t("승인하고 보내기", "Approve and send")}
           </button>
         </div>
       </motion.section>

@@ -6,36 +6,15 @@
 // 비번은 절대 여기로 들어오지 않는다. 이 모듈은 GUI 에 "요청"만 하고, 서명·전송은 GUI 가
 // 사람 승인을 받아 수행한다(payment.rs 의 파일 IPC). 한도·긴급잠금·화이트리스트도 GUI 가 강제한다.
 
-use crate::arc_direct::{self, DirectProof, ReceiptOutcome};
 use crate::chain::active_chain;
 use crate::erc8004::{self, AgentTrust};
 use crate::fetch::{self, FetchRequest, FetchedBody};
-use crate::x402::TransferMethod;
 use crate::{payment, x402};
 use crate::{tf, ts};
 
 /// 402 응답 본문 상한(바이트) — 외부 서버가 거대 본문으로 어댑터 메모리를 채우지 못하게 스트리밍으로 끊는다.
 /// 콘텐츠 응답의 상한은 `fetch::MAX_RESPONSE_BYTES`.
 const MAX_BODY_BYTES: u64 = 4 * 1024 * 1024; // 4 MiB
-
-/// 직접 제출에서 **영수증을 기다리는 상한**. 서버는 최소 1 확인을 요구하므로 브로드캐스트
-/// 직후 바로 내면 거절된다. Arc 블록은 1초 남짓이라 넉넉한 값이다. 넘겨도 **실패로 바꾸지 않는다** —
-/// 돈은 이미 나갔고, 「못 받았다」와 「안 냈다」는 다른 말이다(arc_direct::wait_for_receipt).
-const RECEIPT_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
-
-/// 영수증을 잡은 **뒤** 증거를 제출하는 데 남겨 둘 시간(초). seed 수명에서 이만큼을 더 뺀다 —
-/// 영수증이 45초 꽉 차서 나왔는데 제출 왕복 중에 만료되면 그것도 「돈만 나감」이다.
-/// 20 → 30 — 증거 제출 HTTP 상한(`http_client_no_redirect`, 30초)보다 짧으면 마지막 왕복이 만료를 넘을 수 있었다.
-const PROOF_TAIL_SECS: u64 = 30;
-
-/// 승인 **뒤** GUI 가 거래를 채우고(nonce·가스·서명) 올리는 데 남겨 둘 시간(초) — seed 수명에서 이것도 뺀다.
-/// 빼지 않으면 마감 직전 승인 + 느린 RPC 에서 전송은 성공하고 증거를 낼 땐 seed 가
-/// 만료된다 = 돈만 나감. 값은 GUI `transfer.rs` `broadcast_via` 가 **성공으로 끝날 수 있는 가장 긴 길**이다:
-/// 채우기(`FILL_WAIT` 30) + 첫 제출(`SEND_WAIT` 30) + 되묻기(`LOOKUP_WAIT` 10) + 재제출(`SEND_WAIT` 30) = 100초.
-/// 채우기만(30)이나 「되묻기·재제출은 불명으로 끝난다」며 60 으로 두면 안 된다 —
-/// 둘 다 `Ok(hash)` 를 돌려줄 수 있는 길이다. 대가로 seed 300초 중 승인에 쓸 시간이 125초로 준다.
-/// GUI 의 제출 줄(앞 송금을 기다리기)은 여기에 없다 — 이 결제는 줄을 기다리지 않는다(`broadcast_now`).
-const BROADCAST_TAIL_SECS: u64 = 100;
 
 /// 최초 probe 용 HTTP 클라이언트 — 리다이렉트를 따라간다(결제 헤더가 없어 유출 위험 없음 —
 /// "리다이렉트 후 402" 같은 정상 케이스를 깨지 않게). 요청당 30초 타임아웃.
@@ -60,11 +39,11 @@ fn http_client_no_redirect() -> Result<reqwest::Client, String> {
     http_client_no_redirect_for(HTTP_TIMEOUT)
 }
 
-/// 요청당 시간 상한(기본). 직접 제출의 증거 꼬리(`PROOF_TAIL_SECS`)가 이 값에 맞춰져 있다 — 그 갈래는 이 값을 쓴다.
+/// 요청당 시간 상한(기본, 첫 요청용).
 const HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// 서명 갈래의 결제 재요청 시간 상한 — 이미지 생성처럼 응답까지 수십 초 걸리는 유료 API 가 있다.
-/// 30초에 끊으면 페이실리테이터는 정산했는데 콘텐츠는 못 받는다. 직접 제출 갈래엔 쓰지 않는다(위 주석).
+/// 결제 재요청 시간 상한 — 이미지 생성처럼 응답까지 수십 초 걸리는 유료 API 가 있다.
+/// 30초에 끊으면 페이실리테이터는 정산했는데 콘텐츠는 못 받는다.
 const PAID_SIGNED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
 fn http_client_no_redirect_for(timeout: std::time::Duration) -> Result<reqwest::Client, String> {
@@ -176,16 +155,6 @@ pub async fn run_payment(
         )
         .into());
     }
-    // 네이티브가 곧 USDC 인 체인(Arc)엔 "ETH 송금"이라는 게 없다 — 네이티브 전송은 같은 USDC 를
-    // 18dp 로 보내는 것이라 한도·장부·내역(전부 6dp 기준)과 어긋난다. 승인 창을 띄우기 전에 막는다
-    // (앱도 같은 걸 막지만, 여기서 걸러야 사람에게 창이 안 뜨고 AI 가 이유를 바로 읽는다).
-    if token == "ETH" && crate::chain::active_chain().native_is_usdc {
-        return Err(ts!(
-            "이 체인은 가스도 USDC로 내요. ETH 송금은 없으니 token은 USDC로 요청하세요.",
-            "On this chain gas is paid in USDC, so there is no ETH to send — request token USDC instead."
-        )
-        .into());
-    }
     // 앱이 안 켜져 있으면 승인할 사람이 없다 → 깨워 보고, 그래도 없으면 즉시 안내(5분 대기 안 함).
     if !payment::ensure_app_alive().await {
         return Err(app_unavailable());
@@ -278,28 +247,18 @@ pub enum X402Outcome {
     NotPaid { http_status: u16, body: FetchedBody },
     /// 결제가 필요했지만 사용자가 승인하지 않았다(rejected | failed).
     Declined { status: String, detail: String },
-    /// 🔴 **돈은 나갔는데 콘텐츠를 못 받았다** (직접 제출 전용).
-    /// 영수증이 제때 안 잡혔거나(Pending) 체인에서 revert 했다 → 서버에 증거를 내지 못했다.
-    /// 이 갈래가 따로 있는 이유: 이걸 `Declined`(안 냈다)나 `Err`(진행 불가)로 뭉치면 AI 가
-    /// **다시 결제한다**. tx 해시와 「다시 요청하면 또 결제된다」를 구조로 들고 나간다.
+    /// 🔴 **서명한 인가를 보냈는데 응답을 받지 못했다** (정산 여부 불명).
+    /// 이걸 `Declined`(안 냈다)나 `Err`(진행 불가)로 뭉치면 AI 가 새 nonce 로 **다시 결제한다**.
     PaidNoContent {
-        tx: String,
-        explorer: String,
-        /// "pending"(GUI 는 받혔다는데 영수증을 못 봄) | "unknown"(GUI 도 받혔는지 모름)
-        /// | "undelivered"(채굴됐는데 증거를 못 보냄) | "reverted"(체인에서 실패 — 결제액은 안 나감)
+        /// "unknown" (연결 뒤 응답을 못 받음 — 서버가 이미 정산했을 수 있음).
         reason: String,
         notice: String,
     },
-    /// 결제하고 콘텐츠를 받았다.
+    /// 결제 헤더를 보내고 서버 응답을 받았다.
     Paid {
-        /// **재시도하면 안 된다**는 말이 필요할 때만 채워진다(직접 제출인데 서버가 증거를 거절한 경우).
-        /// 빈 값 = 할 말 없음(정상 결제이거나, 아무것도 안 나간 서명 갈래의 정산 실패).
+        /// **재시도하면 안 된다**는 말이 필요할 때만 채워진다(저장 실패·응답 끊김).
+        /// 빈 값 = 할 말 없음.
         notice: String,
-        /// 직접 제출일 때 **우리가 올린 트랜잭션**(서명 갈래면 빈 값). 성공했을 때도 싣지만,
-        /// 진짜로 필요한 건 `ok == false` 일 때다 — 서버가 증거를 거절하면 돈은 이미 나갔는데
-        /// 그 자리에 tx 가 없으면 AI 도 사람도 **어디로 갔는지 못 찾는다**.
-        tx: String,
-        explorer: String,
         http_status: u16,
         /// 2xx(정산 성공) 여부. false 면 결제 헤더는 보냈으나 정산 단계에서 실패.
         ok: bool,
@@ -308,9 +267,7 @@ pub enum X402Outcome {
         resource: String,
         /// 정산 증빙 헤더(base64). 없으면 빈 문자열.
         settlement: String,
-        /// 서명 갈래에서 **판매자가 정산 증빙에 적은** tx 와 그 탐색기 링크 — 지갑이 체인에서 확인한 값이
-        /// 아니다. `tx` 에 섞지 않는 이유: `tx` 는 「우리가 올린 트랜잭션」이고 `payment_state` 가 그걸로 「나갔다」를
-        /// 판정한다. 판매자 말로 그 판정이 바뀌면 안 된다.
+        /// 판매자가 정산 증빙에 적은 tx 와 그 탐색기 링크 — 지갑이 체인에서 확인한 값이 아니다.
         settlement_tx: String,
         settlement_explorer: String,
         body: FetchedBody,
@@ -318,8 +275,8 @@ pub enum X402Outcome {
 }
 
 /// 돈의 행방 세 갈래. `paid` 한 비트로는 「확실히 나갔다」와 「나갔을 수 있다」가
-/// 한 덩이였다 — 그래서 서명 갈래에서 서버가 402/500 을 돌려준 경우(페이실리테이터가 정산했는지 이 응답만으론
-/// 모른다)를 `paid:true` 로 말할 수밖에 없었다. `false` 로 바꾸면 「정직한 실패 = 이중 결제」가 된다.
+/// 한 덩이였다 — 서버가 402/500 을 돌려준 경우(페이실리테이터가 정산했는지 이 응답만으론
+/// 모른다)를 `false` 로 바꾸면 「정직한 실패 = 이중 결제」가 된다.
 pub const PAYMENT_CONFIRMED: &str = "confirmed";
 /// 나갔을 수 있다 — **재시도하면 두 번 나갈 수 있다.** 사람에게 알리고 확인한다.
 pub const PAYMENT_UNKNOWN: &str = "unknown";
@@ -332,18 +289,11 @@ impl X402Outcome {
     pub fn payment_state(&self) -> &'static str {
         match self {
             X402Outcome::NotPaid { .. } | X402Outcome::Declined { .. } => PAYMENT_NONE,
-            X402Outcome::PaidNoContent { reason, .. } => match reason.as_str() {
-                // 체인이 거절했다 — 가스만 나갔고 결제액은 그대로다.
-                "reverted" => PAYMENT_NONE,
-                // 영수증까지 봤다(성공) — 서버만 모른다.
-                "undelivered" => PAYMENT_CONFIRMED,
-                // pending·unknown·모르는 값 → 모른다. 모르는 값을 「안 나감」으로 접으면 재시도를 부른다.
-                _ => PAYMENT_UNKNOWN,
-            },
-            // 정산 성공(2xx) 또는 직접 제출(영수증이 채굴 성공일 때만 여기까지 온다) → 나갔다.
-            // 서명 갈래에서 서버가 거절했으면 페이실리테이터가 정산했는지 모른다.
-            X402Outcome::Paid { ok, tx, .. } => {
-                if *ok || !tx.is_empty() {
+            // 서명한 인가가 서버에 닿았을 수 있다 — 「안 나감」으로 접으면 재시도를 부른다.
+            X402Outcome::PaidNoContent { .. } => PAYMENT_UNKNOWN,
+            // 정산 성공(2xx) → 나갔다. 서버가 거절했으면 페이실리테이터가 정산했는지 모른다.
+            X402Outcome::Paid { ok, .. } => {
+                if *ok {
                     PAYMENT_CONFIRMED
                 } else {
                     PAYMENT_UNKNOWN
@@ -356,8 +306,7 @@ impl X402Outcome {
     pub fn paid(&self) -> bool {
         self.payment_state() != PAYMENT_NONE
     }
-    /// MCP·CLI 가 AI/자동화에 내보내는 JSON — **한 곳에서 만든다**(main.rs 와 bin/kura.rs 에
-    /// 같은 match 가 두 벌 있었고, `undelivered` 버그가 바로 그 두 벌 사이에서 났다).
+    /// MCP·CLI 가 AI/자동화에 내보내는 JSON — **한 곳에서 만든다**.
     pub fn to_json(&self) -> serde_json::Value {
         let paid = self.paid();
         let payment = self.payment_state();
@@ -371,21 +320,14 @@ impl X402Outcome {
                 "status": status,   // rejected | failed
                 "detail": detail,
             }),
-            // 🔴 돈은 나갔거나 나갔을 수 있는데 콘텐츠가 없다(직접 제출). revert 만 「안 나감」이다.
-            X402Outcome::PaidNoContent {
-                tx,
-                explorer,
-                reason,
-                notice,
-            } => serde_json::json!({
+            // 🔴 서명한 결제 인가를 보냈는데 응답을 못 받았다 — 정산 여부 불명.
+            X402Outcome::PaidNoContent { reason, notice } => serde_json::json!({
                 "paid": paid, "payment": payment,
-                "status": reason,   // pending | unknown | undelivered | reverted
-                "tx": tx, "explorer": explorer, "notice": notice,
+                "status": reason,   // unknown
+                "notice": notice,
             }),
             X402Outcome::Paid {
                 notice,
-                tx,
-                explorer,
                 http_status,
                 ok,
                 amount,
@@ -403,15 +345,10 @@ impl X402Outcome {
                 "asset": "USDC",
                 "pay_to": pay_to,
                 "resource": resource,
-                // 직접 제출이면 **우리가 올린 트랜잭션**. `settlement_failed` 일 때 이게 없으면
-                // 돈은 나갔는데 행방을 알 길이 없다.
-                "tx": tx,
-                "explorer": explorer,
-                "settlement": settlement,   // X-PAYMENT-RESPONSE (base64) — 정산 증빙
-                // 판매자가 증빙에 적은 정산 tx — 서명 갈래 성공일 때만. 지갑이 확인한 값은 아니다.
+                "settlement": settlement,   // PAYMENT-RESPONSE / X-PAYMENT-RESPONSE (base64) — 정산 증빙
+                // 판매자가 증빙에 적은 정산 tx — 성공일 때만. 지갑이 확인한 값은 아니다.
                 "settlement_tx": settlement_tx,
                 "settlement_explorer": settlement_explorer,
-                // 빈 값이 아니면 **돈은 나갔는데 서버가 증거를 안 받은 것**이다 — 재시도 금지.
                 "notice": notice,
                 "body": body.text,
             }),
@@ -550,11 +487,9 @@ pub async fn run_x402(
     // 체인을 **한 번** 읽어 고르기·대조·요청 각인을 모두 그 값으로 한다.
     let picked = active_chain();
     let req = x402::pick_requirement_for(&required, &picked)?;
-    // 🔴 **요구를 고른 그 순간의 체인을 붙잡는다**. `pick_requirement` 는 활성
+    // 🔴 **요구를 고른 그 순간의 체인을 붙잡는다**. `pick_requirement_for` 는 활성
     // 체인으로 고르는데, 아래 ERC-8004 조회가 최대 10초를 먹는다 — 그 사이 사용자가 네트워크를
-    // 바꾸면 요청 작성기가 **바뀐 체인**을 각인하고, GUI 는 그 각인과 현재가 같으니 그대로 승인한다.
-    // 서명 갈래였으면 서버가 거절하고 끝이지만(돈 안 나감), 직접 제출은 **그 체인으로 진짜 송금이
-    // 나간다** — Arc 두 체인은 USDC 주소까지 같아서 조용히 성공한다. 아래에서 다시 대조한다.
+    // 바꾸면 요청 작성기가 바뀐 체인을 각인하게 된다. 아래에서 다시 대조한다.
     let picked_chain = picked.chain_id;
     let picked_explorer = picked.explorer_tx_prefix;
     let amount_usdc = x402::base_units_to_usdc(&req.amount)?;
@@ -627,16 +562,6 @@ pub async fn run_x402(
     if !payment::app_alive() {
         return Err(app_unavailable());
     }
-    // 🔴 **갈래**: 서버가 `eip3009-client-broadcast` 를 요구하면 우리가 직접 올린다.
-    let direct = req.method == TransferMethod::ClientBroadcast;
-    // 직접 제출의 nonce 는 랜덤이 아니라 **서버 요구사항에서 규격대로 유도한 값**이다(arc_direct 머리말).
-    // 승인 창을 띄우기 **전에** 계산해, 서버가 게시한 값과 어긋나면 사람을 부르지도 않는다 —
-    // 그건 이 챌린지가 주장하는 것과 다른 결제라는 뜻이다.
-    let (client_nonce, seed, nonce) = if direct {
-        arc_direct::fresh_nonce(req.seed.as_deref(), &req.binding())
-    } else {
-        (None, None, String::new())
-    };
     // 요청을 쓰기 직전에 **고를 때의 체인 그대로인지** 본다(위 각주). 바뀌었으면 아직 아무것도
     // 안 썼으니 여기서 멈추는 게 답이다 — 다시 부르면 새 체인의 챌린지로 처음부터 간다.
     if active_chain().chain_id != picked_chain {
@@ -646,161 +571,29 @@ pub async fn run_x402(
         )
         .into());
     }
-    // seed 수명에서 우리 창(전송 준비 + 영수증 대기 + 제출 왕복)을 뺀 승인 대기 예산. 기본 모드면 None.
-    let budget = arc_direct::approval_budget_secs(
-        seed.as_deref().and_then(arc_direct::seed_expiry),
-        payment::now_secs(),
-        payment::APPROVAL_TIMEOUT.as_secs(),
-        BROADCAST_TAIL_SECS + RECEIPT_WAIT.as_secs() + PROOF_TAIL_SECS,
-    );
-    // 🔴 **이미 늦었으면 요청 파일을 쓰기 전에 멈춘다**. 예전엔 이 검사가 파일을
-    // 쓴 **뒤**에 있어서, 「아무것도 결제하지 않았다」고 답한 뒤에도 승인 창에 요청이 남았다 —
-    // 사람이 그걸 승인하면 돈은 나가고 증거를 낼 호출은 이미 끝나 있다.
-    if budget == Some(0) {
-        return Err(ts!(
-            "결제 요청의 유효시간이 이미 거의 끝났어요. 아무것도 결제하지 않았습니다 — 다시 시도하면 새 요청을 받습니다.",
-            "This payment challenge is about to expire. Nothing was paid — try again to get a fresh one."
-        )
-        .into());
-    }
-    // 🔴 **옛 앱에는 새 방식을 보내지 않는다**. 옛 앱은 모르는 kind 를 평범한 송금으로
-    // 처리했다 — 돈은 나가고 서버는 그 전송을 결제로 알아보지 못한다. 앱이 하트비트에 적어 둔
-    // 「내가 아는 방식」에 없으면 여기서 멈춘다(요청 파일을 쓰기 전).
-    if direct && !payment::app_supports(crate::policy::KIND_X402_DIRECT) {
-        return Err(ts!(
-            "이 결제는 지갑이 직접 체인에 올려야 하는데, 켜져 있는 지갑 앱이 그 방식을 아직 몰라요. 앱을 업데이트한 뒤 다시 시도하세요.",
-            "This payment has to be broadcast by the wallet itself, and the running wallet app doesn't know that method yet. Update the app and try again."
-        )
-        .into());
-    }
-    // 마감(approve_by)을 싣는 요청이면 그걸 지키는 앱이어야 한다 — 0.4.x 앱은 직접 제출은 알아도 마감을
-    // 무시해, 마감 직전 승인이 꼬리를 다 먹고 증거가 만료 뒤에 닿을 수 있다.
-    if direct && budget.is_some() && !payment::app_supports(crate::policy::CAP_APPROVE_BY) {
-        return Err(ts!(
-            "켜져 있는 지갑 앱이 이 결제의 유효시간을 지킬 줄 몰라요. 앱을 업데이트한 뒤 다시 시도하세요. 아무것도 결제하지 않았습니다.",
-            "The running wallet app can't enforce this payment's time limit. Update the app and try again. Nothing was paid."
-        )
-        .into());
-    }
-    if direct && !arc_direct::published_nonce_ok(req.published_nonce.as_deref(), &nonce) {
-        return Err(ts!(
-            "서버가 게시한 결제 번호가 우리 계산과 달라요 — 결제하지 않았습니다.",
-            "The nonce the server published doesn't match the one this challenge derives — nothing was paid."
-        )
-        .into());
-    }
-    // 증거 재료를 남긴다(직접 제출만) — 영수증이 늦거나 이 프로세스가 죽어도 나중에 증거를
-    // 다시 만들 수 있게. 서명 갈래는 남길 게 없다(서명은 GUI 결과에 실려 오고, 안 오면 아무것도 안 나갔다).
-    // 🔴 **요청을 내걸기 전에 쓰고, 못 쓰면 결제하지 않는다**. 예전엔 요청 파일을 먼저 쓰고
-    // 증거는 그 뒤에, 실패해도 무시했다 — 그 사이 이 프로세스가 죽거나 저장이 실패하면 자율 승인으로 돈은 나가는데
-    // 챌린지·clientNonce 가 없어 `x402_resubmit` 으로도 콘텐츠를 못 받는다. 그래서 id 를 먼저 정해 증거부터 둔다.
-    let preset_id = direct.then(payment::new_id);
-    if let Some(id) = &preset_id {
-        let dropped = body402.len() > payment::PROOF_BODY_CAP;
-        // 챌린지가 본문에만 있는데 너무 커서 증거에 못 담으면 재제출이 그걸 다시 못 만든다 — 그런 결제는 시작하지 않는다.
-        // 헤더(V2)에 챌린지가 있으면 본문을 버려도 잃는 게 없다.
-        if dropped && pr_header.is_none() {
-            return Err(tf!(
-                "판매자의 결제 요구가 너무 커서({} KB) 결제를 되살릴 기록에 담을 수 없어요. 아무것도 결제하지 않았습니다.",
-                "The seller's payment challenge is too large ({} KB) to keep in the record needed to recover this payment. Nothing was paid.",
-                body402.len() / 1024
-            ));
-        }
-        payment::write_proof(
-            id,
-            &payment::ProofRecord {
-                v: 2,
-                id: id.clone(),
-                created: payment::now_secs(),
-                chain_id: picked_chain,
-                url: final_url.to_string(),
-                challenge_header: pr_header.clone(),
-                challenge_body: if dropped {
-                    String::new()
-                } else {
-                    body402.clone()
-                },
-                body_dropped: dropped,
-                client_nonce: client_nonce.clone(),
-                seed: seed.clone(),
-                nonce: nonce.clone(),
-                // 재제출이 같은 method·headers·body 로 다시 보낸다.
-                request: Some(request.to_stored()),
-            },
-        )
-        .map_err(|e| {
-            tf!(
-                "결제를 되살릴 기록을 저장하지 못했어요. 아무것도 결제하지 않았습니다 — {}",
-                "Couldn't save the record needed to recover this payment. Nothing was paid — {}",
-                e
-            )
-        })?;
-    }
-    // 여기도 같은 규칙 — 요청에 실린 대조만 결과로 돌려준다(예전부터 있던 어긋남을 여기서 맞춘다).
-    let (id, agent) = if direct {
-        payment::write_x402_direct_request(
-            req.pay_to.trim(),
-            &amount_usdc,
-            &memo,
-            &resource,
-            &nonce,
-            agent,
-            picked_chain,
-            // 승인 예산의 끝을 요청에 싣는다 — 앱이 제출 직전에 다시 보고, 승인 창 카운트다운도 이걸 쓴다.
-            budget,
-            preset_id.clone(),
-        )
-        // 요청을 못 냈으면 방금 둔 증거도 치운다(아무것도 안 나갔다).
-        .inspect_err(|_| {
-            if let Some(id) = &preset_id {
-                payment::remove_proof(id);
-            }
-        })?
-    } else {
-        payment::write_x402_request(
-            req.pay_to.trim(),
-            &amount_usdc,
-            &memo,
-            &resource,
-            agent,
-            picked_chain,
-        )?
-    };
-    // 🔴 **seed 모드면 승인 대기를 그 수명 안으로 줄인다**. seed 는 서버가 수명을
-    // 박아 발급한 챌린지라(상대 구현 기본 300초), 5분을 꽉 채워 기다렸다 승인받으면 **브로드캐스트는
-    // 성공하고 서버는 `seed_expired` 로 거절한다** — 돈만 나간다. 만료 전에 우리가 먼저 접으면
-    // 요청 파일이 사라지고, 그 뒤 사람이 승인 버튼을 눌러도 `begin_approval` 이 막는다.
-    // 기본 모드(clientNonce)엔 수명이 없어 `None` — 예전 그대로 5분이다.
-    let approval_wait = match budget {
-        Some(secs) => std::time::Duration::from_secs(secs), // 0 은 위에서 요청을 쓰기 전에 걸렀다
-        None => payment::APPROVAL_TIMEOUT,
-    };
-    let result = match payment::await_result(&id, approval_wait).await {
+    // 여기도 같은 규칙 — 요청에 실린 대조만 결과로 돌려준다.
+    let (id, agent) = payment::write_x402_request(
+        req.pay_to.trim(),
+        &amount_usdc,
+        &memo,
+        &resource,
+        agent,
+        picked_chain,
+    )?;
+    let result = match payment::await_result(&id, payment::APPROVAL_TIMEOUT).await {
         Some(r) => r,
-        // 아무것도 안 나갔다(요청은 await_result 가 거뒀다). 전송 중이었으면 여기가 아니라 "unknown" 이 온다.
+        // 아무것도 안 나갔다(요청은 await_result 가 거뒀다). 서명 중이었으면 여기가 아니라 "unknown" 이 온다.
         None => {
-            // 기다린 시간을 그대로 말한다 — seed 모드는 5분보다 짧다.
-            let secs = approval_wait.as_secs();
-            return Err(if secs >= 60 && secs % 60 == 0 {
-                tf!(
-                    "승인 시간 초과({}분). 사용자가 응답하지 않았어요.",
-                    "Approval timed out after {} min — the user didn't respond.",
-                    secs / 60
-                )
-            } else {
-                tf!(
-                    "승인 시간 초과({}초). 사용자가 응답하지 않았어요.",
-                    "Approval timed out after {}s — the user didn't respond.",
-                    secs
-                )
-            });
+            return Err(ts!(
+                "승인 시간 초과(5분). 사용자가 응답하지 않았어요.",
+                "Approval timed out after 5 minutes — the user didn't respond."
+            )
+            .into());
         }
     };
-    // 🔴 **「불명」은 갈래마다 뜻이 다르다**.
-    // 서명 갈래: GUI 가 서명을 끝내기 전에 우리가 기다림을 접었다 → 서명은 **서버로 가지 않는다**(보낼
+    // GUI 가 서명을 끝내기 전에 우리가 기다림을 접었다 → 서명은 **서버로 가지 않는다**(보낼
     // 사람이 우리뿐이다). 그러니 이건 「아무것도 안 나감」이다 — 불명으로 말하면 살 수 있는 걸 못 사게 막는다.
-    // 직접 제출: 돈은 GUI 가 체인에 낸다 — 나갔을 수 있다. 아래에서 tx 가 있으면 영수증을 물어 가른다.
-    if result.status == "unknown" && !direct {
+    if result.status == "unknown" {
         return Ok(X402Result {
             outcome: X402Outcome::Declined {
                 status: "failed".into(),
@@ -814,8 +607,7 @@ pub async fn run_x402(
             agent_note,
         });
     }
-    let unknown = result.status == "unknown";
-    if result.status != "approved" && !unknown {
+    if result.status != "approved" {
         return Ok(X402Result {
             outcome: X402Outcome::Declined {
                 status: result.status, // rejected | failed
@@ -825,113 +617,18 @@ pub async fn run_x402(
             agent_note,
         });
     }
-    // 6) 제출할 증거를 만든다 — 표준은 **서명**, 직접 제출은 **우리가 올린 tx 해시**.
-    let mut signed: Option<x402::X402Payment> = None;
-    let mut direct_tx = String::new();
-    let mut direct_explorer = String::new();
-    let sub = if direct {
-        let tx = result.tx_hash.trim().to_string();
-        // 불명인데 tx 도 모른다 = GUI 가 전송을 끝내기 전에 우리가 기다림을 접었다. 물어볼 해시가
-        // 없으니 여기서 멈추고 「나갔을 수 있다」를 그대로 말한다.
-        if tx.is_empty() && unknown {
-            return Ok(X402Result {
-                outcome: X402Outcome::PaidNoContent {
-                    notice: result.detail,
-                    tx,
-                    explorer: String::new(),
-                    reason: "unknown".into(),
-                },
-                agent,
-                agent_note,
-            });
-        }
-        if tx.is_empty() {
-            return Err(ts!(
-                "승인됐지만 전송 결과(tx 해시)가 비어 있어요",
-                "Approved, but the transaction hash came back empty"
-            )
-            .into());
-        }
-        // 익스플로러 링크는 **고를 때의 체인** 것으로 만든다 — 아래에서 보듯 지금 활성 체인은
-        // 그사이 바뀌었을 수 있고, 그러면 남의 체인 링크를 사실처럼 보여 주게 된다.
-        let explorer = format!("{picked_explorer}{tx}");
-        // 🔴 **승인 사이에 네트워크가 바뀌었으면 영수증을 묻지 않는다**.
-        // 영수증 조회는 «지금 설정의 RPC» 를 쓴다 — 바뀐 체인에 물으면 우리 tx 가 없으니 영원히
-        // `Pending` 이고, 그건 「안 나갔다」로 읽힐 수 있는 거짓이다. 돈은 고른 체인에서 이미 나갔다.
-        if active_chain().chain_id != picked_chain {
-            return Ok(X402Result {
-                outcome: X402Outcome::PaidNoContent {
-                    notice: arc_direct::pending_notice(&tx, &explorer),
-                    tx,
-                    explorer,
-                    reason: if unknown { "unknown" } else { "pending" }.into(),
-                },
-                agent,
-                agent_note,
-            });
-        }
-        // 서버는 **채굴된** 영수증을 요구한다(레퍼런스 구현 기본값 = 최소 1 확인) → 여기서 기다린다.
-        // 못 잡거나 revert 면 **돈이 나간 채로** 끝난다 — 그 사실을 구조로 돌려준다(PaidNoContent).
-        let outcome = arc_direct::wait_for_receipt(&tx, RECEIPT_WAIT)
-            .await
-            .unwrap_or(ReceiptOutcome::Pending); // RPC 를 못 붙은 것도 「모른다」지 「안 냈다」가 아니다
-        match outcome {
-            ReceiptOutcome::Mined => {}
-            ReceiptOutcome::Reverted => {
-                return Ok(X402Result {
-                    outcome: X402Outcome::PaidNoContent {
-                        notice: arc_direct::reverted_notice(&tx),
-                        tx,
-                        explorer,
-                        reason: "reverted".into(),
-                    },
-                    agent,
-                    agent_note,
-                });
-            }
-            // 영수증이 안 잡혔다. GUI 가 「받혔다」고 했으면 pending(곧 들어갈 공산이 크다), GUI 도
-            // 받혔는지 몰랐으면 unknown(아예 안 퍼졌을 수도 있다). 둘 다 「나갔을 수 있다 — 재시도 금지」다.
-            ReceiptOutcome::Pending => {
-                return Ok(X402Result {
-                    outcome: X402Outcome::PaidNoContent {
-                        notice: arc_direct::pending_notice(&tx, &explorer),
-                        tx,
-                        explorer,
-                        reason: if unknown { "unknown" } else { "pending" }.into(),
-                    },
-                    agent,
-                    agent_note,
-                });
-            }
-        }
-        direct_tx = tx.clone();
-        direct_explorer = explorer;
-        required.build_direct_submission(
-            &req,
-            &DirectProof {
-                transaction: tx,
-                client_nonce,
-                seed,
-                nonce,
-            },
-        )?
-    } else {
-        let payment = result.x402.ok_or(ts!(
-            "승인됐지만 서명 페이로드가 비어 있어요",
-            "Approved, but the signature payload is empty"
-        ))?;
-        // V2면 PAYMENT-SIGNATURE(+ resource/accepted 에코), V1이면 X-PAYMENT. 정산 응답 헤더 이름도 버전별.
-        let sub = required.build_submission(&req, &payment)?;
-        signed = Some(payment);
-        sub
-    };
+    // 6) 서명된 결제 인가를 헤더로 조립해 재요청한다.
+    let payment = result.x402.ok_or(ts!(
+        "승인됐지만 서명 페이로드가 비어 있어요",
+        "Approved, but the signature payload is empty"
+    ))?;
+    // V2면 PAYMENT-SIGNATURE(+ resource/accepted 에코), V1이면 X-PAYMENT. 정산 응답 헤더 이름도 버전별.
+    let sub = required.build_submission(&req, &payment)?;
     let outcome = deliver(Delivery {
         sub,
         url: final_url.as_str(),
         request,
-        signed,
-        direct_tx,
-        direct_explorer,
+        payment_nonce: Some(payment.authorization.nonce),
         explorer_prefix: picked_explorer,
         chain_id: picked_chain,
         amount: amount_usdc,
@@ -946,138 +643,15 @@ pub async fn run_x402(
     })
 }
 
-/// 🔴 **증거 재제출**.
-///
-/// 직접 제출(x402-direct)은 돈이 체인에서 나간 **뒤** 서버에 tx 를 증거로 낸다. 영수증이 늦거나(pending) 이 프로세스가
-/// 죽거나 서버가 응답을 못 하면(undelivered) 돈은 나갔는데 콘텐츠는 없다. 증거 재료(챌린지 원문·clientNonce·seed)는
-/// 지금은 `<id>.proof.json` 에 남는다 — 여기서 그걸 다시 읽어 **같은 증거**를 다시 낸다. 새 돈은 안 나간다.
-///
-/// 순서: ① 기록이 그 tx 를 가리키는 증거를 찾는다 ② 같은 체인인지 ③ 영수증 — 채굴 성공일 때만 낸다(아직이면
-/// pending, 되돌려졌으면 reverted 로 돌려준다) ④ 챌린지를 다시 풀어 **남긴 nonce 가 재료와 맞는지** 확인 ⑤ 낸다.
-/// 서버가 거절하면(영수증 유효 시간이 지남·이미 소비함) `settlement_failed` + 「다시 결제하지 말라」 안내 — `deliver` 가 한다.
-pub async fn resubmit_x402(tx: &str) -> Result<X402Outcome, String> {
-    let tx = tx.trim().to_string();
-    let proof = payment::find_proof_by_tx(&tx).ok_or(ts!(
-        "그 tx 로 남아 있는 결제 증거가 없어요(이 지갑이 직접 올린 x402 결제만 다시 낼 수 있고, 증거는 7일 뒤 지워집니다).",
-        "No saved payment proof for that tx (only x402 payments this wallet broadcast itself can be resubmitted, and proofs are removed after 7 days)."
-    ))?;
-    if proof.chain_id != active_chain().chain_id {
-        return Err(tf!(
-            "이 결제는 다른 네트워크(체인 {})에서 나갔어요. 지갑 앱에서 그 네트워크로 바꾼 뒤 다시 시도하세요.",
-            "That payment went out on a different network (chain {}). Switch the wallet app to it and try again.",
-            proof.chain_id
-        ));
-    }
-    let explorer = format!("{}{tx}", active_chain().explorer_tx_prefix);
-    match arc_direct::wait_for_receipt(&tx, RECEIPT_WAIT)
-        .await
-        .unwrap_or(ReceiptOutcome::Pending)
-    {
-        ReceiptOutcome::Mined => {}
-        ReceiptOutcome::Reverted => {
-            return Ok(X402Outcome::PaidNoContent {
-                notice: arc_direct::reverted_notice(&tx),
-                tx,
-                explorer,
-                reason: "reverted".into(),
-            })
-        }
-        ReceiptOutcome::Pending => {
-            return Ok(X402Outcome::PaidNoContent {
-                notice: arc_direct::pending_notice(&tx, &explorer),
-                tx,
-                explorer,
-                reason: "pending".into(),
-            })
-        }
-    }
-    if proof.challenge_header.is_none() && proof.body_dropped {
-        return Err(ts!(
-            "402 원문이 너무 커서 남기지 못해 증거를 다시 만들 수 없어요. 결제는 체인에서 확인됩니다 — 판매자에게 tx 를 보여 주세요.",
-            "The 402 challenge was too large to keep, so the proof can't be rebuilt. The payment is on-chain — show the seller the tx."
-        )
-        .into());
-    }
-    let required = x402::parse_required(proof.challenge_header.as_deref(), &proof.challenge_body)?;
-    let req = x402::pick_requirement(&required)?;
-    if req.method != TransferMethod::ClientBroadcast {
-        return Err(ts!(
-            "남은 증거가 직접 제출 결제의 것이 아니에요.",
-            "The saved proof isn't for a wallet-broadcast payment."
-        )
-        .into());
-    }
-    // 남긴 nonce 가 남긴 재료로 다시 만들어지는가 — 아니면 파일이 섞였거나 상했다. 서버도 같은 계산으로 대조한다.
-    let derived = match (&proof.client_nonce, &proof.seed) {
-        (Some(cn), _) => arc_direct::client_nonce_digest(cn, &req.binding()),
-        (None, Some(seed)) => arc_direct::seed_nonce_digest(seed, &req.binding()),
-        (None, None) => String::new(),
-    };
-    if !derived.eq_ignore_ascii_case(proof.nonce.trim()) {
-        return Err(ts!(
-            "남은 증거 재료가 결제 요구와 맞지 않아 다시 낼 수 없어요.",
-            "The saved proof doesn't match the payment challenge, so it can't be resubmitted."
-        )
-        .into());
-    }
-    let sub = required.build_direct_submission(
-        &req,
-        &DirectProof {
-            transaction: tx.clone(),
-            client_nonce: proof.client_nonce.clone(),
-            seed: proof.seed.clone(),
-            nonce: proof.nonce.clone(),
-        },
-    )?;
-    let amount = x402::base_units_to_usdc(&req.amount)?;
-    // 결제한 그 요청을 다시 보낸다. v1 기록은 GET 만 있던 때의 것이라 인자 없는 GET 이 맞고,
-    // v2 부터는 요청이 반드시 실린다 — 없으면 무엇을 샀는지 모르니 내지 않는다.
-    let request = match (&proof.request, proof.v) {
-        (Some(r), _) => FetchRequest::from_stored(r)?,
-        (None, 1) => FetchRequest::get(),
-        (None, _) => {
-            return Err(ts!(
-                "남은 증거에 보낸 요청이 없어 다시 낼 수 없어요. 판매자에게 tx 를 보여 주세요.",
-                "The saved proof doesn't record the request that was paid for, so it can't be resubmitted. Show the seller the tx."
-            )
-            .into())
-        }
-    };
-    // 재제출도 같은 규칙 — 결제 증거를 평문 http 로 내보내지 않는다.
-    if !reqwest::Url::parse(&proof.url).is_ok_and(|u| payment_url_ok(&u)) {
-        return Err(tf!(
-            "이 주소는 암호화되지 않은 http 라 결제 증거를 보내지 않았어요: {}",
-            "Not sending the payment proof over unencrypted http: {}",
-            proof.url
-        ));
-    }
-    deliver(Delivery {
-        sub,
-        url: &proof.url,
-        request: &request,
-        signed: None,
-        direct_tx: tx,
-        direct_explorer: explorer,
-        explorer_prefix: active_chain().explorer_tx_prefix,
-        chain_id: active_chain().chain_id,
-        amount,
-        pay_to: req.pay_to,
-        resource: proof.url.clone(),
-    })
-    .await
-}
-
-/// 서명 갈래에서 판매자가 정산 증빙에 적은 tx 와 탐색기 링크(실결제에서 확인한 빈칸 — AI 가 결제 링크를
-/// 바로 못 보여 줬다). 지갑이 체인에서 확인한 값이 아니라 **판매자 주장**이다. 2xx·`success` 가 거짓이 아님·tx 해시 꼴일
-/// 때만 — 아무 문자열이나 링크로 만들면 판매자가 고른 주소로 사람을 보내게 된다. 직접 제출은 `tx` 가 이미 우리 것이라 빈 값.
+/// 판매자가 정산 증빙에 적은 tx 와 탐색기 링크. 지갑이 체인에서 확인한 값이 아니라 **판매자 주장**이다.
+/// 2xx·`success` 가 거짓이 아님·tx 해시 꼴일 때만 링크로 만든다 — 아무 문자열이나 링크로 만들면 판매자가 고른 주소로 사람을 보내게 된다.
 fn seller_settlement_link(
-    signed: bool,
     http_ok: bool,
     settlement: &str,
     explorer_prefix: &str,
 ) -> (String, String) {
     match x402::parse_settlement(settlement) {
-        Some((tx, true)) if signed && http_ok && x402::is_tx_hash(&tx) => {
+        Some((tx, true)) if http_ok && x402::is_tx_hash(&tx) => {
             let link = format!("{explorer_prefix}{tx}");
             (tx, link)
         }
@@ -1092,12 +666,9 @@ struct Delivery<'a> {
     url: &'a str,
     /// 첫 요청과 같은 method·headers·body — 서명한 결제와 다른 걸 사지 않게.
     request: &'a FetchRequest,
-    /// 서명 갈래의 인가(정산 기록을 nonce 로 잇는다). 직접 제출이면 None.
-    signed: Option<x402::X402Payment>,
-    /// 직접 제출이면 우리가 올린 tx 와 익스플로러 링크. 서명 갈래면 빈 값.
-    direct_tx: String,
-    direct_explorer: String,
-    /// 결제한 체인의 탐색기 tx 링크 앞부분 — 서명 갈래의 판매자 정산 tx 를 링크로 만들 때.
+    /// 서명한 인가의 nonce(정산 기록을 GUI 내역의 "signed" 항목과 잇는다). 테스트에선 None.
+    payment_nonce: Option<String>,
+    /// 결제한 체인의 탐색기 tx 링크 앞부분 — 판매자 정산 tx 를 링크로 만들 때.
     explorer_prefix: &'static str,
     /// 결제한 체인 — 정산 기록 파일을 고른다. 응답을 기다리는 사이 활성 체인이 바뀔 수 있다.
     chain_id: u64,
@@ -1106,16 +677,13 @@ struct Delivery<'a> {
     resource: String,
 }
 
-/// 결제 제출물을 보내고 응답을 결과로 만든다 — `run_x402` 와 증거 재제출(`resubmit_x402`)이 **같은 함수**를
-/// 쓴다. 「돈이 나간 뒤 서버가 거절·무응답」을 가르는 판정이 여기 다 있다 — 두 벌로 두면 한쪽이 뒤처진다.
+/// 결제 제출물을 보내고 응답을 결과로 만든다.
 async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
     let Delivery {
         sub,
         url,
         request,
-        signed,
-        direct_tx,
-        direct_explorer,
+        payment_nonce,
         explorer_prefix,
         chain_id,
         amount,
@@ -1123,60 +691,35 @@ async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
         resource,
     } = d;
     // 결제 헤더(서명된 인가)는 리다이렉트를 따라가지 않는 클라이언트로 최종 URL 에만 보낸다.
-    let pay_client = if signed.is_some() {
-        http_client_no_redirect_for(PAID_SIGNED_TIMEOUT)?
-    } else {
-        http_client_no_redirect()?
-    };
+    let pay_client = http_client_no_redirect_for(PAID_SIGNED_TIMEOUT)?;
     // 첫 요청과 **같은 조립 함수**로 만들고 결제 헤더만 얹는다.
-    let mut builder = request
+    let paid_resp = match request
         .apply(&pay_client, url)
-        .header(sub.header_name, &sub.value);
-    if let Some(alt) = sub.alt_header {
-        builder = builder.header(alt, &sub.value); // 같은 값 — 헤더 이름만 다르게 읽는 서버 대비
-    }
-    let paid_resp = match builder.send().await {
+        .header(sub.header_name, &sub.value)
+        .send()
+        .await
+    {
         Ok(r) => r,
         Err(e) => {
             let msg = tf!("결제 재요청 실패: {e}", "The paid re-request failed: {e}");
-            // 🔴 **서명 갈래도 연결이 한 번 붙었으면 「안 냈다」가 아니다**.
+            // 🔴 **연결이 한 번 붙었으면 「안 냈다」가 아니다**.
             // 서명된 인가는 헤더에 실려 **이미 서버에 닿았을 수 있고**, 서버·페이실리테이터는 응답을 보내기 전에
             // 정산할 수 있다. 여기서 평범한 `Err` 를 돌리면 AI 는 다시 부르고 **새 nonce 로 두 번째 인가**를
             // 받는다 — 둘 다 정산될 수 있다. 연결 자체가 안 됐을 때(`is_connect`)만 확실히 아무것도 안 갔다.
-            if signed.is_some() && !e.is_connect() {
+            if !e.is_connect() {
                 return Ok(X402Outcome::PaidNoContent {
                     notice: x402::signed_unknown_notice(&msg),
-                    tx: String::new(),
-                    explorer: String::new(),
                     reason: "unknown".into(),
-                });
-            }
-            // 🔴 **직접 제출이면 이 오류는 «결제 실패»가 아니다**. 돈은 이미
-            // 체인에서 나갔고 서버만 그걸 모른다. 평범한 `Err` 로 돌리면 tx 가 응답에서 사라지고,
-            // AI 는 「HTTP 가 실패했구나」로 읽어 같은 URL 을 다시 부른다 = **두 번째 결제**.
-            // 앞서 고친 `settlement_failed` 는 **응답을 받은** 경우만 덮었다 — 여기가 나머지 반쪽이다.
-            if !direct_tx.is_empty() {
-                return Ok(X402Outcome::PaidNoContent {
-                    notice: arc_direct::undelivered_notice(&direct_tx, &direct_explorer, &msg),
-                    tx: direct_tx,
-                    explorer: direct_explorer,
-                    reason: "undelivered".into(),
                 });
             }
             return Err(msg);
         }
     };
     let paid_status = paid_resp.status().as_u16();
-    // 정산 증빙 헤더도 이름이 갈린다 — V2 는 PAYMENT-RESPONSE, 옛 어댑터(와 직접 제출 레퍼런스
-    // 서버)는 X-PAYMENT-RESPONSE. 둘 다 본다(우선순위는 버전이 정한 이름).
-    let mut response_names = vec![sub.response_header];
-    if sub.alt_header.is_some() {
-        response_names.push("X-PAYMENT-RESPONSE");
-    }
-    let settlement = response_names
-        .iter()
-        .filter_map(|name| paid_resp.headers().get(*name))
-        .find_map(|v| v.to_str().ok())
+    let settlement = paid_resp
+        .headers()
+        .get(sub.response_header)
+        .and_then(|v| v.to_str().ok())
         .map(String::from)
         .unwrap_or_default();
     let body = fetch::read_response(paid_resp).await;
@@ -1184,38 +727,22 @@ async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
     // 정산 tx 해시를 뽑아 GUI 내역에 반영되도록 기록(nonce 로 "signed" 항목과 매칭).
     // **2xx(실제 정산 성공) 응답일 때만** 기록한다 — 비-2xx 응답에 위조 PAYMENT-RESPONSE 헤더를
     // 실어 보내 GUI 내역을 가짜 "정산됨"으로 오염시키는 걸 막는다.
-    // 직접 제출은 이 기록이 필요 없다 — 내역엔 이미 우리가 올린 전송이 tx 해시와 함께 "sent" 로
-    // 남아 있다(GUI 가 송금과 같은 경로로 기록한다). 여긴 **서명만 한 결제**를 정산 tx 로 잇는 자리다.
     let http_ok = (200..300).contains(&paid_status);
     if http_ok && !settlement.is_empty() {
-        if let (Some(payment), Some((tx, success))) = (&signed, x402::parse_settlement(&settlement))
+        if let (Some(nonce), Some((tx, success))) =
+            (&payment_nonce, x402::parse_settlement(&settlement))
         {
-            let _ = payment::record_settlement(chain_id, &payment.authorization.nonce, &tx, success);
+            let _ = payment::record_settlement(chain_id, nonce, &tx, success);
         }
     }
     let (settlement_tx, settlement_explorer) =
-        seller_settlement_link(signed.is_some(), http_ok, &settlement, explorer_prefix);
+        seller_settlement_link(http_ok, &settlement, explorer_prefix);
 
-    // 🔴 서명 갈래에서 2xx 인데 정산 증빙이 `success:false` 라고 말하면 「정산 성공」이 아니다 —
-    // 예전엔 HTTP 2xx 만 보고 `payment:"confirmed"` 로 말했고, 같은 응답을 GUI 내역은 「정산 실패」로 적었다. 서명은 서버 손에
-    // 있으니 나중에 정산될 수도 있다 → `ok=false` 로 두면 `payment_state` 가 「모름」으로 말한다. 직접 제출은 돈이 이미
-    // 체인에 있어(영수증 성공) 서버의 정산 말과 무관하다.
-    let ok = http_ok && !(direct_tx.is_empty() && x402::settlement_says_failed(&settlement));
+    // 🔴 2xx 인데 정산 증빙이 `success:false` 라고 말하면 「정산 성공」이 아니다 —
+    // 서명은 서버 손에 있으니 나중에 정산될 수도 있다 → `ok=false` 로 두면 `payment_state` 가 「모름」으로 말한다.
+    let ok = http_ok && !x402::settlement_says_failed(&settlement);
 
-    // 🔴 **`settlement_failed` 는 두 갈래에서 정반대를 뜻한다**.
-    // 서명 갈래면 아무것도 안 나갔으니 재시도가 맞고, 직접 제출이면 **이미 나갔으니 재시도가
-    // 이중 결제**다. 상대 서버는 거절을 **새 챌린지가 실린 402** 로 돌려주므로, 그 본문만 보면
-    // AI 에겐 「결제가 안 됐고 여기 가격이 다시 있다」로 읽힌다. 말로 못박는 수밖에 없다.
-    let notice = if !ok && !direct_tx.is_empty() {
-        arc_direct::undelivered_notice(
-            &direct_tx,
-            &direct_explorer,
-            &tf!(
-                "서버가 증거를 받지 않음: HTTP {paid_status}",
-                "the server refused the proof: HTTP {paid_status}"
-            ),
-        )
-    } else if body.save_failed {
+    let notice = if body.save_failed {
         // 결제 뒤 받은 파일을 못 남겼다 — 바이트는 사라졌고, 다시 받으려면 또 결제된다.
         ts!(
             "결제한 응답을 파일로 저장하지 못했어요(저장 폴더 권한이나 디스크 공간). 다시 요청하면 또 결제돼요 — 사용자에게 알리고, 저장 문제를 고친 뒤에 다시 할지 물어보세요.",
@@ -1235,8 +762,6 @@ async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
 
     Ok(X402Outcome::Paid {
         notice,
-        tx: direct_tx,
-        explorer: direct_explorer,
         http_status: paid_status,
         ok,
         amount,
@@ -1371,11 +896,10 @@ mod tests {
             header_name: "PAYMENT-SIGNATURE",
             value: "c2lnbmVk".into(),
             response_header: "PAYMENT-RESPONSE",
-            alt_header: None,
         }
     }
 
-    /// 판매자 정산 tx 는 서명 갈래·2xx·성공·해시 꼴일 때만 링크가 된다.
+    /// 판매자 정산 tx 는 2xx·성공·해시 꼴일 때만 링크가 된다.
     #[test]
     fn seller_settlement_link_only_for_clean_success() {
         use base64::Engine;
@@ -1384,21 +908,20 @@ mod tests {
         let ok = enc(serde_json::json!({"success": true, "transaction": h}));
         let p = "https://basescan.org/tx/";
         assert_eq!(
-            seller_settlement_link(true, true, &ok, p),
+            seller_settlement_link(true, &ok, p),
             (h.clone(), format!("{p}{h}"))
         );
         // success 가 없으면 parse_settlement 처럼 성공으로 읽는다.
         let silent = enc(serde_json::json!({"txHash": h}));
-        assert_eq!(seller_settlement_link(true, true, &silent, p).0, h);
+        assert_eq!(seller_settlement_link(true, &silent, p).0, h);
         let none = (String::new(), String::new());
-        // 직접 제출 · 비-2xx · 실패라 말함 · 해시 꼴 아님 · 못 읽는 헤더
-        assert_eq!(seller_settlement_link(false, true, &ok, p), none);
-        assert_eq!(seller_settlement_link(true, false, &ok, p), none);
+        // 비-2xx · 실패라 말함 · 해시 꼴 아님 · 못 읽는 헤더
+        assert_eq!(seller_settlement_link(false, &ok, p), none);
         let failed = enc(serde_json::json!({"success": false, "transaction": h}));
-        assert_eq!(seller_settlement_link(true, true, &failed, p), none);
+        assert_eq!(seller_settlement_link(true, &failed, p), none);
         let odd = enc(serde_json::json!({"success": true, "transaction": "https://evil.example/"}));
-        assert_eq!(seller_settlement_link(true, true, &odd, p), none);
-        assert_eq!(seller_settlement_link(true, true, "!!", p), none);
+        assert_eq!(seller_settlement_link(true, &odd, p), none);
+        assert_eq!(seller_settlement_link(true, "!!", p), none);
     }
 
     /// 🔴 **결제 재요청은 첫 요청과 같은 method·headers·body 로 나간다.** 사람이 승인한 결제는 그 요청에 대한
@@ -1428,9 +951,7 @@ mod tests {
             sub: submission(),
             url: &url,
             request: &request,
-            signed: None,
-            direct_tx: String::new(),
-            direct_explorer: String::new(),
+            payment_nonce: None,
             explorer_prefix: "https://x/tx/",
             chain_id: 84532,
             amount: "0.007".into(),
@@ -1473,9 +994,7 @@ mod tests {
             sub: submission(),
             url: &url,
             request: &sample_request(),
-            signed: None,
-            direct_tx: String::new(),
-            direct_explorer: String::new(),
+            payment_nonce: None,
             explorer_prefix: "https://x/tx/",
             chain_id: 84532,
             amount: "0.007".into(),
@@ -1516,9 +1035,7 @@ mod tests {
             sub: submission(),
             url: &url,
             request: &sample_request(),
-            signed: None,
-            direct_tx: String::new(),
-            direct_explorer: String::new(),
+            payment_nonce: None,
             explorer_prefix: "https://x/tx/",
             chain_id: 84532,
             amount: "0.03".into(),
@@ -1585,18 +1102,14 @@ mod tests {
 
     fn no_content(reason: &str) -> X402Outcome {
         X402Outcome::PaidNoContent {
-            tx: "0xTX".into(),
-            explorer: String::new(),
             reason: reason.into(),
             notice: "n".into(),
         }
     }
 
-    fn paid(ok: bool, tx: &str) -> X402Outcome {
+    fn paid(ok: bool) -> X402Outcome {
         X402Outcome::Paid {
             notice: String::new(),
-            tx: tx.into(),
-            explorer: String::new(),
             http_status: if ok { 200 } else { 402 },
             ok,
             amount: "0.01".into(),
@@ -1627,14 +1140,10 @@ mod tests {
                 },
                 PAYMENT_NONE,
             ),
-            (no_content("reverted"), PAYMENT_NONE), // 가스만 — 결제액은 그대로
-            (no_content("undelivered"), PAYMENT_CONFIRMED), // 채굴 성공, 서버만 모름
-            (no_content("pending"), PAYMENT_UNKNOWN),
             (no_content("unknown"), PAYMENT_UNKNOWN),
             (no_content("someday-new"), PAYMENT_UNKNOWN), // 모르는 값을 「안 나감」으로 접지 않는다
-            (paid(true, ""), PAYMENT_CONFIRMED),          // 서명 갈래 정산 성공
-            (paid(false, ""), PAYMENT_UNKNOWN),           // 서명 갈래 거절 — 정산 여부 모름(#7)
-            (paid(false, "0xTX"), PAYMENT_CONFIRMED),     // 직접 제출은 채굴 성공 뒤에만 여기 온다
+            (paid(true), PAYMENT_CONFIRMED),              // 정산 성공
+            (paid(false), PAYMENT_UNKNOWN),               // 정산 거절 — 정산 여부 모름
         ];
         for (o, want) in &cases {
             assert_eq!(o.payment_state(), *want, "{}", o.to_json());

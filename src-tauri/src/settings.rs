@@ -507,7 +507,9 @@ fn merge_edit(
     changed: &[String],
     base_chain_id: u64,
 ) -> Result<Settings, String> {
-    if !changed.iter().any(|k| k == "chain_id") && cur.chain_id != base_chain_id {
+    let changed_chain = changed.iter().any(|k| k == "chain_id");
+    let changed_rpc = changed.iter().any(|k| k == "rpc_url");
+    if !changed_chain && cur.chain_id != base_chain_id {
         return Err(ts!(
             "설정을 연 뒤 다른 창에서 네트워크가 바뀌었어요. 저장하지 않았습니다 — 설정을 닫았다 다시 열어 주세요.",
             "The network was changed in another window after you opened Settings. Nothing was saved — close and reopen Settings."
@@ -528,7 +530,18 @@ fn merge_edit(
             }
         }
     }
-    serde_json::from_value(out).map_err(|_| bad())
+    let mut merged: Settings = serde_json::from_value(out).map_err(|_| bad())?;
+    // 기존 설정이 지원 종료된 체인(예: Arc)이면 안전하게 Base Sepolia 로 정규화하고,
+    // 그 체인의 커스텀 RPC 가 Base 설정에 살아남지 않도록 새 RPC 를 명시적으로 적지 않은 한 비운다.
+    if chain_by_id(cur.chain_id).is_none() {
+        if !changed_chain {
+            merged.chain_id = BASE_SEPOLIA.chain_id;
+        }
+        if !changed_rpc {
+            merged.rpc_url.clear();
+        }
+    }
+    Ok(merged)
 }
 
 /// 앱이 관리하는 필드(자동 시작 희망값·자동 업데이트 확인·화면 언어)를 `from` 에서 가져온다.
@@ -566,6 +579,67 @@ mod tests {
         let pick = Settings { chain_id: 84532, ..Default::default() };
         let out = merge_edit(&cur, &pick, &["chain_id".into()], other).unwrap();
         assert_eq!(out.chain_id, 84532);
+    }
+
+    // 기존 Arc 설정(5042/5042002)에서 저장할 때: 안전하게 Base 로 정규화하고 옛 Arc RPC 를 비운다.
+    #[test]
+    fn edit_merge_migrates_legacy_arc_safely() {
+        let cur = Settings {
+            chain_id: 5042,
+            rpc_url: "https://arc-rpc.example".into(),
+            daily_usdc: "20".into(),
+            ..Default::default()
+        };
+        // ① 한도만 고쳐 저장 → Base Sepolia 로 안전 폴백 + 옛 Arc RPC 정리.
+        let form_limit = Settings {
+            chain_id: BASE_SEPOLIA.chain_id,
+            rpc_url: String::new(),
+            daily_usdc: "10".into(),
+            ..Default::default()
+        };
+        let out = merge_edit(&cur, &form_limit, &["daily_usdc".into()], 5042).unwrap();
+        assert_eq!(out.chain_id, BASE_SEPOLIA.chain_id);
+        assert!(out.rpc_url.is_empty(), "옛 Arc RPC 가 살아남으면 안 된다");
+        assert_eq!(out.daily_usdc, "10");
+
+        // ② Base 메인넷만 골라 저장(RPC 미편집) → Base 메인넷 + 옛 Arc RPC 정리.
+        let form_mainnet = Settings {
+            chain_id: BASE_MAINNET.chain_id,
+            rpc_url: String::new(),
+            ..Default::default()
+        };
+        let out = merge_edit(&cur, &form_mainnet, &["chain_id".into()], 5042).unwrap();
+        assert_eq!(out.chain_id, BASE_MAINNET.chain_id);
+        assert!(out.rpc_url.is_empty(), "Base 메인넷에 옛 Arc RPC 가 남으면 안 된다");
+
+        // ③ Base 메인넷 + 새 Base RPC 를 함께 지정 → 새 RPC 유지.
+        let form_custom = Settings {
+            chain_id: BASE_MAINNET.chain_id,
+            rpc_url: "https://base-rpc.example".into(),
+            ..Default::default()
+        };
+        let out = merge_edit(
+            &cur,
+            &form_custom,
+            &["chain_id".into(), "rpc_url".into()],
+            5042,
+        )
+        .unwrap();
+        assert_eq!(out.chain_id, BASE_MAINNET.chain_id);
+        assert_eq!(out.rpc_url, "https://base-rpc.example");
+
+        // ④ 아무 칸도 안 바꾸고 저장 → Base Sepolia 로 확정 + 옛 Arc RPC 정리.
+        let out = merge_edit(&cur, &form_limit, &[], 5042).unwrap();
+        assert_eq!(out.chain_id, BASE_SEPOLIA.chain_id);
+        assert!(out.rpc_url.is_empty());
+
+        // ⑤ 다른 창이 먼저 5042 → Base 메인넷(8453)으로 바꾼 뒤 이 창이 한도만 저장 → 드리프트 거절.
+        let moved = Settings {
+            chain_id: BASE_MAINNET.chain_id,
+            rpc_url: String::new(),
+            ..Default::default()
+        };
+        assert!(merge_edit(&moved, &form_limit, &["daily_usdc".into()], 5042).is_err());
     }
 
     /// ERC-8004 조회는 신규·기존 파일 모두 켜짐이어야 한다.
@@ -886,20 +960,22 @@ mod tests {
         assert!(set_settings(neg_eth).is_err());
     }
 
-    // 알 수 없는 체인 ID는 저장 거부 (지원 체인=테스트넷/메인넷만). chain_id:1(이더리움 L1)=미지원.
+    // 알 수 없는 체인 ID와 지원 종료된 Arc 체인은 저장 거부 (지원 체인=Base 테스트넷/메인넷만).
     // (Err 경로만 검사 — 유효 입력으로 set_settings 를 부르면 실제 ~/.jigap/settings.json 을 덮어써서
     //  테스트가 사용자 설정·체인을 바꿔버린다. 음수 한도 테스트와 같은 이유로 거부 케이스만.)
     #[test]
     fn set_settings_rejects_unknown_chain() {
-        let bad = Settings {
-            chain_id: 1,
-            ..Default::default()
-        };
-        let err = set_settings(bad).unwrap_err();
-        assert!(
-            err.contains("지원하지 않는 체인"),
-            "체인 검증 메시지가 아님: {err}"
-        );
+        for unsupported in [1, 5042, 5_042_002] {
+            let bad = Settings {
+                chain_id: unsupported,
+                ..Default::default()
+            };
+            let err = set_settings(bad).unwrap_err();
+            assert!(
+                err.contains("지원하지 않는 체인") || err.contains("not supported") || err.contains("isn't supported"),
+                "체인 {unsupported} 검증 메시지가 아님: {err}"
+            );
+        }
     }
 
     // redact_urls 테스트는 policy::tests 가 본다(정본이 그쪽으로 갔다).

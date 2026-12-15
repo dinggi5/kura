@@ -116,24 +116,11 @@ export function SendCard({
     amountNum > 0 &&
     (singleUnlimited || amountNum <= single);
   const toOk = isAddressLike(to);
-  // 가스가 곧 USDC 인 체인(Arc)에선 **보낼 금액과 가스가 같은 잔액에서 나간다** → 잔액 전부를
-  // 보내면 가스를 못 내 체인에서 실패한다. 그래서 여유분을 뺀 금액까지만 허용한다.
-  // Base 는 가스가 별도 ETH 라 여유분이 0 = 예전과 동일.
-  const reserve = chain.gasReserveUsdc ?? 0;
-  const spendable =
-    cfg.balance != null && Number.isFinite(Number(cfg.balance))
-      ? Math.max(0, Number(cfg.balance) - reserve)
-      : null;
-  const overBalance = spendable != null && amountNum > spendable;
-  /** 잔액 자체는 넘지 않는데 가스 여유분 때문에 막힌 경우 — 안내 문구가 달라야 한다. */
-  const onlyOverReserve =
-    overBalance && cfg.balance != null && amountNum <= Number(cfg.balance);
+  const balNum = cfg.balance != null && Number.isFinite(Number(cfg.balance)) ? Number(cfg.balance) : null;
+  const overBalance = balNum != null && amountNum > balNum;
   const overDaily = remaining != null && amountNum > remaining;
   // USDC 송금도 가스는 ETH로 낸다. ETH가 0이면 전송이 실패하니 미리 안내.
-  // 🔴 가스가 곧 USDC 인 체인(Arc)에선 ethBalance 가 **항상 undefined** 라(백엔드가 안 보낸다)
-  // 이 검사를 그대로 두면 보내기 버튼이 영영 잠긴다. 그 체인엔 따로 받을 가스가 없으니 검사도 없다.
-  const noGas =
-    !chain.nativeIsUsdc && token === "USDC" && (ethBalance == null || Number(ethBalance) === 0);
+  const noGas = token === "USDC" && (ethBalance == null || Number(ethBalance) === 0);
 
   function switchToken(t: SendToken) {
     setToken(t);
@@ -203,28 +190,25 @@ export function SendCard({
       {/* 1) 입력 */}
       {step === "form" && (
         <div className="mt-6 space-y-4">
-          {/* 토큰 선택 (세그먼트 컨트롤). 가스가 곧 USDC 인 체인(Arc)엔 고를 게 하나뿐이라
-              세그먼트를 통째로 뺀다 — 선택지가 하나인 선택지는 화면에서 지운다. */}
-          {!chain.nativeIsUsdc && (
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-card)] bg-[var(--color-ivory-200)] dark:bg-[var(--color-night-900)]">
-              {(["USDC", "ETH"] as SendToken[]).map((tk) => (
-                <button
-                  key={tk}
-                  type="button"
-                  onClick={() => switchToken(tk)}
-                  className={cn(
-                    "h-9 rounded-[10px] text-[13px] tracking-tight",
-                    "transition-all duration-[var(--duration-base)] ease-[cubic-bezier(0.4,0,0.2,1)]",
-                    token === tk
-                      ? "bg-[var(--color-ivory-50)] dark:bg-[var(--color-night-700)] text-[var(--color-ink-900)] dark:text-[#E8E5DD] shadow-[var(--shadow-soft)]"
-                      : "text-[var(--color-ink-500)] hover:text-[var(--color-ink-700)]",
-                  )}
-                >
-                  {tk}
-                </button>
-              ))}
-            </div>
-          )}
+          {/* 토큰 선택 (세그먼트 컨트롤) */}
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-card)] bg-[var(--color-ivory-200)] dark:bg-[var(--color-night-900)]">
+            {(["USDC", "ETH"] as SendToken[]).map((tk) => (
+              <button
+                key={tk}
+                type="button"
+                onClick={() => switchToken(tk)}
+                className={cn(
+                  "h-9 rounded-[10px] text-[13px] tracking-tight",
+                  "transition-all duration-[var(--duration-base)] ease-[cubic-bezier(0.4,0,0.2,1)]",
+                  token === tk
+                    ? "bg-[var(--color-ivory-50)] dark:bg-[var(--color-night-700)] text-[var(--color-ink-900)] dark:text-[#E8E5DD] shadow-[var(--shadow-soft)]"
+                    : "text-[var(--color-ink-500)] hover:text-[var(--color-ink-700)]",
+                )}
+              >
+                {tk}
+              </button>
+            ))}
+          </div>
 
           <div>
             <label className="text-[11px] text-[var(--color-ink-500)]">
@@ -309,12 +293,7 @@ export function SendCard({
             )}
             {amountTouched && amountOk && !overDaily && overBalance && (
               <FieldHint>
-                {onlyOverReserve
-                  ? t(
-                      `가스도 이 USDC에서 나가요. ${reserve} USDC쯤 남기고 보내세요 (최대 ${fmtAmount(String(spendable), 2)}).`,
-                      `Gas comes out of this USDC too. Leave about ${reserve} USDC behind (up to ${fmtAmount(String(spendable), 2)}).`,
-                    )
-                  : t(`보유 ${token}보다 많아요.`, `That's more ${token} than you have.`)}
+                {t(`보유 ${token}보다 많아요.`, `That's more ${token} than you have.`)}
               </FieldHint>
             )}
             {noGas && (

@@ -15,7 +15,7 @@ use reqwest::Method;
 
 use crate::{tf, ts};
 
-/// 보낼 JSON body 상한(바이트). 유료 API 요청 body 는 보통 수백 바이트다 — 증거 기록(`<id>.proof.json`)에도 실린다.
+/// 보낼 JSON body 상한(바이트). 유료 API 요청 body 는 보통 수백 바이트다.
 pub const MAX_REQUEST_BODY_BYTES: usize = 256 * 1024;
 
 /// 받는 응답 상한(바이트) — 이걸 넘으면 그 자리에서 읽기를 멈춘다(메모리 보호). 이미지 생성 결과(수 MB)가 들어갈 크기.
@@ -52,7 +52,7 @@ const RESERVED_HEADERS: &[&str] = &[
 /// 허용하는 method. 이 밖의 값은 막는다(HEAD 는 본문이 없어 결제할 대상이 없다).
 const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE"];
 
-/// 한 번 정하면 첫 요청·결제 재요청·증거 재제출이 **같은 값으로** 쓰는 요청.
+/// 한 번 정하면 첫 요청과 결제 재요청이 **같은 값으로** 쓰는 요청.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FetchRequest {
     pub method: Method,
@@ -197,58 +197,6 @@ impl FetchRequest {
         }
         b
     }
-
-    /// 증거 기록(`<id>.proof.json`)에 남길 모양.
-    pub fn to_stored(&self) -> StoredRequest {
-        StoredRequest {
-            method: self.method.as_str().to_string(),
-            headers: self
-                .headers
-                .iter()
-                .map(|(n, v)| {
-                    (
-                        n.as_str().to_string(),
-                        String::from_utf8_lossy(v.as_bytes()).into_owned(),
-                    )
-                })
-                .collect(),
-            body: self
-                .body
-                .as_ref()
-                .map(|b| String::from_utf8_lossy(b).into_owned()),
-        }
-    }
-
-    /// 증거 기록에서 되살린다. 같은 검증을 다시 거친다 — 상한 파일을 그대로 믿지 않는다.
-    pub fn from_stored(s: &StoredRequest) -> Result<Self, String> {
-        let body: Option<serde_json::Value> = match &s.body {
-            None => None,
-            Some(text) => Some(serde_json::from_str(text).map_err(|e| {
-                tf!(
-                    "남은 요청 body 를 읽지 못했어요: {e}",
-                    "Couldn't read the saved request body: {e}"
-                )
-            })?),
-        };
-        // 자동으로 붙인 Content-Type 도 기록엔 들어 있다 — 그대로 되살리면 같은 값이 된다.
-        let mut req = Self::build(Some(&s.method), &s.headers, body.as_ref())?;
-        // body 는 **남긴 바이트 그대로** 보낸다 — 다시 직렬화하면 소수의 끝자리 등이 달라질 수 있다.
-        if let Some(text) = &s.body {
-            req.body = Some(text.clone().into_bytes());
-        }
-        Ok(req)
-    }
-}
-
-/// 증거 기록에 남는 요청(재제출이 같은 요청을 다시 보낼 수 있게).
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub struct StoredRequest {
-    pub method: String,
-    #[serde(default)]
-    pub headers: Vec<(String, String)>,
-    /// JSON body 원문. 없으면 None.
-    #[serde(default)]
-    pub body: Option<String>,
 }
 
 /// MCP image content 로 붙일 이미지.
@@ -775,33 +723,6 @@ mod tests {
                 "{name} 를 받았다"
             );
         }
-    }
-
-    /// 되살린 body 는 남긴 바이트 그대로다 — 다시 직렬화하지 않는다.
-    #[test]
-    fn stored_body_is_sent_verbatim() {
-        let s = StoredRequest {
-            method: "POST".into(),
-            headers: vec![("content-type".into(), "application/json".into())],
-            body: Some(r#"{"t": 0.30000000000000004,  "b":1}"#.into()),
-        };
-        let r = FetchRequest::from_stored(&s).unwrap();
-        assert_eq!(r.body.as_deref(), Some(s.body.as_ref().unwrap().as_bytes()));
-        // 못 읽는 body 는 막는다.
-        let bad = StoredRequest {
-            body: Some("{not json".into()),
-            ..s
-        };
-        assert!(FetchRequest::from_stored(&bad).is_err());
-    }
-
-    /// 증거 기록으로 남겼다 되살리면 같은 요청이다(재제출이 같은 요청을 보낸다).
-    #[test]
-    fn stored_round_trip() {
-        let body = serde_json::json!({"prompt": "고양이", "n": 1});
-        let r = FetchRequest::build(Some("POST"), &[h("x-mode", "fast")], Some(&body)).unwrap();
-        let back = FetchRequest::from_stored(&r.to_stored()).unwrap();
-        assert_eq!(back, r);
     }
 
     fn with_dir<T>(f: impl FnOnce(&Path) -> T) -> T {
