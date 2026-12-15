@@ -186,3 +186,45 @@ fn unreadable_trust_data_denies_queries_and_survives_updates() {
     assert!(revoke_trusted_for_owner(&a, "0x1", chain).is_err());
     assert_eq!(fs::read_to_string(path).unwrap(), "{");
 }
+
+#[test]
+fn first_approval_preserves_only_the_original_legacy_array() {
+    let _dir = test_dir::use_temp("trusted-legacy");
+    let (a, b) = owners();
+    for chain in [84_532, 8_453] {
+        let path = trusted_path_for(chain).unwrap();
+        let backup = path.with_extension("legacy.json");
+        let raw = format!("  [\n  \"{A}\"\n]\n");
+        fs::write(&path, &raw).unwrap();
+        assert!(!is_trusted_for_owner(chain, &a, A));
+        assert!(get_trusted_addrs_for_owner(chain, &a).addrs.is_empty());
+        assert!(!backup.exists());
+
+        trust_addr_for_owner(chain, &a, B).unwrap();
+        assert_eq!(fs::read_to_string(&backup).unwrap(), raw);
+        assert!(fs::metadata(&backup).unwrap().permissions().readonly());
+        let active: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(active, json!({"v":2, "by_owner":{(A):[B]}}));
+        assert!(!is_trusted_for_owner(chain, &a, A));
+        assert!(!is_trusted_for_owner(chain, &b, B));
+
+        fs::write(&path, "[]").unwrap();
+        trust_addr_for_owner(chain, &b, B).unwrap();
+        assert_eq!(fs::read_to_string(&backup).unwrap(), raw);
+        fs::remove_file(&path).unwrap();
+        assert!(!is_trusted_for_owner(chain, &a, A));
+    }
+}
+
+#[test]
+fn failed_legacy_backup_does_not_block_approval() {
+    let _dir = test_dir::use_temp("trusted-backup-failure");
+    let (a, _) = owners();
+    let chain = active_chain().chain_id;
+    let path = trusted_path_for(chain).unwrap();
+    fs::write(&path, json!([A]).to_string()).unwrap();
+    crate::store::fault::next(crate::store::fault::Fail::NotWritten);
+    trust_addr_for_owner(chain, &a, B).unwrap();
+    assert!(!path.with_extension("legacy.json").exists());
+    assert_eq!(get_trusted_addrs_for_owner(chain, &a).addrs, [B]);
+}

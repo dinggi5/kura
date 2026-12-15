@@ -151,7 +151,10 @@ fn history_entry_roundtrips() {
     assert_eq!(e.status, "sent");
     assert_eq!(e.ts, 1780623842);
     assert_eq!(e.settle_tx, "");
-    let back: HistoryEntry = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+    assert_eq!(e.spend_owner, None);
+    let encoded = serde_json::to_value(&e).unwrap();
+    assert!(encoded.get("spend_owner").is_none());
+    let back: HistoryEntry = serde_json::from_value(encoded).unwrap();
     assert_eq!(back.to, "0xabc");
 }
 

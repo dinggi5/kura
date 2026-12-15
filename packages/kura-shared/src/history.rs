@@ -42,6 +42,9 @@ pub struct HistoryEntry {
     /// 0(구버전·예약 없음)이면 기록 시각 기준으로 추정한다.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub reserved_day: u64,
+    /// 구버전 사용액을 소유자별 예약에서 환불하지 않도록 예약한 루트 주소를 구분한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_owner: Option<String>,
 }
 
 fn is_zero_u64(v: &u64) -> bool {

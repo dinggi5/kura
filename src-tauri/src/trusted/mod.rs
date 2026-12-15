@@ -16,10 +16,13 @@ fn trusted_path_for(chain_id: u64) -> Result<PathBuf, String> {
 }
 
 // 손상된 파일을 빈 목록으로 덮어쓰지 않도록 파일이 없을 때만 새로 시작한다.
-fn read_trusted_checked_for(chain_id: u64) -> Result<TrustedFileV2, String> {
+fn read_trusted_checked_for(chain_id: u64) -> Result<(TrustedFileV2, Option<String>), String> {
     match fs::read_to_string(trusted_path_for(chain_id)?) {
-        Ok(text) => store::parse_trusted_file(&text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(TrustedFileV2::default()),
+        Ok(text) => {
+            let file = store::parse_trusted_file(&text)?;
+            Ok((file, store::is_legacy(&text).then_some(text)))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((TrustedFileV2::default(), None)),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -54,22 +57,27 @@ pub(crate) fn trust_addr_for_owner(
     addr: &str,
 ) -> Result<(), String> {
     let _guard = trusted_guard();
-    let mut file = read_trusted_checked_for(chain_id)?;
+    let (mut file, legacy) = read_trusted_checked_for(chain_id)?;
     if store::insert_for(&mut file, owner, addr) {
-        write_json(trusted_path_for(chain_id)?, &file)?;
+        let path = trusted_path_for(chain_id)?;
+        if let Some(raw) = legacy {
+            store::backup_legacy(&path, &raw);
+        }
+        write_json(path, &file)?;
     }
     Ok(())
 }
 
 pub(crate) fn is_trusted_for_owner(chain_id: u64, owner: &WalletOwner, addr: &str) -> bool {
     let _guard = trusted_guard();
-    read_trusted_checked_for(chain_id).is_ok_and(|file| store::is_trusted_for(&file, owner, addr))
+    read_trusted_checked_for(chain_id)
+        .is_ok_and(|(file, _)| store::is_trusted_for(&file, owner, addr))
 }
 
 pub(crate) fn get_trusted_addrs_for_owner(chain_id: u64, owner: &WalletOwner) -> TrustedAddrs {
     let _guard = trusted_guard();
     let addrs = read_trusted_checked_for(chain_id)
-        .map(|file| store::addrs_for(&file, owner))
+        .map(|(file, _)| store::addrs_for(&file, owner))
         .unwrap_or_default();
     TrustedAddrs { chain_id, addrs }
 }
@@ -81,7 +89,7 @@ pub(crate) fn revoke_trusted_for_owner(
 ) -> Result<TrustedAddrs, String> {
     let _guard = trusted_guard();
     verify_trusted_chain(active_chain().chain_id, chain_id)?;
-    let mut file = read_trusted_checked_for(chain_id).map_err(|e| {
+    let (mut file, _) = read_trusted_checked_for(chain_id).map_err(|e| {
         tf!(
             "신뢰 주소 목록을 읽지 못해 지우지 못했어요: {e}",
             "Couldn't read the trusted-address list, so nothing was removed: {e}"

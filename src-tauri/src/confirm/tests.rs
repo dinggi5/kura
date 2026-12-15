@@ -197,6 +197,7 @@ async fn refund_pass_uses_scan_owner_even_after_seed_change() {
     entry.checked = true;
     entry.reserved_day = today;
     entry.id = "a".into();
+    entry.spend_owner = Some(a.to_string());
     let mut legacy = entry.clone();
     legacy.id = "legacy".into();
     legacy.from.clear();
@@ -230,4 +231,103 @@ async fn refund_pass_uses_scan_owner_even_after_seed_change() {
             .0,
         amount
     );
+}
+
+#[tokio::test]
+async fn only_verified_reservations_refund_after_legacy_ledger_conversion() {
+    use crate::finance::{FinanceOp, FINANCE_GATE, TEST_GATE};
+    use crate::history::{apply_confirmation, log_pending, log_signed, read_account_history};
+    use crate::limits::{ledger, reserve_spend};
+    use crate::store::write_json;
+    use alloy::primitives::U256;
+    use std::fs;
+
+    let _serial = TEST_GATE.lock().await;
+    let dir = crate::store::test_dir::use_temp("confirm-legacy");
+    let wallet = crate::wallet::fixture_wallet();
+    crate::wallet::add_account("pw".into()).unwrap();
+    let (owner, signer) = crate::wallet::unlock_signer("pw").unwrap();
+    let accounts = crate::wallet::read_encrypted().unwrap().accounts();
+    let sender = signer.address().to_string();
+    assert!(!sender.eq_ignore_ascii_case(owner.as_str()));
+    let now = now_secs();
+    let day = now / 86_400;
+    let spend = dir.0.join(crate::chain::chain_file("spend"));
+    let history = dir.0.join(crate::chain::chain_file("history"));
+    write_json(
+        spend.clone(),
+        &serde_json::json!({"day":day,"usdc":"5000000","eth":"0","refunded":["old"]}),
+    )
+    .unwrap();
+    let old = HistoryEntry {
+        id: "old".into(),
+        from: wallet.address,
+        checked: true,
+        reserved_day: day,
+        ..rec(now, "expired", HASH)
+    };
+    let pending = HistoryEntry {
+        id: "legacy-pending".into(),
+        checked: false,
+        status: "unknown".into(),
+        ..old.clone()
+    };
+    let invalid = HistoryEntry {
+        id: "invalid".into(),
+        spend_owner: Some("bad".into()),
+        ..old.clone()
+    };
+    let foreign = HistoryEntry {
+        id: "foreign".into(),
+        spend_owner: Some("0x1111111111111111111111111111111111111111".into()),
+        ..old.clone()
+    };
+    write_json(history, &[old, pending.clone(), invalid, foreign]).unwrap();
+
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
+    let reserve = |units: u64| {
+        reserve_spend(
+            &permit,
+            &owner,
+            "USDC",
+            U256::from(units * 1_000_000),
+            U256::MAX,
+            U256::MAX,
+            6,
+        )
+    };
+    let retained = reserve(3).await.unwrap();
+    let refundable = reserve(1).await.unwrap();
+    log_pending("USDC", "0xabc", "3", HASH, &retained).unwrap();
+    let id = log_signed("USDC", "0xabc", "1", HASH, &refundable).unwrap();
+    drop(permit);
+
+    let reload = || ledger::parse_spend_file(&fs::read_to_string(&spend).unwrap(), day).unwrap();
+    let before = reload();
+    assert_eq!(before.legacy_floor.as_ref().unwrap().usdc, "5000000");
+    assert_eq!(before.by_owner[owner.as_str()].usdc, "4000000");
+    assert!(before.by_owner[owner.as_str()].refunded.is_empty());
+    assert!(apply_confirmation(0, &pending, Verdict::Reverted).unwrap());
+    assert_eq!(refund_pass(&owner, &accounts, now).await, 0);
+    assert_eq!(reload(), before);
+
+    let rows = read_account_history(1);
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert_eq!(row.from, sender);
+        assert_eq!(row.spend_owner.as_deref(), Some(owner.as_str()));
+        assert_eq!(row.reserved_day, day);
+    }
+    let signed = rows.iter().find(|e| e.id == id).unwrap();
+    assert!(apply_confirmation(1, signed, Verdict::AuthExpired).unwrap());
+    assert_eq!(refund_pass(&owner, &accounts, now).await, 1);
+    let after = reload();
+    assert_eq!(after.legacy_floor, before.legacy_floor);
+    assert_eq!(after.by_owner[owner.as_str()].usdc, "3000000");
+    assert_eq!(after.by_owner[owner.as_str()].refunded, [id]);
+    for _ in 0..2 {
+        let wallet = crate::wallet::read_encrypted().unwrap();
+        assert_eq!(refund_pass(&owner, &wallet.accounts(), now).await, 0);
+        assert_eq!(reload(), after);
+    }
 }

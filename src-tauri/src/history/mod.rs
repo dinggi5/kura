@@ -21,6 +21,7 @@ use repeat::{forget_recent, remember_recent, settle_recent};
 
 use crate::chain::chain_file;
 use crate::i18n::ts;
+use crate::limits::ledger::Reservation;
 use crate::settings::redact_urls;
 use crate::store::{jigap_dir, now_secs, write_json};
 use crate::wallet::{account_file, account_file_name};
@@ -64,9 +65,9 @@ pub(crate) fn log_pending(
     to: &str,
     amount: &str,
     hash: &str,
-    reserved_day: u64,
+    reservation: &Reservation,
 ) -> Result<String, Option<String>> {
-    log_entry_with(token, to, amount, "unknown", hash, true, reserved_day)
+    log_entry_with(token, to, amount, "unknown", hash, Some(reservation))
 }
 
 /// x402 서명("signed")을 예약 일자와 함께 디스크까지 동기화해 기록한다.
@@ -76,9 +77,9 @@ pub(crate) fn log_signed(
     to: &str,
     amount: &str,
     nonce: &str,
-    reserved_day: u64,
+    reservation: &Reservation,
 ) -> Result<String, Option<String>> {
-    log_entry_with(token, to, amount, "signed", nonce, true, reserved_day)
+    log_entry_with(token, to, amount, "signed", nonce, Some(reservation))
 }
 
 /// `log_pending` 으로 선기록한 줄을 최종 상태로 갱신한다(아직 "unknown" 인 경우에만).
@@ -154,19 +155,17 @@ fn pending_settled_elsewhere(path: &Path, id: &str) -> bool {
 
 /// 내역 1건을 기록하고 생성된 id 를 반환한다(실패 시 None).
 fn log_entry(token: &str, to: &str, amount: &str, status: &str, detail: &str) -> Option<String> {
-    log_entry_with(token, to, amount, status, detail, false, 0).ok()
+    log_entry_with(token, to, amount, status, detail, None).ok()
 }
 
-/// `durable = true` 이면 디스크 동기화까지 보장한다(제출 직전 선기록 전용).
-/// 전원 차단 시 내역과 중복 검사 기록이 유실되는 것을 막으며, 실패 시 호출자는 제출을 중단한다.
+/// 예약한 거래는 제출 전에 내역과 중복 검사 기록을 디스크에 동기화한다.
 fn log_entry_with(
     token: &str,
     to: &str,
     amount: &str,
     status: &str,
     detail: &str,
-    durable: bool,
-    reserved_day: u64,
+    reservation: Option<&Reservation>,
 ) -> Result<String, Option<String>> {
     let entry = HistoryEntry {
         ts: now_secs(),
@@ -179,7 +178,8 @@ fn log_entry_with(
         from: crate::wallet::active_account()
             .map(|a| a.address)
             .unwrap_or_default(),
-        reserved_day,
+        reserved_day: reservation.map_or(0, |r| r.day),
+        spend_owner: reservation.map(|r| r.owner.to_string()),
         ..Default::default()
     };
     // 디스크 저장 실패 시에도 10분 중복 검사가 동작하도록 메모리에 기록한다.
@@ -187,6 +187,7 @@ fn log_entry_with(
     let id = entry.id.clone();
     let _g = history_guard();
     let path = history_path().map_err(|_| None)?;
+    let durable = reservation.is_some();
     match record_at_with(&path, entry, HISTORY_CAP, durable) {
         Ok(()) => Ok(id),
         Err(RecordError::InPlace(e)) => {

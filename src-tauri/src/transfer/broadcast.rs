@@ -125,7 +125,7 @@ pub(crate) async fn broadcast(
     require_session: bool,
     signer: &PrivateKeySigner,
     tx: TransactionRequest,
-    journal: &Journal,
+    journal: &Journal<'_>,
 ) -> Result<String, SendError> {
     let blocked = || {
         is_locked()
@@ -142,25 +142,21 @@ pub(crate) async fn broadcast(
 /// 송금 제출과 거래 내역을 연결하는 저널.
 /// 서명 직후·제출 직전에 "unknown"+해시로 선기록(`signed`)해 제출 중 앱이 종료돼도
 /// 체인 확인(`confirm`)이 해시로 최종 상태를 추적할 수 있게 한다.
-pub(crate) struct Journal {
+pub(crate) struct Journal<'a> {
     pub(crate) token: String,
     to: String,
     amt: String,
-    reserved_day: u64,
-    /// false 이면 내역 파일을 기록하지 않는다(테스트용).
-    record: bool,
+    reservation: Option<&'a Reservation>,
     id: std::sync::Mutex<Option<String>>,
 }
 
-impl Journal {
-    /// `reserved_day` 는 한도 예약 일자(`reserve_spend` 반환값)로 환불 기준일에 사용한다.
-    pub(crate) fn new(token: &str, to: &str, amt: &str, reserved_day: u64) -> Self {
+impl<'a> Journal<'a> {
+    pub(crate) fn new(token: &str, to: &str, amt: &str, reservation: &'a Reservation) -> Self {
         Journal {
             token: token.into(),
             to: to.into(),
             amt: amt.into(),
-            reserved_day,
-            record: true,
+            reservation: Some(reservation),
             id: std::sync::Mutex::new(None),
         }
     }
@@ -168,23 +164,26 @@ impl Journal {
     #[cfg(test)]
     pub(super) fn unrecorded(token: &str) -> Self {
         Journal {
-            record: false,
-            ..Journal::new(token, "", "", 0)
+            token: token.into(),
+            to: String::new(),
+            amt: String::new(),
+            reservation: None,
+            id: std::sync::Mutex::new(None),
         }
     }
 
     /// 제출 전 선기록을 수행한다. false 를 반환하면 호출자는 제출을 중단해야 한다.
     fn signed(&self, hash: &str) -> bool {
-        if !self.record {
+        let Some(reservation) = self.reservation else {
             return true;
-        }
+        };
         // 디스크 동기화 실패(InPlace)여도 파일에 기록된 id 를 보관해 `finish("failed")` 로 정리한다.
         let (id, ok) = match crate::history::log_pending(
             &self.token,
             &self.to,
             &self.amt,
             hash,
-            self.reserved_day,
+            reservation,
         ) {
             Ok(id) => (Some(id), true),
             Err(id) => (id, false),
@@ -194,7 +193,7 @@ impl Journal {
     }
 
     fn finish(&self, status: &str, detail: &str) {
-        if !self.record {
+        if self.reservation.is_none() {
             return;
         }
         let id = self.id.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -350,7 +349,7 @@ pub(crate) fn unknown_send_message(hash: &str, why: &str) -> String {
 /// - 불명: 이중 송금 방지를 위해 한도 미환불 + 내역 "unknown" + OS 알림
 pub(crate) async fn settle_broadcast(
     sent: Result<String, SendError>,
-    journal: &Journal,
+    journal: &Journal<'_>,
     reservation: &Reservation,
 ) -> Result<String, SendError> {
     match sent {
