@@ -186,9 +186,9 @@ struct Heartbeat {
     /// 거절하게 한다. 기본 true = 이 필드가 없던 옛 파일과의 호환.
     #[serde(default = "ui_ok_default")]
     ui_ok: bool,
-    /// 🔴 **이 앱이 처리할 수 있는 결제 방식들**. MCP 가 요청을 쓰기 전에 본다.
-    /// 앱과 MCP 버전이 어긋난 조합에서 앱이 모르는 결제 방식을 송금으로 오인하지 않도록,
-    /// 앱은 모르는 kind 를 거절하고 하트비트에 지원하는 방식만 적는다.
+    /// 🔴 **이 앱이 처리할 수 있는 결제 방식들**.
+    /// 하트비트에 지원하는 방식만 적어 구버전 MCP 등 외부 클라이언트가 제거된 방식 여부를
+    /// 확인할 수 있게 유지하고, 앱 역시 모르는 kind 는 승인 단계에서 거절한다.
     #[serde(default = "kinds_default")]
     kinds: Vec<String>,
 }
@@ -203,7 +203,7 @@ fn kinds_default() -> Vec<String> {
 }
 
 /// 지금 이 앱이 처리하는 결제 방식 전부. `approve_payment`·`auto_approve_payment` 의 match 팔과
-/// **같이 움직여야 한다** — 하나를 늘리면 여기도 늘린다(안 늘리면 MCP 가 새 방식을 안 보낸다).
+/// **같이 움직여야 한다** — 하트비트 공지와 실제 처리 가능 방식이 어긋나지 않게 단일 정본을 쓴다.
 fn supported_kinds() -> Vec<String> {
     crate::policy::kinds_supported()
 }
@@ -1302,10 +1302,8 @@ mod tests {
         assert_eq!(watch_tick(&mut st, i).beat, None);
     }
 
-    /// 🔴 하트비트가 **실제 처리할 수 있는 방식 전부**를 적어야 한다. MCP 는 이 목록에
-    /// 없는 방식이면 요청을 아예 안 쓴다 → 여기서 빠뜨리면 새 결제 방식이 조용히 죽고, 반대로
-    /// 여기에만 적고 `approve_payment` 의 팔을 안 만들면 MCP 가 보낸 요청이 거절된다.
-    /// 두 곳이 같이 움직이는지 사람이 기억하는 대신 이 검사가 문다.
+    /// 🔴 하트비트가 **실제 처리할 수 있는 방식 전부**를 정확히 공지해야 한다 —
+    /// 구버전 MCP 등 호환 클라이언트가 제거된 방식을 판별할 수 있도록 `approve_payment` 와 일치시킨다.
     #[test]
     fn heartbeat_advertises_every_kind_we_handle() {
         let kinds = supported_kinds();
