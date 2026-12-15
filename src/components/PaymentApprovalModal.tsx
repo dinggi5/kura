@@ -126,15 +126,17 @@ export function PaymentApprovalModal({
 
   async function reject() {
     setBusy(true);
+    setError(null);
     try {
       await invoke("reject_payment", {
         id: request.id,
         reason: t("사용자가 거부함", "Rejected by the user"),
       });
-    } catch {
-      /* 무시 */
+      onResolved();
+    } catch (e) {
+      setError(String(e));
+      setBusy(false);
     }
-    onResolved();
   }
 
   return (
