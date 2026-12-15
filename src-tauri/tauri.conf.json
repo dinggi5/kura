@@ -8,7 +8,7 @@
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "npm run sidecars && npm run mcpb && npm run build",
     "frontendDist": "../dist",
-    "additionalWatchFolders": ["../shared"]
+    "additionalWatchFolders": ["../packages/kura-shared"]
   },
   "app": {
     "macOSPrivateApi": true,

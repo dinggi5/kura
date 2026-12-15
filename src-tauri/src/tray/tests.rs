@@ -251,3 +251,27 @@ fn window_size_matches_tauri_conf() {
     assert_eq!(win["width"].as_f64(), Some(WINDOW_W));
     assert_eq!(win["height"].as_f64(), Some(WINDOW_H));
 }
+
+// tauri.conf.json 의 additionalWatchFolders 경로가 실제로 존재하는지 검증한다.
+#[test]
+fn additional_watch_folders_exist() {
+    let conf: serde_json::Value =
+        serde_json::from_str(include_str!("../../tauri.conf.json")).expect("tauri.conf.json 파싱");
+    let folders = conf["build"]["additionalWatchFolders"]
+        .as_array()
+        .expect("additionalWatchFolders 배열이 있어야 한다");
+    assert!(
+        folders.iter().any(|f| f.as_str() == Some("../packages/kura-shared")),
+        "공유 크레이트(../packages/kura-shared)가 additionalWatchFolders에 있어야 한다"
+    );
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for folder in folders {
+        let rel = folder.as_str().expect("감시 경로 문자열");
+        let full = manifest_dir.join(rel);
+        assert!(
+            full.is_dir(),
+            "additionalWatchFolders 경로가 존재하지 않는다: {}",
+            full.display()
+        );
+    }
+}

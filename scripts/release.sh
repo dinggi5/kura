@@ -334,9 +334,20 @@ VERSION_LOCK="$(python3 -c 'import json
 d=json.load(open("package-lock.json"))
 v1=d["version"]; v2=d.get("packages",{}).get("",{}).get("version",v1)
 print(v1 if v1==v2 else f"{v1}!={v2}")')"
-[[ "$VERSION_CONF" == "$VERSION_PKG" && "$VERSION_CONF" == "$VERSION_CARGO" && "$VERSION_CONF" == "$VERSION_MCP" && "$VERSION_CONF" == "$VERSION_SHARED" && "$VERSION_CONF" == "$VERSION_MCPB" && "$VERSION_CONF" == "$VERSION_LOCK" ]] || die \
+[[ "$VERSION_CONF" == "$VERSION_PKG" && "$VERSION_CONF" == "$VERSION_CARGO" && "$VERSION_CONF" == "$VERSION_MCP" && "$VERSION_CONF" == "$VERSION_SHARED" && "$VERSION_CONF" == "$VERSION_MCPB" && "$VERSION_LOCK" == "$VERSION_CONF" ]] || die \
   "버전 불일치 — tauri.conf.json=$VERSION_CONF / package.json=$VERSION_PKG / src-tauri/Cargo.toml=$VERSION_CARGO / kura-mcp/Cargo.toml=$VERSION_MCP / packages/kura-shared/Cargo.toml=$VERSION_SHARED / mcpb/manifest.json=$VERSION_MCPB / package-lock.json=$VERSION_LOCK"
 info "버전 $VERSION_CONF (일곱 파일 일치)"
+HOST_TRIPLE="$(rustc -vV | awk '/^host:/{print $2}')" \
+  || die "rustc 로 호스트 타깃을 알아내지 못했다"
+[[ -n "$HOST_TRIPLE" ]] || die "rustc -vV 에 host 줄이 없다"
+for m in packages/kura-shared/Cargo.toml kura-mcp/Cargo.toml src-tauri/Cargo.toml; do
+  if ! META_ERR="$(cargo metadata --format-version 1 --locked --offline --filter-platform "$HOST_TRIPLE" --manifest-path "$m" 2>&1 >/dev/null)"; then
+    die "Cargo.lock 사전 점검 실패 ($m) — 잠금 파일이 오래됐거나 오프라인 캐시가 부족하다.
+$META_ERR
+(잠금 파일 갱신: cargo metadata --format-version 1 --offline --filter-platform $HOST_TRIPLE --manifest-path $m >/dev/null)"
+  fi
+done
+info "Cargo.lock 정합 (세 크레이트)"
 
 IS_DIRTY=0
 if [[ -n "$(git status --porcelain)" ]]; then

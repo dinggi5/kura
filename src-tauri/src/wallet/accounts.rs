@@ -1,8 +1,8 @@
-// HD 다중 계정 관리 — 작업 단위 계정 고정(`PINNED_ACCOUNT`), 계정별 파일명 규칙 및 계정 전환·추가·이름 변경 커맨드.
+// HD 다중 계정 관리 — 활성 계정 조회, 계정별 파일명 규칙 및 계정 전환·추가·이름 변경 커맨드.
 
 use super::crypto::{decrypt_wallet, signer_for_account};
 use super::storage::{read_encrypted, wallet_guard, write_encrypted};
-use super::{status_of, Account, WalletStatus};
+use super::{pinned_account_index, status_of, Account, WalletStatus};
 use crate::chain::chain_file;
 use crate::i18n::ts;
 use crate::policy::account_file_name;
@@ -10,22 +10,6 @@ use zeroize::Zeroizing;
 
 /// 계정 라벨 최대 글자 수.
 pub(super) const LABEL_MAX_CHARS: usize = 24;
-
-tokio::task_local! {
-    /// 단일 송금·서명·승인 작업 동안 고정되는 계정 인덱스.
-    /// 작업 도중 사용자가 계정을 전환해도 서명 키와 내역 파일이 요청 계정에 고정된다.
-    static PINNED_ACCOUNT: u32;
-}
-
-/// 비동기 작업 동안 계정 인덱스를 고정해 실행한다.
-pub(crate) async fn with_pinned_account<F: std::future::Future>(index: u32, fut: F) -> F::Output {
-    PINNED_ACCOUNT.scope(index, fut).await
-}
-
-/// 현재 태스크에 고정된 계정 인덱스가 있으면 반환한다.
-pub(super) fn pinned_account_index() -> Option<u32> {
-    PINNED_ACCOUNT.try_with(|i| *i).ok()
-}
 
 /// 현재 작업의 대상 계정 인덱스(고정값 우선, 없으면 wallet.enc 활성 계정, 실패 시 0).
 pub(crate) fn active_account_index() -> u32 {
