@@ -9,7 +9,7 @@ import type { SessionStatus } from "@/lib/types";
 import { enter, modalCard, modalOverlay, primaryBtn, secondaryBtn, PwInput } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
-/** 메인 화면의 자율 결제 상태 표시 + 잠금 해제/잠그기. 자율 한도가 설정돼 있을 때만 보인다. */
+/** 자율 결제 한도가 설정돼 있을 때 표시하는 상태 바와 잠금 해제 제어. */
 export function SessionBar({
   session,
   onUnlock,
@@ -19,7 +19,8 @@ export function SessionBar({
   onUnlock: () => void;
   onLock: () => void;
 }) {
-  const limit = fmtExact(session.auto_limit); // 사람이 정한 한도 — 0.005 를 「0.01」로 보이지 않게
+  // 소액 한도가 반올림으로 왜곡되지 않도록 그대로 표시한다.
+  const limit = fmtExact(session.auto_limit);
 
   if (session.unlocked) {
     return (

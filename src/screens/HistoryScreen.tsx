@@ -1,6 +1,4 @@
-// 거래 내역 화면 — 모든 송금/서명 시도(성공·차단·실패·정산)와 들어온 돈을 최신순으로.
-// 큰 창을 넓게 펴면(768px 이상) 같은 기록을 표로 — 날짜는 「3시간 전」 대신 실제 시각, 주소는 줄이지 않는다.
-// 넓은 화면에서 내역을 여는 이유가 대개 「그 건이 언제, 어디로」를 맞춰 보는 것이라서.
+// 거래 내역 화면. 넓은 창(768px 이상)에서는 절대 시각과 전체 주소를 표로 표시한다.
 
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { motion } from "framer-motion";
@@ -31,13 +29,13 @@ export function HistoryScreen({
   onClose,
 }: {
   entries: HistoryEntry[] | null;
-  /** 더 오래된 기록이 있을 수 있을 때만(읽어 온 줄이 요청한 만큼 꽉 찼다). */
+  /** 더 오래된 기록이 남아 있을 때만 전달된다. */
   onMore?: () => void;
   onClose: () => void;
 }) {
   const wide = useWide();
   return (
-    // gap — 기록이 창보다 길면 justify-between 의 사이가 0 이 되어 머리줄이 카드에 붙는다.
+    // 기록이 창보다 길어지면 justify-between 간격이 0이 되어 헤더가 카드에 붙는다.
     <main className={cn(shell, "gap-4")}>
       <header className="w-full max-w-md md:max-w-3xl flex items-center justify-between text-[12px] text-[var(--color-ink-500)]">
         <span className="flex items-center gap-2">
@@ -104,7 +102,6 @@ export function HistoryScreen({
 }
 
 const HISTORY_META: Record<string, { icon: React.ReactNode; ring: string; label: string; labelColor: string }> = {
-  // 들어온 돈 — 보낸 것과 방향만 다르다. 색은 같은 강조색, 화살표로 가른다.
   received: { icon: <ArrowDownLeft size={15} />, ring: "bg-[var(--color-accent)]/10 text-[var(--color-accent)]", label: t("받음", "Received"), labelColor: "" },
   sent: { icon: <ArrowUpRight size={15} />, ring: "bg-[var(--color-accent)]/10 text-[var(--color-accent)]", label: t("보냄", "Sent"), labelColor: "" },
   settled: { icon: <Check size={15} />, ring: "bg-[var(--color-accent)]/10 text-[var(--color-accent)]", label: t("정산됨", "Settled"), labelColor: "" },
@@ -112,29 +109,24 @@ const HISTORY_META: Record<string, { icon: React.ReactNode; ring: string; label:
   blocked: { icon: <Ban size={15} />, ring: "bg-amber-500/10 text-amber-600 dark:text-amber-500", label: t("차단됨", "Blocked"), labelColor: "text-amber-600 dark:text-amber-500" },
   failed: { icon: <AlertTriangle size={15} />, ring: "bg-red-500/10 text-red-600 dark:text-red-500", label: t("실패", "Failed"), labelColor: "text-red-500/80" },
   settle_failed: { icon: <AlertTriangle size={15} />, ring: "bg-red-500/10 text-red-600 dark:text-red-500", label: t("정산 실패", "Settlement failed"), labelColor: "text-red-500/80" },
-  // 서명한 tx 를 냈는데 체인이 받았는지 모름 — 나갔을 수 있다. 실패(빨강)가 아니라 확인이 필요한 상태.
+  // 체인 수신 여부가 아직 확인되지 않은 송금이라 실패가 아닌 주의 색상으로 표시한다.
   unknown: { icon: <AlertTriangle size={15} />, ring: "bg-amber-500/10 text-amber-600 dark:text-amber-500", label: t("확인 필요", "Unconfirmed"), labelColor: "text-amber-600 dark:text-amber-500" },
-  // 지갑이 체인에서 결말을 확인한 둘 — 돈은 안 나갔다(되돌려짐은 가스만). 오늘 한도도 돌려받았다.
   reverted: { icon: <Undo2 size={15} />, ring: "bg-[var(--color-ink-500)]/10 text-[var(--color-ink-500)] dark:text-[#B5AFA2]", label: t("되돌려짐", "Reverted"), labelColor: "text-[var(--color-ink-300)]" },
   expired: { icon: <Clock size={15} />, ring: "bg-[var(--color-ink-500)]/10 text-[var(--color-ink-500)] dark:text-[#B5AFA2]", label: t("만료 · 안 나감", "Expired · not paid"), labelColor: "text-[var(--color-ink-300)]" },
 };
 
-/** 금액 — USDC 는 반올림하지 않는다: 2자리로 줄이면 0.045 x402 결제가 「0.05」로, 0.007 이 「0.01」로
- *  보여 다른 금액으로 읽힌다. USDC 는 소수 6자리가 끝이라 정확한 값도 짧다. ETH 는 18자리라 5자리로 줄이되,
- *  0 이 아닌 금액이 「0」으로 보이면 원래 값 그대로. */
+/** USDC는 소액 x402 금액이 반올림으로 왜곡되지 않게 그대로 표시한다. */
 function amountText(entry: HistoryEntry): string {
   if (entry.token !== "ETH") return fmtExact(entry.amount);
   const short = fmtAmount(entry.amount, 5);
   return short === "0" && Number(entry.amount) > 0 ? entry.amount : short;
 }
 
-/** 한 줄이 무엇을 보여 줄지 — 목록과 표가 같은 규칙을 쓴다(둘이 갈리면 표에서만 링크가 사라지는 식의 어긋남이 생긴다). */
+/** 목록과 표가 동일한 링크·사유 표시 규칙을 공유한다. */
 function rowFacts(entry: HistoryEntry) {
   const meta = HISTORY_META[entry.status] ?? HISTORY_META.failed;
 
-  // BaseScan 링크 대상 tx: 송금="sent"의 detail, x402 정산="settled"의 settle_tx.
-  // 확인 필요("unknown")도 detail 이 tx 해시다 — 익스플로러에서 들어갔는지 볼 수 있어야 한다.
-  // 받음("received")도 detail 이 tx 해시다 — 컨트랙트가 보낸 ETH 는 해시를 몰라 빈 값(링크 없음).
+  // 탐색기 링크용 tx 해시 추출(컨트랙트 내부 ETH 입금은 해시가 없어 빈 문자열).
   const received = entry.status === "received";
   const linkTx =
     entry.status === "sent" || entry.status === "unknown" || entry.status === "reverted" || received
@@ -143,12 +135,11 @@ function rowFacts(entry: HistoryEntry) {
         ? entry.settle_tx ?? ""
         : "";
   const hasLink = linkTx.length > 0;
-  // 사유는 사람이 읽을 차단/실패에만 표시(signed/settled의 detail은 nonce라 숨김).
+  // signed/settled의 detail은 nonce이므로 차단·실패 사유만 표시한다.
   const showReason = (entry.status === "blocked" || entry.status === "failed") && !!entry.detail;
   return { meta, received, linkTx, hasLink, showReason };
 }
 
-/** 표의 날짜 — 올해면 월·일·시각, 아니면 연도까지. */
 function fmtWhen(ts: number): string {
   const d = new Date(ts * 1000);
   const thisYear = d.getFullYear() === new Date().getFullYear();
@@ -161,7 +152,6 @@ function fmtWhen(ts: number): string {
   });
 }
 
-/** 상태 글자 — 탐색기 링크가 있으면 글자 자체가 링크다. 목록·표 공용. */
 function StatusLabel({ entry }: { entry: HistoryEntry }) {
   const chain = useChain();
   const { meta, linkTx, hasLink } = rowFacts(entry);
@@ -219,7 +209,6 @@ function HistoryTableRow({ entry }: { entry: HistoryEntry }) {
           <span className="shrink-0 text-[var(--color-ink-300)]">
             {received ? <ArrowDownLeft size={12} /> : <ArrowUpRight size={12} />}
           </span>
-          {/* 넓으니 주소를 줄이지 않는다 — 표에서 맞춰 보는 건 대개 이 값이다. */}
           <span className="truncate select-text">{entry.to || t("컨트랙트에서", "From a contract")}</span>
         </p>
         {showReason && <p className="mt-0.5 pl-[18px] text-[11px] text-[var(--color-ink-300)] truncate">{entry.detail}</p>}
@@ -260,7 +249,6 @@ function HistoryRow({ entry }: { entry: HistoryEntry }) {
           ) : (
             <ArrowUpRight size={10} className="shrink-0" />
           )}
-          {/* 받음의 상대는 보낸 주소 — 컨트랙트 내부 전송이라 모르면 비운다. */}
           {entry.to ? shortenAddress(entry.to) : t("컨트랙트에서", "From a contract")}
         </p>
         {showReason && (

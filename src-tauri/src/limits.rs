@@ -1,4 +1,4 @@
-// 거래 한도 — 단일/일일 누적 한도 검사 + 오늘 사용액 장부(~/.jigap/spend.json).
+// 거래 한도 — 단일·일일 한도 검사 및 일일 사용액 장부(~/.jigap/spend.json).
 
 use crate::i18n::{tf, ts};
 use alloy::primitives::{
@@ -12,13 +12,10 @@ use std::path::PathBuf;
 use crate::chain::{active_chain, chain_file};
 use crate::store::{current_day, jigap_dir, write_json};
 
-/// 일일 한도 장부(spend.json) 직렬화 락. read-check-write 를 하나의 임계영역으로 묶어, 동시 결제가
-/// 같은 누적액을 보고 둘 다 통과(일일 한도 우회)하는 경합을 막는다. **락은 빠른 파일 I/O 구간만**
-/// 잡는다 — 느린/멈춘 RPC 가 모든 결제를 전역 정지시키지 않게, 네트워크 전송은 락 밖에서.
-/// std Mutex 는 .await 를 못 넘으므로 tokio 비동기 Mutex 를 쓴다.
+/// 일일 사용액 장부(spend.json)의 읽기-검사-쓰기 직렬화 락.
+/// 동시 결제의 일일 한도 우회를 막되, 네트워크 전송은 락 밖에서 수행해 느린 RPC가 전체 결제를 막지 않게 한다.
 static SPEND_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// 오늘 장부에서 토큰별 누적액(base unit)을 읽는다.
 fn spent_of(spend: &Spend, token: &str) -> U256 {
     let s = if token == "ETH" {
         &spend.eth
@@ -28,7 +25,6 @@ fn spent_of(spend: &Spend, token: &str) -> U256 {
     s.parse().unwrap_or(U256::ZERO)
 }
 
-/// 토큰별 누적액을 설정한다.
 fn set_spent(spend: &mut Spend, token: &str, v: U256) {
     if token == "ETH" {
         spend.eth = v.to_string();
@@ -37,10 +33,8 @@ fn set_spent(spend: &mut Spend, token: &str, v: U256) {
     }
 }
 
-/// 일일 장부에 사용액을 **예약**한다(낙관적 선반영) — 락 안에서 read-check-write 를 빠른 I/O 로만.
-/// 한도 통과 + 디스크 기록 성공 시 **예약한 날(UTC 에포크일)** 을 돌려준다(환불이 같은 날에만 적용되게).
-/// 한도 초과/기록 실패면 Err — 기록이 안 됐는데 Ok 를 주면 나중에 헛환불로 다른 사용액을 깎는다.
-/// 네트워크 전송은 호출자가 락 밖에서 수행하고, 실패하면 refund_spend 로 되돌린다(reserve-then-execute).
+/// 일일 한도를 검사하고 사용액을 장부에 선예약한다(reserve-then-execute).
+/// 디스크 기록까지 완료되면 예약한 UTC 에포크일을 반환하며, 호출자는 전송 실패 시 `refund_spend`로 환불한다.
 pub(crate) async fn reserve_spend(
     token: &str,
     value: U256,
@@ -48,8 +42,7 @@ pub(crate) async fn reserve_spend(
     daily: U256,
     decimals: u8,
 ) -> Result<u64, String> {
-    // 같은 지갑 폴더의 앱이 하나뿐임을 쥐지 못했으면 돈을 내보내지 않는다 — 이 잠금(SPEND_LOCK 등)은
-    // 프로세스 안에서만 통해, 잠금 파일을 못 만든 채(권한 등) 앱이 둘 뜨면 장부를 서로 덮고 같은 요청을 두 번 보낼 수 있다.
+    // 단일 인스턴스 잠금을 확보하지 못한 상태에서는 동시 인스턴스 간 장부 충돌을 막기 위해 결제를 차단한다.
     if !crate::store::app_lock_held() {
         return Err(ts!(
             "다른 Kura 가 같은 지갑을 쓰고 있지 않은지 확인하지 못해 결제를 막았어요. ~/.jigap/app.lock 을 만들 수 있는지(권한) 확인하고 앱을 다시 시작해 주세요.",
@@ -69,18 +62,17 @@ pub(crate) async fn reserve_spend(
     enforce_caps(value, single, spent, daily, token, decimals)?;
     let before = serde_json::to_string_pretty(&spend).map_err(|e| e.to_string())?;
     set_spent(&mut spend, token, spent.saturating_add(value));
-    // 기록 실패면 예약도 실패(헛환불 방지). 디스크까지 내린다 — 이 뒤에 돈이 나간다.
+    // 자금 이동 전 예약 내역을 디스크까지 영속화한다(실패 시 헛환불 방지를 위해 Err 반환).
     let json = serde_json::to_string_pretty(&spend).map_err(|e| e.to_string())?;
     commit_reservation(&spend_path()?, &before, &json).map(|()| spend.day)
 }
 
-/// 예약한 장부를 디스크까지 적는다. 실패면 Err — 호출자는 돈을 내보내지 않는다.
+/// 예약한 장부를 디스크에 영속 기록한다.
 fn commit_reservation(path: &PathBuf, before: &str, after: &str) -> Result<(), String> {
     match crate::store::write_atomic_durable(path, after.as_bytes()) {
         Ok(()) => Ok(()),
         Err(crate::store::DurableError::NotWritten(e)) => Err(e),
-        // 새 장부는 제자리인데 디스크까지 못 내렸다 — 예약 전으로 되돌리고 이 결제는 거절한다.
-        // 되돌리기마저 실패하면 한도만 깎인 채 남는다(사용자에게 불리할 뿐 돈은 안 나간다).
+        // 파일은 교체됐으나 디렉터리 fsync에 실패하면 예약 전 내용으로 롤백하고 결제를 거절한다.
         Err(crate::store::DurableError::NotDurable(e)) => {
             let _ = crate::store::write_atomic(path, before.as_bytes());
             Err(e)
@@ -88,26 +80,24 @@ fn commit_reservation(path: &PathBuf, before: &str, after: &str) -> Result<(), S
     }
 }
 
-/// 전송/서명 실패 시 reserve_spend 로 선반영했던 사용액을 되돌린다(환불). 락 안에서.
-/// **예약한 그 날에만** 차감한다 — 자정을 넘겨 장부가 리셋된 뒤 환불하면 새 날의 정상 사용액을
-/// 깎아 일일 한도가 우회될 수 있으므로, 날이 다르면 그 예약은 이미 사라진 것으로 보고 no-op.
+/// 전송·서명 실패 시 선예약한 사용액을 환불한다.
+/// 자정을 넘어 장부가 리셋된 뒤 새 날의 사용액을 깎지 않도록 예약한 UTC 날이 일치할 때만 차감한다.
 pub(crate) async fn refund_spend(token: &str, value: U256, reserved_day: u64) {
     let _g = SPEND_LOCK.lock().await;
-    // 못 읽는 장부엔 환불하지 않는다 — 0 에서 빼 봐야 0 이고, 새로 쓰면 깨진 파일(오늘 쓴 기록)을 덮는다.
+    // 손상된 장부를 덮어쓰지 않도록 읽기에 실패하면 환불을 건너뛴다.
     let Some(mut spend) = spend_for_reserve() else {
         return;
     };
     if spend.day != reserved_day {
-        return; // 다른 날 → 예약분은 이미 리셋됨, 건드리지 않는다
+        return;
     }
     let spent = spent_of(&spend, token);
     set_spent(&mut spend, token, spent.saturating_sub(value));
     let _ = spend_path().and_then(|p| write_json(p, &spend));
 }
 
-/// 체인 확인이 확정한 「돈이 안 나간 결제」의 한도를 **기록 하나당 한 번만** 돌려준다.
-/// `key` = 내역 기록의 열쇠(고유 id, 옛 기록은 시각·해시). 오늘 장부가 아니거나(예약한 날이 지났다) 이미 돌려준 열쇠면 아무것도 안 한다.
-/// 못 읽는 장부엔 손대지 않는다. 돌려줬으면 true.
+/// 온체인 확인으로 미지출이 확정된 결제의 한도를 기록 키당 1회만 환불한다.
+/// 예약한 날이 지났거나 이미 환불한 키, 또는 장부 읽기 실패 시 false를 반환한다.
 pub(crate) async fn refund_once(token: &str, value: U256, day: u64, key: &str) -> bool {
     let _g = SPEND_LOCK.lock().await;
     let Some(mut spend) = spend_for_reserve() else {
@@ -119,7 +109,7 @@ pub(crate) async fn refund_once(token: &str, value: U256, day: u64, key: &str) -
     spend_path().and_then(|p| write_json(p, &spend)).is_ok()
 }
 
-/// `refund_once` 의 판단 (순수 — 테스트용).
+/// 기록 키당 1회 환불을 장부에 적용한다.
 fn apply_refund_once(spend: &mut Spend, token: &str, value: U256, day: u64, key: &str) -> bool {
     if spend.day != day || key.is_empty() || spend.refunded.iter().any(|k| k == key) {
         return false;
@@ -130,12 +120,10 @@ fn apply_refund_once(spend: &mut Spend, token: &str, value: U256, day: u64, key:
     true
 }
 
-/// 설정에서 한도를 확인하지 못했다는 표시 — `settings::salvage_limits` 가 못 살린 칸에 넣는다. 빈 값이라 설정 화면의
-/// 칸이 비어 보이고, 저장하려면 숫자를 넣어야 한다(검증이 빈 값을 거부한다).
+/// 설정 파일에서 한도를 복구하지 못했음을 나타내는 빈 값 센티널.
 pub(crate) const LIMIT_UNKNOWN: &str = "";
 
-/// 결제 직전 한도 읽기 — 「모름」이면 막는다. 금액 파서와 따로 두는 이유: 빈 **금액**은 형식 오류지만 빈 **한도**는
-/// 「설정을 못 읽었다」라 사람이 할 일이 다르다.
+/// 결제 직전 한도 문자열을 파싱한다. `LIMIT_UNKNOWN`(빈 값)이면 결제 차단 오류를 반환한다.
 pub(crate) fn parse_limit_usdc(s: &str, dec: u8) -> Result<U256, String> {
     limit_known(s)?;
     parse_usdc_nonneg(s, dec)
@@ -157,12 +145,11 @@ fn limit_known(s: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 토큰 자릿수보다 긴 소수는 거부한다. alloy `parse_units` 는 넘친 자리를 **조용히 버려서**
-/// 한도 「0.0000001 USDC」가 0 = 무제한이 됐고, 금액 「1.1234567」은 1.123456 으로 나갔다. 끝의 0 은 자리로 안 센다.
+/// 십진수 형식, 소수 자릿수, 정수부 길이를 검증한다.
+/// alloy `parse_units`가 초과 소수를 절삭하거나 곱셈 오버플로로 감는 동작과 `"."`를 0으로 읽는 동작을 차단한다.
 fn check_decimals(s: &str, dec: u8) -> Result<(), String> {
     let t = s.trim();
-    // 십진수 꼴만 받는다 — 부호 하나·숫자·점 하나, 숫자는 적어도 한 자리. alloy 는 "." 를 0 으로 읽어
-    // 한도 칸의 「.」 이 0 = 무제한이 됐다. `_` 구분자·지수 표기도 여기서 막는다.
+    // 부호·숫자·소수점 하나만 허용하며 숫자가 최소 한 자리 있어야 한다.
     let body = t.strip_prefix(['+', '-']).unwrap_or(t);
     if !body.bytes().any(|b| b.is_ascii_digit())
         || !body.bytes().all(|b| b.is_ascii_digit() || b == b'.')
@@ -177,9 +164,7 @@ fn check_decimals(s: &str, dec: u8) -> Result<(), String> {
             "Use at most {dec} digits after the decimal point"
         ));
     }
-    // 정수부가 너무 길면 거부한다. alloy `parse_units` 는 자릿수를 맞추는 곱셈이 **넘치면 감아서**
-    // `2^250+1` USDC 가 1 USDC 가 됐다 — 화면엔 거대한 수, 한도 검사·송금은 1. 정수 자리 + 소수 자리 ≤ 77 이면
-    // 10^77 < 2^256 이라 넘칠 수 없다(실제 금액은 이 근처에도 안 간다).
+    // 정수부 + 소수 자릿수 <= 77로 제한해 10^77 < 2^256 범위에서 오버플로를 방지한다.
     let int = t.split_once('.').map_or(t, |(i, _)| i);
     let int = int.trim_start_matches(['+', '-']).trim_start_matches('0');
     if int.len() + dec as usize > 77 {
@@ -188,9 +173,8 @@ fn check_decimals(s: &str, dec: u8) -> Result<(), String> {
     Ok(())
 }
 
-/// USDC 금액/한도 문자열을 base unit U256 로 파싱한다. **음수는 거부**한다.
-/// (alloy `parse_units` 는 "-1" 을 I256 으로 받아 `get_absolute()`=`into_raw()` 가 2의 보수
-///  거대 U256 을 돌려준다 → 음수 한도가 "무제한"으로, 음수 금액이 거대 송금으로 둔갑하는 함정.)
+/// USDC 금액·한도를 최소 단위 U256으로 파싱한다.
+/// alloy `parse_units`의 음수 2의 보수 변환을 막기 위해 음수를 거부한다.
 pub(crate) fn parse_usdc_nonneg(s: &str, dec: u8) -> Result<U256, String> {
     check_decimals(s, dec)?;
     let pu = parse_units(s.trim(), dec).map_err(|e| {
@@ -209,8 +193,7 @@ pub(crate) fn parse_usdc_nonneg(s: &str, dec: u8) -> Result<U256, String> {
     Ok(pu.get_absolute())
 }
 
-/// ETH 금액/한도 문자열을 wei U256 로 파싱한다. **음수는 거부**한다.
-/// (`parse_ether` 도 내부적으로 `get_absolute()` 를 거치므로 "-1" 이 거대 U256 이 된다.)
+/// ETH 금액·한도를 wei U256으로 파싱한다(음수 거부).
 pub(crate) fn parse_eth_nonneg(s: &str) -> Result<U256, String> {
     let t = s.trim();
     if t.starts_with('-') {
@@ -229,21 +212,18 @@ pub(crate) fn parse_eth_nonneg(s: &str) -> Result<U256, String> {
     })
 }
 
-/// 오늘 누적 사용액 장부. 금액은 base unit(USDC=6decimals, ETH=wei) U256 문자열.
-/// `day`(UTC 일 단위)가 바뀌면 자동 리셋한다.
+/// 일일 누적 사용액 장부(base unit U256 문자열, UTC `day` 변경 시 리셋).
 #[derive(Serialize, Deserialize, Default)]
 pub(crate) struct Spend {
     pub(crate) day: u64,
     pub(crate) usdc: String,
     pub(crate) eth: String,
-    /// 오늘 **체인 확인으로** 환불해 준 내역 기록의 열쇠 — 같은 기록을 두 번 돌려주지 않는 근거.
-    /// 환불을 「내역 파일에 결말을 적었는가」에 매달면, 사본 둘(본 파일·보관 파일) 중 하나만 써지는 실패에서 두 번 주거나
-    /// 영영 안 줬다. 장부 한 파일 안에서 「빼기」와 「적어 두기」를 같이 쓰므로 둘이 갈리지 않는다. 날이 바뀌면 같이 비워진다.
+    /// 온체인 확인으로 환불 완료한 내역 키 목록(동일 기록 이중 환불 방지, 날짜 변경 시 초기화).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) refunded: Vec<String>,
 }
 
-/// 프론트로 주는 오늘 사용액 (보기 좋은 십진수).
+/// 프론트엔드용 오늘 사용액(십진수).
 #[derive(Serialize)]
 pub(crate) struct SpendView {
     usdc: String,
@@ -254,10 +234,9 @@ pub(crate) fn spend_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join(chain_file("spend")))
 }
 
-/// 예약·환불용 오늘 장부. 옛 `read_spend_today` 는 못 읽으면 0 으로 삼켰다 —
-/// **돈이 나가기 전의 한도 검사**에선 「오늘 19 USDC 를 썼는데 장부가 상해 0 부터」가 되어 일일 한도를 넘겨 보냈다
-/// (내역·입금에서 두 번 본 「못 읽으면 빈 값」 병). 파일이 있는데 못 읽으면 None — 단 마지막 수정이 **어제 이전**이면 그 파일은
-/// 오늘 쓴 돈을 담을 수 없으니 새 날 장부로 간다(안 그러면 한 번 상한 장부가 영영 결제를 막는다).
+/// 예약·환불용 오늘 장부를 읽는다.
+/// 오늘 수정된 장부가 손상돼 읽을 수 없으면 None을 반환해 결제를 차단(fail-closed)하며,
+/// 어제 이전 파일이면 새 날 장부로 초기화한다.
 fn spend_for_reserve() -> Option<Spend> {
     let path = spend_path().ok()?;
     let raw = match fs::read_to_string(&path) {
@@ -273,7 +252,7 @@ fn spend_for_reserve() -> Option<Spend> {
     judge_spend(raw, mtime_day, current_day())
 }
 
-/// `spend_for_reserve` 의 판단 (순수 — 테스트용). `raw` = None(파일 없음) | Ok(본문) | Err(있는데 못 읽음).
+/// 장부 파일 상태(`raw`)와 수정일(`mtime_day`)을 기준으로 오늘 장부를 판정한다.
 fn judge_spend(
     raw: Option<Result<String, ()>>,
     mtime_day: Option<u64>,
@@ -285,11 +264,7 @@ fn judge_spend(
         eth: "0".into(),
         ..Default::default()
     };
-    // 금액 칸이 숫자가 아닌 장부도 「못 읽음」이다 — JSON 모양만 맞으면 통과시키고
-    // `spent_of` 가 그 칸을 0 으로 읽어, 오늘 쓴 돈이 지워진 채 한도를 검사했다(「못 읽으면 빈 값」 다섯 번째).
-    // 빈 칸도 못 읽음이다 — 예전엔 「옛 기본값」이라 0 으로 쳤는데, 0.1.0 부터 장부를 쓰는 곳은
-    // 전부 숫자("0" 포함)를 쓴다. 오늘 장부의 빈 칸은 손상뿐이고, 0 으로 치면 오늘 쓴 돈이 지워진다.
-    // `U256::from_str("")` 은 Ok(0) 이다 — 빈 칸을 따로 거른다.
+    // `U256::from_str("")`은 Ok(0)이므로 빈 문자열과 비숫자 금액 필드를 손상으로 거부한다.
     let amount_ok = |v: &str| !v.trim().is_empty() && v.parse::<U256>().is_ok();
     let parsed = match raw {
         None => return Some(fresh),
@@ -306,8 +281,7 @@ fn judge_spend(
     }
 }
 
-/// 단일 + 일일 누적 한도를 검사한다 (체인에 보내기 전에). 통과하면 Ok.
-/// 한도가 0이면 "무제한"으로 보고 그 검사를 건너뛴다.
+/// 단일·일일 누적 한도를 검사한다(한도 0은 무제한).
 pub(crate) fn enforce_caps(
     amount: U256,
     single_cap: U256,
@@ -334,9 +308,8 @@ pub(crate) fn enforce_caps(
     Ok(())
 }
 
-/// 오늘 누적 사용액을 보기 좋은 십진수로 돌려준다.
-/// 🔴 장부를 못 읽으면 **오류**다 — 예전엔 화면용이라며 0 을 돌려줘, 결제는 막히는데 설정·보내기
-/// 화면은 「오늘 남은 한도」를 꽉 찬 값으로 보였다. 판정은 결제 검사와 같은 `spend_for_reserve`.
+/// 오늘 누적 사용액을 십진수로 반환한다.
+/// 결제 검사와 동일한 `spend_for_reserve` 기준으로 판정하며, 장부 손상 시 오류를 반환한다.
 #[tauri::command]
 pub(crate) fn get_today_spend() -> Result<SpendView, String> {
     let s = spend_for_reserve().ok_or_else(|| {
@@ -356,23 +329,22 @@ pub(crate) fn get_today_spend() -> Result<SpendView, String> {
 
 #[cfg(test)]
 mod tests {
-    /// 감기는 거대 금액은 거부, 경계 바로 아래는 통과(예전엔 `2^250+1` USDC 가 1 USDC 였다).
+    // 오버플로를 유발하는 거대 금액을 거부하고 경계값(77자리) 이내만 허용한다.
     #[test]
     fn huge_amounts_are_refused_not_wrapped() {
         let wrap = "1809251394333065553493296640760748560207343510400633813116524750123642650625";
         assert!(parse_usdc_nonneg(wrap, 6).is_err());
         assert!(parse_eth_nonneg(wrap).is_err());
         assert!(parse_usdc_nonneg(&format!("{wrap}.5"), 6).is_err());
-        let edge = "9".repeat(71); // 71 + 6 = 77 자리 — 넘치지 않는다
+        let edge = "9".repeat(71);
         assert_eq!(parse_usdc_nonneg(&edge, 6).unwrap().to_string(), format!("{edge}000000"));
         assert!(parse_usdc_nonneg(&format!("{edge}9"), 6).is_err());
-        // 앞의 0 은 자리로 안 센다.
         assert_eq!(parse_usdc_nonneg(&format!("{}1.5", "0".repeat(90)), 6).unwrap(), U256::from(1_500_000u64));
     }
 
     use super::*;
 
-    // 숫자가 없는 글자는 0 = 무제한이 되지 않는다 — alloy 는 "." 를 0 으로 읽었다.
+    // 숫자 없는 입력, 구분자, 지수·16진 표기를 거부한다.
     #[test]
     fn digitless_input_is_not_zero() {
         for s in [".", "_", "-", "+", "", " . ", "1_000", "1e3", "1.2.3", "0x10"] {
@@ -386,28 +358,25 @@ mod tests {
         assert!(parse_usdc_nonneg("-1", 6).is_err());
     }
 
-    // 예약 장부 쓰기의 실패 갈래를 실제로 밟는다.
+    // 장부 영속화 실패 시 롤백 및 기존 장부 보존을 검증한다.
     #[test]
     fn reservation_commit_failures_leave_old_ledger() {
         use crate::store::fault::{next, Fail};
         let dir = std::env::temp_dir().join(format!("kura-resv-{}", std::process::id()));
         let path = dir.join("spend.json");
         crate::store::write_atomic(&path, b"before").unwrap();
-        // 디렉터리 동기화만 실패 → 새 장부가 제자리에 갔어도 예약 전으로 되돌리고 거절.
         next(Fail::NotDurable);
         assert!(commit_reservation(&path, "before", "after").is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "before");
-        // 아예 못 썼다 → 거절, 파일 그대로.
         next(Fail::NotWritten);
         assert!(commit_reservation(&path, "before", "after").is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "before");
-        // 주입은 한 번만 — 다음 쓰기는 성공한다.
         assert!(commit_reservation(&path, "before", "after").is_ok());
         assert_eq!(fs::read_to_string(&path).unwrap(), "after");
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // 🔴 체인 확인 환불은 기록 하나당 한 번 — 같은 열쇠는 두 번째에 아무것도 안 한다. 다른 날·빈 열쇠도.
+    // 동일 키·다른 날·빈 키에 대해 1회 환불 보장을 검증한다.
     #[test]
     fn refund_once_per_record() {
         let mut s = Spend {
@@ -420,17 +389,16 @@ mod tests {
         assert!(apply_refund_once(&mut s, "USDC", one, 7, "id-a"));
         assert!(!apply_refund_once(&mut s, "USDC", one, 7, "id-a"));
         assert_eq!(s.usdc, "4000000");
-        assert!(!apply_refund_once(&mut s, "USDC", one, 6, "id-b")); // 어제 예약
-        assert!(!apply_refund_once(&mut s, "USDC", one, 7, "")); // 열쇠 없음
+        assert!(!apply_refund_once(&mut s, "USDC", one, 6, "id-b"));
+        assert!(!apply_refund_once(&mut s, "USDC", one, 7, ""));
         assert!(apply_refund_once(&mut s, "USDC", one, 7, "id-b"));
         assert_eq!(s.usdc, "3000000");
-        // 새 날 장부는 목록도 비어 있다(직렬화에서도 빠진다).
         let fresh = judge_spend(None, None, 8).unwrap();
         assert!(fresh.refunded.is_empty());
         assert!(!serde_json::to_string(&fresh).unwrap().contains("refunded"));
     }
 
-    // 🔴 오늘 고친 장부를 못 읽으면 예약을 거부하고, 어제 이전 파일이면 새 날로 간다.
+    // 손상된 장부는 오늘 파일일 때만 차단하고 어제 이전 파일은 새 날로 초기화한다.
     #[test]
     fn unreadable_ledger_blocks_only_today() {
         let today = 20_000;
@@ -461,7 +429,7 @@ mod tests {
         );
     }
 
-    // 🔴 JSON 모양은 맞는데 금액 칸이 숫자가 아니면 「못 읽음」 — 0 부터 한도를 재면 안 된다.
+    // 비숫자·빈 금액 필드가 있는 오늘 장부를 손상으로 거부한다.
     #[test]
     fn ledger_with_bad_amount_blocks() {
         let today = 20_000;
@@ -473,10 +441,8 @@ mod tests {
         assert!(judge_spend(with("abc", "0"), Some(today), today).is_none());
         assert!(judge_spend(with("0", "1.5"), Some(today), today).is_none());
         assert!(judge_spend(with("-1", "0"), Some(today), today).is_none());
-        // 빈 칸도 못 읽음 — 장부를 쓰는 곳은 늘 숫자를 쓴다.
         assert!(judge_spend(with("", "0"), Some(today), today).is_none());
         assert!(judge_spend(with("0", ""), Some(today), today).is_none());
-        // 어제 파일이면 그래도 새 날로 간다(한 번 상한 장부가 영영 막지 않게).
         assert_eq!(
             judge_spend(with("abc", "0"), Some(today - 1), today)
                 .unwrap()
@@ -485,12 +451,12 @@ mod tests {
         );
     }
 
-    // 단일 한도 초과는 거부.
+    // 단일 한도 초과 요청을 거부한다.
     #[test]
     fn enforce_caps_rejects_over_single() {
         let r = enforce_caps(
-            U256::from(6_000_000u64), // 6 USDC
-            U256::from(5_000_000u64), // 단일 5
+            U256::from(6_000_000u64),
+            U256::from(5_000_000u64),
             U256::ZERO,
             U256::from(20_000_000u64),
             "USDC",
@@ -499,10 +465,9 @@ mod tests {
         assert!(r.is_err());
     }
 
-    // 단일은 통과해도 오늘 누적이 일일 한도를 넘기면 거부.
+    // 단일 한도 이내라도 일일 누적 초과 요청을 거부한다.
     #[test]
     fn enforce_caps_rejects_over_daily() {
-        // 단일 5 이하지만, 이미 18 썼고 4 더 보내면 22 > 20.
         let r = enforce_caps(
             U256::from(4_000_000u64),
             U256::from(5_000_000u64),
@@ -514,22 +479,21 @@ mod tests {
         assert!(r.is_err());
     }
 
-    // 한도가 0이면 무제한 → 아무리 커도 통과.
+    // 한도 0은 무제한으로 처리한다.
     #[test]
     fn enforce_caps_zero_means_unlimited() {
         let r = enforce_caps(
             U256::from(999_000_000u64),
-            U256::ZERO, // 단일 무제한
+            U256::ZERO,
             U256::from(500_000_000u64),
-            U256::ZERO, // 일일 무제한
+            U256::ZERO,
             "USDC",
             6,
         );
         assert!(r.is_ok());
     }
 
-    // 단일·일일 모두 안쪽이면 통과.
-    /// 🔴 자릿수를 넘는 소수는 잘리지 않고 거부 — 잘리면 양수 한도가 0(무제한)이 된다.
+    // 토큰 자릿수를 초과한 소수는 절삭하지 않고 거부한다.
     #[test]
     fn excess_decimals_rejected_not_truncated() {
         assert!(parse_usdc_nonneg("0.0000001", 6).is_err());
@@ -540,6 +504,7 @@ mod tests {
         assert_eq!(parse_usdc_nonneg("5", 6).unwrap(), U256::from(5_000_000u64));
     }
 
+    // 단일·일일 한도 이내 요청은 통과한다.
     #[test]
     fn enforce_caps_allows_within_limits() {
         let r = enforce_caps(
@@ -553,13 +518,12 @@ mod tests {
         assert!(r.is_ok());
     }
 
-    // 음수 USDC 금액/한도는 거부돼야 한다 (parse_units 가 음수를 거대 U256 으로 둔갑시키는 함정 차단).
+    // 음수 USDC 금액·한도를 거부한다.
     #[test]
     fn parse_usdc_rejects_negative() {
         assert!(parse_usdc_nonneg("-1", 6).is_err());
         assert!(parse_usdc_nonneg("-0.000001", 6).is_err());
         assert!(parse_usdc_nonneg("  -5  ", 6).is_err());
-        // 양수·0 은 정상.
         assert_eq!(
             parse_usdc_nonneg("1.5", 6).unwrap(),
             U256::from(1_500_000u64)
@@ -567,12 +531,11 @@ mod tests {
         assert_eq!(parse_usdc_nonneg("0", 6).unwrap(), U256::ZERO);
     }
 
-    // 음수 ETH 금액/한도도 거부 (parse_ether 도 내부적으로 get_absolute 를 거친다).
+    // 음수 ETH 금액·한도를 거부한다.
     #[test]
     fn parse_eth_rejects_negative() {
         assert!(parse_eth_nonneg("-1").is_err());
         assert!(parse_eth_nonneg("-.1").is_err());
-        // 양수·0 은 정상.
         assert!(parse_eth_nonneg("0.05").unwrap() > U256::ZERO);
         assert_eq!(parse_eth_nonneg("0").unwrap(), U256::ZERO);
     }

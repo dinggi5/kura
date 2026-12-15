@@ -1,28 +1,11 @@
-// 입금 기록 — 이 주소로 **들어온** 돈을 체인에서 찾아 내역에 남긴다.
+// 온체인 입금 스캔 — 활성 체인·계정으로 수신된 USDC(Transfer 로그)와 ETH(잔액·논스 이분 탐색)를 기록한다.
 //
-// 여태 내역은 우리가 보낸 것(송금·서명 시도)뿐이었다. 들어온 돈은 잔액에만 반영되고 기록이 없어서,
-// 「언제 누구에게서 얼마」를 볼 수 없었다(0.5.0 세금용 내보내기의 선행 조건).
+// 외부 익스플로러 API 대신 설정된 RPC만 사용하며, 최근 90일 백필과 신규 블록 추적을 병행한다.
+// 커서(`deposit_scan*.json`)는 입금 기록 저장 후 전진시켜 중복 키 제거로 재스캔 안전성을 보장한다.
 //
-// **데이터 출처는 이미 쓰는 RPC 하나뿐이다.** 익스플로러 API(Blockscout 등)는 과거를 한 번에 주지만
-// 제3자에게 주소를 한 번 더 알린다. 공개 RPC 로 되는 두 갈래:
-//
-// ① **토큰 입금 = Transfer 로그** (`eth_getLogs`, to = 나). 공개 RPC 의 조회 범위 상한(실측):
-//    Base 메인넷 2,000 블록 · Base Sepolia 1,000. 넘으면 에러 → 청크를 반으로 줄여 다시.
-//    Base USDC 컨트랙트의 로그(6dp)를 읽는다.
-// ② **ETH 입금(Base 가스용) = 로그가 없다.** 대신 논스로 가른 잔액 이분 탐색:
-//    블록 a·b 사이에 내 논스가 그대로면 내가 보낸 거래가 없다 → 그 사이 ETH 는 **늘기만** 한다.
-//    그러니 잔액까지 같으면 입금 0 이 확정이고, 다르면 반으로 쪼개 한 블록까지 내려간다. 그 블록의 거래 중
-//    to = 나 인 것이 입금이다(해시·보낸 사람까지 나온다). 컨트랙트가 보낸 내부 전송은 거래 목록에 없어서
-//    금액만 남는다. 공개 Base RPC 가 90일 전 상태까지 답하는 것을 확인했다(mainnet·sepolia 둘 다).
-//
-// 범위: 활성 체인 × 활성 계정. 앞으로(새 블록)는 계속, 뒤로는 **90일**까지 한 번 채운다.
-// 어디까지 봤는지는 `deposit_scan*.json` 에 남겨 앱을 껐다 켜도 이어 간다. 기록은 키로 중복을 막아서
-// 같은 구간을 두 번 훑어도 두 번 적히지 않는다 — 그래서 커서는 **기록을 쓴 뒤에** 옮긴다.
-//
-// 알고 남기는 것:
-// - 내가 거래를 낸 **바로 그 블록**에 컨트랙트가 보낸 ETH(내부 전송)는 못 잡는다 — 논스가 바뀐 블록에선
-//   잔액 차이가 내 지출과 섞여서, 거래 목록에 보이는 직접 입금만 센다.
-// - 0 원 Transfer 는 버린다(주소 오염 공격의 전형). 아주 작은 금액은 그대로 남긴다(x402 소액 수입일 수 있다).
+// 제한 및 필터:
+// - 논스가 변한 블록의 컨트랙트 내부 ETH 전송은 지출과 구분할 수 없어 직접 거래만 기록한다.
+// - 0 금액 Transfer는 주소 오염 공격 방지를 위해 제외한다.
 
 use alloy::primitives::{utils::format_units, Address, B256, U256};
 use alloy::providers::{Provider, ProviderBuilder};
@@ -41,18 +24,18 @@ use crate::store::{jigap_dir, write_json};
 const TRANSFER_TOPIC: B256 =
     alloy::primitives::b256!("0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef");
 
-/// 뒤로 채우는 깊이.
+/// 과거 백필 범위(90일, 초).
 const BACKFILL_SECS: u64 = 90 * 24 * 60 * 60;
-/// 맨 끝 블록은 뒤집힐 수 있다 — 이만큼 뒤까지만 본다(Base 2초 × 3 = 6초).
+/// 재구성(reorg) 방지를 위해 최신 블록에서 제외할 확인 수.
 const CONFIRMATIONS: u64 = 3;
-/// ETH 이분 탐색 한 창의 최대 폭(블록). Base 2초 기준 하루. 창이 끝나야 커서가 옮겨진다.
+/// ETH 이분 탐색 1회 최대 구간(Base 2초 블록 기준 약 1일).
 const ETH_WINDOW: u64 = 43_200;
-/// 한 번 돌 때 쓰는 시간 상한 — 넘으면 다음 차례로 넘긴다(커서는 끝난 청크까지만 옮긴다).
+/// 1회 스캔 실행 시간 상한.
 const TICK_BUDGET: Duration = Duration::from_secs(20);
-/// RPC 호출 사이 최소 간격의 바닥값. 429 를 받으면 체인별로 두 배(최대 2초) 늘리고, 20번 연달아 무사하면 3/4 로 줄인다.
+/// RPC 호출 간 최소 대기 시간(429 시 체인별 지수 백오프, 20회 연속 성공 시 점진 축소).
 const CALL_GAP: Duration = Duration::from_millis(80);
 const MAX_GAP: Duration = Duration::from_secs(2);
-/// 체인 ID → 배운 간격(ms). 앱이 떠 있는 동안 유지한다.
+/// 체인 ID별 학습된 RPC 호출 간격(ms).
 static PACE_MS: std::sync::LazyLock<std::sync::Mutex<HashMap<u64, u64>>> =
     std::sync::LazyLock::new(Default::default);
 
@@ -73,20 +56,16 @@ fn remember_gap(chain_id: u64, gap: Duration) {
     }
 }
 
-/// 초당 제한에 걸렸는가 — HTTP 429 거나 공급자 문구.
+/// RPC 오류 문자열이 요청 속도 제한(429)인지 판별한다.
 fn is_rate_limited(e: &str) -> bool {
     let e = e.to_ascii_lowercase();
     e.contains("429") || e.contains("rate limit") || e.contains("too many requests")
 }
 
-// 입금 기록엔 상한이 없다. 한때 5,000건에서 잘랐는데, 커서는 그 구간을 이미 지나 있어
-// 잘린 입금은 다시 찾지도 않았다 = 조용한 유실. 한 건이 250바이트 안팎이라 5만 건이어도 12MB 다. 0 원 잡음은 애초에
-// 안 적는다(`deposit_from_log`). 소액 잡음 공격은 건마다 수수료가 드는 일이라 그 값으로 막는다.
-
-/// 들어온 돈 1건 — 형식의 정본은 `policy::Deposit`(MCP·CLI 가 같은 타입으로 읽는다).
+/// 입금 기록 1건(정본 타입은 `policy::Deposit`).
 pub(crate) use crate::policy::Deposit;
 
-/// 어디까지 훑었는지 — 구간 (low, high] 을 다 봤다는 뜻.
+/// 스캔 완료 구간 `(low, high]`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 struct Span {
     low: u64,
@@ -95,11 +74,11 @@ struct Span {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 struct ScanState {
-    /// 이 커서가 누구의 것인지 — 파일 이름은 계정 번호로 가르지만 주소로 한 번 더 확인한다.
+    /// 커서 소유 주소.
     address: String,
-    /// 뒤로 채우는 바닥 블록(처음 만들 때 90일 전으로 정한다).
+    /// 90일 백필 하한 블록.
     floor: u64,
-    /// 토큰 로그 커서.
+    /// USDC Transfer 로그 커서.
     logs: Span,
     /// ETH 이분 탐색 커서.
     eth: Span,
@@ -126,7 +105,7 @@ fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &PathBuf) -> T {
         .unwrap_or_default()
 }
 
-/// 활성 체인·계정의 입금 기록(최신순). 주인 주소가 활성 계정과 다르면 빈 목록(`policy::deposits_of`).
+/// 활성 체인·계정의 입금 기록을 최신순으로 반환한다.
 pub(crate) fn read_deposits() -> Vec<Deposit> {
     let chain_id = crate::chain::active_chain().chain_id;
     let Ok(account) = crate::wallet::active_account() else {
@@ -137,8 +116,7 @@ pub(crate) fn read_deposits() -> Vec<Deposit> {
         .unwrap_or_default()
 }
 
-/// 새 입금을 기존 목록에 합친다(순수 함수) — 키가 같은 건 버리고, 블록 시각 최신순.
-/// 반환 = (합친 목록, 새로 들어간 개수).
+/// 새 입금을 기존 목록에 중복 제거 후 최신순으로 병합하고 `(병합 목록, 추가 건수)`를 반환한다.
 fn merge_deposits(mut list: Vec<Deposit>, found: Vec<Deposit>) -> (Vec<Deposit>, usize) {
     let mut seen: HashSet<String> = list.iter().map(|d| d.key.clone()).collect();
     let mut added = 0;
@@ -148,7 +126,7 @@ fn merge_deposits(mut list: Vec<Deposit>, found: Vec<Deposit>) -> (Vec<Deposit>,
             added += 1;
         }
     }
-    // 같은 시각이면 블록·키로 — 순서가 매번 같아야 화면이 안 흔들린다.
+    // 동일 시각 내역의 표시 순서를 고정하기 위해 블록·키 순으로 추가 정렬한다.
     list.sort_by(|a, b| {
         b.ts.cmp(&a.ts)
             .then(b.block.cmp(&a.block))
@@ -157,19 +135,14 @@ fn merge_deposits(mut list: Vec<Deposit>, found: Vec<Deposit>) -> (Vec<Deposit>,
     (list, added)
 }
 
-/// 주소별 보관 파일 — `deposits-8453.json` → `deposits-8453.0xabc….json`.
+/// 다른 주소의 기존 기록을 보관하는 파일 경로(`deposits-8453.<addr>.json`).
 fn aside_path(dp: &std::path::Path, address: &str) -> PathBuf {
     dp.with_extension(format!("{}.json", address.to_ascii_lowercase()))
 }
 
-/// 기록 파일의 주인을 `address` 로 맞추고 그 주소의 기록을 돌려준다.
-/// - 주인이 같으면 그대로.
-/// - 다른 주소의 기록(지갑을 지우고 다른 시드를 가져왔다)이면 **그 주소의 보관 파일에 합쳐** 옆으로 치운다
-///   (🔴 이름만 바꿔 치우면 A→B→A→B 에서 A 의 옛 보관분을 덮어써 잃었다).
-/// - 이 주소의 보관 파일이 있으면 되찾는다(A→B→A 에서 A 의 90일 넘은 기록이 돌아온다).
-///
-/// 🔴 파일을 못 읽으면 **에러로 멈춘다** — 빈 목록으로 읽고 합쳐 쓰면 옛 기록이 지워지고, 커서는 그 구간을
-/// 이미 지나 다시 찾지도 않는다.
+/// 기록 파일의 소유자를 `address`로 맞춘다.
+/// 다른 주소의 파일은 해당 주소의 보관 파일에 병합해 옮기고, `address`의 기존 보관 파일이 있으면 복원한다.
+/// 읽기·파싱 실패 시 Err를 반환해 기존 기록 덮어쓰기를 방지한다.
 fn claim_owner(dp: &PathBuf, address: &str) -> Result<Vec<Deposit>, String> {
     let mut items = match policy::read_deposit_log(dp)? {
         Some(log) if log.address.eq_ignore_ascii_case(address) => return Ok(log.items),
@@ -196,14 +169,14 @@ fn claim_owner(dp: &PathBuf, address: &str) -> Result<Vec<Deposit>, String> {
             address: address.to_string(),
             items: items.clone(),
         };
-        // 본 파일에 먼저 쓰고 보관 파일을 지운다 — 사이에 죽어도 기록은 두 곳 중 하나엔 있다(키가 중복을 막는다).
+        // 본 파일 저장 후 보관 파일을 삭제해 중단 시에도 기록 유실을 방지한다.
         write_json(dp.clone(), &log)?;
         std::fs::remove_file(&mine).map_err(|e| e.to_string())?;
     }
     Ok(items)
 }
 
-/// 찾은 입금을 기록 파일에 합쳐 쓴다 — 새로 들어간 수를 돌려준다. 주인 맞추기·못 읽으면 멈추기는 `claim_owner`.
+/// 새로 찾은 입금을 소유자 검증 후 병합 저장하고 추가 건수를 반환한다.
 fn store_found(dp: &PathBuf, address: &str, found: Vec<Deposit>) -> Result<usize, String> {
     if found.is_empty() {
         return Ok(0);
@@ -220,7 +193,7 @@ fn store_found(dp: &PathBuf, address: &str, found: Vec<Deposit>) -> Result<usize
     Ok(n)
 }
 
-/// 십진 금액 — 끝의 0 과 점을 뗀다("1.500000" → "1.5", "2.000000" → "2").
+/// 최소 단위 금액을 소수점 끝 0을 제거한 십진 문자열로 포맷한다.
 fn fmt_amount(v: U256, decimals: u8) -> String {
     let s = format_units(v, decimals).unwrap_or_else(|_| v.to_string());
     if s.contains('.') {
@@ -234,7 +207,7 @@ fn topic_addr(t: &B256) -> Address {
     Address::from_slice(&t[12..])
 }
 
-/// Transfer 로그 1건 → 입금(순수 함수). 0 원·내가 나에게·모양이 안 맞는 로그는 None.
+/// ERC-20 Transfer 로그를 `Deposit`으로 변환한다(0 금액·자가 전송·형식 불일치는 None).
 fn deposit_from_log(log: &Log, me: Address, decimals: u8, ts: u64) -> Option<Deposit> {
     let topics = log.topics();
     if topics.len() != 3 || topics[0] != TRANSFER_TOPIC || topic_addr(&topics[2]) != me {
@@ -250,7 +223,7 @@ fn deposit_from_log(log: &Log, me: Address, decimals: u8, ts: u64) -> Option<Dep
     }
     let value = U256::from_be_slice(data);
     if value.is_zero() {
-        return None; // 주소 오염 공격의 전형(0 원 Transfer) — 기록하면 그 주소가 화면에 올라온다.
+        return None; // 0 금액 Transfer(주소 오염 공격) 제외
     }
     let tx = log.transaction_hash?;
     let block = log.block_number?;
@@ -267,7 +240,7 @@ fn deposit_from_log(log: &Log, me: Address, decimals: u8, ts: u64) -> Option<Dep
 
 // ─────────────────────────────── ETH 이분 탐색 ───────────────────────────────
 
-/// 한 블록 안에서 나에게 직접 온 ETH 거래(성공한 것만).
+/// 단일 블록 내 본인 주소로의 성공한 직접 ETH 송금.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DirectIn {
     pub tx: String,
@@ -275,15 +248,15 @@ pub(crate) struct DirectIn {
     pub value: U256,
 }
 
-/// 이분 탐색이 체인에 묻는 것 — 테스트에서 가짜 체인으로 바꿔 끼운다.
+/// ETH 이분 탐색용 체인 조회 인터페이스.
 pub(crate) trait EthView {
-    /// 블록 n 끝의 (잔액, 논스).
+    /// 블록 n 끝 시점의 (잔액, 논스).
     async fn state(&mut self, n: u64) -> Result<(U256, u64), String>;
-    /// 블록 n 의 시각과, 그 블록에서 나에게 직접 온 성공한 ETH 거래.
+    /// 블록 n의 타임스탬프와 성공한 직접 ETH 입금 목록.
     async fn direct_in(&mut self, n: u64) -> Result<(u64, Vec<DirectIn>), String>;
 }
 
-/// (a, b] 에서 ETH 입금을 찾는다. a·b 의 상태는 호출 쪽이 알고 있다(창 끝을 이웃 창과 나눠 쓴다).
+/// 구간 `(a, b]`의 ETH 입금을 이분 탐색으로 찾는다.
 pub(crate) async fn eth_deposits_between<V: EthView>(
     view: &mut V,
     a: u64,
@@ -292,14 +265,14 @@ pub(crate) async fn eth_deposits_between<V: EthView>(
     sb: (U256, u64),
 ) -> Result<Vec<Deposit>, String> {
     let mut out = Vec::new();
-    // 재귀 대신 손으로 쌓는다(async 재귀는 박싱이 필요하다).
+    // async 재귀 박싱을 피하기 위해 명시적 스택을 사용한다.
     let mut stack = vec![(a, sa, b, sb)];
     while let Some((a, sa, b, sb)) = stack.pop() {
         if b <= a {
             continue;
         }
         let same_nonce = sa.1 == sb.1;
-        // 논스가 그대로 = 내가 보낸 게 없다 = 잔액은 늘기만 한다 → 같으면 입금 0 확정.
+        // 논스가 동일하면 지출이 없으므로 잔액이 같을 때 입금 0이 확정된다.
         if same_nonce && sa.0 == sb.0 {
             continue;
         }
@@ -318,8 +291,7 @@ pub(crate) async fn eth_deposits_between<V: EthView>(
                     key: format!("eth:{}", d.tx),
                 });
             }
-            // 논스가 그대로인데 늘어난 몫이 직접 입금보다 크면, 나머지는 컨트랙트가 보낸 내부 전송이다.
-            // (논스가 바뀐 블록에선 차이가 내 지출과 섞여 있어 가를 수 없다 — 머리 주석 「알고 남기는 것」.)
+            // 논스 변동 없이 잔액 증가분이 직접 입금 합보다 크면 차액을 컨트랙트 내부 전송으로 기록한다.
             if same_nonce && sb.0 > sa.0 {
                 let rest = sb.0 - sa.0;
                 if rest > direct_sum {
@@ -344,24 +316,24 @@ pub(crate) async fn eth_deposits_between<V: EthView>(
     Ok(out)
 }
 
-// ─────────────────────────────── RPC 붙이기 ───────────────────────────────
+// ─────────────────────────────── RPC 연동 ───────────────────────────────
 
-/// 한 번 도는 동안의 RPC — 호출 간격을 지키고, 블록 시각을 모아 둔다.
+/// 호출 간격 조절과 블록 시각·상태 캐시를 포함한 스캔용 RPC 래퍼.
 struct Rpc<P> {
     provider: P,
     me: Address,
     chain_id: u64,
-    /// 이 체인에서 지금 지키는 호출 간격과, 그 뒤로 연달아 무사한 호출 수.
+    /// 현재 체인의 호출 간격과 연속 성공 횟수.
     gap: Duration,
     calm: u32,
     last_call: Option<Instant>,
     block_ts: HashMap<u64, u64>,
-    /// 블록별 (잔액, 논스) — 이웃한 두 창이 끝점을 나눠 쓴다.
+    /// 블록별 (잔액, 논스) 캐시.
     states: HashMap<u64, (U256, u64)>,
 }
 
 impl<P: Provider> Rpc<P> {
-    /// 제한에 걸렸으면 간격을 두 배로 늘리고 조금 쉰다 — true 면 같은 일을 다시 하면 된다.
+    /// 속도 제한 오류 시 간격을 2배(최대 MAX_GAP)로 늘리고 대기한 뒤 true를 반환한다.
     async fn back_off(&mut self, e: &str) -> bool {
         if !is_rate_limited(e) {
             return false;
@@ -374,7 +346,7 @@ impl<P: Provider> Rpc<P> {
     }
 
     async fn pace(&mut self) {
-        // 20번 연달아 제한 없이 지나갔으면 간격을 조금 줄인다(한 번 늘린 간격이 영영 안 줄지 않게).
+        // 20회 연속 성공 시 백오프된 호출 간격을 점진적으로 줄인다.
         self.calm += 1;
         if self.calm >= 20 && self.gap > CALL_GAP {
             self.gap = (self.gap * 3 / 4).max(CALL_GAP);
@@ -392,7 +364,7 @@ impl<P: Provider> Rpc<P> {
 
     async fn block_json(&mut self, n: u64, full: bool) -> Result<serde_json::Value, String> {
         self.pace().await;
-        // 원시 JSON 으로 받는다 — Base 블록의 첫 거래는 OP 예치 거래(type 0x7E)라 이더리움 타입으로는 안 풀린다.
+        // Base OP 예치 거래(type 0x7E) 호환을 위해 블록을 원시 JSON으로 조회한다.
         let v: serde_json::Value = self
             .provider
             .raw_request("eth_getBlockByNumber".into(), (format!("{n:#x}"), full))
@@ -467,14 +439,13 @@ impl<P: Provider> EthView for Rpc<P> {
             .and_then(hex_u64)
             .ok_or_else(|| format!("블록 {n} 시각 없음"))?;
         let mut out = Vec::new();
-        // 응답이 모자라면 「입금 없음」이 아니라 오류다 — 빈 것으로 넘기면 커서가 지나가 그 입금을 영영 못 찾는다.
+        // 응답 필드 누락을 빈 목록으로 처리하면 커서가 전진해 입금을 영구 누락하므로 오류로 중단한다.
         let txs = v
             .get("transactions")
             .and_then(|t| t.as_array())
             .ok_or_else(|| format!("블록 {n} 거래 목록 없음"))?;
         for tx in txs {
-            // 거래 객체여야 하고(해시 문자열만 오면 full 요청이 무시된 것), `to` 는 null(컨트랙트 생성)만 정상 —
-            // 빠졌거나 못 읽는 주소는 모름이다. 건너뛰면 그 블록의 입금을 영영 놓친다.
+            // full tx 객체가 아니거나 주소 파싱에 실패하면 누락 방지를 위해 오류를 반환한다.
             if !tx.is_object() {
                 return Err(format!("블록 {n} 거래가 객체가 아님"));
             }
@@ -499,7 +470,7 @@ impl<P: Provider> EthView for Rpc<P> {
                 .unwrap_or_default()
                 .to_string();
             let Some(to) = to else {
-                continue; // 컨트랙트 생성 — 받는 쪽이 아니다
+                continue; // 컨트랙트 생성
             };
             if to != self.me || from == self.me {
                 continue;
@@ -513,17 +484,17 @@ impl<P: Provider> EthView for Rpc<P> {
             if hash.is_empty() {
                 return Err(format!("블록 {n} 거래 해시 없음"));
             }
-            // 실패한 거래의 value 는 옮겨지지 않는다 — 영수증 상태로 거른다.
+            // 실패한 거래는 ETH가 이동하지 않으므로 영수증 상태로 걸러낸다.
             self.pace().await;
             let r: serde_json::Value = self
                 .provider
                 .raw_request("eth_getTransactionReceipt".into(), (hash.clone(),))
                 .await
                 .map_err(|e| e.to_string())?;
-            // 영수증이 없거나 상태 칸이 없으면 모름 — 실패로 치고 건너뛰지 않는다(다음 차례에 이 구간을 다시).
+            // 영수증 상태가 불명확하면 건너뛰지 않고 오류를 반환해 다음 회차에 재시도한다.
             match r.get("status").and_then(hex_u64) {
                 Some(1) => {}
-                Some(_) => continue, // 실패한 거래 — value 가 옮겨지지 않았다
+                Some(_) => continue, // 실패한 거래 제외
                 None => return Err(format!("거래 {hash} 영수증 상태를 모름")),
             }
             out.push(DirectIn {
@@ -536,15 +507,14 @@ impl<P: Provider> EthView for Rpc<P> {
     }
 }
 
-/// 조회 범위 초과 에러인가 — 공급자마다 문구가 다르다(예:
-/// 「eth_getLogs is limited to a 2,000 range」, 「requested range too large」).
+/// RPC 오류가 `eth_getLogs` 블록 범위 초과인지 판별한다.
 fn is_range_error(e: &str) -> bool {
-    // 「limit」 만으로 잡으면 초당 제한(rate limit)을 범위 초과로 읽고 청크를 1 까지 깎는다.
+    // "limit"만 검사하면 rate limit과 혼동되므로 range·too large 기준으로 판별한다.
     let e = e.to_ascii_lowercase();
     (e.contains("range") && !e.contains("rate")) || e.contains("too large")
 }
 
-/// 체인별 첫 청크 폭 — 실측한 공개 RPC 상한(위 머리 주석). 지정 RPC 가 더 좁으면 에러를 보고 줄인다.
+/// 체인별 초기 `eth_getLogs` 청크 크기(초과 오류 시 절반으로 축소).
 fn initial_chunk(chain: &ChainConfig) -> u64 {
     match chain.chain_id {
         policy::BASE_MAINNET_ID => 2_000,
@@ -552,7 +522,7 @@ fn initial_chunk(chain: &ChainConfig) -> u64 {
     }
 }
 
-/// 90일 전 블록 — 끝 블록과 10만 블록 전의 시각으로 평균 블록 간격을 재서 거꾸로 센다(대략이면 된다).
+/// 최근 10만 블록의 평균 간격으로 90일 전 하한 블록을 추정한다.
 async fn floor_block<P: Provider>(rpc: &mut Rpc<P>, tip: u64) -> Result<u64, String> {
     let back = tip.min(100_000);
     if back == 0 {
@@ -568,16 +538,15 @@ async fn floor_block<P: Provider>(rpc: &mut Rpc<P>, tip: u64) -> Result<u64, Str
     Ok(tip.saturating_sub(blocks))
 }
 
-/// 한 번 돈 결과.
+/// 1회 스캔 결과.
 #[derive(Default, Debug)]
 pub(crate) struct TickResult {
-    /// 새로 적힌 입금 수.
     pub added: usize,
-    /// 90일 바닥까지 다 채웠는가 — 아니면 곧 다시 돈다.
+    /// 90일 백필과 최신 블록 추적을 모두 완료했는지 여부.
     pub caught_up: bool,
 }
 
-/// 활성 체인·계정으로 한 번 훑는다. 도중에 설정이 바뀌어도 이번 차례는 시작할 때의 체인·계정으로 끝낸다.
+/// 활성 체인·계정으로 1회 입금 스캔을 실행한다(시작 시점의 체인·계정에 고정).
 pub(crate) async fn scan_once() -> Result<TickResult, String> {
     if crate::wallet::needs_setup() {
         return Ok(TickResult {
@@ -606,7 +575,7 @@ async fn scan_with(
         .connect(&url)
         .await
         .map_err(|e| crate::settings::redact_urls(&e.to_string()))?;
-    // 지정 RPC 가 다른 체인을 가리키면 남의 체인 입금을 이 체인 기록에 적게 된다 — 먼저 확인한다.
+    // RPC 체인 ID를 검증해 타 체인 입금이 현재 체인 기록에 섞이는 것을 막는다.
     let got = provider
         .get_chain_id()
         .await
@@ -636,14 +605,11 @@ async fn scan_with(
         .map_err(|e| crate::settings::redact_urls(&e.to_string()))?;
     let tip = head.saturating_sub(CONFIRMATIONS);
 
-    // 기록 파일의 주인을 **매 차례** 맞춘다 — 새 입금이 없어도 옛 주소의 기록이 화면에 남지 않고, 돌아온 주소는
-    // 보관분을 바로 되찾게. 주인이 같으면 파일 하나 읽고 끝난다.
-    // 🔴 한때 아래 「커서 새로 만들기」 안에서만 불렀다 — 주소를 바꾼 차례에 바닥 블록 찾기나
-    // 커서 저장이 실패하고 곧장 원래 주소로 돌아오면, 커서는 이미 원래 주소의 것이라 다시 안 불려 보관분을 못 되찾았다.
+    // 새 입금이 없어도 이전 주소의 기록을 분리하고 기존 보관분을 복원하도록 매 회차 소유자를 맞춘다.
     claim_owner(&dp, &address)?;
     let mut st: ScanState = read_json(&sp);
     if !st.address.eq_ignore_ascii_case(&address) || st.logs.high == 0 {
-        // 처음이거나 다른 주소의 커서 — 지금 끝에서 시작해 90일 전까지 거꾸로.
+        // 초기 실행이거나 주소가 바뀐 경우 현재 끝 블록에서 90일 전까지 커서를 초기화한다.
         let floor = floor_block(&mut rpc, tip).await?;
         st = ScanState {
             address: address.clone(),
@@ -665,16 +631,13 @@ async fn scan_with(
     let mut chunk = initial_chunk(&chain);
     let mut added = 0usize;
 
-    // 기록을 먼저 쓰고 커서를 옮긴다 — 그 사이에 죽으면 다음에 같은 구간을 다시 보고, 키가 중복을 막는다.
-    // 기록을 못 쓰거나 못 읽으면 `?` 로 멈춘다 = 커서가 안 옮겨진다(`store_found`).
+    // 입금 기록 저장 후 커서를 전진시켜 중단 시 재스캔과 중복 키 제거로 무결성을 보장한다.
     let mut commit = |found: Vec<Deposit>, st: &ScanState| -> Result<(), String> {
         added += store_found(&dp, &address, found)?;
         write_json(sp.clone(), st)
     };
 
-    // 앞으로(새 입금)를 두 갈래 다 먼저 끝내고, 그다음 뒤로 채운다 — 90일 채우기가 새 입금을 막지 않게.
-    // 두 갈래는 **한 걸음씩 번갈아** 간다. 🔴 실측: 갈래마다 따로 돌렸더니 로그 뒤로 채우기가 매번 시간
-    // 예산을 다 써서, Base 메인넷에서 9분 동안 로그는 23만 블록을 거슬러 갔는데 ETH 커서는 한 칸도 안 움직였다.
+    // 신규 블록(앞 방향)을 먼저 끝낸 뒤 90일 백필을 진행하며, 로그와 ETH 스캔이 시간 예산을 번갈아 사용한다.
     for forward_only in [true, false] {
         loop {
             if started.elapsed() > TICK_BUDGET {
@@ -682,7 +645,7 @@ async fn scan_with(
             }
             let mut moved = false;
 
-            // ── 토큰 로그 한 청크.
+            // 토큰 로그 한 청크.
             let next = if st.logs.high < tip {
                 Some((st.logs.high + 1, tip.min(st.logs.high + chunk), true))
             } else if !forward_only && st.logs.low > st.floor {
@@ -696,7 +659,7 @@ async fn scan_with(
             };
             if let Some((from, to, forward)) = next {
                 moved = true;
-                // None = 같은 청크를 다음 걸음에 다시(제한에 걸렸거나 범위를 줄였다).
+                // None이면 백오프 또는 청크 축소 후 다음 루프에서 재시도한다.
                 let found: Option<Vec<Deposit>> = match rpc.logs(token, from, to).await {
                     Err(e) if rpc.back_off(&e).await => None,
                     Err(e) if is_range_error(&e) && chunk > 1 => {
@@ -711,7 +674,7 @@ async fn scan_with(
                             let Some(bn) = log.block_number else { continue };
                             let ts = match log.block_timestamp {
                                 Some(t) => t,
-                                // 찾은 시각은 Rpc 가 기억해서, 다시 할 때 다시 안 묻는다.
+                                // 조회한 블록 시각은 Rpc에 캐시된다.
                                 None => match rpc.block_ts(bn).await {
                                     Ok(t) => t,
                                     Err(e) if rpc.back_off(&e).await => {
@@ -738,7 +701,7 @@ async fn scan_with(
                 }
             }
 
-            // ── ETH 한 창. 창의 끝점·중간 상태는 Rpc 가 기억해서 이웃 창·다시 할 때 다시 안 묻는다.
+            // ETH 이분 탐색 한 창.
             let next = if st.eth.high < tip {
                 Some((st.eth.high, tip.min(st.eth.high + ETH_WINDOW), true))
             } else if !forward_only && st.eth.low > st.floor {
@@ -785,8 +748,7 @@ async fn scan_with(
     })
 }
 
-/// 앱이 떠 있는 동안 계속 돈다. 90일 채우기가 남았으면 곧바로 이어 돌고, 다 채웠으면 1분마다 새 블록만.
-/// 새 입금이 적히면 화면에 `deposits-changed` 를 보낸다(내역·잔액을 다시 읽게).
+/// 백그라운드 입금 스캔 루프를 시작한다(백필 중 2초, 완료 후 60초 주기).
 pub(crate) fn spawn(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         use tauri::Emitter;
@@ -805,7 +767,7 @@ pub(crate) fn spawn(app: tauri::AppHandle) {
                     }
                 }
                 Err(e) => {
-                    // 네트워크가 없거나 RPC 가 거절 — 조용히 물러난다(1·2·4…분, 최대 10분).
+                    // 네트워크·RPC 오류 시 1·2·4·8·10분 지수 백오프.
                     fails = fails.saturating_add(1);
                     eprintln!("[deposits] {}", crate::settings::redact_urls(&e));
                     Duration::from_secs(60 * [1, 2, 4, 8, 10][(fails as usize - 1).min(4)])
@@ -845,7 +807,7 @@ mod tests {
         }
     }
 
-    // 로그 → 입금: 나에게 온 것만, 0 원·내가 나에게는 버린다.
+    // 본인 수신 Transfer만 변환하고 0 금액·자가 전송·타인 전송을 제외한다.
     #[test]
     fn log_to_deposit_filters_and_scales() {
         let d =
@@ -857,7 +819,7 @@ mod tests {
         assert!(deposit_from_log(&transfer_log(other(), me(), 0, 3, 0), me(), 6, 0).is_none());
         assert!(deposit_from_log(&transfer_log(me(), me(), 5, 4, 0), me(), 6, 0).is_none());
         assert!(deposit_from_log(&transfer_log(other(), other(), 5, 5, 0), me(), 6, 0).is_none());
-        // 같은 거래의 다른 로그는 다른 키.
+        // 동일 트랜잭션의 서로 다른 로그 인덱스는 별도 키를 갖는다.
         let a = deposit_from_log(&transfer_log(other(), me(), 5, 6, 0), me(), 6, 0).unwrap();
         let b = deposit_from_log(&transfer_log(other(), me(), 5, 6, 1), me(), 6, 0).unwrap();
         assert_ne!(a.key, b.key);
@@ -875,7 +837,7 @@ mod tests {
         }
     }
 
-    // 같은 구간을 두 번 훑어도 두 번 안 적힌다(커서를 기록 뒤에 옮기는 근거) · 최신순 · 자르지 않는다.
+    // 중복 키 제거, 최신순 정렬, 대량 병합 보존을 검증한다.
     #[test]
     fn merge_dedupes_sorts_and_keeps_all() {
         let (list, n) = merge_deposits(
@@ -892,10 +854,10 @@ mod tests {
         assert_eq!(again, list);
         let many: Vec<Deposit> = (0..6_000).map(|i| dep(&format!("k{i}"), i)).collect();
         let (all, n3) = merge_deposits(list, many);
-        assert_eq!((all.len(), n3), (6_003, 6_000)); // 예전 상한 5,000 을 넘어도 전부
+        assert_eq!((all.len(), n3), (6_003, 6_000));
     }
 
-    // 🔴 기록 쓰기: 깨진 파일은 덮지 않고 에러, 남의 주소 기록은 옆으로 치우고 새로 시작.
+    // 손상된 파일 덮어쓰기 거부 및 주소 전환 시 보관·복원·병합을 검증한다.
     #[test]
     fn store_found_refuses_broken_and_sets_aside_foreign() {
         let dir = std::env::temp_dir().join(format!("kura-store-{}", std::process::id()));
@@ -911,7 +873,7 @@ mod tests {
 
         std::fs::write(&dp, "{ 깨짐").unwrap();
         assert!(store_found(&dp, "0xMe", vec![dep("c", 3)]).is_err());
-        assert_eq!(std::fs::read_to_string(&dp).unwrap(), "{ 깨짐"); // 안 덮었다
+        assert_eq!(std::fs::read_to_string(&dp).unwrap(), "{ 깨짐");
 
         let foreign = policy::DepositLog {
             address: "0xOld".into(),
@@ -923,7 +885,7 @@ mod tests {
         let aside = dir.join("deposits-8453.0xold.json");
         assert_eq!(policy::deposits_of(&aside, "0xOld").len(), 1);
 
-        // 🔴 A→B→A→B: 돌아온 주소는 보관분을 되찾고, 다시 치울 때 옛 보관분을 덮어쓰지 않는다.
+        // A→B→A→B 전환 시 기존 보관분 복원 및 병합 보존.
         assert_eq!(
             store_found(&dp, "0xOld", vec![dep("new-old", 4)]).unwrap(),
             1
@@ -936,13 +898,13 @@ mod tests {
         assert!(!aside.exists());
         let me_aside = dir.join("deposits-8453.0xme.json");
         assert_eq!(policy::deposits_of(&me_aside, "0xMe").len(), 1);
-        std::fs::write(&aside, serde_json::to_string(&foreign).unwrap()).unwrap(); // 겹치는 옛 보관분이 또 있을 때
+        std::fs::write(&aside, serde_json::to_string(&foreign).unwrap()).unwrap();
         assert_eq!(claim_owner(&dp, "0xMe").unwrap().len(), 1);
         let kept: Vec<_> = policy::deposits_of(&aside, "0xOld")
             .into_iter()
             .map(|d| d.key)
             .collect();
-        assert_eq!(kept, ["new-old", "old"]); // 둘 다 남았다(덮어쓰지 않았다)
+        assert_eq!(kept, ["new-old", "old"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -953,9 +915,8 @@ mod tests {
         assert_eq!(fmt_amount(U256::from(10u64).pow(U256::from(18)), 18), "1");
     }
 
-    /// 가짜 체인 — 블록마다 (내 논스 변화, 직접 입금, 내부 입금, 내 지출).
+    /// 테스트용 모의 체인(블록별 논스 변화, 직접 입금, 내부 입금, 지출).
     struct FakeChain {
-        /// 블록 n 에서 일어난 일.
         events: HashMap<u64, (u64, Vec<DirectIn>, u64, u64)>,
         calls: usize,
     }
@@ -1001,15 +962,14 @@ mod tests {
         }
     }
 
-    // 🔴 ETH 이분 탐색: 직접 입금은 해시와 함께, 내부 전송은 금액만, 내 지출은 입금이 아니다.
-    // 지출과 입금이 서로 상쇄돼 양 끝 잔액이 같아도(논스가 달라서) 놓치지 않는다.
+    // ETH 이분 탐색이 직접·내부 입금을 찾고 지출을 제외하는지 검증한다.
     #[tokio::test]
     async fn eth_bisection_finds_direct_internal_and_ignores_spends() {
         let mut events = HashMap::new();
-        events.insert(100, (0, vec![din("0xaa", 500)], 0, 0)); // 직접 입금
-        events.insert(250, (1, vec![], 0, 300)); // 내 송금(지출 300)
-        events.insert(400, (0, vec![din("0xbb", 300)], 0, 0)); // 지출을 상쇄하는 입금 → 끝 잔액 = 시작+500
-        events.insert(777, (0, vec![], 42, 0)); // 컨트랙트 내부 전송
+        events.insert(100, (0, vec![din("0xaa", 500)], 0, 0));
+        events.insert(250, (1, vec![], 0, 300));
+        events.insert(400, (0, vec![din("0xbb", 300)], 0, 0));
+        events.insert(777, (0, vec![], 42, 0));
         let mut fake = FakeChain { events, calls: 0 };
         let (sa, sb) = (fake.at(0), fake.at(1000));
         let mut got = eth_deposits_between(&mut fake, 0, sa, 1000, sb)
@@ -1028,12 +988,11 @@ mod tests {
                 (777, "", "0.000000000000000042"),
             ]
         );
-        assert_eq!(got[0].ts, 200); // 블록 시각(가짜 = 블록×2)
+        assert_eq!(got[0].ts, 200);
         assert!(got[2].from.is_empty());
     }
 
-    // 🔴 창 양 끝의 잔액이 **정확히 같아도** 논스가 다르면 들여다본다 — 300 을 보내고 300 을 받은 창.
-    // (「잔액이 같으면 입금 0」은 논스가 같을 때만 참이다. 위 검사는 끝 잔액이 달라 이 조건을 안 물었다.)
+    // 지출과 입금이 상쇄돼 양 끝 잔액이 같아도 논스가 다르면 입금을 탐지한다.
     #[tokio::test]
     async fn eth_bisection_sees_deposit_hidden_by_equal_spend() {
         let mut events = HashMap::new();
@@ -1049,7 +1008,7 @@ mod tests {
         assert_eq!(got[0].tx, "0xcc");
     }
 
-    // 조용한 구간은 끝점 둘만 보고 끝난다 — 90일 채우기의 비용이 여기서 갈린다.
+    // 변화 없는 구간은 추가 RPC 조회 없이 즉시 건너뛴다.
     #[tokio::test]
     async fn eth_bisection_skips_quiet_span_cheaply() {
         let mut fake = FakeChain {
@@ -1077,13 +1036,11 @@ mod tests {
         }
     }
 
-    /// 실체인 대조 — 네트워크가 필요해 `--ignored` 로만 돈다. 실지갑 파일은 안 건드린다.
-    /// 표본은 공개 RPC 로 찾은 남의 거래다(금액·블록·해시를 영수증에서 옮겨 적었다).
-    /// `cargo test deposits_live -- --ignored`
+    /// Base 메인넷 실데이터 대조 테스트(네트워크 필요, `cargo test deposits_live -- --ignored`).
     #[tokio::test]
     #[ignore]
     async fn deposits_live_matches_real_chains() {
-        // ① Base 메인넷 ETH, 조용한 주소: ±2000 블록 동안 논스 0 그대로, 블록 51770619 에 직접 입금 하나.
+        // 논스 변화 없는 주소의 단일 직접 ETH 입금.
         let quiet = address!("0x3e578d1b67ed1cca5e827db5aaf8fb4b1c39c7f3");
         let mut r = live("https://mainnet.base.org", quiet).await;
         let (a, b) = (51_770_619 - 2_000, 51_770_619 + 2_000);
@@ -1097,7 +1054,7 @@ mod tests {
         );
         assert_eq!(got[0].amount, "0.0220587");
 
-        // ② 받고 나서 곧 세 번 보낸 주소(논스 0 → 3): 지출이 섞여도 입금 한 건을 해시와 함께 찾는다.
+        // 입금 후 다수 출금이 섞인 주소의 직접 ETH 입금.
         let busy = address!("0x61c1f53ff754a437ce3fd2153ad5faa28dca4f96");
         let mut r = live("https://mainnet.base.org", busy).await;
         let (a, b) = (51_770_620 - 2_000, 51_770_620 + 2_000);
@@ -1113,9 +1070,7 @@ mod tests {
         assert_eq!(hit[0].amount, "0.00057697247943057");
     }
 
-    /// 실제 돌기(`scan_with`)를 끝까지 — 임시 HOME 에서만(실지갑 `~/.jigap` 을 안 건드린다). 커서를 이어 가며
-    /// 뒤로 채우다 표본 입금을 만나면 멈추고, 한 번 더 돌려 같은 입금이 두 번 적히지 않는지 본다.
-    /// HOME 을 바꾸므로 **이 검사만 따로** 돌린다: `cargo test deposits_scan_live -- --ignored --test-threads=1`
+    /// `scan_with` 종단 간 라이브 테스트(임시 HOME 사용, `cargo test deposits_scan_live -- --ignored --test-threads=1`).
     #[tokio::test]
     #[ignore]
     async fn deposits_scan_live_end_to_end() {
@@ -1127,7 +1082,6 @@ mod tests {
 
         use crate::chain::BASE_MAINNET;
         let cases = [
-            // (체인, 주소, 찾을 해시 앞부분, 금액, 토큰)
             (
                 BASE_MAINNET,
                 "0x3e578d1b67ed1cca5e827db5aaf8fb4b1c39c7f3",
@@ -1147,7 +1101,6 @@ mod tests {
             while find().is_none() {
                 ticks += 1;
                 assert!(ticks <= 40, "{} 에서 {tx} 를 못 찾았다", chain.chain_id);
-                // 네트워크가 잠깐 끊겨도 앱처럼 다음 차례에 이어 간다(커서는 끝난 청크까지 저장돼 있다).
                 let r = with_pinned_chain(
                     chain.chain_id,
                     scan_with(chain, 0, addr.into(), chain.default_rpc.into()),
@@ -1164,12 +1117,11 @@ mod tests {
                 chain.chain_id, st.floor, st.logs, st.eth
             );
             assert!(st.floor < d.block);
-            // 커서를 표본 블록 위로 되감아 같은 구간을 다시 훑게 한다 — 기록 수가 그대로여야 한다(키 중복 방지).
+            // 커서를 되감아 재스캔해도 중복 기록되지 않는지 확인한다.
             let before = policy::deposits_of(&dp, addr).len();
             st.logs.low = st.logs.low.max(d.block + 5);
             st.eth.low = st.eth.low.max(d.block + 5);
             write_json(sp.clone(), &st).unwrap();
-            // 한 차례의 시간(20초)을 앞으로 가는 데 다 쓸 수 있어서(429 로 쉬면) 몇 차례까지 기다린다.
             for n in 1..=6 {
                 let r = with_pinned_chain(
                     chain.chain_id,

@@ -1,29 +1,21 @@
-// 공용 UI 프리미티브 — 셸/카드/버튼 스타일 + 작은 컴포넌트 (디자인 시스템의 실체).
+// 공용 UI 프리미티브.
 
 import { Bot, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 
-// 메뉴바 팝오버 셸 — 창이 고정 크기·투명이라 배경과 둥근 모서리를 여기서 칠하고,
-// 넘치는 내용은 바깥이 아니라 이 안에서 스크롤한다. justify-between 은 내용이 넘칠 때
-// 첫 아이템을 시작점에 두므로(space-between) 위가 잘리지 않는다.
+// 팝오버는 투명 창이라 셸에서 둥근 모서리 배경을 칠하고, 큰 창은 상단 오버플로 방지를 위해 여백으로 중앙 배치한다.
 export const shell = cn(
   "h-screen w-full overflow-y-auto flex flex-col items-center justify-between",
   "rounded-[var(--radius-window)]",
   "bg-[var(--color-ivory-100)] text-[var(--color-ink-900)]",
   "dark:bg-[var(--color-night-900)] dark:text-[#E8E5DD]",
   "px-6 py-8",
-  // 큰 창: 보통 맥 창이라 모서리는 창이 둥글린다. 위는 신호등 자리(56px)를 비우고, 내용은
-  // 팝오버 높이(640)만큼의 판을 창 한가운데에 둔다 — 가운데 맞춤(justify-center)이 아니라 **위아래 여백을
-  // 늘려서**. 가운데 맞춤은 내용이 창보다 길 때 위가 잘려 스크롤로도 닿지 않는다(위 justify-between 주석).
   "win:rounded-none win:px-10",
   "win:pt-[max(3.5rem,calc((100vh_-_640px)/2))] win:pb-[max(2.5rem,calc((100vh_-_640px)/2))]",
 );
 
-// 화면 전체를 덮는 모달 배경 — 팝오버 모서리를 넘어 사각으로 칠해지지 않게 같이 둥글린다.
-// items-start + 카드의 my-auto 조합인 이유: items-center 로 가운데 정렬하면 카드가 창보다
-// 길 때 위아래가 동시에 잘리고 스크롤로도 닿지 않는다(플렉스 오버플로 함정). auto 마진은
-// 여유가 있을 땐 가운데로, 넘칠 땐 0 으로 접혀 위부터 스크롤된다.
+// 카드가 창보다 길 때 상단이 잘리지 않도록 items-start 와 카드의 my-auto 를 조합한다.
 export const modalOverlay = cn(
   "fixed inset-0 z-50 overflow-y-auto flex items-start justify-center p-5",
   "rounded-[var(--radius-window)] bg-black/40 backdrop-blur-sm",
@@ -38,8 +30,6 @@ export const cardBase = cn(
   "shadow-[var(--shadow-soft)]",
 );
 
-// 모달 카드 공통 — 팝오버(420x640)보다 길어져도 닿을 수 있게 my-auto 를 반드시 함께 쓴다
-// (modalOverlay 의 items-start 와 짝).
 export const modalCard = cn(cardBase, "relative w-full max-w-sm my-auto");
 
 export const enter = {
@@ -267,16 +257,7 @@ function prettyClient(c: string): string {
   return c;
 }
 
-/** AI 연결 배지 — 제품 컨셉(AI 전용 지갑)의 시각화. 상태는 셋이다.
- *
- *   쓰는 중  — MCP 가 지금 떠 있다(하트비트). Claude 가 켜져 있고 Kura 를 물고 있다.
- *   준비됨   — 등록이 살아 있다. Claude 를 켜면 Claude 가 우리를 띄운다 — 사람이 할 일이 없다.
- *   연결 필요 — 등록이 없거나 다른 곳을 가리킨다. 이때만 「할 일」처럼 보인다.
- *
- *  🔴 예전엔 하트비트만 봐서 둘째를 셋째로 그렸다 — 등록이 멀쩡한데 Claude 를 안 켠 동안 내내
- *  「AI 연결 안 됨」. MCP 엔 상주 연결이 없으니 사람들은 매일 「연결」을 다시 누르게 됐다.
- *  ready 가 null 이면(첫 조회 전) 그 자리만 비워 둔다 — 「연결 필요」가 번쩍였다 사라지지 않게.
- *  onClick 을 주면 버튼이 된다 — AI 연결 화면 진입점. */
+/** AI 연결 배지(쓰는 중 / 준비됨 / 연결 필요). ready 미조회 시 깜빡임 방지를 위해 빈 공간을 유지한다. */
 export function AgentBadge({
   connected,
   ready,
@@ -353,8 +334,6 @@ export function AgentBadge({
   );
 }
 
-/** 공용 on/off 스위치 — 설정의 ToggleRow·업데이트 블록, 환영 투어의 연결 단계가 같은 스위치를 쓴다(예전엔
- *  같은 마크업이 두 벌 복사돼 있었다). 접근성 라벨은 행 제목을 그대로 받는다. */
 export function Switch({
   checked,
   onToggle,

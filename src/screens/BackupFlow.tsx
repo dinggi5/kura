@@ -1,6 +1,4 @@
-// 시드 백업 플로우.
-// onboard: 새 지갑 생성 직후 (비번 보유) → 안내 → 12단어 → 확인 퀴즈
-// review:  나중에 다시 보기 → 비번 입력 → 안내 → 12단어 → 확인(퀴즈 없음)
+// 시드 백업 플로우(onboard는 생성 직후 확인 퀴즈 포함, review는 재열람 전용).
 
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -29,7 +27,6 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-/** 12단어 중 3개를 골라 객관식 확인 문제를 만든다. 보기는 같은 시드의 다른 단어들. */
 function makeChallenges(words: string[]): Challenge[] {
   const idxs = shuffle(words.map((_, i) => i)).slice(0, 3).sort((a, b) => a - b);
   return idxs.map((index) => {
@@ -58,7 +55,7 @@ export function BackupFlow({
   const [words, setWords] = useState<string[] | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [challenges, setChallenges] = useState<Challenge[] | null>(null);
-  // 가져온 지갑은 15~24단어일 수 있다 — 복호화 전엔 모르니 그때만 「단어」로 부른다.
+  // 가져온 지갑은 15~24단어일 수 있으므로 복호화 전까지 기본값 12를 사용한다.
   const n = words?.length ?? 12;
 
   const reveal = useCallback(async (password: string) => {
@@ -76,7 +73,6 @@ export function BackupFlow({
     }
   }, []);
 
-  // onboard: 비번을 들고 있으니 바로 열람한다.
   useEffect(() => {
     if (initialPassword) void reveal(initialPassword);
   }, [initialPassword, reveal]);
@@ -85,7 +81,7 @@ export function BackupFlow({
     try {
       await invoke("mark_backed_up");
     } catch {
-      /* 표시 실패해도 백업 자체는 됐으니 통과 */
+      // 플래그 저장에 실패해도 백업 자체는 끝났으므로 완료 처리한다.
     }
     onComplete();
   }
@@ -107,7 +103,6 @@ export function BackupFlow({
       </header>
 
       <motion.section {...enter} className={cn(cardBase, "max-w-md px-8 py-9")}>
-        {/* 0) 비번 입력 (review 진입 시) */}
         {step === "password" && (
           <>
             <FlowIcon><KeyRound size={22} /></FlowIcon>
@@ -134,7 +129,6 @@ export function BackupFlow({
           </>
         )}
 
-        {/* 로딩 (onboard 초기 복호화) */}
         {step === "loading" && (
           <div className="flex flex-col items-center py-10">
             <Loader2 size={26} className="animate-spin text-[var(--color-accent)]" />
@@ -143,7 +137,6 @@ export function BackupFlow({
           </div>
         )}
 
-        {/* 1) 안내 */}
         {step === "intro" && (
           <>
             <FlowIcon><KeyRound size={22} /></FlowIcon>
@@ -180,7 +173,6 @@ export function BackupFlow({
           </>
         )}
 
-        {/* 2) 12단어 표시 */}
         {step === "words" && words && (
           <>
             <div className="flex items-center justify-between">
@@ -197,10 +189,7 @@ export function BackupFlow({
               </button>
             </div>
 
-            {/* 클립보드 경로를 두지 않는다 — 복사 버튼은 물론 드래그 선택도 막는다
-                (select-none 상시). 클립보드에 들어간 시드는 클립보드 매니저가 디스크에 평문으로
-                남기고, 유니버설 클립보드로 근처 아이폰·아이패드에 자동 전파된다 — "키는 이 맥을
-                안 떠난다"는 약속이 조용히 깨지는 경로라 경고가 아니라 경로 제거로 막는다. */}
+            {/* 클립보드 매니저 저장 및 유니버설 클립보드 전파를 막기 위해 복사·선택을 차단한다. */}
             <div className="relative mt-4">
               <div className={cn("grid grid-cols-2 gap-2 transition-all select-none", !revealed && "blur-sm")}>
                 {words.map((w, i) => (
@@ -256,7 +245,6 @@ export function BackupFlow({
           </>
         )}
 
-        {/* 3) 확인 퀴즈 (onboard 전용) */}
         {step === "verify" && challenges && (
           <BackupQuiz challenges={challenges} onPass={finish} onBack={() => setStep("words")} />
         )}

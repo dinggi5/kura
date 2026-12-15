@@ -1,7 +1,4 @@
-// 비번 설정 / 마이그레이션 / 복구 문구 가져오기 — 첫 진입 화면.
-// - none + create : 새 지갑 생성 (생성 직후 시드 백업 플로우)
-// - none + import : 다른 지갑의 12~24단어를 가져와 비번으로 암호화 (이미 시드 보유 → 백업 생략)
-// - legacy        : 평문 wallet.json 을 비번으로 암호화(마이그레이션)
+// 첫 진입 화면(새 지갑 생성, 복구 문구 가져오기, 평문 지갑 암호화).
 
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -14,7 +11,7 @@ import { cardBase, enter, primaryBtn, shell, FieldHint, FlowIcon, PwInput } from
 import { BackupFlow } from "@/screens/BackupFlow";
 import { t } from "@/lib/i18n";
 
-// BIP-39 표준 길이. 백엔드(import_wallet)와 같은 집합으로 버튼 활성을 가볍게 게이팅한다.
+// BIP-39 표준 단어 수. 실제 체크섬 검증은 백엔드에서 수행한다.
 const VALID_WORD_COUNTS = [12, 15, 18, 21, 24];
 
 export function SetupScreen({
@@ -32,7 +29,6 @@ export function SetupScreen({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // 새 지갑 생성 직후 → 시드 백업 플로우. (비번을 들고 있어 바로 열람 가능)
   const [created, setCreated] = useState<{ address: string; pw: string } | null>(null);
 
   const isImport = !isLegacy && mode === "import";
@@ -41,14 +37,12 @@ export function SetupScreen({
   const mismatch = pw2.length > 0 && pw !== pw2;
   const pwOk = pw.length >= 8 && pw === pw2;
 
-  // 단어 수만 가볍게 본다 — 체크섬·단어 유효성은 백엔드가 최종 판정한다.
   const wordCount = phrase.trim().split(/\s+/).filter(Boolean).length;
   const phraseOk = VALID_WORD_COUNTS.includes(wordCount);
 
-  const canSubmit = pwOk && !busy; // create / migrate
+  const canSubmit = pwOk && !busy;
   const canImport = pwOk && phraseOk && !busy;
 
-  // create(none) 와 migrate(legacy) 공용.
   async function submit() {
     if (!canSubmit) return;
     setBusy(true);
@@ -57,11 +51,9 @@ export function SetupScreen({
       const cmd = isLegacy ? "migrate_wallet" : "create_wallet";
       const w = await invoke<WalletInfo>(cmd, { password: pw });
       if (isLegacy) {
-        // 마이그레이션은 기존 지갑 — 백업은 경고 배너로 유도한다(투어 없음).
         onDone(w.address, false);
       } else {
-        // 생성 성공(=wallet.enc 존재) 즉시 투어를 예약한다. 백업 플로우 도중 앱이
-        // 꺼져도 다음 실행에 투어가 다시 뜨도록(영구 스킵 방지). 완료/건너뛰기 시 소거.
+        // 백업 도중 앱이 종료돼도 다음 실행에 투어가 뜨도록 생성 직후 예약한다.
         markWelcomePending(w.address);
         setCreated({ address: w.address, pw });
       }
@@ -71,17 +63,13 @@ export function SetupScreen({
     }
   }
 
-  // 복구 문구 가져오기. 성공 = 기존 지갑이고 사용자가 시드를 직접 입력했으니
-  // 백업 플로우·투어 없이 바로 진입한다(backed_up=true).
   async function submitImport() {
     if (!canImport) return;
     setBusy(true);
     setError(null);
     try {
       const w = await invoke<WalletInfo>("import_wallet", { password: pw, phrase });
-      // 메모리 위생: 화면 전환 전에 민감 상태(문구·비번)를 비운다(완벽한 제로화는 불가하나
-      // 문구만 비우고 비번은 남기던 비대칭 제거). create 경로는 BackupFlow 가 비번을 써야 해서
-      // 의도적으로 유지하므로 여기(import)만 정리한다.
+      // create 경로는 BackupFlow가 비번을 써야 하므로 import 경로에서만 민감 상태를 비운다.
       setPhrase("");
       setPw("");
       setPw2("");
@@ -95,7 +83,7 @@ export function SetupScreen({
   function switchMode(next: "create" | "import") {
     setMode(next);
     setError(null);
-    setPhrase(""); // 모드 전환 시 입력 중인 문구는 남기지 않는다.
+    setPhrase("");
   }
 
   if (created) {

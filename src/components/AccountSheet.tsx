@@ -1,9 +1,5 @@
-// 계정 시트 — 잔액 카드 머리의 계정 이름을 누르면 뜬다. 전환·추가·이름 바꾸기.
-//
-// 시드는 하나고 계정은 그 시드의 HD 파생이라(m/44'/60'/0'/0/n) 백업은 여전히 12단어 하나다.
-// 추가에만 비번이 든다(주소를 얻으려면 시드를 풀어야 한다). 전환·이름은 비번 없이.
-// 승인 대기 중인 결제가 있으면 백엔드가 전환·추가를 거절한다 — 요청이 그 순간의 계정으로
-// 각인돼 있어서, 바꾼 뒤 승인하면 어차피 거절되기 때문(「화면 계정 ≠ 돈 나가는 계정」 차단).
+// 계정 시트 — HD 파생 계정(m/44'/60'/0'/0/n) 전환·추가·이름 변경.
+// 승인 대기 중인 요청이 있을 때 계정 전환·추가는 백엔드가 거절한다.
 
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -23,16 +19,13 @@ export function AccountSheet({
 }: {
   accounts: Account[];
   active: number;
-  /** 백엔드가 돌려준 새 지갑 상태를 그대로 올린다(활성 주소가 바뀌면 화면이 따라간다). */
   onChange: (status: WalletStatus) => void;
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // 추가: 버튼을 누르면 비번 칸이 펼쳐진다(시트를 하나 더 띄우지 않는다).
   const [adding, setAdding] = useState(false);
   const [pw, setPw] = useState("");
-  // 이름 바꾸기: 한 번에 한 줄만 편집.
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
 
@@ -62,7 +55,7 @@ export function AccountSheet({
   const add = async () => {
     if (!pw) return;
     await run("add_account", { password: pw }, true);
-    setPw(""); // 성공이든 실패든 비번은 입력칸 수명에만 둔다
+    setPw("");
   };
 
   const startEdit = (a: Account) => {
@@ -228,14 +221,7 @@ export function AccountSheet({
               <Plus size={13} />
               {t("새 계정", "New account")}
             </button>
-            {/* 시드 복구는 계정 0 하나만 되살린다(build_imported_wallet). 전에 계정을
-                여러 개 쓰던 사람은 복구 직후 이 시트에서 계정 하나만 보고 「내 돈 어디 갔지」가
-                된다. 파생이 결정론적이라 다시 만들면 같은 주소가 돌아오는데, 그걸 아는 사람은
-                없다. 계정이 하나뿐일 때만 띄운다 — 여러 개인 사람에겐 이미 지난 이야기다.
-                🔴 「그 수만큼 만들라」고 쓰면 안 된다: 복구가 계정 1을 이미 만들어
-                놨으니 3개였으면 2번이다. 하나 더 만들면 **계정은 지울 수가 없어서**
-                영영 남는다. 그래서 세지 말고 「다 나올 때까지」로 — 사용자가 아는 주소를 보면
-                멈춘다. */}
+            {/* 시드 복구는 계정 0만 복원하므로, 추가 계정은 동일 순서로 다시 생성해야 함을 안내 */}
             {accounts.length === 1 && (
               <p className="mt-3 text-[11px] leading-relaxed text-[var(--color-ink-300)]">
                 {t(

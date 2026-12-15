@@ -1,9 +1,8 @@
 // 거래 내역 + x402 정산 추적.
 //
-// 모든 송금/서명 시도(성공·차단·실패)를 ~/.jigap/history.json 에 남긴다 (감사 로그).
-// x402 정산 tx 해시는 MCP만 안다(GUI가 서명 → MCP가 제출 → 페이실리테이터 온체인 정산 →
-// MCP가 PAYMENT-RESPONSE로 받음). MCP가 ~/.jigap/x402_settlements.json 에 {nonce, tx, success}를
-// 기록하면, GUI 폴링이 읽어 매칭되는 "signed" 내역(detail=nonce)을 "settled"+tx 로 갱신한다.
+// 모든 송금·서명 시도(성공·차단·실패)를 체인·계정별 history 파일에 기록한다.
+// MCP 가 x402 정산 결과를 ~/.jigap/x402_settlements.json 에 기록하면, GUI 폴링이 읽어
+// 매칭되는 "signed" 항목(detail=nonce)을 "settled" 또는 "settle_failed" 로 갱신한다.
 
 use serde::Deserialize;
 use std::fs;
@@ -14,29 +13,26 @@ use crate::settings::redact_urls;
 use crate::store::{jigap_dir, now_secs, write_json};
 use crate::wallet::{account_file, account_file_name};
 
-/// 🔴 **내역 파일의 읽기-수정-쓰기를 한 줄로 세운다**. 내역은 통째로 읽어 한 줄 넣고
-/// 통째로 쓴다 — 두 송금이 거의 같이 끝나면 둘 다 같은 목록을 읽고, 나중에 쓴 쪽이 먼저 쓴 기록을 지운다.
-/// 정산 반영(`apply_x402_settlements`)도 같은 파일을 고친다. 내역을 쓰는 건 이 프로세스(GUI)뿐이라
-/// 프로세스 안 잠금이면 된다. 독살(poison)돼도 계속 쓴다 — 기록을 멈추는 편이 더 나쁘다.
+/// 내역 파일의 읽기-수정-쓰기를 직렬화하는 프로세스 내 잠금(기록은 GUI 프로세스만 수행).
+/// 동시 송금 완료와 x402 정산 반영이 서로의 갱신을 덮어쓰는 것을 막는다.
 static HISTORY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn history_guard() -> std::sync::MutexGuard<'static, ()> {
     HISTORY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// 송금 시도 1건의 기록 — 형식의 정본은 `policy::HistoryEntry`(MCP·CLI 가 같은 타입으로 읽는다).
+/// 거래 내역 1건의 형식(MCP·CLI 공용 정본 `policy::HistoryEntry`).
 pub(crate) use crate::policy::HistoryEntry;
 
-/// 내역 본 파일이 품는 최신 기록 수 — 넘치면 보관 파일로 옮긴다(`policy::HISTORY_HOT_CAP`).
+/// 본 파일이 유지하는 최신 기록 상한(초과분은 보관 파일로 이동).
 const HISTORY_CAP: usize = crate::policy::HISTORY_HOT_CAP;
 
-/// 활성 계정(작업이 고정했으면 그 계정)의 내역 파일 (체인별 + 계정별).
-/// 내역은 주소의 것이다 — 계정 2 의 화면에 계정 1 의 송금이 보이면 안 된다.
+/// 활성 계정(고정값 우선)의 체인·계정별 내역 파일 경로.
 fn history_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join(account_file("history")))
 }
 
-/// 특정 계정의 내역 파일 — x402 정산 반영이 모든 계정을 훑을 때 쓴다.
+/// 지정 계정의 체인별 내역 파일 경로(x402 정산 교차 반영 및 체인 확인용).
 fn history_path_for(index: u32) -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join(account_file_name(&chain_file("history"), index)))
 }
@@ -48,7 +44,7 @@ fn read_history_at(path: &PathBuf) -> Vec<HistoryEntry> {
         .unwrap_or_default()
 }
 
-/// 내역 파일이 **있는데** 못 읽거나 깨졌는가 — 없는 것(아직 기록 없음)과 가른다.
+/// 내역 파일이 존재하지만 읽거나 파싱할 수 없는 상태인지 판별한다(파일 없음과 구분).
 fn history_unreadable(path: &PathBuf) -> bool {
     match fs::read_to_string(path) {
         Ok(s) => serde_json::from_str::<Vec<HistoryEntry>>(&s).is_err(),
@@ -56,8 +52,7 @@ fn history_unreadable(path: &PathBuf) -> bool {
     }
 }
 
-/// 새 기록을 맨 앞에 넣고, cap 을 넘친 오래된 기록을 떼어 돌려준다 (순수 함수 — 파일 I/O 없음, 테스트용).
-/// 반환 = (본 파일에 남길 목록, 보관 파일로 옮길 기록 — 최신순).
+/// 새 항목을 맨 앞에 추가하고 상한(`cap`)을 넘긴 오래된 항목을 분리한다.
 fn with_entry(
     mut list: Vec<HistoryEntry>,
     entry: HistoryEntry,
@@ -72,13 +67,9 @@ fn with_entry(
     (list, evicted)
 }
 
-/// 보관 파일에 쓸 줄들 — 넘겨받은 기록(최신순)을 **오래된 것부터** 한 줄씩. 순수 함수(테스트용).
-/// `tail` = 보관 파일 끝의 기록들(오래된 순). 쓸 기록의 **앞부분이 보관 파일의 끝부분과 겹치면** 그만큼 뺀다 —
-/// 덧붙인 뒤 본 파일을 쓰기 전에 죽으면 그 기록들이 본 파일에도 남아, 다음 번에 또 밀려나며 두 번 적힌다.
-/// 🔴 한때 마지막 한 줄만 비교했다 — 보관에 실패해 본 파일이 cap 을 넘긴 뒤 여러 건을 한꺼번에
-/// 옮기다 죽으면, 첫 기록이 마지막 줄과 달라 겹친 구간 전체가 다시 적혔다.
-/// 지금은 기록마다 고유 `id` 가 있어 「모든 필드가 같은 두 기록」이 없다 — 같은 초·같은 금액·같은 사유가 연달아도
-/// 서로 다른 기록으로 본다. id 가 없는 옛 기록끼리는 여전히 하나로 볼 수 있다.
+/// 밀려난 항목을 오래된 순 JSONL 로 직렬화한다.
+/// 보관 파일 끝부분(`tail`)과 겹치는 접두 구간은 제외해, 보관 덧붙이기 후 본 파일 저장 전
+/// 크래시가 발생해도 중복 기록되지 않게 한다(고유 `id` 로 실제 동일 금액 연속 결제를 구분).
 fn archive_lines(evicted: &[HistoryEntry], tail: &[HistoryEntry]) -> String {
     let oldest_first: Vec<&HistoryEntry> = evicted.iter().rev().collect();
     let overlap = (1..=oldest_first.len().min(tail.len()))
@@ -100,20 +91,17 @@ fn archive_lines(evicted: &[HistoryEntry], tail: &[HistoryEntry]) -> String {
     out
 }
 
-/// 보관 파일 끝의 기록들(오래된 순) — 끝의 256KB 만 읽는다(보관 파일은 몇 MB 까지 커질 수 있다).
-/// 자른 자리가 한글 글자 중간일 수 있어 손실 허용 변환으로 읽는다(`read_to_string` 은 거기서 통째로 실패했다).
-/// 잘린 첫 줄은 JSON 이 아니라 걸러진다.
+/// 보관 파일 끝부분(최대 256KB)의 기록을 오래된 순으로 읽는다.
+/// UTF-8 멀티바이트 경계에서 잘릴 수 있어 손실 허용 변환을 쓰고, 잘린 첫 줄은 건너뛴다.
 fn archive_tail(path: &std::path::Path) -> Vec<HistoryEntry> {
     read_archive_tail(path, false)
         .map(|(v, _)| v)
         .unwrap_or_default()
 }
 
-/// `archive_tail` + 「없음」과 「있는데 못 읽음」을 가르고, 읽은 끝부분이 **파일 전체였는지**도 돌려준다
-/// — 안전장치(자율 결제 중복 검사)는 못 읽었거나 앞부분을 안 본 것을 「없었다」로 치면 안 된다.
-/// 없으면 Ok((빈 목록, true)), 있는데 못 읽으면 Err. **깨진 줄이 하나라도 있어도 Err** —
-/// 방금 나간 결제의 줄이 깨져 있으면 건너뛴 목록은 「그 결제 없음」이 된다. 단 256KB 로 자른 자리의 첫 줄은
-/// 원래 반쪽이라 봐준다(파일 전체를 읽었으면 첫 줄도 온전해야 한다).
+/// `archive_tail` 의 엄격 버전. 반환은 `(목록, 파일 전체 읽기 여부)` 다.
+/// 자율 결제 중복 검사는 읽기 실패나 깨진 줄(256KB 경계로 잘린 첫 줄 제외)을 오류로 반환해
+/// 확인 불가 상태를 "중복 없음"으로 오판하지 않게 한다.
 fn archive_tail_checked(path: &std::path::Path) -> Result<(Vec<HistoryEntry>, bool), ()> {
     read_archive_tail(path, true)
 }
@@ -145,8 +133,8 @@ fn read_archive_tail(path: &std::path::Path, strict: bool) -> Result<(Vec<Histor
     Ok((list, start == 0))
 }
 
-/// 밀려난 기록을 보관 파일 끝에 덧붙인다. 한 번의 쓰기로(줄 사이에서 끊기지 않게).
-/// 앞선 쓰기가 줄 중간에 죽어 파일이 개행으로 안 끝나면 개행부터 — 새 줄이 반쪽 줄에 붙어 같이 버려지지 않게.
+/// 밀려난 기록을 보관 파일 끝에 한 번의 쓰기와 fsync 로 덧붙인다.
+/// 직전 쓰기가 개행 없이 중단됐으면 개행을 먼저 넣어 새 줄이 반쪽 줄에 붙지 않게 한다.
 fn append_archive(path: &std::path::Path, evicted: &[HistoryEntry]) -> Result<(), String> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let mut body = archive_lines(evicted, &archive_tail(path));
@@ -173,29 +161,17 @@ fn append_archive(path: &std::path::Path, evicted: &[HistoryEntry]) -> Result<()
     f.sync_all().map_err(|e| e.to_string())
 }
 
-/// 송금 시도 1건을 내역에 추가한다. 실패해도 송금 흐름은 막지 않는다(로그는 부가 기능).
-///
-/// 🔴 두 가지 조용한 유실을 막는다:
-/// - **200건 넘친 기록** — 예전엔 잘라 버렸다. 이제 보관 파일에 덧붙이고, 덧붙이기가 실패하면 **자르지 않는다**
-///   (본 파일이 잠시 200건을 넘을 뿐, 다음 기록 때 다시 옮긴다).
-/// - **깨진 본 파일** — 예전엔 빈 목록으로 읽고 새 한 건으로 덮어써 옛 기록을 통째로 지웠다(입금 기록과 같은
-///   병). 이제 깨진 파일은 `….broken.<초>.json` 으로 옆에 치우고 새로 시작한다 — 기록은 멈추지 않고 옛 파일은 남는다.
-///   치우지도 못하면(권한 등) 이번 기록을 포기한다 — 덮어쓰는 것보다 낫다.
-///
-/// 기록마다 고유 번호(`id`)와 주인 주소(`from` — 작업이 고정한 계정)를 싣는다.
+/// 송금·서명 시도 1건을 내역에 추가한다(부가 로그이므로 실패해도 송금 흐름을 막지 않는다).
+/// 상한 초과분은 보관 파일로 이동하며, 이동 실패 시 자르지 않고 본 파일에 유지한다.
+/// 본 파일이 손상됐으면 덮어쓰지 않고 `.broken.<초>.json` 으로 옮긴 뒤 새 파일을 시작한다.
 pub(crate) fn log_attempt(token: &str, to: &str, amount: &str, status: &str, detail: &str) {
     log_entry(token, to, amount, status, detail);
 }
 
-/// 서명한 tx 를 **제출하기 직전에** 「확인 필요」 + 해시로 먼저 적는다.
-///
-/// 예전엔 제출 결과가 나온 뒤에야 적었다 — 노드가 tx 를 받고 응답을 기다리는 사이 앱이 꺼지거나(종료·크래시·업데이트)
-/// 죽으면 해시는 메모리에만 있다가 사라졌다. 다시 켜면 한도는 잡혀 있는데 내역엔 나간 돈이 없고, 사람은 다시 보낸다.
-/// 먼저 적어 두면 그 줄은 체인 확인(confirm.rs)이 해시로 결말을 찾는다. 돌려준 id 로 `finish_pending` 이 고친다.
-/// 못 적었으면 None — 호출자는 끝에 예전처럼 새 줄을 적는다.
-/// 반환: `Ok(id)` = 디스크까지 적었다. `Err(Some(id))` = **줄은 제자리에 있는데** 디스크까지 못 내렸다 — 호출자는 제출하지 않고
-/// 그 id 로 줄을 「실패」로 마무리한다(id 를 잃으면 남은 「확인 필요」 줄과 따로 적은 실패 줄이
-/// 각각 환불될 수 있었다). `Err(None)` = 적지 못했다.
+/// 서명한 tx 를 제출 직전에 "unknown" + 해시로 디스크까지 동기화해 선기록한다.
+/// 제출 중 앱이 종료돼도 체인 확인(`confirm.rs`)이 해시로 결말을 추적할 수 있게 한다.
+/// `Err(Some(id))` 는 파일에 줄이 기록됐으나 디렉터리 동기화만 실패한 상태로, 호출자가
+/// 제출을 중단하고 해당 id 를 "failed" 로 정리해야 한다.
 pub(crate) fn log_pending(
     token: &str,
     to: &str,
@@ -206,10 +182,8 @@ pub(crate) fn log_pending(
     log_entry_with(token, to, amount, "unknown", hash, true, reserved_day)
 }
 
-/// x402 서명 기록(「정산 대기」) — 예약한 날을 같이 싣는다. 만료로 확정되면 그 날에만 환불한다.
-/// **디스크까지 적는다** — 서명은 내보내면 판매자가 정산할 수 있는 돈이라, 기록 없이 나가면 다시
-/// 켠 뒤 같은 결제가 「처음」처럼 보인다. 반환은 `log_pending` 과 같다: `Err(Some)` = 줄은 제자리(디스크까지는 모름),
-/// `Err(None)` = 못 적음. 호출자는 어느 쪽이든 서명을 내보내지 않는다.
+/// x402 서명("signed")을 예약 일자와 함께 디스크까지 동기화해 기록한다.
+/// 기록에 실패(`Err`)하면 호출자는 서명을 외부로 내보내지 않는다.
 pub(crate) fn log_signed(
     token: &str,
     to: &str,
@@ -220,12 +194,10 @@ pub(crate) fn log_signed(
     log_entry_with(token, to, amount, "signed", nonce, true, reserved_day)
 }
 
-/// `log_pending` 이 적은 줄을 결말로 고친다. **아직 「확인 필요」일 때만** — 그 사이 체인 확인이 먼저 결말(되돌려짐 등)을
-/// 적었으면 그쪽이 체인에서 본 사실이라 덮지 않는다. 줄을 못 찾으면(깨진 내역을 치웠다 등) 아무것도 안 한다 —
-/// 해시가 실린 줄이 어딘가 남아 있거나, 없으면 새로 적는다.
+/// `log_pending` 으로 선기록한 줄을 최종 상태로 갱신한다(아직 "unknown" 인 경우에만).
+/// 그사이 체인 확인이 먼저 결말을 적었으면 덮어쓰지 않는다.
 pub(crate) fn finish_pending(id: &str, token: &str, to: &str, amount: &str, status: &str, detail: &str) {
-    // 메모리 사본(10분 중복 검사)도 같이 고친다 — 확실한 실패인데 「확인 필요」로 남아 있으면 같은 결제를
-    // 10분 동안 사람에게 돌린다(돈은 안 나갔고 한도도 돌려줬는데).
+    // 확실한 실패가 메모리 중복 검사 창에 "unknown" 으로 남지 않도록 메모리 사본도 동기화한다.
     settle_recent(id, status);
     let _g = history_guard();
     let Ok(path) = history_path() else {
@@ -243,9 +215,7 @@ pub(crate) fn finish_pending(id: &str, token: &str, to: &str, amount: &str, stat
     }
 }
 
-/// `finish_pending` 의 본체 — 경로를 받는다(테스트용). 고쳤으면 true, 그 id 의 「확인 필요」 줄이 없으면 false.
-/// 제출을 기다리는 사이 넘친 기록에 밀려 **보관 파일**로 간 줄도 고친다 — 노드가 거절한 tx 는 체인에
-/// 없어 체인 확인도 못 풀고, 그 줄은 「확인 필요」로 영영 남았다. 보관 덧붙이기와 본 파일 쓰기 사이에 죽어 양쪽에 사본이 있으면 둘 다.
+/// `finish_pending` 의 본체(본 파일과 보관 파일 모두 갱신해 넘침·크래시 사본에도 결말을 반영).
 fn finish_at(path: &PathBuf, id: &str, status: &str, detail: &str) -> Result<bool, String> {
     let pending = |e: &HistoryEntry| e.id == id && e.status == "unknown";
     let finish = |e: &mut HistoryEntry| {
@@ -282,10 +252,8 @@ fn finish_at(path: &PathBuf, id: &str, status: &str, detail: &str) -> Result<boo
     Ok(true)
 }
 
-/// 그 id 의 줄이 이미 어딘가 있나 — 본 파일에 **다른 상태로**(체인 확인이 먼저 적음) 있거나, 그새 넘친 기록에 밀려 **보관 파일**로
-/// 갔으면 새 줄을 보태지 않는다. 새 id 로 보태면 같은 tx 가 두 줄이 되고, 되돌려짐이면 체인 확인이 두 줄에
-/// 각각 한도를 돌려줬다(`refund_once` 는 기록 id 로 묶는다). 보관 파일의 「확인 필요」 줄은 체인 확인이 해시로 결말을 찾는다.
-/// 보관 파일을 못 읽으면 「있다」로 본다 — 두 번 환불보다 결말이 늦는 쪽이 낫다.
+/// 해당 id 가 본 파일(이미 다른 상태)이나 보관 파일에 존재하는지 확인한다.
+/// 중복 줄 추가로 인한 이중 환불을 막기 위해 보관 파일 읽기 실패 시에도 보수적으로 true 를 반환한다.
 fn pending_settled_elsewhere(path: &PathBuf, id: &str) -> bool {
     let _g = history_guard();
     if read_history_at(path).iter().any(|e| e.id == id) {
@@ -297,16 +265,13 @@ fn pending_settled_elsewhere(path: &PathBuf, id: &str) -> bool {
     }
 }
 
-/// 한 줄을 적고 그 id 를 돌려준다(저장 실패면 None).
+/// 내역 1건을 기록하고 생성된 id 를 반환한다(실패 시 None).
 fn log_entry(token: &str, to: &str, amount: &str, status: &str, detail: &str) -> Option<String> {
     log_entry_with(token, to, amount, status, detail, false, 0).ok()
 }
 
-/// `durable` = 디스크까지 내린다 — **제출 직전의 「확인 필요」 줄**(`log_pending`)만 쓴다.
-/// 보통 원자 쓰기는 rename 까지라, tx 를 낸 직후 전원이 나가면 이 줄이 사라질 수 있었다 — 체인엔 송금이 있는데
-/// 내역·10분 중복 검사엔 없어서 같은 결제가 한 번 더 나갈 수 있다(한도 장부는 이미 durable).
-/// 디스크까지 못 내렸으면 실패로 돌려 제출하지 않는다. 디렉터리 동기화만 실패한
-/// 드문 경우엔 줄이 제자리에 남아 「확인 필요」로 보인다 — 보수 쪽(돈은 안 나갔다).
+/// `durable = true` 이면 디스크 동기화까지 보장한다(제출 직전 선기록 전용).
+/// 전원 차단 시 내역과 중복 검사 기록이 유실되는 것을 막으며, 실패 시 호출자는 제출을 중단한다.
 fn log_entry_with(
     token: &str,
     to: &str,
@@ -330,7 +295,7 @@ fn log_entry_with(
         reserved_day,
         ..Default::default()
     };
-    // 디스크와 따로 메모리에도 — 저장이 실패해도 10분 중복 검사가 방금 나간 결제를 본다.
+    // 디스크 저장 실패 시에도 10분 중복 검사가 동작하도록 메모리에 기록한다.
     remember_recent(&entry);
     let id = entry.id.clone();
     let _g = history_guard();
@@ -343,9 +308,7 @@ fn log_entry_with(
         }
         Err(RecordError::NotWritten(e)) => {
             eprintln!("[history] 기록 실패: {e}");
-            // 먼저 적기(durable)를 못 했으면 호출자는 내지 않는다 — 메모리 표식도 뺀다(안 낸 결제가
-            // 10분 동안 「확인 필요」로 남아 같은 자율 결제를 사람에게 돌렸다). 뒤에 적는 기록(`durable` 아님)은 돈이 이미
-            // 나간 뒤라 표식을 남긴다.
+            // 선기록(durable) 실패 시 호출자가 제출하지 않으므로 메모리 표식도 제거한다.
             if durable {
                 forget_recent(&id);
             }
@@ -354,10 +317,10 @@ fn log_entry_with(
     }
 }
 
-/// `record_at_with` 의 실패 — 줄이 제자리에 갔는지가 뒷수습을 가른다.
+/// 내역 기록 오류(줄이 파일에 기록됐는지 여부를 구분).
 enum RecordError {
     NotWritten(String),
-    /// 새 내역은 제자리인데 디스크까지 못 내렸다(durable 쓰기만).
+    /// 파일 교체는 완료됐으나 디렉터리 동기화에 실패(durable 쓰기 전용).
     InPlace(String),
 }
 
@@ -367,9 +330,8 @@ impl From<String> for RecordError {
     }
 }
 
-/// 이 프로세스가 최근에 적으려 한 「나갔거나 나갔을 수 있는」 기록 — (체인, 기록). 10분 창만큼만 든다.
-/// 중복 검사는 디스크 내역만 봤다 — 송금 뒤 내역 저장이 실패하면(디스크 꽉 참 등) 방금 나간 결제가 없는 셈이 되어
-/// 같은 결제가 다시 자율로 나갔다. 자율 결제는 이 프로세스에서만 나가므로 메모리 사본이면 그 구멍을 닫는다.
+/// 최근 결제 시도 메모리 캐시 `(chain_id, entry)` (10분 창).
+/// 디스크 기록이 실패해도 같은 프로세스의 자율 결제 중복 검사가 방금 나간 결제를 감지하게 한다.
 static RECENT_PAID: std::sync::Mutex<Vec<(u64, HistoryEntry)>> = std::sync::Mutex::new(Vec::new());
 
 fn remember_recent(entry: &HistoryEntry) {
@@ -383,7 +345,7 @@ fn remember_recent(entry: &HistoryEntry) {
     list.push((chain, entry.clone()));
 }
 
-/// `finish_pending` 이 부른다 — 먼저 적은 「확인 필요」의 메모리 사본을 결말로. 나간 게 아니면 뺀다.
+/// 선기록한 "unknown" 항목의 메모리 사본을 최종 상태로 갱신한다(미전송이면 제거).
 fn settle_recent(id: &str, status: &str) {
     let mut list = RECENT_PAID.lock().unwrap_or_else(|e| e.into_inner());
     if counts_as_paid(status) {
@@ -413,11 +375,11 @@ fn recent_in_memory() -> Vec<HistoryEntry> {
         .collect()
 }
 
-/// 깨진 내역을 `window` 안에 옆으로 치웠나 — 치운 파일에 방금 나간 결제가 있었을 수 있는데
-/// 새로 시작한 본 파일엔 없다. 치운 시각은 이름(`<본 이름>.broken.<초>.json`)에 있다.
+/// 최근 `window` 안에 손상된 내역 파일을 `.broken.<초>.json` 으로 치운 이력이 있는지 확인한다.
+/// 치운 파일에 최근 결제가 포함됐을 수 있으므로 자율 결제 중복 검사에서 보수적으로 차단한다.
 fn set_aside_recently(hot: &std::path::Path, now: u64, window: u64) -> bool {
     let (Some(dir), Some(stem)) = (hot.parent(), hot.file_stem().and_then(|s| s.to_str())) else {
-        return true; // 경로를 못 풀면 증명 못 함 — 사람에게
+        return true;
     };
     let Ok(rd) = fs::read_dir(dir) else {
         return true;
@@ -432,7 +394,7 @@ fn set_aside_recently(hot: &std::path::Path, now: u64, window: u64) -> bool {
     })
 }
 
-/// 기록 고유 번호 — 나노초 시각 + 프로세스 + 프로세스 안 순번(같은 나노초·재시작에도 겹치지 않게).
+/// 기록 고유 번호(나노초 시각 + PID + 프로세스 내 순번).
 fn new_record_id() -> String {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -443,7 +405,7 @@ fn new_record_id() -> String {
     format!("{nanos:x}-{:x}-{n:x}", std::process::id())
 }
 
-/// `log_attempt` 의 본체 — 경로를 받는다(테스트가 실지갑을 안 건드리게).
+/// 테스트용 내역 기록 진입점(경로 주입).
 #[cfg(test)]
 fn record_at(path: &PathBuf, entry: HistoryEntry, cap: usize) -> Result<(), String> {
     record_at_with(path, entry, cap, false).map_err(|e| match e {
@@ -465,7 +427,7 @@ fn record_at_with(
     if !evicted.is_empty()
         && append_archive(&crate::policy::history_archive_path(path), &evicted).is_err()
     {
-        list.extend(evicted); // 옮기지 못했으면 자르지 않는다
+        list.extend(evicted); // 보관 이동 실패 시 본 파일에서 자르지 않음
     }
     if !durable {
         return Ok(write_json(path.clone(), &list)?);
@@ -477,8 +439,7 @@ fn record_at_with(
     })
 }
 
-/// detail 의 URL 을 가린다(출력용). 이번 패치 이전이 기록한 비redact 에러에 RPC URL·키가
-/// 들어 있어도 GUI 로 다시 새지 않게 — 순수 함수라 파일 I/O 없이 검증 가능.
+/// 출력 전 detail 에 포함된 URL 을 `[RPC]` 로 마스킹한다.
 fn redact_details(mut list: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
     for e in &mut list {
         e.detail = redact_urls(&e.detail);
@@ -486,14 +447,11 @@ fn redact_details(mut list: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
     list
 }
 
-/// 거래 내역을 최신순으로 돌려준다 — 보낸 기록에 **입금 기록**을 시각순으로 섞는다
-/// (`policy::merge_received` — MCP·CLI 와 같은 함수).
-///
-/// `limit` = 돌려줄 줄 수(화면의 「더 보기」가 늘린다). 보낸 기록은 본 파일 다음에 보관 파일까지 읽는다.
+/// 보낸 내역(본 파일 + 보관 파일)과 입금 내역을 시각순으로 병합해 최신 `limit` 건을 반환한다.
 #[tauri::command]
 pub(crate) fn get_history(limit: Option<usize>) -> Vec<HistoryEntry> {
     let limit = limit.unwrap_or(HISTORY_CAP);
-    // 주인이 다른 기록은 뺀다 — 지갑을 지우고 다른 시드를 가져오면 같은 파일 이름에 옛 기록이 남는다.
+    // 다른 시드 지갑이 남긴 기록이 섞이지 않도록 현재 활성 주소 소유 기록만 필터링한다.
     let owner = crate::wallet::active_account()
         .map(|a| a.address)
         .unwrap_or_default();
@@ -506,20 +464,19 @@ pub(crate) fn get_history(limit: Option<usize>) -> Vec<HistoryEntry> {
     list
 }
 
-// ── 같은 결제를 짧은 시간에 두 번 ────────────────────────────────────────────────────
+// --- 단시간 중복 결제 감지 ---
 
-/// 자율 결제를 사람 앞으로 돌리는 창 — 같은 받는 곳·같은 금액이 이 안에 이미 나갔으면.
+/// 자율 결제를 사람 승인으로 전환하는 중복 감지 시간 창(초).
 pub(crate) const REPEAT_WINDOW_SECS: u64 = 600;
 
-/// 「돈이 나갔거나 나갔을 수 있는」 기록인가 — 차단·실패·되돌려짐·만료는 아니다.
+/// 송금이 실행됐거나 실행됐을 가능성이 있는 상태인지 판별한다.
 fn counts_as_paid(status: &str) -> bool {
-    // 「정산 실패」도 넣는다 — 서버 말만으로는 서명이 죽지 않는다. 체인 확인이 결말을 적을 때까지는 나갔을 수 있다.
+    // settle_failed 는 서버 응답만으로 서명 무효가 확정되지 않으므로 체인 확인 전까지 포함.
     matches!(status, "sent" | "signed" | "settled" | "unknown" | "settle_failed")
 }
 
-/// 같은 토큰·받는 곳·금액의 결제가 `window` 안에 있었으면 몇 초 전인지 (순수 함수 — 테스트용).
-/// 금액은 숫자로 비교한다("0.01" 과 "0.010" 은 같다). 기록 쪽 금액을 `parse` 가 못 읽으면 **같은 것으로 본다**
-/// — 「다르다」로 치면 깨진 금액 한 칸이 중복 검사를 연다. 모르면 사람에게.
+/// `window` 안에 같은 토큰·받는 주소·금액의 결제가 있었으면 경과 초를 반환한다.
+/// 금액은 수치로 비교하며, 기록 금액을 파싱할 수 없으면 보수적으로 동일 결제로 취급한다.
 fn last_same_payment(
     list: &[HistoryEntry],
     token: &str,
@@ -539,7 +496,7 @@ fn last_same_payment(
         .min()
 }
 
-/// 지금 계정(작업이 고정했으면 그 계정)의 기록 `list` 에서 `last_same_payment`.
+/// 현재 계정 소유 기록 중 `last_same_payment` 결과를 반환한다.
 fn same_payment_in(mut list: Vec<HistoryEntry>, token: &str, to: &str, amount: &str) -> Option<u64> {
     let owner = crate::wallet::active_account()
         .map(|a| a.address)
@@ -563,9 +520,7 @@ fn same_payment_in(mut list: Vec<HistoryEntry>, token: &str, to: &str, amount: &
     )
 }
 
-/// 본 파일 + **보관 파일 끝부분**에서 같은 결제(승인 창의 「N분 전에…」 줄 — 보여 주기용이라 못 읽으면 없음).
-/// 「10분 창이면 본 파일(최신 200건)로 충분하다」는 가정이었다 — AI 가 차단당하는 시도를
-/// 10분 안에 200번 넘게 쌓으면 방금 나간 결제가 보관 파일로 밀려나, 같은 결제가 다시 자율로 나갔다.
+/// 본 파일과 보관 파일 끝부분에서 최근 동일 결제 경과 시간을 조회한다(승인 창 안내용).
 pub(crate) fn recent_same_payment(token: &str, to: &str, amount: &str) -> Option<u64> {
     let hot = history_path().ok()?;
     let mut list = read_history_at(&hot);
@@ -573,11 +528,8 @@ pub(crate) fn recent_same_payment(token: &str, to: &str, amount: &str) -> Option
     same_payment_in(list, token, to, amount)
 }
 
-/// 읽은 보관 끝부분이 10분 창을 다 덮는가 (순수 함수 — 테스트용). 파일 전체를 읽었으면 덮는다.
-/// 끝부분만 읽었으면 그 가장 오래된 기록이 창 밖이어야 덮는다 — 보관 파일은 밀려난 순서(오래된 순)로 쌓이니
-/// 그보다 앞은 더 오래됐다. 끝부분에 기록이 하나도 없으면 증명할 수 없다.
-/// 창 밖은 **엄격히 넘어야**(`>`) 한다 — `last_same_payment` 는 정확히 창 길이 전도 창 안으로 세서, 가장 오래된 게
-/// 딱 그 초면 잘린 앞쪽에 같은 초의 기록이 더 있을 수 있다.
+/// 보관 파일 끝부분이 `window` 전체를 덮는지 판별한다.
+/// 부분 읽기인 경우 가장 오래된 기록이 `window` 를 엄격히(`>`) 넘어야 잘린 앞부분에 창 내 기록이 없다.
 fn archive_covers_window(tail: &[HistoryEntry], whole: bool, now: u64, window: u64) -> bool {
     whole
         || tail
@@ -587,10 +539,7 @@ fn archive_covers_window(tail: &[HistoryEntry], whole: bool, now: u64, window: u
             .is_some_and(|oldest| now.saturating_sub(oldest) > window)
 }
 
-/// 자율 결제의 문 — 같은 결제가 10분 안에 있었거나, **그걸 확인할 수 없으면** 사람에게 넘긴다.
-/// 확인할 수 없는 셋: 본 파일이 있는데 못 읽음 · 보관 파일이 있는데 못 읽음 ·
-/// 보관 파일이 커서 끝 256KB 에 10분 창이 다 안 들어옴(AI 가 시도를 수백 번 쌓은 경우).
-/// 못 읽는 내역을 「중복 없음」으로 치면 안전장치가 조용히 열린다(「못 읽으면 빈 값」).
+/// 자율 결제 중복 검사: 최근 동일 결제가 있거나 내역 무결성·창 전체를 확인할 수 없으면 true(사람 승인).
 pub(crate) fn autopay_needs_human_for_repeat(token: &str, to: &str, amount: &str) -> bool {
     let Ok(hot) = history_path() else {
         return true;
@@ -610,17 +559,15 @@ pub(crate) fn autopay_needs_human_for_repeat(token: &str, to: &str, amount: &str
     same_payment_in(list, token, to, amount).is_some()
 }
 
-/// 승인 창이 묻는다 — 「방금 같은 결제가 나갔나」(몇 초 전). 사람이 중복 결제를 알아보게 한 줄을 띄운다.
+/// 승인 창 경고 표시용 최근 동일 결제 경과 시간(초) 조회.
 #[tauri::command]
 pub(crate) fn recent_same_payment_secs(token: String, to: String, amount: String) -> Option<u64> {
     recent_same_payment(&token, &to, &amount)
 }
 
-// ── 체인 확인 결과 반영 (confirm.rs) ────────────────────────────────────────────────────
+// --- 체인 확인 결과 반영 (confirm.rs) ---
 
-/// 계정 하나의 확인 후보 — 본 파일 전부 + **보관 파일 끝부분**(최근에 밀려난 것, 256KB). 못 읽으면 빈 목록.
-/// 보관 끝까지 보는 이유: 짧은 새 200건이 넘게 쌓이면(AI 가 차단당하는 시도를 연타하는 등)
-/// 아직 결말을 모르는 sent·unknown·signed 가 확인 전에 보관 파일로 밀려나 영영 그대로였다(한도 환불도 없이).
+/// 지정 계정의 체인 확인 후보 목록(본 파일 + 보관 파일 끝 256KB)을 반환한다.
 pub(crate) fn read_account_history(index: u32) -> Vec<HistoryEntry> {
     let Ok(hot) = history_path_for(index) else {
         return Vec::new();
@@ -630,8 +577,8 @@ pub(crate) fn read_account_history(index: u32) -> Vec<HistoryEntry> {
     list
 }
 
-/// 확인 결과를 그 기록에 적는다 — 잠금 안에서 파일을 **다시 읽어** 같은 기록을 찾는다(그새 정산·새 기록이 들어왔을 수
-/// 있다). 찾는 기준은 고유 id, 없으면(옛 기록) 모든 필드. 적었으면 Ok(true). 파일을 못 쓰면 Err — 환불하면 안 된다.
+/// 잠금 안에서 내역 파일을 다시 읽어 일치 항목(id 우선, 구기록은 전체 필드)에 체인 확인 결과를 반영한다.
+/// 저장 실패 시 Err 를 반환해 호출자가 한도를 환불하지 않게 한다.
 pub(crate) fn apply_confirmation(
     index: u32,
     original: &HistoryEntry,
@@ -641,7 +588,7 @@ pub(crate) fn apply_confirmation(
     confirm_at(&history_path_for(index)?, original, verdict)
 }
 
-/// `apply_confirmation` 의 본체 — 경로를 받는다(테스트가 실지갑을 안 건드리게). 잠금은 호출자가 잡는다.
+/// `apply_confirmation` 내부 구현(호출자가 잠금 보유).
 fn confirm_at(
     path: &PathBuf,
     original: &HistoryEntry,
@@ -656,16 +603,13 @@ fn confirm_at(
     };
     let mut list = read_history_at(path);
     let archive = crate::policy::history_archive_path(path);
-    // 보관 파일을 못 읽어도 본 파일의 사본은 적는다 — 예전엔 보관 읽기 실패가 본 파일에만 있는 기록의
-    // 결말까지 막았다. 환불이 장부에서 기록마다 한 번으로 묶였으니(`limits::refund_once`) 사본을 못 본 채 적어도 두 번 주지 않는다.
+    // 보관 파일 읽기 실패 시에도 본 파일 사본은 갱신한다(중복 환불은 `limits::refund_once` 가 차단).
     let (mut rows, archive_ok) = match read_archive_rows(&archive) {
         Ok(r) => (r, true),
         Err(_) => (Vec::new(), false),
     };
-    // 🔴 **같은 기록의 사본을 전부 모아 맞춘다**. 보관 덧붙이기와 본 파일 쓰기 사이에 죽으면 같은 id 가
-    // 양쪽에 남는다. 규칙: 사본마다 ① 아직 미확인이고 이 결말을 받을 수 있으면 적고 ② 이미 **같은 결말**로 확인됐으면 그대로 둔다.
-    // ③ 다른 상태(그새 MCP 정산이 와서 settled 등)가 하나라도 있으면 아무것도 안 한다. ②가 있는 이유: 한쪽 쓰기만 성공한
-    // 뒤 예전 규칙 「하나라도 확인됐으면 손대지 않는다」는 남은 사본을 영영 못 맞췄다. 두 번 환불은 이제 장부가 막는다.
+    // 본 파일·보관 파일의 동일 id 사본을 모두 수집해 일관되게 갱신한다.
+    // 모든 사본이 이미 같은 결말이거나 이번 결말을 수용할 수 있을 때만 반영해 상태 충돌을 막는다.
     let hot_hits: Vec<usize> = list
         .iter()
         .enumerate()
@@ -716,12 +660,11 @@ fn confirm_at(
     Ok(hot_changed || arch_changed)
 }
 
-/// 보관 파일의 한 줄 — (원래 바이트, 풀린 기록). 못 읽는 줄은 기록이 None.
+/// 보관 파일의 원시 바이트와 파싱된 항목 쌍(파싱 불가 줄은 None).
 type ArchiveRow = (Vec<u8>, Option<HistoryEntry>);
 
-/// 보관 파일의 줄들 — (원래 바이트, 풀린 기록). **바이트로** 읽는다: 덧붙이다 끊겨 한글이 잘린 줄이
-/// 하나라도 있으면 `read_to_string` 이 통째로 실패해, 그 뒤의 멀쩡한 기록에 결말을 영영 못 적었다. 못 읽는 줄은 바이트 그대로
-/// 두고 다시 쓴다. 없는 파일은 빈 목록.
+/// 보관 파일을 바이트 단위로 읽어 줄별 `(원시 바이트, 파싱 결과)` 목록을 반환한다.
+/// 멀티바이트 문자가 잘린 줄이 있어도 나머지 줄을 처리하고, 파싱 불가 줄은 원시 바이트 그대로 보존한다.
 fn read_archive_rows(path: &std::path::Path) -> Result<Vec<ArchiveRow>, String> {
     let raw = match fs::read(path) {
         Ok(r) => r,
@@ -740,14 +683,11 @@ fn read_archive_rows(path: &std::path::Path) -> Result<Vec<ArchiveRow>, String> 
         .collect())
 }
 
-/// MCP가 기록한 정산 결과 1건. nonce 로 "signed" 내역과 매칭한다.
+/// MCP 가 기록한 x402 정산 결과 1건(`nonce` 로 "signed" 내역과 매칭).
 #[derive(Deserialize)]
 struct Settlement {
-    /// 서명 인가의 nonce("0x..") — history 의 detail 과 일치해야 매칭.
     nonce: String,
-    /// 온체인 정산 tx 해시.
     tx: String,
-    /// 페이실리테이터 정산 성공 여부.
     success: bool,
 }
 
@@ -755,11 +695,8 @@ fn settlements_path() -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join(chain_file("x402_settlements")))
 }
 
-/// 정산 1건을 내역 목록에 적용한다 (순수 함수 — 테스트용).
-/// nonce 가 일치하고 아직 "signed" 인 첫 항목을 status="settled"/"settle_failed" + settle_tx 로 갱신.
-/// 적용됐으면 true.
-///
-/// 체인 확인(`confirm.rs`)이 먼저 「settled」 로 바꿔 둔 기록(정산 tx 모름)에도 늦게 온 성공 정산의 tx 를 채운다.
+/// 정산 1건을 내역 목록에 적용한다("signed" -> "settled"/"settle_failed").
+/// 체인 확인이 먼저 "settled" 로 바꾼 항목에 `settle_tx` 가 비어 있으면 해시만 채운다.
 fn apply_settlement(list: &mut [HistoryEntry], s: &Settlement) -> bool {
     for e in list.iter_mut() {
         if s.success && e.status == "settled" && e.settle_tx.is_empty() && e.detail == s.nonce {
@@ -780,8 +717,8 @@ fn apply_settlement(list: &mut [HistoryEntry], s: &Settlement) -> bool {
     false
 }
 
-/// 정산 파일을 고유한 이름으로 가져와(rename) 가져온 묶음 전부를 읽는다 — 전에 읽다 실패해 남겨 둔 묶음 포함.
-/// 반환 = (정산들, 다 읽어서 지워도 되는 파일들). **경로를 받는다** — 테스트가 실지갑을 안 건드리게.
+/// 정산 파일을 고유 이름으로 원자적 rename 해 가져오고 미소비 묶음과 함께 읽는다.
+/// 반환은 `(정산 목록, 소비 완료 후 삭제할 파일 목록)`.
 fn claim_settlements(path: &std::path::Path) -> (Vec<Settlement>, Vec<PathBuf>) {
     let Some(dir) = path.parent().map(PathBuf::from) else {
         return (Vec::new(), Vec::new());
@@ -792,14 +729,13 @@ fn claim_settlements(path: &std::path::Path) -> (Vec<Settlement>, Vec<PathBuf>) 
         .unwrap_or_default();
     let claim_prefix = format!(".{stem}.claimed.");
     if fs::metadata(path).is_ok() {
-        // 이름은 가져올 때마다 다르다(초 단위로 지으면 같은 초의 두 번째가 첫 번째를 덮었다).
+        // 초·PID·순번을 조합해 동시 호출이나 같은 초 재시작 시 파일명 충돌을 막는다.
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // 프로세스 id 도 싣는다 — 순번은 프로세스마다 0 부터라, 같은 초에 앱이 재시작하면 남겨 둔 묶음을 덮는다.
         let name = format!("{claim_prefix}{}.{}.{n}", now_secs(), std::process::id());
         let _ = fs::rename(path, dir.join(name));
     }
-    // 가져온 묶음 전부 — 방금 것과, 전에 **읽다 실패해 남겨 둔** 것(못 읽었다고 지우면 영영 잃는다).
+    // 이번에 가져온 묶음과 이전 실패로 남겨 둔 미소비 묶음을 모두 읽는다.
     let mut settlements: Vec<Settlement> = Vec::new();
     let mut consumed: Vec<PathBuf> = Vec::new();
     for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -807,11 +743,9 @@ fn claim_settlements(path: &std::path::Path) -> (Vec<Settlement>, Vec<PathBuf>) 
             continue;
         }
         let Ok(raw) = fs::read_to_string(e.path()) else {
-            continue; // 다음 폴링에 다시
+            continue;
         };
-        // 못 읽는 JSON 도 바로 지우지 않는다 — MCP 가 가져가기 직전에 열어 둔 파일에 아직
-        // 쓰는 중이면 반쪽이 읽힌다. 남겨 두면 다 쓰인 뒤 다음 폴링에 읽힌다. 단 마지막 수정이 60초를 넘었는데도
-        // 못 읽으면 쓰기가 끝내 멈춘 것이라 지운다(안 지우면 1초마다 다시 읽으며 쌓인다).
+        // 파싱 실패 파일은 MCP 가 쓰기 중일 수 있으므로 즉시 지우지 않고 60초 경과 후에만 정리한다.
         let Ok(batch) = serde_json::from_str::<Vec<Settlement>>(&raw) else {
             let stale = e
                 .metadata()
@@ -830,31 +764,21 @@ fn claim_settlements(path: &std::path::Path) -> (Vec<Settlement>, Vec<PathBuf>) 
     (settlements, consumed)
 }
 
-/// MCP가 남긴 x402 정산 결과를 읽어 내역에 반영한다 (GUI 1초 폴링). 반영 건수를 돌려준다.
-/// 처리 후 정산 파일을 비운다(중복 적용 방지). 매칭 안 되는 건 그냥 버린다.
-///
-/// 정산 파일은 체인별 하나(계정 공용)인데 내역은 계정별이다. 서명한 계정과 정산이
-/// 도착했을 때의 활성 계정이 다를 수 있으므로(서명 → 사용자가 계정 전환 → 페이실리테이터 정산),
-/// 활성 계정부터 보고 안 맞으면 **나머지 계정의 내역까지 훑는다** — 안 그러면 그 「signed」 항목이
-/// 영영 정산 대기로 남는다.
+/// MCP 가 기록한 x402 정산 결과를 읽어 각 계정 내역에 반영하고 반영 건수를 반환한다.
+/// 정산 파일은 계정 공용이므로 활성 계정부터 확인한 뒤 미매칭 건은 나머지 계정과 보관 파일까지 순회한다.
 #[tauri::command]
 pub(crate) fn apply_x402_settlements() -> u32 {
     let path = match settlements_path() {
         Ok(p) => p,
         Err(_) => return 0,
     };
-    // 🔴 **읽기 전에 파일을 통째로 가져온다(rename)**. 예전엔 읽고 → 반영하고 → 지웠다.
-    // 그 사이 MCP 가 새 정산을 덧붙이면 **읽지 않은 그 건까지 지웠고**, 그 내역은 영영 「정산 대기」로 남았다.
-    // rename 은 원자적이다 — 가져간 뒤 MCP 가 쓰는 건 새 파일로 가서 다음 폴링에 반영된다.
-    // (MCP 가 가져가기 전 목록을 읽고 가져간 뒤에 쓰면 옛 건이 새 파일에 한 번 더 실리는데, 이미 「signed」가
-    // 아니라서 다시 매칭되지 않는다 — 두 번 반영되지 않는다.)
-    // 잠금은 **가져오기 전에** 잡는다 — 두 폴링이 겹쳐도 가져오기·읽기·반영이 한 줄로 선다.
+    // 잠금 안에서 정산 파일을 먼저 rename 으로 분리해, 반영 도중 MCP 가 추가하는 새 정산이 유실되지 않게 한다.
     let _g = history_guard();
     let (settlements, consumed) = claim_settlements(&path);
     if consumed.is_empty() {
-        return 0; // 처리할 정산 없음 (대부분의 폴링)
+        return 0;
     }
-    // 활성 계정 먼저, 그다음 나머지 — 대부분은 첫 파일에서 끝난다.
+    // 활성 계정을 우선 탐색하고 나머지를 이어서 확인한다.
     let active = crate::wallet::active_account_index();
     let mut indices: Vec<u32> = vec![active];
     if let Ok(w) = crate::wallet::read_encrypted() {
@@ -868,8 +792,7 @@ pub(crate) fn apply_x402_settlements() -> u32 {
     let all_indices = indices.clone();
     let mut pending: Vec<&Settlement> = settlements.iter().collect();
     let mut applied = 0u32;
-    // 내역 저장이 하나라도 실패하면 묶음을 지우지 않는다 — 지우면 그 「signed」 는 영영
-    // 정산 대기로 남는다. 남긴 묶음은 다음 폴링에 다시 반영된다(저장된 건은 이미 signed 가 아니라 다시 안 맞는다).
+    // 읽기·쓰기 실패가 하나라도 있으면 소비 파일을 남겨 다음 폴링에서 재시도한다.
     let mut write_failed = false;
     for index in indices {
         if pending.is_empty() {
@@ -880,8 +803,7 @@ pub(crate) fn apply_x402_settlements() -> u32 {
         };
         let mut list = read_history_at(&hp);
         if list.is_empty() {
-            // 파일이 있는데 못 읽은 것이면 묶음을 남긴다 — 빈 목록으로 보고 넘어가면 아래에서
-            // 묶음을 지워, 그 계정의 「signed」 가 파일이 되살아나도 영영 정산 대기로 남는다.
+            // 파일이 존재하지만 손상된 경우 정산 묶음을 유지한다.
             if history_unreadable(&hp) {
                 write_failed = true;
             }
@@ -897,8 +819,7 @@ pub(crate) fn apply_x402_settlements() -> u32 {
             }
         }
     }
-    // 본 파일에서 못 찾은 정산은 **보관 파일**에서 찾는다 — 정산이 늦게 오는 사이 시도가 200건을
-    // 넘게 쌓이면 그 「signed」 는 보관 파일로 밀려나 있다. 드문 경로라 보관 파일을 통째로 다시 써도 된다.
+    // 본 파일에 없는 미매칭 정산은 보관 파일로 밀려난 "signed" 항목에서 찾는다.
     if !pending.is_empty() {
         for index in all_indices {
             if pending.is_empty() {
@@ -916,17 +837,14 @@ pub(crate) fn apply_x402_settlements() -> u32 {
     if write_failed {
         return applied;
     }
-    // 읽은 묶음은 지운다 — 매칭 실패분은 버린다(예전과 같다).
     for p in consumed {
         let _ = fs::remove_file(p);
     }
     applied
 }
 
-/// 보관 파일에서 정산을 찾아 반영한다 — 맞은 게 있으면 파일을 통째로 원자 교체한다. 반환 = 반영 건수.
-/// 없는 파일은 0. 못 읽는 줄은 그대로 둔다(버리면 다시 쓸 때 사라진다).
+/// 보관 파일에서 정산 대상을 찾아 반영하고 원자 교체한다(파싱 불가 줄은 원시 바이트 유지).
 fn settle_in_archive(path: &PathBuf, pending: &mut Vec<&Settlement>) -> Result<u32, String> {
-    // 바이트로 읽는다 — 한글이 잘린 줄 하나가 파일 전체 읽기를 실패시켜 보관된 signed 에 정산이 영영 안 붙었다.
     let mut rows = read_archive_rows(path)?;
     let mut hit = 0u32;
     pending.retain(|s| {
@@ -957,8 +875,7 @@ fn settle_in_archive(path: &PathBuf, pending: &mut Vec<&Settlement>) -> Result<u
 mod tests {
     use super::*;
 
-    /// 🔴 정산 가져오기 — 가져간 뒤 새로 쓰인 정산은 다음 번에 잡히고, 같은 순간에
-    /// 두 번 가져가도 겹치지 않으며, 못 읽은 묶음은 지우지 않는다.
+    // 정산 파일 rename 가져오기 시 연속 쓰기 보존과 읽기 불가 묶음 유지를 검증한다.
     #[test]
     fn settlements_are_claimed_without_loss() {
         let dir = std::env::temp_dir().join(format!("kura-settle-{}", std::process::id()));
@@ -970,7 +887,6 @@ mod tests {
         fs::write(&path, one("A")).unwrap();
         let (s1, c1) = claim_settlements(&path);
         assert_eq!(s1.len(), 1);
-        // 같은 초에 새 정산 B 가 쓰이고 또 가져간다 — A 의 묶음을 덮지 않는다(아직 안 지웠어도).
         fs::write(&path, one("B")).unwrap();
         let (s2, _) = claim_settlements(&path);
         let nonces: Vec<_> = s2.iter().map(|s| s.nonce.as_str()).collect();
@@ -978,7 +894,7 @@ mod tests {
         for p in c1 {
             let _ = fs::remove_file(p);
         }
-        // 못 읽는 묶음(여기선 같은 접두어의 디렉터리)은 소비 목록에 안 들어간다 = 지우지 않는다.
+        // 읽기 불가 항목은 소비 목록에 넣지 않아 삭제되지 않는다.
         let stuck = dir.join(".x402_settlements.json.claimed.0.stuck");
         fs::create_dir_all(&stuck).unwrap();
         let (_, c3) = claim_settlements(&path);
@@ -1010,8 +926,7 @@ mod tests {
         list.iter().map(|e| e.detail.clone()).collect()
     }
 
-    /// durable 기록의 두 실패 — 못 썼으면 본 파일 그대로(`NotWritten`), 디렉터리 동기화만 실패면 줄은 제자리(`InPlace`).
-    /// 호출자(먼저 적기)는 앞쪽이면 「줄 없음 → 지금 환불」, 뒤쪽이면 「그 id 로 마무리」를 고른다 — 그 판단의 전제다.
+    // durable 기록의 두 오류(NotWritten / InPlace)가 본 파일 반영 여부를 정확히 구분한다.
     #[test]
     fn durable_record_failures_say_where_the_row_is() {
         use crate::store::fault::{next, Fail};
@@ -1023,14 +938,14 @@ mod tests {
         next(Fail::NotDurable);
         assert!(matches!(record_at_with(&hot, entry("b"), 10, true), Err(RecordError::InPlace(_))));
         assert_eq!(tags(&read_history_at(&hot)), ["b", "old"]);
-        // 보통 쓰기(durable 아님)는 주입을 안 쓴다 — 다음 durable 쓰기에 남는다.
+        // 일반 쓰기는 durable 오류 주입을 소비하지 않는다.
         next(Fail::NotWritten);
         record_at(&hot, entry("c"), 10).unwrap();
         assert!(record_at_with(&hot, entry("d"), 10, true).is_err());
         let _ = fs::remove_dir_all(hot.parent().unwrap());
     }
 
-    /// 먼저 적기를 못 한 결제의 메모리 표식은 빠지고, 뒤에 적는 기록 실패는 남긴다.
+    // forget_recent 가 지정한 id 의 메모리 사본만 제거한다.
     #[test]
     fn forget_recent_drops_only_that_id() {
         let mut a = entry("a");
@@ -1046,7 +961,7 @@ mod tests {
         forget_recent(&b.id);
     }
 
-    /// 🔴 제출 직전에 적은 「확인 필요」 줄은 결말로 고쳐진다 — 단 그새 체인 확인이 다른 결말을 적었으면 덮지 않는다.
+    // 선기록한 "unknown" 줄은 본 파일·보관 파일 모두에서 한 번만 최종 상태로 갱신된다.
     #[test]
     fn pending_entry_is_finished_only_while_unknown() {
         let hot = temp_hot("pending");
@@ -1057,12 +972,10 @@ mod tests {
         assert!(finish_at(&hot, "j1", "sent", "0xhash").unwrap());
         let list = read_history_at(&hot);
         assert_eq!((list.len(), list[0].status.as_str()), (1, "sent"));
-        // 이미 결말이 있는 줄(여기선 방금 sent)은 다시 안 고친다 = false, 내용 그대로.
         assert!(!finish_at(&hot, "j1", "failed", "x").unwrap());
         assert_eq!(read_history_at(&hot)[0].status, "sent");
-        // 없는 id 도 false.
         assert!(!finish_at(&hot, "nope", "sent", "h").unwrap());
-        // 넘쳐 보관 파일로 간 줄도 그 자리에서 결말로 고친다 — 새 줄은 안 보탠다.
+        // 보관 파일로 밀려난 "unknown" 항목도 동일하게 갱신된다.
         let mut q = entry("0xq");
         q.status = "unknown".into();
         q.id = "j2".into();
@@ -1074,15 +987,13 @@ mod tests {
         let j2: Vec<_> = arch.iter().filter(|e| e.id == "j2").collect();
         assert_eq!((j2.len(), j2[0].status.as_str(), j2[0].detail.as_str()), (1, "failed", "x"));
         assert_eq!(tags(&read_history_at(&hot)), ["newer"]);
-        // 이미 결말이 난 보관 줄은 다시 안 고친다.
         assert!(!finish_at(&hot, "j2", "sent", "y").unwrap());
         assert!(pending_settled_elsewhere(&hot, "j2"));
         assert!(!pending_settled_elsewhere(&hot, "never"));
         let _ = fs::remove_dir_all(hot.parent().unwrap());
     }
 
-    /// 🔴 200건을 넘친 기록은 지워지지 않고 보관 파일로 간다 — 본 파일은 최신 cap 건, 나머지는 보관 파일에
-    /// 오래된 순으로, 둘을 이어 읽으면 빠짐없이 최신순.
+    // 상한을 초과한 기록은 보관 파일로 이동해 손실 없이 최신순으로 이어 읽힌다.
     #[test]
     fn overflow_moves_to_archive_without_loss() {
         let hot = temp_hot("overflow");
@@ -1096,7 +1007,6 @@ mod tests {
             tags(&crate::policy::read_sent_history(&hot, 100, "")),
             ["6", "5", "4", "3", "2", "1", "0"]
         );
-        // 본 파일로 충분하면 딱 그만큼, 모자라면 보관 파일에서 이어서.
         assert_eq!(
             tags(&crate::policy::read_sent_history(&hot, 2, "")),
             ["6", "5"]
@@ -1108,15 +1018,13 @@ mod tests {
         let _ = fs::remove_dir_all(hot.parent().unwrap());
     }
 
-    /// 덧붙인 뒤 본 파일을 쓰기 전에 죽은 경우 — 같은 기록이 본 파일 끝과 보관 파일 끝에 다 있다. 다음 번에 또
-    /// 밀려나도 두 번 적히지 않는다. 쓰다 죽은 반쪽 줄은 건너뛰고, 그 뒤에 붙인 줄은 살아 있다.
+    // 보관 덧붙이기 후 본 파일 저장 전 크래시나 반쪽 줄 뒤에서도 중복·파손 없이 이어 쓴다.
     #[test]
     fn crash_between_append_and_write_does_not_duplicate() {
         let hot = temp_hot("crash");
         for i in 0..4 {
             record_at(&hot, entry(&i.to_string()), 3).unwrap();
         }
-        // 본 파일 = [3,2,1], 보관 = [0]. 「1」 을 보관 파일에 덧붙이고 죽었다고 치자.
         let archive = crate::policy::history_archive_path(&hot);
         let mut raw = fs::read_to_string(&archive).unwrap();
         raw.push_str(&serde_json::to_string(&entry("1")).unwrap());
@@ -1127,7 +1035,7 @@ mod tests {
             tags(&crate::policy::read_sent_history(&hot, 100, "")),
             ["4", "3", "2", "1", "0"]
         );
-        // 반쪽 줄(개행 없이 끝남) 뒤에 덧붙여도 새 줄은 멀쩡하다.
+        // 개행 없이 끝난 반쪽 줄 뒤에 덧붙여도 새 줄이 정상 파싱된다.
         let mut raw = fs::read_to_string(&archive).unwrap();
         raw.push_str(r#"{"ts":0,"tok"#);
         fs::write(&archive, &raw).unwrap();
@@ -1139,19 +1047,15 @@ mod tests {
         let _ = fs::remove_dir_all(hot.parent().unwrap());
     }
 
-    /// 🔴 여러 건을 한꺼번에 옮기다 죽어도(본 파일이 cap 을 넘겨 있던 경우) 겹친 구간 전체를
-    /// 알아보고 새 것만 붙인다. 한글 사유가 있어 끝 읽기가 글자 중간에서 잘려도 같다.
+    // 다건 이동 중 크래시와 256KB 끝 읽기 UTF-8 경계 절단 상황에서도 중복 없이 이어 쓴다.
     #[test]
     fn multi_evict_crash_does_not_duplicate() {
-        // 덧대는 바이트를 1·2·3 으로 — 끝 읽기의 자른 자리가 3바이트 글자의 세 위상을 다 밟는다(적어도 한 번은 글자 중간).
+        // 1~3바이트 패딩으로 3바이트 UTF-8 문자 경계 절단 위상을 모두 덮는다.
         for pad in ["x", "xx", "xxx"] {
             let hot = temp_hot(&format!("multi{}", pad.len()));
             let e = |t: &str| entry(&format!("{t} 한글 사유"));
-            // 본 파일이 cap(2)을 넘겨 5건 = 보관에 실패하던 뒤.
             let list: Vec<HistoryEntry> = ["4", "3", "2", "1", "0"].iter().map(|t| e(t)).collect();
             write_json(hot.clone(), &list).unwrap();
-            // 맨 앞에 256KB 넘는 한글 기록(뒤에 덧대 JSON 이 아니게 = 읽을 땐 걸러진다), 그 뒤
-            // 「0·1·2」 를 보관 파일에 덧붙이고 본 파일을 쓰기 전에 죽었다.
             let archive = crate::policy::history_archive_path(&hot);
             let mut raw =
                 serde_json::to_string(&entry(&format!("f {}", "가".repeat(90_000)))).unwrap();
@@ -1172,8 +1076,7 @@ mod tests {
         }
     }
 
-    /// 🔴 결말을 모르는 기록이 확인 전에 보관 파일로 밀려나도 결말이 거기 적힌다.
-    /// 한글이 잘린 줄이 보관 파일에 있어도 적히고 그 줄은 바이트 그대로 남는다.
+    // 보관 파일로 밀려난 기록에도 체인 확인 결과가 반영되며 깨진 UTF-8 줄은 원시 바이트로 유지된다.
     #[test]
     fn confirmation_reaches_archive_past_a_broken_line() {
         use crate::confirm::Verdict;
@@ -1182,7 +1085,6 @@ mod tests {
         let mut sent = entry("0xhash");
         sent.id = new_record_id();
         record_at(&hot, sent.clone(), 2).unwrap();
-        // 잘린 한글 줄(「가」의 앞 두 바이트)을 보관 파일 맨 앞에 둔다.
         fs::write(&archive, [0xEA, 0xB0, b'\n']).unwrap();
         for i in 0..3 {
             let mut e = entry(&i.to_string());
@@ -1198,12 +1100,11 @@ mod tests {
         assert!(fs::read(&archive)
             .unwrap()
             .starts_with(&[0xEA, 0xB0, b'\n']));
-        assert!(!confirm_at(&hot, &sent, Verdict::Reverted).unwrap()); // 두 번은 안 적힌다
+        assert!(!confirm_at(&hot, &sent, Verdict::Reverted).unwrap());
         let _ = fs::remove_dir_all(hot.parent().unwrap());
     }
 
-    /// 🔴 같은 id 사본이 본 파일·보관 파일에 갈라져 있을 때 — 같은 결말로 확인된 사본은 두고 나머지를
-    /// 맞추고, 다른 결말이 있으면 아무것도 안 하고, 보관 파일을 못 읽어도 본 파일은 적고, 둘 다 미확인이면 둘 다 적는다.
+    // 본 파일·보관 파일에 나뉜 동일 id 사본의 체인 확인 수렴 및 충돌 차단 규칙을 검증한다.
     #[test]
     fn split_copies_converge_without_contradiction() {
         use crate::confirm::Verdict;
@@ -1215,25 +1116,25 @@ mod tests {
         let mut done = sent.clone();
         done.status = "reverted".into();
         done.checked = true;
-        // ① 보관 사본은 이미 같은 결말 — 본 파일 사본만 맞춘다. 다 맞으면 할 일 없음.
+        // 보관 사본이 이미 같은 결말이면 본 파일 사본만 맞춘다.
         write_json(hot.clone(), &vec![sent.clone()]).unwrap();
         fs::write(&archive, line(&done)).unwrap();
         assert!(confirm_at(&hot, &sent, Verdict::Reverted).unwrap());
         assert_eq!(read_history_at(&hot)[0].status, "reverted");
         assert!(!confirm_at(&hot, &sent, Verdict::Reverted).unwrap());
-        // ② 다른 결말로 확인된 사본이 있으면 아무것도 안 한다.
+        // 다른 결말로 확인된 사본이 있으면 반영하지 않는다.
         write_json(hot.clone(), &vec![sent.clone()]).unwrap();
         let mut other = sent.clone();
         other.checked = true;
         fs::write(&archive, line(&other)).unwrap();
         assert!(!confirm_at(&hot, &sent, Verdict::Reverted).unwrap());
         assert_eq!(read_history_at(&hot)[0].status, "sent");
-        // ③ 둘 다 미확인 — 둘 다 적힌다.
+        // 둘 다 미확인이면 양쪽 모두 갱신한다.
         fs::write(&archive, line(&sent)).unwrap();
         assert!(confirm_at(&hot, &sent, Verdict::Reverted).unwrap());
         assert!(read_history_at(&hot)[0].checked);
         assert!(crate::policy::read_history_archive(&archive)[0].checked);
-        // ④ 보관 파일을 못 읽어도(그 자리에 디렉터리) 본 파일 사본은 적힌다.
+        // 보관 파일을 읽지 못해도 본 파일 사본은 갱신한다.
         write_json(hot.clone(), &vec![sent.clone()]).unwrap();
         fs::remove_file(&archive).unwrap();
         fs::create_dir_all(&archive).unwrap();
@@ -1242,7 +1143,7 @@ mod tests {
         let _ = fs::remove_dir_all(hot.parent().unwrap());
     }
 
-    /// 🔴 보관 파일 끝부분만 읽었으면, 그 가장 오래된 기록이 10분 창 밖이어야 「창을 다 봤다」.
+    // 보관 파일 끝부분 읽기가 시간 창 전체를 덮는지 경계 조건을 검증한다.
     #[test]
     fn archive_tail_must_cover_window() {
         let at = |ts: u64| HistoryEntry {
@@ -1250,29 +1151,23 @@ mod tests {
             ..Default::default()
         };
         let now = 10_000;
-        // 파일 전체를 읽었으면 기록이 없어도 덮는다.
         assert!(archive_covers_window(&[], true, now, 600));
-        // 끝부분만 — 가장 오래된 게 창 안이면 앞쪽에 창 안 기록이 더 있을 수 있다.
         assert!(!archive_covers_window(&[at(now - 100), at(now - 5)], false, now, 600));
         assert!(!archive_covers_window(&[], false, now, 600));
-        // 정확히 창 길이 전은 아직 창 안(`last_same_payment` 와 같은 경계) — 앞쪽에 같은 초가 더 있을 수 있다.
         assert!(!archive_covers_window(&[at(now - 600), at(now - 5)], false, now, 600));
         assert!(archive_covers_window(&[at(now - 601), at(now - 5)], false, now, 600));
     }
 
-    /// 🔴 보관 파일은 「없음」과 「있는데 못 읽음」을 가른다.
+    // archive_tail_checked 가 파일 없음·읽기 실패·손상 줄·256KB 절단 첫 줄을 정확히 구분한다.
     #[test]
     fn archive_tail_checked_separates_missing_from_unreadable() {
         let dir = std::env::temp_dir().join(format!("kura-archive-{}-{}", std::process::id(), now_secs()));
         fs::create_dir_all(&dir).unwrap();
-        // 없음 → 빈 목록, 전체를 본 셈.
         let (v, whole) = archive_tail_checked(&dir.join("none.jsonl")).unwrap();
         assert!(v.is_empty() && whole);
-        // 그 자리에 디렉터리 → 있는데 못 읽음.
         let blocked = dir.join("blocked.jsonl");
         fs::create_dir_all(&blocked).unwrap();
         assert!(archive_tail_checked(&blocked).is_err());
-        // 작은 파일 → 전체.
         let small = dir.join("small.jsonl");
         let one = HistoryEntry {
             ts: 1,
@@ -1283,16 +1178,15 @@ mod tests {
         let (v, whole) = archive_tail_checked(&small).unwrap();
         assert_eq!(v.len(), 1);
         assert!(whole);
-        // 🔴 깨진 줄이 하나라도 있으면 못 읽음 — 관대한 쪽(`archive_tail`)만 건너뛴다.
+        // 손상 줄은 엄격 읽기(archive_tail_checked)에서만 오류.
         let line = serde_json::to_string(&one).unwrap();
         let broken = dir.join("broken.jsonl");
         fs::write(&broken, format!("{line}\n{{\"ts\":2,\"sta\n{line}\n")).unwrap();
         assert!(archive_tail_checked(&broken).is_err());
         assert_eq!(archive_tail(&broken).len(), 2);
-        // 전체를 읽었으면 첫 줄이 깨져도 못 읽음.
         fs::write(&broken, format!("{{\"ts\"\n{line}\n")).unwrap();
         assert!(archive_tail_checked(&broken).is_err());
-        // 256KB 로 자른 자리의 첫 줄(원래 반쪽)은 봐준다 — 나머지가 온전하면 읽힌다.
+        // 256KB 절단 경계의 첫 줄은 반쪽 줄로 허용.
         let big = dir.join("big.jsonl");
         let mut body = String::new();
         while body.len() < 300 * 1024 {
@@ -1305,7 +1199,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 🔴 같은 결제를 10분 안에 두 번 — 나간(또는 나갔을 수 있는) 기록만, 같은 토큰·받는 곳(대소문자 무시)·금액(숫자로)만.
+    // 10분 창 내 동일 결제 판정(상태·주소 대소문자·금액 수치·파싱 불가 금액 보수 처리)을 검증한다.
     #[test]
     fn same_payment_within_window() {
         let parse = |a: &str| crate::limits::parse_usdc_nonneg(a, 6).ok();
@@ -1332,7 +1226,6 @@ mod tests {
                 "{s}"
             );
         }
-        // 안 나간 것·창 밖·다른 금액·다른 곳·다른 토큰은 아니다.
         for s in [
             "blocked",
             "failed",
@@ -1355,13 +1248,11 @@ mod tests {
             Some(600)
         );
         assert_eq!(hit(&[rec(now - 5, "sent", "0xabc", "0.02")], "0.01"), None);
-        // 🔴 기록 금액이 깨졌으면 같은 것으로 본다(모르면 사람에게).
         assert_eq!(hit(&[rec(now - 5, "sent", "0xabc", "abc")], "0.01"), Some(5));
         assert_eq!(hit(&[rec(now - 5, "sent", "0xabd", "0.01")], "0.01"), None);
         let mut eth = rec(now - 5, "sent", "0xabc", "0.01");
         eth.token = "ETH".into();
         assert_eq!(hit(&[eth], "0.01"), None);
-        // 여러 건이면 가장 최근.
         assert_eq!(
             hit(
                 &[
@@ -1374,8 +1265,7 @@ mod tests {
         );
     }
 
-    /// 🔴 모든 필드가 같은 기록(같은 초·금액·사유)이 연달아 밀려나도, 고유 id 가
-    /// 달라 보관 파일의 끝과 「겹쳤다」고 보지 않는다 — 진짜 기록을 건너뛰지 않는다.
+    // 고유 id 가 있는 동일 필드 연속 기록은 보관 파일 중복 제거에서 건너뛰지 않는다.
     #[test]
     fn identical_records_with_ids_are_not_skipped() {
         let hot = temp_hot("same");
@@ -1388,7 +1278,6 @@ mod tests {
             record_at(&hot, same(), 2).unwrap();
         }
         assert_eq!(crate::policy::read_sent_history(&hot, 100, "").len(), 6);
-        // 대조군: id 가 없는 옛 기록끼리는 여전히 하나로 보인다(그래서 id 가 필요했다).
         let old = temp_hot("same-old");
         for _ in 0..6 {
             record_at(&old, entry("같은 사유"), 2).unwrap();
@@ -1398,8 +1287,7 @@ mod tests {
         let _ = fs::remove_dir_all(old.parent().unwrap());
     }
 
-    /// 🔴 주인이 다른 기록은 안 보인다(본 파일·보관 파일 둘 다). 주인이 비어 있는
-    /// 옛 기록은 보인다(누구 것인지 모른다 — 예전과 같다). 대소문자는 가리지 않는다.
+    // 소유 주소가 다른 기록은 숨기고 소유자가 빈 구기록은 유지한다(대소문자 무시).
     #[test]
     fn other_owners_records_are_hidden() {
         let hot = temp_hot("owner");
@@ -1421,8 +1309,7 @@ mod tests {
         let _ = fs::remove_dir_all(hot.parent().unwrap());
     }
 
-    /// 🔴 깨진 본 파일을 빈 목록으로 읽고 덮어쓰지 않는다 — 옆으로 치우고 새로 시작.
-    /// 🔴 깨진 내역을 10분 안에 치웠으면 중복 검사는 증명 못 한다 — 치운 파일에 방금 결제가 있었을 수 있다.
+    // 최근 10분 내 손상 내역 파일이 격리됐으면 중복 검사에서 사람 승인을 요구한다.
     #[test]
     fn recently_set_aside_history_needs_a_human() {
         let hot = temp_hot("aside");
@@ -1431,12 +1318,13 @@ mod tests {
         let now = 100_000;
         assert!(!set_aside_recently(&hot, now, 600));
         fs::write(dir.join(format!("{stem}.broken.{}.json", now - 700)), "x").unwrap();
-        assert!(!set_aside_recently(&hot, now, 600)); // 창 밖
+        assert!(!set_aside_recently(&hot, now, 600));
         fs::write(dir.join(format!("{stem}.broken.{}.json", now - 30)), "x").unwrap();
         assert!(set_aside_recently(&hot, now, 600));
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // 손상된 본 파일은 덮어쓰지 않고 `.broken.` 파일로 격리한 뒤 새로 시작한다.
     #[test]
     fn broken_history_is_set_aside_not_overwritten() {
         let hot = temp_hot("broken");
@@ -1453,7 +1341,7 @@ mod tests {
         let _ = fs::remove_dir_all(hot.parent().unwrap());
     }
 
-    /// 🔴 정산이 오기 전에 「signed」 가 보관 파일로 밀려났어도 정산이 반영된다.
+    // 보관 파일로 이동한 "signed" 항목에도 x402 정산이 반영된다.
     #[test]
     fn settlement_reaches_archived_signed_entry() {
         let hot = temp_hot("settle-archive");
@@ -1479,17 +1367,15 @@ mod tests {
             ("settled", "0xsettle")
         );
         assert_eq!(all.len(), 4);
-        // 없는 보관 파일은 0, 에러 아님.
         let none = hot.with_file_name("nope.archive.jsonl");
         assert_eq!(settle_in_archive(&none, &mut vec![&s]).unwrap(), 0);
         let _ = fs::remove_dir_all(hot.parent().unwrap());
     }
 
-    /// 보관 파일에 못 쓰면 자르지 않는다 — 본 파일이 cap 을 넘길 뿐 잃지 않는다.
+    // 보관 파일 쓰기 실패 시 초과 항목을 버리지 않고 본 파일에 유지한다.
     #[test]
     fn archive_failure_keeps_everything_in_hot() {
         let hot = temp_hot("nofail");
-        // 보관 파일 자리에 디렉터리 = 열 수 없다.
         fs::create_dir_all(crate::policy::history_archive_path(&hot)).unwrap();
         for i in 0..5 {
             record_at(&hot, entry(&i.to_string()), 3).unwrap();
@@ -1498,7 +1384,7 @@ mod tests {
         let _ = fs::remove_dir_all(hot.parent().unwrap());
     }
 
-    // 거래 내역 항목 JSON 왕복 (한글 사유 포함).
+    // 거래 내역 항목 JSON 직렬화·역직렬화 왕복을 검증한다.
     #[test]
     fn history_entry_roundtrip() {
         let e = HistoryEntry {
@@ -1518,16 +1404,16 @@ mod tests {
         assert_eq!(back.detail, "긴급 잠금");
     }
 
-    // 옛 history.json(settle_tx 필드 없음)도 무손실 로드.
+    // settle_tx 필드가 없는 구버전 내역 JSON 이 무손실 로드된다.
     #[test]
     fn old_history_without_settle_tx_loads() {
         let old = r#"{"ts":1,"token":"USDC","to":"0xabc","amount":"0.01","status":"signed","detail":"0xnonce"}"#;
         let e: HistoryEntry = serde_json::from_str(old).unwrap();
         assert_eq!(e.status, "signed");
-        assert_eq!(e.settle_tx, ""); // 새 필드 기본값
+        assert_eq!(e.settle_tx, "");
     }
 
-    // x402 정산 적용: 매칭되는 "signed" 항목만 "settled"+tx 로 바뀐다.
+    // x402 정산이 매칭되는 "signed" 항목만 한 번 갱신한다.
     #[test]
     fn apply_settlement_updates_matching_signed_entry() {
         let mut list = vec![
@@ -1552,7 +1438,6 @@ mod tests {
                 ..Default::default()
             },
         ];
-        // 매칭 성공 → settled
         let ok = Settlement {
             nonce: "0xNONCE".into(),
             tx: "0xSETTLE".into(),
@@ -1561,12 +1446,10 @@ mod tests {
         assert!(apply_settlement(&mut list, &ok));
         assert_eq!(list[0].status, "settled");
         assert_eq!(list[0].settle_tx, "0xSETTLE");
-        assert_eq!(list[1].status, "sent"); // 무관한 항목 불변
+        assert_eq!(list[1].status, "sent");
 
-        // 같은 nonce 재적용 → 이미 signed 아니라 매칭 안 됨(중복 방지)
         assert!(!apply_settlement(&mut list, &ok));
 
-        // 매칭 없는 nonce → false
         let miss = Settlement {
             nonce: "0xZZZ".into(),
             tx: "0xT".into(),
@@ -1574,7 +1457,6 @@ mod tests {
         };
         assert!(!apply_settlement(&mut list, &miss));
 
-        // 정산 실패 → settle_failed
         let mut list2 = vec![HistoryEntry {
             ts: 1,
             token: "USDC".into(),
@@ -1594,7 +1476,7 @@ mod tests {
         assert_eq!(list2[0].status, "settle_failed");
     }
 
-    // 없는 내역 파일은 「못 읽음」이 아니다 — 깨진 파일만(정산 묶음을 남길지 가른다).
+    // history_unreadable 은 파일이 존재하고 손상된 경우에만 true 를 반환한다.
     #[test]
     fn history_unreadable_only_when_present_and_broken() {
         let dir = std::env::temp_dir().join(format!("kura-hist-{}", std::process::id()));
@@ -1609,7 +1491,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // 과거에 기록된 비redact detail(RPC URL·키)은 출력 시점에 가려진다.
+    // 내역 출력 시 detail 에 남아 있는 RPC URL 과 API 키가 `[RPC]` 로 마스킹된다.
     #[test]
     fn get_history_redacts_leaked_url_in_detail() {
         let list = vec![HistoryEntry {

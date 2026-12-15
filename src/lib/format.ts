@@ -2,26 +2,21 @@
 
 import { locale, t } from "./i18n";
 
-/** 단일 거래 안전 상한 (백엔드 상수와 일치). */
 export const MAX_ETH = 0.05;
 export const MAX_USDC = 5;
 
-/** 결제 승인 대기 시간(초). MCP/백엔드 타임아웃과 일치(5분). */
+/** 결제 승인 대기 시간(초, 백엔드·MCP 와 일치). */
 export const PAYMENT_TTL = 300;
 
-/** 남은 승인 시간(초). 요청 생성 시각 + 5분 기준. */
 export function secsLeft(created: number): number {
   const now = Math.floor(Date.now() / 1000);
   return Math.max(0, created + PAYMENT_TTL - now);
 }
 
-/** 남은 초를 m:ss 로. */
 export function fmtCountdown(s: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** 계정 표시 이름 — 사람이 붙인 라벨, 없으면 「계정 N」(N = 파생 인덱스 + 1,
- *  메타마스크의 Account 1·2 와 같은 셈법). */
 export function accountName(a: { index: number; label: string }): string {
   return a.label || t(`계정 ${a.index + 1}`, `Account ${a.index + 1}`);
 }
@@ -31,7 +26,6 @@ export function shortenAddress(addr: string): string {
   return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 }
 
-/** 십진수 문자열을 보기 좋게. 값 없으면 "—". */
 export function fmtAmount(s: string | undefined, maxFrac: number, minFrac = 0): string {
   if (s == null) return "—";
   const n = Number(s);
@@ -42,10 +36,7 @@ export function fmtAmount(s: string | undefined, maxFrac: number, minFrac = 0): 
   });
 }
 
-/** 승인용 **정확한** 금액 — 반올림하지 않는다. 비번을 넣기 직전 화면이 `0.0000004 ETH` 를
- *  「0 ETH」로 보이면 사람은 다른 금액을 승인한다. 십진 문자열만 그대로 쓰고(자릿수 쉼표·끝의 0 정리만),
- *  `.001`·`1.` 처럼 한쪽 자리가 빈 표기도 백엔드가 받으니 여기서도 받는다(예전엔 `Number` 로
- *  물러서 `.001000000000000001` 이 `0.001` 로 보였다). 그 밖의 모양은 반올림하지 않고 **받은 글자 그대로** 보인다. */
+/** 승인 금액용 무반올림 십진 포맷터(Number 변환 시 정밀도 손실 방지). */
 export function fmtExact(s: string | undefined): string {
   if (s == null) return "—";
   const m = /^(\d*)(?:\.(\d*))?$/.exec(s.trim());
@@ -59,7 +50,6 @@ export function isAddressLike(s: string): boolean {
   return /^0x[0-9a-fA-F]{40}$/.test(s.trim());
 }
 
-/** 유닉스 초 → 상대 시각 ("방금", "N분 전", 날짜). */
 export function fmtRelTime(ts: number): string {
   const diff = Date.now() / 1000 - ts;
   const n = (v: number) => Math.floor(v);

@@ -1,4 +1,4 @@
-// 보내기 카드 — 입력 → 비번 승인(도장 찍듯 확정) → 전송 → 완료.
+// 보내기 카드 — 입력 → 비번 승인 → 전송 → 결과.
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -23,7 +23,7 @@ import { holdLangReload, t } from "@/lib/i18n";
 
 type SendStep = "form" | "confirm" | "sending" | "done" | "unknown";
 
-/** 보내기 커맨드의 오류 모양 (transfer.rs `ManualSendError`). `unknownHash` 가 있으면 나갔을 수 있다. */
+/** 송금 오류 페이로드(unknownHash 가 있으면 체인에 제출되었을 수 있음). */
 type SendFail = { msg: string; unknownHash: string | null };
 
 function asSendFail(e: unknown): SendFail {
@@ -31,7 +31,6 @@ function asSendFail(e: unknown): SendFail {
     const f = e as Partial<SendFail>;
     return { msg: String(f.msg), unknownHash: typeof f.unknownHash === "string" ? f.unknownHash : null };
   }
-  // Tauri 자체 오류(인자 오류 등)는 문자열 — 커맨드가 돌기 전이라 아무것도 안 나갔다.
   return { msg: String(e), unknownHash: null };
 }
 type SendToken = "USDC" | "ETH";
@@ -50,26 +49,18 @@ export function SendCard({
   ethBalance: string | undefined;
   settings: Settings | null;
   spend: SpendView | null;
-  /** 이 화면이 보고 있는 계정 번호 — 체인과 함께 보내기 명령에 실어, 그 사이 다른 창에서 바뀌었으면
-   *  백엔드가 거절한다(transfer.rs `ensure_seen_target`). */
   account: number;
-  /** 보내는 중·결과 화면인가 — 부모가 계정 전환 때 이 카드를 내리지 않게. */
   onBusy: (busy: boolean) => void;
   onClose: () => void;
   onSent: () => void;
 }) {
   const chain = useChain();
-  // 🔴 이 카드가 열릴 때의 체인·계정. 보내기 명령엔 **지금** 값이 아니라 이 값을 싣는다 —
-  // 다른 창에서 네트워크를 바꾸면 useChain() 은 새 체인을 돌려주는데, 그걸 실으면 백엔드 대조(ensure_seen_target)를
-  // 통과해 테스트넷에서 입력한 금액이 메인넷으로 나간다. 바뀌었으면: 입력·확인 중이면 카드를 닫고, 보내는 중·결과
-  // 화면이면 그대로 둔다(결과를 못 보면 다시 보낸다 — 이미 연 값으로 고정돼 나가는 중이다).
-  // 체인 설정 통째도 연 때 값으로 — 결과 화면의 익스플로러 링크가 다른 창에서 바꾼 체인을 가리키지 않게.
+  // 카드가 열린 시점의 체인·계정을 고정해 다른 창 전환 시 엉뚱한 체인으로 송금되는 것을 방지한다.
   const seen = useRef({ chainId: chain.id, account, chain });
   const [step, setStep] = useState<SendStep>("form");
-  // 확인·보내는 중·결과 화면에선 다른 창의 언어 변경이 이 창을 다시 읽지 않게 — 보내는 중에 다시 읽으면
-  // 결과(해시·「불명」 경고)를 못 보고 다시 보내게 된다.
+  // 확인·전송·결과 단계에서는 다른 창의 언어 변경으로 창이 리로드되지 않게 보류한다.
   useEffect(() => (step === "form" ? undefined : holdLangReload()), [step]);
-  // 「불명」 결과도 busy — 사람이 닫을 때까지 카드가 남아야 해시와 「다시 보내지 마세요」를 본다.
+  // 불명 결과도 사용자가 닫을 때까지 유지해 해시와 중복 송금 방지 안내가 사라지지 않게 한다.
   const busy = step === "sending" || step === "done" || step === "unknown";
   useEffect(() => {
     onBusy(busy);
@@ -85,23 +76,19 @@ export function SendCard({
   const [pw, setPw] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
-  // 입력 검증 안내는 칸을 벗어났을 때(blur)만 보여준다 — 타이핑 중엔 빨간 에러 안 뜨게.
   const [toTouched, setToTouched] = useState(false);
   const [amountTouched, setAmountTouched] = useState(false);
 
-  // 토큰별 설정. USDC가 이 지갑의 본질이라 기본값.
   const cfg =
     token === "USDC"
       ? { balance: usdcBalance, cmd: "send_usdc", argKey: "amountUsdc", balFrac: 2 }
       : { balance: ethBalance, cmd: "send_eth", argKey: "amountEth", balFrac: 5 };
 
-  // 한도 (설정값 → 없으면 기본 상수). 일일 남은 한도 = 일일 한도 − 오늘 사용액.
   const single = Number(
     token === "USDC" ? settings?.single_usdc ?? MAX_USDC : settings?.single_eth ?? MAX_ETH,
   );
   const daily = Number(token === "USDC" ? settings?.daily_usdc ?? 0 : settings?.daily_eth ?? 0);
   const spent = Number(token === "USDC" ? spend?.usdc ?? 0 : spend?.eth ?? 0);
-  // 한도 0 = 무제한.
   const singleUnlimited = single === 0;
   const dailyUnlimited = daily === 0;
   const remaining =
@@ -119,7 +106,6 @@ export function SendCard({
   const balNum = cfg.balance != null && Number.isFinite(Number(cfg.balance)) ? Number(cfg.balance) : null;
   const overBalance = balNum != null && amountNum > balNum;
   const overDaily = remaining != null && amountNum > remaining;
-  // USDC 송금도 가스는 ETH로 낸다. ETH가 0이면 전송이 실패하니 미리 안내.
   const noGas = token === "USDC" && (ethBalance == null || Number(ethBalance) === 0);
 
   function switchToken(t: SendToken) {
@@ -141,14 +127,13 @@ export function SendCard({
         account: seen.current.account,
       });
       setTxHash(hash);
-      setPw(""); // 전송 성공 후 비번 즉시 비움 (완료 화면 동안 메모리에 남기지 않게)
+      setPw("");
       setStep("done");
     } catch (e) {
       const f = asSendFail(e);
       setPw("");
       if (f.unknownHash) {
-        // 🔴 확인 단계로 돌려보내지 않는다 — 그러면 busy 가 풀려, 다른 창에서 체인·계정을
-        // 바꿔 두었을 때 카드가 스스로 닫히고 해시가 사라진다. 그리고 「보내기」 버튼이 다시 눌릴 자리에 놓인다.
+        // 불명 상태는 재송금·카드 자동 닫힘을 막기 위해 전용 화면으로 전환한다.
         setTxHash(f.unknownHash);
         setStep("unknown");
       } else {
@@ -162,7 +147,6 @@ export function SendCard({
     <motion.section {...enter} className={cn(cardBase, "relative px-8 py-8")}>
       {!busy && <CloseButton onClose={onClose} />}
 
-      {/* 헤더 */}
       <div className="flex items-center gap-2">
         {step === "confirm" && (
           <button
@@ -187,10 +171,8 @@ export function SendCard({
         </p>
       </div>
 
-      {/* 1) 입력 */}
       {step === "form" && (
         <div className="mt-6 space-y-4">
-          {/* 토큰 선택 (세그먼트 컨트롤) */}
           <div className="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-card)] bg-[var(--color-ivory-200)] dark:bg-[var(--color-night-900)]">
             {(["USDC", "ETH"] as SendToken[]).map((tk) => (
               <button
@@ -317,7 +299,6 @@ export function SendCard({
         </div>
       )}
 
-      {/* 2) 비번 승인 — 미타테: 금액을 도장 찍듯 확정 */}
       {step === "confirm" && (
         <div className="mt-6">
           <div className="flex flex-col items-center py-2">
@@ -350,7 +331,6 @@ export function SendCard({
         </div>
       )}
 
-      {/* 3) 전송 중 */}
       {step === "sending" && (
         <div className="mt-8 flex flex-col items-center py-8">
           <Loader2 size={28} className="animate-spin text-[var(--color-accent)]" />
@@ -360,7 +340,6 @@ export function SendCard({
         </div>
       )}
 
-      {/* 4) 완료 — 도장 찍히는 스프링 모션 */}
       {step === "done" && txHash && (
         <div className="mt-6 flex flex-col items-center py-4">
           <motion.div
@@ -390,7 +369,6 @@ export function SendCard({
         </div>
       )}
 
-      {/* 5) 불명 — 나갔을 수 있다. 다시 보내기 버튼은 없다. */}
       {step === "unknown" && txHash && (
         <div className="mt-6 flex flex-col items-center py-4">
           <AlertTriangle size={30} strokeWidth={1.75} className="text-amber-600 dark:text-amber-500" />

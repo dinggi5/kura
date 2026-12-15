@@ -1,7 +1,5 @@
-// 체인 설정 — Base(메인넷 · Base Sepolia)의 식별 정보(RPC·USDC·chainId)를
-// ChainConfig 한 묶음으로 모은다. 활성 체인은 settings.json 의 chain_id 로 **런타임 선택**한다.
-// 그 선택 판정은 shared/policy.rs(`policy::chain_id_for`)가 정본이다 — settings.rs 의 Settings 읽기와
-// MCP(kura-mcp/src/chain.rs)가 같은 함수를 쓴다(「같은 파일을 다르게 읽는」 뿌리 제거).
+// 체인 설정 — Base(메인넷·Base Sepolia)의 식별 정보(RPC·USDC·chainId)를 정의한다.
+// 활성 체인 선택 규칙은 shared/policy.rs(`policy::chain_id_for`)를 정본으로 삼아 GUI와 MCP가 동일하게 해석한다.
 
 use alloy::primitives::{address, Address};
 use alloy::sol;
@@ -9,27 +7,23 @@ use alloy::sol;
 use crate::policy::{self, SettingsFile};
 use crate::store::jigap_dir;
 
-/// 한 체인(EVM)의 백엔드 설정 묶음 — 잔액 조회·송금·x402 서명에 쓰는 값만 담는다.
-/// (표시 이름·익스플로러 URL 같은 "보여주기" 값은 백엔드가 안 쓰므로 프론트 src/lib/chain.ts
-///  와 MCP kura-mcp/src/chain.rs 가 각자 보유한다. 세 레이어가 같은 체인을 평행하게 기술.)
-/// Copy — 작고 모든 필드가 Copy(주소·정수·&'static str)라 값으로 들고 다녀도 가볍다.
+/// EVM 체인의 백엔드 설정 묶음(잔액 조회·송금·x402 서명에 필요한 값만 보유한다).
 #[derive(Clone, Copy)]
 pub(crate) struct ChainConfig {
-    /// EIP-712 도메인에 들어가는 체인 ID. 서명 재생(다른 체인 재사용)을 막는다.
+    /// EIP-712 도메인에 포함되는 체인 ID(타 체인 서명 재생 방지).
     pub(crate) chain_id: u64,
-    /// 설정(rpc_url)이 비어 있을 때의 폴백 공개 RPC.
+    /// rpc_url 설정이 비어 있을 때 사용하는 기본 공개 RPC.
     pub(crate) default_rpc: &'static str,
-    /// 이 체인의 Circle USDC 컨트랙트.
+    /// 해당 체인의 Circle USDC 컨트랙트 주소.
     pub(crate) usdc_address: Address,
-    /// USDC 소수 자릿수 (Circle USDC는 모든 체인에서 6, 단 체인 종속값으로 묶어 둔다).
+    /// USDC 소수 자릿수.
     pub(crate) usdc_decimals: u8,
-    /// USDC(FiatToken)의 EIP-712 도메인 이름/버전. 서명 도메인이 컨트랙트와 일치해야
-    /// transferWithAuthorization 으로 정산된다 (x402_domain_matches_usdc_onchain 테스트가 검증).
+    /// USDC(FiatToken) EIP-712 도메인 이름·버전(컨트랙트와 일치해야 정산된다).
     pub(crate) usdc_eip712_name: &'static str,
     pub(crate) usdc_eip712_version: &'static str,
 }
 
-/// Base Sepolia (테스트넷). 기본 체인 — 데이터 파일이 접미사 없이 저장되는 "원본" 체인이기도 하다.
+/// Base Sepolia 테스트넷(기본 체인, 데이터 파일 접미사 없음).
 pub(crate) const BASE_SEPOLIA: ChainConfig = ChainConfig {
     chain_id: policy::BASE_SEPOLIA_ID,
     default_rpc: "https://sepolia.base.org",
@@ -39,9 +33,8 @@ pub(crate) const BASE_SEPOLIA: ChainConfig = ChainConfig {
     usdc_eip712_version: "2",
 };
 
-/// Base 메인넷 (실제 자금). USDC EIP-712 도메인 name 은 Sepolia("USDC")와 달리 "USD Coin" 이다
-/// (온체인 name() 확인: Base 메인넷 USDC=0x8335…2913 의 토큰명은 "USD Coin"). 이 값이 틀리면
-/// 서명 도메인이 컨트랙트와 안 맞아 정산이 거부된다 → x402_domain_matches_usdc_onchain 가 양 체인 검증.
+/// Base 메인넷. USDC EIP-712 도메인 name은 Sepolia("USDC")와 달리 "USD Coin"이며,
+/// 컨트랙트와 불일치하면 transferWithAuthorization 정산이 거부된다.
 pub(crate) const BASE_MAINNET: ChainConfig = ChainConfig {
     chain_id: policy::BASE_MAINNET_ID,
     default_rpc: "https://mainnet.base.org",
@@ -52,35 +45,31 @@ pub(crate) const BASE_MAINNET: ChainConfig = ChainConfig {
 };
 
 tokio::task_local! {
-    /// 한 작업(송금/서명/승인) 동안 고정된 체인 ID. with_pinned_chain 으로 설정하면 그 작업의 모든
-    /// active_chain()/chain_file()/effective_rpc 호출이 이 값을 본다 — 작업 도중 settings.json 이
-    /// 바뀌어도 흔들리지 않게(한 결제 안에서 장부·전송·서명 체인이 갈라지는 것을 막는다).
+    /// 한 작업(송금·서명·승인) 동안 고정하는 체인 ID.
+    /// 작업 도중 settings.json이 바뀌어도 장부·전송·서명이 같은 체인을 보도록 보장한다.
     static PINNED_CHAIN: u64;
 }
 
-/// 작업 단위로 체인을 고정해 fut 를 실행한다 — 진입 시 한 번 정한 chain_id 로 전체 작업을 묶는다.
-/// 같은 태스크 내 .await 를 넘어 유지되므로(중간에 spawn 안 함), 장부·RPC·서명·내역이 같은 체인을 본다.
+/// 작업 단위로 체인을 고정해 `fut`를 실행한다.
+/// 같은 태스크 내 `.await`를 넘어 유지되므로 장부·RPC·서명·내역이 일관된 체인을 본다.
 pub(crate) async fn with_pinned_chain<F: std::future::Future>(chain_id: u64, fut: F) -> F::Output {
     PINNED_CHAIN.scope(chain_id, fut).await
 }
 
-/// 사용자가 선택한 체인 ID. 작업이 체인을 고정했으면 그 값, 아니면 settings.json 을
-/// `policy::chain_id_for` 로 읽는다(폴백 네 갈래의 이유는 그쪽 주석). settings::read_settings 가
-/// 같은 함수로 같은 파일을 읽으므로 화면이 그리는 체인과 돈이 나가는 체인은 갈릴 수 없다.
+/// 활성 체인 ID를 반환한다. 고정된 체인이 있으면 그 값을, 없으면 `policy::chain_id_for`로 읽는다.
 fn selected_chain_id() -> u64 {
     if let Ok(id) = PINNED_CHAIN.try_with(|id| *id) {
-        return id; // 작업이 고정한 체인 — 도중에 settings 가 바뀌어도 불변
+        return id;
     }
     let Ok(dir) = jigap_dir() else {
-        return BASE_SEPOLIA.chain_id; // 홈을 못 정함 = 못 읽음(보수적)
+        return BASE_SEPOLIA.chain_id; // 홈 경로 조회 실패 시 보수적 폴백
     };
     policy::chain_id_for(&SettingsFile::read(&dir.join("settings.json")), || {
         policy::wallet_exists_in(&dir)
     })
 }
 
-/// 체인 ID로 ChainConfig 를 찾는다. 미지원이면 None. (set_settings 가 들어온 설정의 chain_id 를
-/// 그 체인 기준으로 검증할 때 쓴다 — 저장 전 활성 체인이 아니라.)
+/// 체인 ID에 해당하는 `ChainConfig`를 반환한다(미지원 체인은 None).
 pub(crate) fn chain_by_id(id: u64) -> Option<ChainConfig> {
     match id {
         id if id == BASE_SEPOLIA.chain_id => Some(BASE_SEPOLIA),
@@ -89,15 +78,13 @@ pub(crate) fn chain_by_id(id: u64) -> Option<ChainConfig> {
     }
 }
 
-/// 현재 활성 체인 — settings.json 의 chain_id 로 런타임 선택. 알 수 없는 ID는 Base Sepolia 로 폴백.
+/// 현재 활성 체인을 반환한다(미지원 ID는 Base Sepolia로 폴백).
 pub(crate) fn active_chain() -> ChainConfig {
     chain_by_id(selected_chain_id()).unwrap_or(BASE_SEPOLIA)
 }
 
-/// 체인별로 분리해야 하는 데이터 파일 이름(spend/history/x402_settlements/trusted) — 규칙은
-/// `policy::chain_file_name`(MCP 와 같은 함수). **active_chain() 으로 정규화한 id** 를 넘긴다(미지원/손상
-/// chain_id 는 Base Sepolia 로) — 그래야 알 수 없는 id 가 들어와도 활성 체인(Sepolia 폴백)과 데이터
-/// 파일이 어긋나 한도·신뢰목록을 조용히 리셋하지 않는다.
+/// 체인별로 분리하는 데이터 파일 이름을 반환한다.
+/// `active_chain()`으로 정규화한 ID를 넘겨 미지원 ID 폴백 시에도 활성 체인과 파일이 어긋나지 않게 한다.
 pub(crate) fn chain_file(stem: &str) -> String {
     policy::chain_file_name(active_chain().chain_id, stem)
 }
@@ -107,19 +94,17 @@ sol! {
     interface IERC20 {
         function balanceOf(address owner) external view returns (uint256);
         function transfer(address to, uint256 amount) external returns (bool);
-        // EIP-712 도메인 세퍼레이터 — 우리가 만든 도메인이 컨트랙트와 일치하는지 검증용.
+        // EIP-712 도메인 세퍼레이터 검증용.
         function DOMAIN_SEPARATOR() external view returns (bytes32);
     }
 
-    // EIP-3009 인가 상태 조회 — x402 서명의 결말을 페이실리테이터 응답 없이 체인에서 확인한다.
+    // EIP-3009 인가 상태 조회(페이실리테이터 응답 없이 온체인 정산 여부 확인).
     #[sol(rpc)]
     interface IEIP3009 {
         function authorizationState(address authorizer, bytes32 nonce) external view returns (bool);
     }
 
-    // EIP-3009 결제 인가 — x402 "exact" 스킴이 오프체인으로 서명하는 구조체.
-    // 필드명·순서·타입이 USDC(FiatToken) 컨트랙트가 기대하는 것과 정확히 같아야
-    // 서명이 transferWithAuthorization 으로 정산된다.
+    // EIP-3009 결제 인가 구조체. 필드명·순서·타입이 USDC 컨트랙트와 일치해야 정산된다.
     struct TransferWithAuthorization {
         address from;
         address to;
@@ -134,13 +119,12 @@ sol! {
 mod tests {
     use super::*;
 
-    // 메인넷 상수 회귀 가드(비네트워크) — 오타로 도메인 name/주소/체인ID가 바뀌면 일반 cargo test 에서
-    // 즉시 실패. (온체인 DOMAIN_SEPARATOR() 일치는 x402_domain_matches_usdc_onchain 라이브 테스트가 본다.)
+    // 메인넷 상수(체인 ID·USDC 주소·EIP-712 도메인)와 미지원 체인 거부를 검증한다.
     #[test]
     fn mainnet_constants_are_pinned() {
         assert_eq!(BASE_MAINNET.chain_id, 8453);
         assert_eq!(BASE_MAINNET.usdc_decimals, 6);
-        // 🔴 메인넷 USDC 도메인 name 은 "USD Coin" (Sepolia "USDC" 와 다름) — 틀리면 서명이 정산 거부됨.
+        // 메인넷 USDC 도메인 name("USD Coin")은 Sepolia("USDC")와 다르다.
         assert_eq!(BASE_MAINNET.usdc_eip712_name, "USD Coin");
         assert_eq!(BASE_MAINNET.usdc_eip712_version, "2");
         assert_eq!(
@@ -148,7 +132,7 @@ mod tests {
             address!("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913")
         );
         assert_eq!(BASE_SEPOLIA.chain_id, 84_532);
-        // chain_by_id 정규화: 미지원 ID(지원 종료된 Arc 포함)는 None(→ active_chain/chain_file 이 Sepolia 로 폴백).
+        // 미지원 체인 ID는 None을 반환한다.
         assert!(chain_by_id(1).is_none());
         assert!(chain_by_id(5042).is_none());
         assert!(chain_by_id(5_042_002).is_none());
@@ -156,11 +140,7 @@ mod tests {
         assert_eq!(chain_by_id(84_532).unwrap().chain_id, 84_532);
     }
 
-    // settings.json 본문 → chain_id 해석은 policy::tests 가 본다(정본이 그쪽으로 갔다).
-
-    // policy::SUPPORTED_CHAIN_IDS 와 chain_by_id 가 같은 집합이어야 한다 — policy 는 이 목록으로
-    // 「chain_id 를 못 알아보는 파일의 지정 RPC 를 버릴지」 정한다. 체인을 한쪽에만 추가하면 그 체인의
-    // 커스텀 RPC 가 조용히 공식 RPC 로 바뀌거나(목록에 없음) 미지원 체인의 RPC 가 살아남는다(탐색에 없음).
+    // policy::SUPPORTED_CHAIN_IDS와 chain_by_id의 지원 체인 집합이 일치하는지 검증한다.
     #[test]
     fn supported_chain_ids_match_chain_by_id() {
         for id in policy::SUPPORTED_CHAIN_IDS {

@@ -1,12 +1,7 @@
-// x402_fetch 가 보내는 요청과 받은 응답.
+// x402_fetch 요청 조립과 응답 처리.
 //
-// 요청: method·headers·JSON body 를 한 덩이(`FetchRequest`)로 만든다. **첫 요청과 결제 헤더를 실은 재요청이 같은
-// 덩이를 쓴다** — 사람이 승인한 결제는 「이 요청」에 대한 값이라, 재요청이 다른 method·body 로 나가면 서명한 것과
-// 다른 걸 산다. 덩이를 두 번 만들지 않고 `apply` 하나로 두 요청을 조립하는 게 그 보장이다.
-//
-// 응답: 글자(JSON·텍스트)는 예전처럼 본문으로, 이미지·PDF 같은 바이너리는 파일로 저장하고 경로를 돌려준다.
-// 작은 이미지는 MCP image content 로도 붙인다(main.rs). 글자라도 표시 상한을 넘으면 전체를 파일로 남긴다 —
-// 돈을 내고 받은 응답이 잘려서 사라지면 안 된다.
+// - 요청: `FetchRequest` 하나로 첫 요청과 결제 재요청을 조립해 승인한 요청과 동일한 method·headers·body를 보장한다.
+// - 응답: 텍스트·JSON은 본문으로 반환하고(길이 상한 초과 시 전체를 파일 저장), 바이너리는 파일로 저장한다.
 
 use std::path::{Path, PathBuf};
 
@@ -15,19 +10,19 @@ use reqwest::Method;
 
 use crate::{tf, ts};
 
-/// 보낼 JSON body 상한(바이트). 유료 API 요청 body 는 보통 수백 바이트다.
+/// 요청 JSON body 크기 상한(바이트).
 pub const MAX_REQUEST_BODY_BYTES: usize = 256 * 1024;
 
-/// 받는 응답 상한(바이트) — 이걸 넘으면 그 자리에서 읽기를 멈춘다(메모리 보호). 이미지 생성 결과(수 MB)가 들어갈 크기.
+/// 응답 스트리밍 읽기 상한(바이트, 메모리 보호).
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
-/// 표시용 본문 문자 상한 — 에이전트/터미널 컨텍스트 보호. 넘으면 전체는 파일로 남긴다.
+/// 반환 텍스트 문자 수 상한(초과 시 전체 본문을 파일로 저장).
 pub const MAX_BODY_CHARS: usize = 100_000;
 
-/// MCP image content 로 붙일 이미지 상한(원본 바이트). base64 로 약 4/3 배가 된다. 넘으면 파일만.
+/// MCP image content 첨부용 원본 이미지 크기 상한(바이트).
 pub const MAX_INLINE_IMAGE_BYTES: usize = 3 * 1024 * 1024;
 
-/// 호출자가 지정할 수 없는 헤더(소문자). 결제 헤더는 지갑이 붙이고, 연결·길이 헤더는 HTTP 클라이언트가 정한다.
+/// 호출자가 설정할 수 없는 예약 헤더(소문자). 결제·전송·연결 제어 헤더 충돌을 막는다.
 const RESERVED_HEADERS: &[&str] = &[
     "payment-signature",
     "x-payment",
@@ -45,20 +40,20 @@ const RESERVED_HEADERS: &[&str] = &[
     "trailer",
     "upgrade",
     "expect",
-    // 압축 해제 기능을 켜지 않은 클라이언트라, 압축된 응답을 받으면 돈을 내고 깨진 본문을 받는다.
+    // 클라이언트에 자동 압축 해제가 없으므로 압축 응답을 방지한다.
     "accept-encoding",
 ];
 
-/// 허용하는 method. 이 밖의 값은 막는다(HEAD 는 본문이 없어 결제할 대상이 없다).
+/// 허용하는 HTTP method 목록(HEAD는 본문이 없어 제외).
 const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE"];
 
-/// 한 번 정하면 첫 요청과 결제 재요청이 **같은 값으로** 쓰는 요청.
+/// 첫 요청과 결제 재요청에 동일하게 적용되는 검증된 HTTP 요청.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FetchRequest {
     pub method: Method,
-    /// 호출자가 준 헤더(검증 끝난 값). body 가 있고 Content-Type 을 안 줬으면 `application/json` 이 여기 들어 있다.
+    /// 검증된 요청 헤더(body가 있고 Content-Type이 없으면 `application/json` 포함).
     pub headers: Vec<(HeaderName, HeaderValue)>,
-    /// 직렬화한 JSON body(바이트 그대로 두 요청에 싣는다).
+    /// 직렬화된 JSON body 바이트.
     pub body: Option<Vec<u8>>,
 }
 
@@ -69,7 +64,7 @@ impl Default for FetchRequest {
 }
 
 impl FetchRequest {
-    /// 인자 없는 GET — 예전 x402_fetch 와 같다.
+    /// 헤더·본문 없는 기본 GET 요청을 만든다.
     pub fn get() -> Self {
         Self {
             method: Method::GET,
@@ -78,7 +73,7 @@ impl FetchRequest {
         }
     }
 
-    /// 도구 인자에서 만든다. 못 읽는 값은 **막는다**(빼고 보내면 승인한 것과 다른 요청이 나간다).
+    /// 호출자 입력을 검증해 요청을 생성한다(유효하지 않은 값은 무시하지 않고 거부).
     pub fn build(
         method: Option<&str>,
         headers: &[(String, String)],
@@ -180,12 +175,12 @@ impl FetchRequest {
         })
     }
 
-    /// 예전과 같은 「인자 없는 GET」인가 — 그때만 첫 요청이 리다이렉트를 따라간다(flow.rs).
+    /// 옵션 없는 기본 GET인지 판별한다(이 경우에만 첫 요청에서 리다이렉트를 따른다).
     pub fn is_plain_get(&self) -> bool {
         self.method == Method::GET && self.headers.is_empty() && self.body.is_none()
     }
 
-    /// 요청을 조립한다 — **첫 요청과 결제 재요청이 이 함수 하나로 만들어진다.**
+    /// 첫 요청과 결제 재요청이 공통으로 사용하는 reqwest 요청 조립기.
     pub fn apply(&self, client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
         let mut headers = HeaderMap::new();
         for (n, v) in &self.headers {
@@ -199,38 +194,36 @@ impl FetchRequest {
     }
 }
 
-/// MCP image content 로 붙일 이미지.
+/// MCP image content 첨부용 이미지 데이터.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InlineImage {
     pub mime: String,
     pub data: Vec<u8>,
 }
 
-/// 받은 응답 — 글자 본문 + (있으면) 저장한 파일·붙일 이미지.
+/// HTTP 응답 분류 결과(본문 텍스트·저장 파일·인라인 이미지).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FetchedBody {
-    /// AI/터미널에 보여 줄 글자. 바이너리면 저장 위치를 알리는 한 줄.
+    /// 반환용 텍스트(바이너리인 경우 저장 안내 문구).
     pub text: String,
-    /// 응답의 Content-Type(소문자, 파라미터 제외). 없으면 빈 값.
+    /// 소문자 MIME 타입(파라미터 제외, 없으면 빈 문자열).
     pub content_type: String,
-    /// 응답 크기(바이트, 읽은 만큼).
+    /// 읽은 응답 크기(바이트).
     pub bytes: usize,
-    /// 파일로 저장했으면 그 경로. 빈 값 = 저장 안 함.
+    /// 파일 저장 경로(미저장 시 빈 문자열).
     pub saved_file: String,
-    /// 저장이 기다림 상한(`SAVE_WAIT`) 안에 안 끝났을 때 **쓰고 있던 경로**.
-    /// 결과가 먼저 나가도 파일은 뒤에 여기 생긴다 — 이게 없으면 뒤늦게 저장된 파일을 아무도 못 찾는다.
+    /// 저장이 `SAVE_WAIT` 내에 끝나지 않았을 때 쓰기 진행 중인 대상 경로.
     pub saving_file: String,
-    /// 남겨야 할 내용(바이너리 전체·잘린 글자의 전체)을 파일로 못 남겼다 — 받은 바이트는 이 호출과 함께
-    /// 사라진다. 결제 뒤라면 다시 받으려면 또 결제해야 하니 `deliver` 가 알림을 붙인다.
+    /// 보존이 필요한 내용(바이너리·잘린 텍스트)의 파일 저장 실패 여부(재결제 경고 판별용).
     pub save_failed: bool,
-    /// 작은 이미지면 MCP image content 로 붙일 원본.
+    /// 인라인 첨부 대상 이미지(크기·MIME 조건 충족 시).
     pub image: Option<InlineImage>,
-    /// 본문을 끝까지 받지 못했다(연결 끊김·시간 초과). 받은 만큼만 `text`/`saved_file` 에 있다.
+    /// 연결 끊김 또는 크기 상한 도달로 응답을 끝까지 받지 못했는지 여부.
     pub incomplete: bool,
 }
 
 impl FetchedBody {
-    /// 글자 본문만 있는 응답(테스트·오류 표시용).
+    /// 텍스트 본문만 담은 응답을 만든다.
     pub fn text(s: impl Into<String>) -> Self {
         Self {
             text: s.into(),
@@ -239,7 +232,7 @@ impl FetchedBody {
     }
 }
 
-/// Content-Type 에서 파라미터를 뗀 소문자 mime.
+/// `Content-Type` 헤더에서 파라미터를 제외한 소문자 MIME을 추출한다.
 pub fn mime_of(content_type: &str) -> String {
     content_type
         .split(';')
@@ -249,7 +242,7 @@ pub fn mime_of(content_type: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// 글자로 보여 줄 mime 인가.
+/// 텍스트 본문으로 반환할 MIME인지 판별한다.
 fn is_textual(mime: &str) -> bool {
     mime.starts_with("text/")
         || mime == "application/json"
@@ -261,7 +254,7 @@ fn is_textual(mime: &str) -> bool {
         || mime == "application/x-www-form-urlencoded"
 }
 
-/// MCP image content 로 붙일 수 있는 mime.
+/// MCP image content로 첨부할 수 있는 이미지 MIME인지 판별한다.
 fn inline_image_mime(mime: &str) -> bool {
     matches!(
         mime,
@@ -269,7 +262,7 @@ fn inline_image_mime(mime: &str) -> bool {
     )
 }
 
-/// 저장 파일 확장자 — 서버가 준 파일 이름은 쓰지 않는다(경로 조작 방지). 모르는 mime 은 `bin`.
+/// MIME 기반 저장 파일 확장자(경로 조작 방지를 위해 서버 파일명은 사용하지 않음).
 fn extension_for(mime: &str) -> &'static str {
     match mime {
         "image/png" => "png",
@@ -291,11 +284,11 @@ fn extension_for(mime: &str) -> &'static str {
     }
 }
 
-/// 저장 폴더. `KURA_DOWNLOAD_DIR` > `~/Downloads/Kura` > `~/.jigap/downloads`.
+/// 저장 폴더 후보 목록(`KURA_DOWNLOAD_DIR` > `~/Downloads/Kura` > `~/.jigap/downloads`).
 fn download_dirs() -> Vec<PathBuf> {
     let mut dirs_out = Vec::new();
     if let Some(d) = std::env::var_os("KURA_DOWNLOAD_DIR").filter(|v| !v.is_empty()) {
-        // 지정했으면 그 폴더만 쓴다 — 다른 곳으로 몰래 새지 않는다.
+        // 환경변수가 지정되면 폴백 없이 해당 폴더만 사용한다.
         dirs_out.push(PathBuf::from(d));
         return dirs_out;
     }
@@ -308,11 +301,11 @@ fn download_dirs() -> Vec<PathBuf> {
     dirs_out
 }
 
-/// 지금 쓰려는 경로를 밖에 알리는 자리 — 저장이 늦어 결과를 먼저 낼 때 그 경로를 말하려고.
+/// 저장 지연 시 현재 쓰기 대상 경로를 전달하기 위한 공유 슬롯.
 type Trying = std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>;
 
-/// 새 파일을 만들어 쓴다(덮어쓰지 않는다). 첫 폴더가 막히면(권한 등) 다음 폴더로.
-/// `trying` 이 있으면 쓰기 **전에** 그 경로를 적어 둔다 — 쓰기가 권한 창에 막혀 있는 동안 읽힌다.
+/// 새 파일에 바이트를 저장한다(덮어쓰기 금지, 실패 시 다음 후보 폴더 시도).
+/// `trying`이 있으면 쓰기 전에 대상 경로를 기록해 권한 대기 타임아웃 시 안내한다.
 fn save_bytes(bytes: &[u8], ext: &str, trying: Option<&Trying>) -> Result<PathBuf, String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -359,8 +352,7 @@ fn write_new(dir: &Path, path: &Path, bytes: &[u8]) -> Result<PathBuf, WriteErr>
     std::fs::create_dir_all(dir).map_err(|e| WriteErr::Other(e.to_string()))?;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
-    // 받은 콘텐츠는 이 사용자만 읽는다 — **만들 때부터** 0600. 다 쓴 뒤에 좁히면 그 사이 연
-    // 다른 계정의 핸들은 좁힌 뒤에도 읽힌다.
+    // 생성 시점에 0600으로 열어 생성-chmod 사이 권한 노출 창을 제거한다.
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -379,8 +371,7 @@ fn write_new(dir: &Path, path: &Path, bytes: &[u8]) -> Result<PathBuf, WriteErr>
     Ok(path.to_path_buf())
 }
 
-/// macOS: 인터넷에서 받은 파일 표시(`com.apple.quarantine`)를 붙인다 — 열 때 Gatekeeper 가 확인한다.
-/// 붙이지 못해도 저장은 그대로 둔다.
+/// macOS에서 다운로드 파일에 `com.apple.quarantine` 속성을 부여한다(실패해도 저장 유지).
 #[cfg(target_os = "macos")]
 fn mark_quarantine(path: &Path) {
     let secs = std::time::SystemTime::now()
@@ -400,8 +391,7 @@ fn mark_quarantine(path: &Path) {
 #[cfg(not(target_os = "macos"))]
 fn mark_quarantine(_path: &Path) {}
 
-/// 응답 본문을 스트리밍으로 읽되 누적이 상한을 넘으면 즉시 멈춘다(Content-Length 없는 응답도 전량 버퍼링 안 함).
-/// 반환: (읽은 바이트, 상한을 넘어 잘렸는지).
+/// 응답 본문을 `cap` 바이트까지만 스트리밍으로 읽는다. 반환: (읽은 바이트, 상한 초과 여부).
 pub async fn read_limited(resp: reqwest::Response, cap: usize) -> Result<(Vec<u8>, bool), String> {
     match read_partial(resp, cap).await {
         (buf, truncated, None) => Ok((buf, truncated)),
@@ -409,7 +399,7 @@ pub async fn read_limited(resp: reqwest::Response, cap: usize) -> Result<(Vec<u8
     }
 }
 
-/// `read_limited` 와 같되, 중간에 끊겨도 **받은 만큼을 버리지 않는다**(결제 뒤 응답용). 세 번째 값 = 끊긴 이유.
+/// `read_limited`와 같되 중간 읽기 오류가 나도 이미 받은 바이트를 보존한다.
 async fn read_partial(mut resp: reqwest::Response, cap: usize) -> (Vec<u8>, bool, Option<String>) {
     let mut buf: Vec<u8> = Vec::new();
     loop {
@@ -433,11 +423,11 @@ async fn read_partial(mut resp: reqwest::Response, cap: usize) -> (Vec<u8>, bool
     }
 }
 
-/// 파일 저장을 기다리는 상한. macOS 가 다운로드 폴더 접근 권한을 묻는 동안 결과가 묶이지 않게 한다.
+/// 파일 저장 대기 상한(macOS 폴더 접근 권한 대화상자 등으로 인한 무기한 블록 방지).
 const SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// 응답을 읽어 `FetchedBody` 로. **실패해도 Err 를 내지 않는다** — 결제 뒤에 부르는 자리라, 여기서 Err 가 나가면
-/// 「돈은 나갔는데 결과가 오류」가 된다. 읽기·저장 실패는 글자 본문에 적는다.
+/// 응답 본문을 읽어 `FetchedBody`로 분류한다.
+/// 결제 후 호출되므로 읽기·저장 실패 시에도 `Err`를 내지 않고 본문·플래그로 보고한다.
 pub async fn read_response(resp: reqwest::Response) -> FetchedBody {
     let content_type = resp
         .headers()
@@ -446,7 +436,7 @@ pub async fn read_response(resp: reqwest::Response) -> FetchedBody {
         .map(mime_of)
         .unwrap_or_default();
     let (bytes, truncated, read_err) = read_partial(resp, MAX_RESPONSE_BYTES).await;
-    // 파일 쓰기는 막힐 수 있는 일이라(권한 창) 따로 돌리고 오래 기다리지 않는다.
+    // 파일 쓰기는 권한 프롬프트 등으로 블로킹될 수 있어 별도 스레드에서 타임아웃을 두고 실행한다.
     let ct = content_type.clone();
     let len = bytes.len();
     let trying: Trying = Default::default();
@@ -464,7 +454,7 @@ pub async fn read_response(resp: reqwest::Response) -> FetchedBody {
                 len,
                 trying.lock().ok().and_then(|g| g.clone()),
             );
-            // 상한에서 끊긴 응답이면 저장이 늦어도 재결제 경고는 그대로 가야 한다.
+            // 크기 상한 초과 응답은 저장 지연과 무관하게 불완전으로 표시한다.
             b.incomplete = truncated;
             b
         }
@@ -479,8 +469,7 @@ pub async fn read_response(resp: reqwest::Response) -> FetchedBody {
     body
 }
 
-/// 저장이 `SAVE_WAIT` 안에 안 끝났을 때의 결과. 쓰던 경로를 알면 「끝나면 여기 생긴다」를 말하고
-/// `saving_file` 에 싣는다 — 저장 작업은 멈추지 않고 뒤에서 계속 돈다.
+/// 저장이 `SAVE_WAIT`을 초과했을 때의 응답을 생성한다(백그라운드 저장은 계속 진행).
 fn late_save_body(content_type: String, len: usize, trying: Option<PathBuf>) -> FetchedBody {
     let Some(path) = trying else {
         return FetchedBody {
@@ -493,7 +482,7 @@ fn late_save_body(content_type: String, len: usize, trying: Option<PathBuf>) -> 
             ..FetchedBody::default()
         };
     };
-    // 지금 폴더가 거절되면 다음 폴더에 **같은 이름**으로 쓴다(`save_bytes`) — 그 자리도 알려 준다.
+    // 현재 폴더 접근이 거부되면 `save_bytes`가 다음 후보 폴더에 같은 파일명으로 재시도한다.
     let shown = path.display().to_string();
     let name = path.file_name().map(PathBuf::from).unwrap_or_default();
     let dirs = download_dirs();
@@ -523,7 +512,7 @@ fn late_save_body(content_type: String, len: usize, trying: Option<PathBuf>) -> 
     }
 }
 
-/// 읽은 바이트를 글자/파일/이미지로 나눈다(네트워크 없이 테스트할 수 있게 따로 둔다).
+/// 수신 바이트를 텍스트·파일·인라인 이미지로 분류한다.
 pub fn classify(content_type: String, bytes: Vec<u8>, truncated: bool) -> FetchedBody {
     classify_tracked(content_type, bytes, truncated, None)
 }
@@ -584,7 +573,7 @@ fn classify_tracked(
             saving_file: String::new(),
             save_failed,
             image: None,
-            // 상한에서 끊긴 응답은 다 받은 게 아니다 — 결제 결과에 재결제 경고가 붙게 한다.
+            // 상한에서 잘린 응답은 불완전으로 표시해 결제 후 재시도 경고를 붙인다.
             incomplete: truncated,
         };
     }
@@ -594,7 +583,7 @@ fn classify_tracked(
     } else {
         content_type.clone()
     };
-    // 상한을 넘은 바이너리는 앞부분만으로는 쓸 수 없다 — 저장하지 않고 그렇게 말한다.
+    // 상한을 초과해 잘린 바이너리는 손상되므로 저장하지 않는다.
     if truncated {
         return FetchedBody {
             text: tf!(
@@ -672,7 +661,7 @@ mod tests {
             vec![(CONTENT_TYPE, HeaderValue::from_static("application/json"))]
         );
         assert!(!r.is_plain_get());
-        // 호출자가 준 Content-Type 은 그대로 — 덧붙이지 않는다.
+        // 호출자가 지정한 Content-Type은 덮어쓰지 않는다.
         let r = FetchRequest::build(
             Some("POST"),
             &[h("Content-Type", "application/json; charset=utf-8")],
@@ -683,7 +672,7 @@ mod tests {
         assert_eq!(r.headers[0].1, "application/json; charset=utf-8");
     }
 
-    /// 못 읽는 값은 빼고 보내지 않고 막는다 — 빼면 승인한 것과 다른 요청이 나간다.
+    /// 유효하지 않은 method·body·headers는 무시하지 않고 오류로 거부한다.
     #[test]
     fn unreadable_inputs_are_refused() {
         let obj = serde_json::json!({"a": 1});
@@ -691,7 +680,7 @@ mod tests {
         assert!(FetchRequest::build(Some("TRACE"), &[], None).is_err());
         assert!(FetchRequest::build(Some(""), &[], None).is_err());
         assert!(FetchRequest::build(Some("GET"), &[], Some(&obj)).is_err());
-        assert!(FetchRequest::build(None, &[], Some(&obj)).is_err()); // 기본 GET
+        assert!(FetchRequest::build(None, &[], Some(&obj)).is_err());
         assert!(FetchRequest::build(Some("POST"), &[], Some(&serde_json::json!("text"))).is_err());
         assert!(FetchRequest::build(Some("POST"), &[], Some(&serde_json::json!([1]))).is_err());
         assert!(FetchRequest::build(Some("GET"), &[h("bad name", "v")], None).is_err());
@@ -699,7 +688,7 @@ mod tests {
         assert!(FetchRequest::build(Some("GET"), &[h("X-A", "1"), h("x-a", "2")], None).is_err());
         let big = serde_json::json!({"s": "x".repeat(MAX_REQUEST_BODY_BYTES)});
         assert!(FetchRequest::build(Some("POST"), &[], Some(&big)).is_err());
-        // null body 는 「없음」이다.
+        // null body는 본문 없음으로 처리한다.
         assert!(
             FetchRequest::build(Some("POST"), &[], Some(&serde_json::Value::Null))
                 .unwrap()
@@ -726,13 +715,13 @@ mod tests {
     }
 
     fn with_dir<T>(f: impl FnOnce(&Path) -> T) -> T {
-        // 테스트끼리 같은 환경변수를 쓴다 — 폴더는 하나로 두고 파일 이름은 매번 새로 만든다.
+        // 테스트 공용 임시 폴더를 지정하되 파일명은 타임스탬프·순번으로 분리한다.
         let dir = std::env::temp_dir().join(format!("kura-fetch-test-{}", std::process::id()));
         std::env::set_var("KURA_DOWNLOAD_DIR", &dir);
         f(&dir)
     }
 
-    /// 저장이 늦으면 쓰던 경로를 `saving_file` 과 글자에 싣는다. 경로를 모르면 예전 말 그대로.
+    /// 저장 지연 시 쓰기 중인 경로를 `saving_file`과 안내 문구에 포함한다.
     #[test]
     fn late_save_reports_the_path_being_written() {
         with_dir(|dir| {
@@ -743,7 +732,7 @@ mod tests {
             assert!(b.saved_file.is_empty() && b.image.is_none());
             assert!(b.text.contains(&shown), "{}", b.text);
             assert_eq!((b.bytes, b.content_type.as_str()), (42, "image/png"));
-            // 지정한 폴더뿐이라 「거절하면 여기」는 없다.
+            // 단일 지정 폴더이므로 대체 폴더 안내가 포함되지 않는다.
             assert!(!b.text.contains("거절하면") && !b.text.contains("denied"));
         });
         let b = late_save_body("image/png".into(), 42, None);
@@ -776,7 +765,7 @@ mod tests {
             let b = classify("application/pdf".into(), b"%PDF-1.7".to_vec(), false);
             assert!(b.saved_file.ends_with(".pdf"));
             assert!(b.image.is_none());
-            // 타입 없는 바이너리는 bin.
+            // Content-Type이 없는 바이너리는 .bin 확장자를 사용한다.
             let b = classify(String::new(), vec![0xff, 0xfe, 0x00], false);
             assert!(b.saved_file.ends_with(".bin"));
         });
@@ -786,7 +775,7 @@ mod tests {
     fn truncated_binary_is_not_saved() {
         let b = classify("image/png".into(), vec![1, 2, 3], true);
         assert!(b.saved_file.is_empty() && b.image.is_none());
-        // 못 받은 콘텐츠는 「불완전」이어야 결제 결과에 재결제 경고가 붙는다.
+        // 상한 초과 바이너리는 incomplete로 표시한다.
         assert!(b.incomplete);
     }
 

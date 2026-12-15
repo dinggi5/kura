@@ -1,27 +1,4 @@
-// Kura 코어 — 로컬 전용 AI 에이전트 지갑.
-//
-// 모듈 지도:
-//   autostart 로그인 시 자동 시작 + 희망값 보존·복구
-//   chain     체인 상수(Base Sepolia RPC·USDC·chainId) + 온체인 타입(sol!)
-//   connect   AI 연결 — 동봉 확장 열기·claude CLI 등록 대행·설치 감지
-//   store     ~/.jigap 경로, 원자적 파일 쓰기, 시간 헬퍼
-//   wallet    니모닉 생성·주소 파생·비번 암호화(Argon2id + AES-256-GCM) + 계정 여러 개
-//   settings  사용자 설정(한도·자율·RPC·잠금 동작)
-//   limits    단일/일일 한도 검사 + 오늘 사용액 장부
-//   lock      긴급 잠금 (비상 스위치)
-//   trusted   화이트리스트(신뢰 주소) — 자율 결제 가드
-//   history   거래 내역 + x402 정산 추적
-//   i18n      화면 언어(한국어·영어) — 사람에게 보이는 문자열 두 벌
-//   transfer  온체인 송금(ETH/USDC) + 잔액 조회
-//   x402      EIP-3009 오프체인 서명 (x402 "exact")
-//   ipc       MCP ↔ GUI 결제 승인 파일 IPC + AI 연결 배지
-//   session   자율 결제 세션(메모리 키) + 자동 승인
-//   notify    OS 알림 (자율 결제 사후 통지)
-//   tray      메뉴바 상주 — 트레이 아이콘 + 팝오버 위치·자동 숨김
-//   appwin    「창으로 열기」 — 팝오버 옆의 보통 맥 창
-//   update    인앱 자동 업데이트 — 검사·설치, 승인 대기 중 재시작 차단
-//
-// 이 파일에는 앱 셸만 남긴다: 창 제어 커맨드 + run().
+// Kura 코어 — 로컬 전용 AI 에이전트 지갑의 앱 셸(창 제어 커맨드 및 Tauri 런타임 초기화).
 
 mod appwin;
 mod autostart;
@@ -35,8 +12,7 @@ mod ipc;
 mod limits;
 mod lock;
 mod notify;
-/// ~/.jigap 파일 해석 규칙의 정본 — MCP(kura-mcp)와 **같은 소스 파일**을 컴파일한다.
-/// 크레이트가 아니라 `#[path]` 모듈이라 Cargo·Tauri 빌드에 새 의존성은 없다. 조건은 파일 머리.
+/// ~/.jigap 파일 해석 규칙 정본(MCP 사이드카와 동일 소스를 공유한다).
 #[path = "../../shared/policy.rs"]
 mod policy;
 mod session;
@@ -51,49 +27,29 @@ mod x402;
 
 use session::SessionKey;
 
-/// 자리비움 잠금이 blur 뒤 기다리는 시간(ms) — 같은 앱의 다른 창이 포커스를 받는 데 충분하고,
-/// 사람이 다른 앱에서 무언가를 하기엔 짧다.
+/// 자리비움 잠금이 blur 후 대기하는 시간(ms, 같은 앱 내 창 전환을 오판하지 않기 위함).
 const BLUR_LOCK_DELAY_MS: u64 = 300;
 
-/// 결제 승인 팝업이 창에 가려져 5분 타임아웃을 놓친 실사례 → 사람 승인이 필요한 동안 창을 전면 고정.
-/// macOS 14+는 백그라운드 앱의 포커스 뺏기(activateIgnoringOtherApps)를 무시하므로 set_focus만으론
-/// 안 뜬다 — 항상 위(always-on-top)로 고정해 두고, 승인이 끝나면 release_main_window로 푼다.
-///
-/// 팝오버가 blur 로 자동으로 숨는데, 그러면 비번을 넣다가 다른 창을
-/// 클릭한 순간 승인 창이 사라진다. 그 게이팅은 tray::is_held() 가 **대기 요청 유무에서
-/// 직접 파생**하므로(ipc::has_pending) 여기서 따로 표식을 켜고 끌 필요가 없다.
-/// 이 커맨드가 하는 일은 창을 앞으로 올리는 것뿐.
+/// 사람 승인이 필요한 동안 팝오버를 최상단에 고정해 표시한다.
+/// macOS 14+에서는 백그라운드 앱의 포커스 전환이 제한되므로 always-on-top으로 고정하고 승인 종료 시 해제한다.
 #[tauri::command]
 fn raise_main_window(app: tauri::AppHandle) {
-    // 이미 처리된 요청에 대한 늦은 호출이면 아무것도 하지 않는다(항상-위가 켜진 채 남지 않게).
+    // 이미 처리된 요청이면 최상단 고정이 남지 않도록 무시한다.
     let Some(req) = ipc::live_request() else {
         return;
     };
-    // set_pinned 를 거쳐야 폴링 쪽 캐시와 어긋나지 않는다.
+    // 폴링 캐시와 일치하도록 set_pinned를 통해 설정한다.
     tray::set_pinned(&app, true);
-    // 사용자가 이 요청의 창을 일부러 닫아 뒀으면 다시 띄우지 않는다. 프론트는 요청
-    // id 가 바뀔 때 한 번 부르지만, 감시 스레드가 깨운 창을 프론트가 요청을 그리기 전에 닫으면
-    // 그 한 번이 닫은 **뒤**에 도착한다.
+    // 사용자가 이미 닫아 둔 요청이면 다시 표시하지 않는다.
     if tray::user_dismissed(&app, &req.id) {
         return;
     }
     tray::show(&app);
 }
 
-/// 사용자가 ⌘W 로 창을 닫는다.
-///
-/// 🔴 이 커맨드가 없으면 ⌘W 는 **아무 일도 하지 않는다**. macOS 에서 ⌘W 는 앱 메뉴의
-/// 「닫기」(`performClose:`)로 가는데, 이 창은 `decorations: false` 라 닫기 버튼이 없어
-/// AppKit 이 그 항목을 비활성화한다 → `CloseRequested` 가 아예 안 날아온다. 예전엔
-/// 그 이벤트에 `hide_by_user` 를 달아 놓고 「⌘W 로도 닫힌다」고 적었지만, 실물에서 키를
-/// 눌러 본 적이 없어(보조 접근 권한이 없어 자동화가 막혔다) 실물 확인에서야 드러났다.
-///
-/// 창 닫기(`CloseRequested`)와 **같은 `hide_by_user` 를 탄다** — 「닫아 둠」 표식·만료
-/// 직전 되살리기 규칙이 두 경로에서 갈리지 않게.
-///
-/// 큰 창에서 부르면 그 창을 닫는다 — 웹뷰의 ⌘W 처리기는 두 창이 같은 코드라, 부른 창을
-/// 보고 갈라야 큰 창의 ⌘W 가 팝오버를 숨기는 사고가 안 난다. (큰 창은 테두리가 있어 AppKit 의
-/// 「닫기」도 살아 있다 — 둘 다 와도 두 번째는 이미 없어진 창이라 아무 일도 없다.)
+/// ⌘W 단축키로 창을 닫는다.
+/// 팝오버는 `decorations: false`로 AppKit 기본 닫기가 비활성화되므로 별도 커맨드로 `hide_by_user`를 호출한다.
+/// 별도 앱 창에서 호출된 경우 수동 송금 중이 아닐 때만 해당 창을 닫는다.
 #[tauri::command]
 fn hide_main_window(app: tauri::AppHandle, window: tauri::WebviewWindow) {
     if window.label() == appwin::LABEL {
@@ -105,9 +61,7 @@ fn hide_main_window(app: tauri::AppHandle, window: tauri::WebviewWindow) {
     tray::hide_by_user(&app);
 }
 
-/// 승인 처리(승인/거부/타임아웃)가 끝나면 항상-위 고정을 즉시 재조정.
-/// 다음 요청이 이미 대기 중이면 켜진 채로 남는다(A→B 전환에서 A 의 늦은 해제가 B 의 전면
-/// 고정을 꺼버리지 않게). 어차피 1초 폴링도 같은 값으로 수렴시킨다 — 이건 그 대기를 없애는 용.
+/// 승인 처리가 끝나면 최상단 고정 상태를 대기 요청 유무에 맞춰 즉시 갱신한다.
 #[tauri::command]
 fn release_main_window(app: tauri::AppHandle) {
     tray::sync_always_on_top(&app);
@@ -115,8 +69,7 @@ fn release_main_window(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 같은 데이터 폴더를 쓰는 앱은 하나만 — 트레이·창을 만들기 전에 정한다.
-    // 못 쥔 채(Unavailable — 권한 등) 뜨면 화면·잔액은 보이되 결제는 `limits::reserve_spend` 가 막는다.
+    // 데이터 폴더당 단일 인스턴스를 보장한다. 잠금 획득 불가 시 조회는 허용하되 결제는 차단한다.
     match store::hold_app_lock(std::time::Duration::from_secs(8)) {
         store::AppLock::Busy => {
             eprintln!("[kura] 같은 지갑 폴더를 쓰는 Kura 가 이미 떠 있어요 — 이 실행은 끝냅니다");
@@ -138,34 +91,30 @@ pub fn run() {
         .manage(tray::PopoverState::default())
         .manage(update::PendingUpdate::default())
         .setup(|app| {
-            // 언어를 제일 먼저 정한다 — 트레이 메뉴부터 이미 사람이 읽는 글자다.
+            // 트레이 메뉴 문자열 초기화 전에 언어를 결정한다.
             i18n::init();
             tray::build(app.handle())?;
-            // 업데이트가 자동 시작 설정을 지우고 갔는지 확인해 되살린다.
-            // 트레이보다 뒤, 창을 띄우기 전 — 실패해도 앱은 그대로 뜬다.
+            // 패키지 관리자 업데이트로 삭제된 자동 시작 설정을 복구한다.
             autostart::reconcile(app.handle());
-            // Claude Code 등록이 이 설치본을 가리키는지 보고 어긋났으면 고친다. 새 등록은 안 만든다.
+            // 기존 Claude Code 등록 경로가 어긋났으면 현재 번들로 복구한다(신규 등록은 생성하지 않음).
             connect::spawn_heal();
-            // 생존 감시 — 하트비트를 러스트가 찍고, 프론트가 잠든 사이 온 결제 요청에
-            // 창을 깨운다. 트레이가 만들어진 뒤여야 창을 트레이 아래로 배치할 수 있다.
+            // 하트비트 갱신 및 결제 요청 감지 워치독(트레이 생성 후 창 위치 계산이 가능).
             ipc::spawn_watchdog(app.handle());
-            // 입금 기록 — 활성 체인·계정으로 들어온 돈을 계속 찾는다(처음엔 90일 전까지 채운다).
+            // 활성 체인·계정의 온체인 입금 스캔을 시작한다.
             deposits::spawn(app.handle().clone());
-            // 내역의 결말을 체인에서 확인한다 — 불명·되돌려짐·만료된 서명.
+            // 미확정 거래 내역의 온체인 결말 확인 작업을 시작한다.
             confirm::spawn(app.handle().clone());
-            // 평소엔 트레이에만 조용히 상주한다(로그인 자동 시작 때 창이 튀어나오지 않게).
-            // 단 첫 실행은 예외 — 메뉴바 아이콘만 뜨고 아무 일도 없으면 뭘 해야 할지 알 수 없다.
+            // 평소에는 트레이에만 상주하되, 초기 지갑 설정 전에는 팝오버를 표시한다.
             if wallet::needs_setup() {
                 tray::show(app.handle());
             }
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            // 상시 구동: 창 닫기는 종료가 아니라 숨기기 — 백그라운드에서 결제 요청을
-            // 계속 받는다. 완전 종료는 Cmd+Q(ExitRequested는 안 막음) 또는 트레이 메뉴의 "종료".
+            // 팝오버 닫기는 종료 대신 숨기기로 처리해 백그라운드에서 결제 요청을 계속 수신한다.
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 use tauri::Manager;
-                // 큰 창은 정말 닫는다 — 결제 요청은 팝오버가 받는다(appwin.rs 머리).
+                // 별도 앱 창은 실제 닫기를 허용하되 수동 송금 진행 중에는 보류한다.
                 if window.label() == appwin::LABEL {
                     if appwin::busy_sending() {
                         api.prevent_close();
@@ -173,16 +122,12 @@ pub fn run() {
                     return;
                 }
                 api.prevent_close();
-                // 승인 대기 중에도 숨긴다 — 단 「닫아 둠」으로 적어, 감시 스레드가
-                // 도로 띄우지 않고 만료 직전 한 번만 되살린다(tray::hide_by_user).
+                // 승인 대기 중 숨김은 사용자 닫힘으로 기록해 만료 직전까지 재표시를 보류한다.
                 tray::hide_by_user(window.app_handle());
             }
             tauri::WindowEvent::Focused(false) => {
                 use tauri::Manager;
-                // 자리비움 자동 잠금: 설정이 켜져 있으면 세션 키를 소멸.
-                // 창이 둘이 된 뒤로는 **Kura 밖으로 나갔을 때만** — 팝오버에서 큰 창으로
-                // 옮기는 순간에도 팝오버는 blur 를 받는다. 새 창의 Focused(true) 는 blur 직후에 오므로
-                // 잠깐 기다렸다 Kura 창 중 아무도 포커스가 없을 때 잠근다. 메인 스레드를 막지 않게 따로.
+                // 자리비움 잠금: 앱 내 다른 창으로 이동한 경우를 제외하기 위해 짧게 대기 후 포커스를 재확인한다.
                 if settings::read_settings().lock_on_blur {
                     let app = window.app_handle().clone();
                     std::thread::spawn(move || {
@@ -194,8 +139,7 @@ pub fn run() {
                         }
                     });
                 }
-                // 팝오버 자동 숨김. 승인 대기 중이면 tray 쪽에서 걸러 안 숨긴다.
-                // 큰 창은 보통 맥 창이라 다른 앱을 눌러도 그 자리에 있는다.
+                // 팝오버만 blur 시 자동 숨김을 적용한다(승인 대기 중에는 tray 측에서 유지).
                 if window.label() == "main" {
                     tray::on_blur(window);
                 }
@@ -256,10 +200,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
-            // 숨겨진 창을 Dock 아이콘 클릭으로 복원 (macOS applicationShouldHandleReopen).
-            // 도크 아이콘은 유지하기로 했으므로 이 경로도 그대로 살려 둔다 —
-            // 트레이와 함께 팝오버를 띄우는 두 번째 경로.
-            // 큰 창이 떠 있으면 그 창을 앞으로 — 단 승인 대기 중이면 팝오버가 먼저다.
+            // Dock 아이콘 클릭 시 창을 복원한다(승인 대기 중이거나 별도 창이 없으면 팝오버 표시).
             if let tauri::RunEvent::Reopen { .. } = event {
                 if ipc::live_request().is_some() || !appwin::focus_if_open(app) {
                     tray::show(app);
