@@ -235,7 +235,7 @@ export function WalletScreen({
     if (!sendBusy.current) setMode("balance");
   }, [address]);
 
-  // 시작 시 업데이트 확인은 프로세스당 1회만 무음 실행한다.
+  // 시작 시 자동 업데이트 확인은 이 창 인스턴스 마운트당 1회만 무음 실행한다.
   const autoCheckDone = useRef(false);
   const autoCheckWanted = settings?.auto_check_update;
   const { check: checkUpdate } = update;
