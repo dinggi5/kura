@@ -1,0 +1,145 @@
+// Kura CLI 도움말 문자열과 명령줄 인자·옵션 파서.
+// 미정의 옵션과 값 누락을 즉시 거부하고 `--agent` 숫자 옵션을 검증한다.
+
+use std::collections::HashMap;
+
+use kura_mcp::{tf, ts};
+
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const HELP_KO: &str = "\
+Kura — AI 에이전트 전용 로컬 지갑 CLI
+
+사용법:
+  kura status                  지갑 상태와 주소
+  kura balance                 USDC(결제) · ETH(가스) 잔액
+  kura history [--limit N]     최근 거래 내역 (기본 20)
+  kura pay <주소> <금액> [옵션]    결제(송금) 요청 → 지갑 앱에서 비번 승인
+       --token USDC|ETH        토큰 (기본 USDC)
+       --memo \"사유\"            승인 팝업에 보일 결제 사유
+       --agent N               받는 쪽 ERC-8004 번호 (등록 지갑과 대조)
+  kura fetch <URL> [옵션]       x402 유료 리소스를 결제하고 가져온다
+       --method POST           HTTP method (기본 GET — GET·POST·PUT·PATCH·DELETE)
+       --data '{\"q\":\"…\"}'      보낼 JSON 객체 (결제 재요청에도 같은 값이 실려요)
+       --memo \"사유\"            승인 팝업에 보일 결제 사유
+       --agent N               판매자 ERC-8004 번호 (등록 지갑·도메인과 대조)
+
+전역 옵션:
+  --json        기계가 읽는 JSON 으로 출력 (스크립트용)
+  -h, --help    이 도움말
+  -V, --version 버전
+
+보안: 비밀번호는 절대 CLI 로 받지 않습니다. 결제는 기본값으로 지갑 앱이 팝업으로 사람 승인을
+받아야 실행되고(최대 5분 대기; 앱에서 자율 결제를 켠 경우만 그 한도 안에서 자동 승인),
+단일/일일 한도·긴급잠금·신뢰 주소는 앱이 강제합니다.";
+
+const HELP_EN: &str = "\
+Kura — a local wallet CLI for AI agents
+
+Usage:
+  kura status                     wallet state and address
+  kura balance                    USDC (payments) and ETH (gas) balances
+  kura history [--limit N]        recent transactions (default 20)
+  kura pay <address> <amount>     ask to pay → approve with your password in the app
+       --token USDC|ETH           token (USDC by default)
+       --memo \"reason\"            what the payment is for, shown in the approval window
+       --agent N                  recipient's ERC-8004 number (compared with the registered wallet)
+  kura fetch <URL> [options]      pay for an x402 resource and fetch it
+       --method POST              HTTP method (GET by default — GET, POST, PUT, PATCH, DELETE)
+       --data '{\"q\":\"…\"}'         JSON object to send (the paid retry sends the same)
+       --memo \"reason\"            what the payment is for, shown in the approval window
+       --agent N                  seller's ERC-8004 number (compared with the registered wallet/domain)
+
+Global options:
+  --json        machine-readable JSON output (for scripts)
+  -h, --help    this help
+  -V, --version version
+
+Security: this CLI never takes your password. By default a payment only goes out after you
+approve it in the wallet app (it waits up to 5 minutes; automatic approval happens only within
+the limit you set if you turned autopay on), and the app enforces the per-payment and daily
+limits, the emergency lock, and trusted addresses.";
+
+/// 현재 언어에 맞는 도움말 문자열을 반환한다.
+pub(crate) fn help() -> &'static str {
+    ts!(HELP_KO, HELP_EN)
+}
+
+/// 파싱된 CLI 인자.
+pub(crate) struct Cli {
+    pub(crate) json: bool,
+    pub(crate) positionals: Vec<String>,
+    pub(crate) opts: HashMap<String, String>,
+}
+
+/// 값을 받는 옵션 목록(`--key value` 또는 `--key=value`).
+const VALUE_OPTS: [&str; 6] = ["token", "memo", "limit", "agent", "method", "data"];
+
+pub(crate) enum Parsed {
+    Run(Cli),
+    Help,
+    Version,
+    Error(String),
+}
+
+/// 명령줄 인자를 파싱한다(`-h`/`--help`·`-V`/`--version` 즉시 처리, 미정의 옵션 거부).
+pub(crate) fn parse(args: &[String]) -> Parsed {
+    let mut cli = Cli {
+        json: false,
+        positionals: Vec::new(),
+        opts: HashMap::new(),
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        match a.as_str() {
+            "-h" | "--help" => return Parsed::Help,
+            "-V" | "--version" => return Parsed::Version,
+            "--json" => cli.json = true,
+            _ if a.starts_with("--") => {
+                let body = &a[2..];
+                if let Some((k, v)) = body.split_once('=') {
+                    if !VALUE_OPTS.contains(&k) {
+                        return Parsed::Error(tf!(
+                            "알 수 없는 옵션: --{k}",
+                            "Unknown option: --{k}"
+                        ));
+                    }
+                    cli.opts.insert(k.to_string(), v.to_string());
+                } else if VALUE_OPTS.contains(&body) {
+                    // `--`로 시작하는 다음 토큰은 값 누락으로 거부한다(`--key=값` 형식 사용).
+                    match args.get(i + 1) {
+                        Some(v) if !v.starts_with("--") => {
+                            cli.opts.insert(body.to_string(), v.clone());
+                            i += 1;
+                        }
+                        _ => {
+                            return Parsed::Error(tf!(
+                                "--{body} 에 값이 필요해요 (값이 --로 시작하면 --{body}=값 형태로 주세요)",
+                                "--{body} needs a value (if the value starts with --, write it as --{body}=value)"
+                            ))
+                        }
+                    }
+                } else {
+                    return Parsed::Error(tf!("알 수 없는 옵션: {a}", "Unknown option: {a}"));
+                }
+            }
+            _ => cli.positionals.push(a.clone()),
+        }
+        i += 1;
+    }
+    Parsed::Run(cli)
+}
+
+/// `--agent` 옵션을 정수로 파싱한다(오타가 미조회로 묻히지 않도록 즉시 오류 반환).
+pub(crate) fn agent_opt(cli: &Cli) -> Result<Option<u64>, String> {
+    match cli.opts.get("agent") {
+        Some(v) => Ok(Some(v.trim().parse::<u64>().map_err(|_| {
+            tf!(
+                "--agent 는 숫자여야 해요: {v:?}",
+                "--agent must be a number: {v:?}"
+            )
+        })?)),
+        None => Ok(None),
+    }
+}
