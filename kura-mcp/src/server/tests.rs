@@ -232,6 +232,8 @@ fn x402_guidance_covers_content_and_canceled_authorizations() {
     let instructions = server.get_info().instructions.unwrap();
     for text in [description("x402_fetch"), instructions.as_str()] {
         assert!(text.contains("settlement_unverified"));
+        assert!(text.contains("settlement_pending"));
+        assert!(text.contains("non-2xx") && text.contains("settlement_tx"));
         assert!(text.contains("Never automatically pay again"));
         assert!(!text.contains("without content"));
     }
@@ -241,68 +243,98 @@ fn x402_guidance_covers_content_and_canceled_authorizations() {
 }
 
 #[test]
-fn unverified_result_retains_image_files_and_agent() {
+fn unverified_and_pending_results_retain_image_files_and_agent() {
     use kura_mcp::erc8004::AgentTrust;
     use kura_mcp::fetch::{FetchedBody, InlineImage};
     use kura_mcp::flow::{X402Outcome, X402Result};
     use kura_mcp::x402::SettlementEvidence;
     use serde_json::{json, Value};
 
-    let outcome = X402Outcome::Paid {
-        notice: "partial response".into(),
-        http_status: 200,
-        evidence: SettlementEvidence::Unverified,
-        amount: "0.01".into(),
-        pay_to: "0xabc".into(),
-        resource: "https://example.com".into(),
-        settlement: String::new(),
-        settlement_tx: String::new(),
-        settlement_explorer: String::new(),
-        body: FetchedBody {
-            text: "preview".into(),
-            content_type: "image/png".into(),
-            saved_file: "preview.png".into(),
-            saving_file: "image.png".into(),
-            image: Some(InlineImage {
-                mime: "image/png".into(),
-                data: vec![1, 2, 3],
+    let tx = format!("0x{}", "ab".repeat(32));
+    for (http_status, evidence, status, hash) in [
+        (
+            200,
+            SettlementEvidence::Unverified,
+            "settlement_unverified",
+            "",
+        ),
+        (
+            200,
+            SettlementEvidence::Pending { tx: tx.clone() },
+            "settlement_pending",
+            tx.as_str(),
+        ),
+        (
+            402,
+            SettlementEvidence::Pending { tx: tx.clone() },
+            "settlement_pending",
+            tx.as_str(),
+        ),
+    ] {
+        let link = if hash.is_empty() {
+            String::new()
+        } else {
+            format!("https://sepolia.basescan.org/tx/{hash}")
+        };
+        let outcome = X402Outcome::Paid {
+            notice: "partial response".into(),
+            http_status,
+            evidence,
+            amount: "0.01".into(),
+            pay_to: "0xabc".into(),
+            resource: "https://example.com".into(),
+            settlement: String::new(),
+            settlement_tx: hash.into(),
+            settlement_explorer: link.clone(),
+            body: FetchedBody {
+                text: "preview".into(),
+                content_type: "image/png".into(),
+                saved_file: "preview.png".into(),
+                saving_file: "image.png".into(),
+                image: Some(InlineImage {
+                    mime: "image/png".into(),
+                    data: vec![1, 2, 3],
+                }),
+                ..Default::default()
+            },
+        };
+        let result = super::x402_result(X402Result {
+            outcome,
+            agent: Some(AgentTrust {
+                agent_id: 42,
+                chain_id: 84532,
+                registered: true,
+                wallet: "0xabc".into(),
+                wallet_check: "match".into(),
+                uri_domain: "example.com".into(),
+                resource_domain: "example.com".into(),
+                domain_check: "match".into(),
+                feedback_clients: None,
             }),
-            ..Default::default()
-        },
-    };
-    let result = super::x402_result(X402Result {
-        outcome,
-        agent: Some(AgentTrust {
-            agent_id: 42,
-            chain_id: 84532,
-            registered: true,
-            wallet: "0xabc".into(),
-            wallet_check: "match".into(),
-            uri_domain: "example.com".into(),
-            resource_domain: "example.com".into(),
-            domain_check: "match".into(),
-            feedback_clients: None,
-        }),
-        agent_note: "lookup note".into(),
-    })
-    .unwrap();
-    let content = json!(result.content);
-    let body: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(body["payment"], "unknown");
-    assert_eq!(body["status"], "settlement_unverified");
-    assert_eq!(body["paid"], true);
-    assert_eq!(body["body"], "preview");
-    assert_eq!(body["content_type"], "image/png");
-    assert_eq!(body["saved_file"], "preview.png");
-    assert_eq!(body["saving_file"], "image.png");
-    assert_eq!(body["agent"]["agent_id"], 42);
-    assert_eq!(body["agent_caution"], super::CAUTION);
-    assert_eq!(body["agent_lookup_note"], "lookup note");
-    assert!(body["notice"]
-        .as_str()
-        .unwrap()
-        .starts_with("partial response\n"));
-    assert_eq!(content[1]["type"], "image");
-    assert_eq!(content[1]["mimeType"], "image/png");
-    assert_eq!(content[1]["data"], "AQID");
+            agent_note: "lookup note".into(),
+        })
+        .unwrap();
+        let content = json!(result.content);
+        let body: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(body["payment"], "unknown");
+        assert_eq!(body["status"], status);
+        assert_eq!(body["http_status"], http_status);
+        assert_eq!(body["settlement_tx"], hash);
+        assert_eq!(body["settlement_explorer"], link);
+        assert_eq!(body["paid"], true);
+        assert_eq!(body["body"], "preview");
+        assert_eq!(body["content_type"], "image/png");
+        assert_eq!(body["saved_file"], "preview.png");
+        assert_eq!(body["saving_file"], "image.png");
+        assert_eq!(body["agent"]["agent_id"], 42);
+        assert_eq!(body["agent_caution"], super::CAUTION);
+        assert_eq!(body["agent_lookup_note"], "lookup note");
+        assert!(body["notice"]
+            .as_str()
+            .unwrap()
+            .starts_with("partial response\n"));
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["mimeType"], "image/png");
+        assert_eq!(content[1]["data"], "AQID");
+    }
 }

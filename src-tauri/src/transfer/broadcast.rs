@@ -134,7 +134,7 @@ pub(crate) async fn broadcast(
                 .is_err()
     };
     broadcast_via(&effective_rpc(), signer, tx, &journal.token, blocked, |h| {
-        journal.signed(h)
+        journal.signed(&signer.address().to_string(), h)
     })
     .await
 }
@@ -173,12 +173,13 @@ impl<'a> Journal<'a> {
     }
 
     /// 제출 전 선기록을 수행한다. false 를 반환하면 호출자는 제출을 중단해야 한다.
-    fn signed(&self, hash: &str) -> bool {
+    fn signed(&self, from: &str, hash: &str) -> bool {
         let Some(reservation) = self.reservation else {
             return true;
         };
         // 디스크 동기화 실패(InPlace)여도 파일에 기록된 id 를 보관해 `finish("failed")` 로 정리한다.
         let (id, ok) = match crate::history::log_pending(
+            from,
             &self.token,
             &self.to,
             &self.amt,

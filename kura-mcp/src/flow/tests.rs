@@ -146,17 +146,32 @@ fn submission() -> x402::Submission {
     }
 }
 
-/// 판매자 정산 tx는 2xx·성공·유효한 해시 형식일 때만 링크를 생성한다.
+fn expected_payment(amount: &'static str) -> x402::SettlementExpect<'static> {
+    x402::SettlementExpect {
+        protocol_version: 2,
+        chain_id: 84532,
+        payer: "0x1111111111111111111111111111111111111111",
+        amount,
+    }
+}
+
 #[test]
-fn seller_settlement_link_only_for_clean_success() {
+fn seller_settlement_link_tracks_verified_and_pending_only() {
     use SettlementEvidence::*;
     let tx = format!("0x{}", "ab".repeat(32));
     let prefix = "https://basescan.org/tx/";
-    assert_eq!(
-        seller_settlement_link(&Verified { tx: tx.clone() }, prefix),
-        (tx.clone(), format!("{prefix}{tx}"))
-    );
-    for evidence in [Unverified, HttpRejected, Failed { tx }] {
+    for evidence in [Verified { tx: tx.clone() }, Pending { tx: tx.clone() }] {
+        assert_eq!(
+            seller_settlement_link(&evidence, prefix),
+            (tx.clone(), format!("{prefix}{tx}"))
+        );
+    }
+    for evidence in [
+        Unverified,
+        HttpRejected,
+        Failed { tx },
+        Pending { tx: String::new() },
+    ] {
         assert_eq!(
             seller_settlement_link(&evidence, prefix),
             (String::new(), String::new())
@@ -190,10 +205,9 @@ async fn paid_retry_repeats_method_headers_and_body() {
         url: &url,
         request: &request,
         payment_nonce: None,
-        authorizer: None,
+        expect: expected_payment("7000"),
         root_owner: None,
         explorer_prefix: "https://x/tx/",
-        chain_id: 84532,
         amount: "0.007".into(),
         pay_to: "0xabc".into(),
         resource: url.clone(),
@@ -241,10 +255,9 @@ async fn paid_retry_does_not_follow_redirects() {
         url: &url,
         request: &sample_request(),
         payment_nonce: None,
-        authorizer: None,
+        expect: expected_payment("7000"),
         root_owner: None,
         explorer_prefix: "https://x/tx/",
-        chain_id: 84532,
         amount: "0.007".into(),
         pay_to: "0xabc".into(),
         resource: url.clone(),
@@ -288,10 +301,9 @@ async fn paid_response_cut_short_is_not_plain_success() {
                 url: &url,
                 request: &sample_request(),
                 payment_nonce: None,
-                authorizer: None,
+                expect: expected_payment("30000"),
                 root_owner: None,
                 explorer_prefix: "https://x/tx/",
-                chain_id: 84532,
                 amount: "0.03".into(),
                 pay_to: "0xabc".into(),
                 resource: url.clone(),
@@ -420,6 +432,7 @@ fn payment_state_table() {
         ),
         (no_content("unknown"), PAYMENT_UNKNOWN),
         (no_content("someday-new"), PAYMENT_UNKNOWN), // 미정의 사유는 unknown 유지
+        (paid(Pending { tx: tx.clone() }), PAYMENT_UNKNOWN),
         (paid(Verified { tx }), PAYMENT_CONFIRMED),
         (paid(Failed { tx: String::new() }), PAYMENT_UNKNOWN),
         (paid(HttpRejected), PAYMENT_UNKNOWN),
@@ -460,4 +473,46 @@ fn unverified_keeps_both_storage_and_truncation_warnings() {
         .last()
         .unwrap()
         .contains("Do not pay again"));
+}
+
+#[test]
+fn pending_preserves_response_and_warns_in_both_languages() {
+    use crate::i18n::Lang;
+    let tx = format!("0x{}", "ab".repeat(32));
+    for status in [202, 402] {
+        let evidence = SettlementEvidence::Pending { tx: tx.clone() };
+        let (settlement_tx, settlement_explorer) =
+            seller_settlement_link(&evidence, "https://basescan.org/tx/");
+        let out = X402Outcome::Paid {
+            notice: "save warning".into(),
+            http_status: status,
+            evidence,
+            amount: "0.01".into(),
+            pay_to: "0xabc".into(),
+            resource: "https://example.com".into(),
+            settlement: "raw".into(),
+            settlement_tx,
+            settlement_explorer,
+            body: FetchedBody::text("content"),
+        };
+        let result = out.to_json();
+        assert_eq!(result["status"], "settlement_pending");
+        assert_eq!(result["payment"], "unknown");
+        assert_eq!(result["paid"], true);
+        assert_eq!(result["http_status"], status);
+        assert_eq!(result["settlement_tx"], tx);
+        assert_eq!(
+            result["settlement_explorer"],
+            format!("https://basescan.org/tx/{tx}")
+        );
+        assert_eq!(result["body"], "content");
+        for (lang, pending, warning) in [
+            (Lang::Ko, "온체인 정산", "자동으로 재시도하지 마세요"),
+            (Lang::En, "pending on-chain", "Never retry automatically"),
+        ] {
+            let notice = out.notice(lang);
+            assert!(notice.starts_with("save warning\n"));
+            assert!(notice.contains(pending) && notice.contains(warning));
+        }
+    }
 }

@@ -1,6 +1,18 @@
 // x402 프로토콜 파싱·필터링·제출 조립·정산 응답 단위 테스트.
 
 use super::*;
+use serde_json::json;
+
+const V1: SettlementExpect<'static> = SettlementExpect {
+    protocol_version: 1,
+    chain_id: 8453,
+    payer: "0xABCDEF1234567890abcdef1234567890abcdef12",
+    amount: "10000",
+};
+const V2: SettlementExpect<'static> = SettlementExpect {
+    protocol_version: 2,
+    ..V1
+};
 
 /// 유효한 32바이트 tx 해시 형식만 통과시킨다.
 #[test]
@@ -31,10 +43,10 @@ fn settlement_requires_explicit_boolean_success() {
         serde_json::json!({"success": true, "transaction": "0x1"}),
     ] {
         let header = B64.encode(raw.to_string());
-        assert_eq!(classify_settlement(true, &header), Unverified, "{raw}");
+        assert_eq!(classify_settlement(true, &header, &V1), Unverified, "{raw}");
     }
     for header in ["", "%%%", &B64.encode("{"), &B64.encode("null")] {
-        assert_eq!(classify_settlement(true, header), Unverified);
+        assert_eq!(classify_settlement(true, header, &V1), Unverified);
     }
 }
 
@@ -239,7 +251,7 @@ fn settlement_reports_require_http_success() {
         for success in [true, false] {
             let raw = serde_json::json!({"success": success, (key): tx});
             let header = B64.encode(raw.to_string());
-            let evidence = classify_settlement(true, &header);
+            let evidence = classify_settlement(true, &header, &V1);
             let expected = if success {
                 Verified { tx: tx.clone() }
             } else {
@@ -247,10 +259,10 @@ fn settlement_reports_require_http_success() {
             };
             assert_eq!(evidence, expected);
             assert_eq!(evidence.record(), Some((tx.as_str(), success)));
-            assert_eq!(classify_settlement(false, &header), HttpRejected);
+            assert_eq!(classify_settlement(false, &header, &V1), HttpRejected);
         }
     }
-    assert_eq!(classify_settlement(false, ""), HttpRejected);
+    assert_eq!(classify_settlement(false, "", &V1), HttpRejected);
     assert_eq!(HttpRejected.record(), None);
     assert_eq!(Unverified.record(), None);
 }
@@ -262,7 +274,7 @@ fn settlement_failure_keeps_only_valid_hashes() {
         r#"{"success":false,"transaction":"0x1"}"#,
         r#"{"success":false,"txHash":42}"#,
     ] {
-        let evidence = classify_settlement(true, &B64.encode(raw));
+        let evidence = classify_settlement(true, &B64.encode(raw), &V1);
         assert_eq!(evidence, SettlementEvidence::Failed { tx: String::new() });
         assert_eq!(evidence.record(), Some(("", false)));
     }
@@ -311,4 +323,98 @@ fn submission_v2() {
     assert_eq!(v["accepted"]["extra"]["version"], "2");
     assert_eq!(v["payload"]["signature"], "0xabcd");
     assert_eq!(v["payload"]["authorization"]["value"], "10000");
+}
+
+#[test]
+fn settlement_matches_signed_exact_payment() {
+    use SettlementEvidence::*;
+    let tx = format!("0x{}", "ab".repeat(32));
+    let classify = |expect: &SettlementExpect, fields: Value| {
+        let mut receipt = json!({"success":true, "transaction":tx});
+        receipt
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        classify_settlement(true, &B64.encode(receipt.to_string()), expect)
+    };
+    assert_eq!(classify(&V1, json!({})), Verified { tx: tx.clone() });
+    assert_eq!(classify(&V2, json!({})), Unverified);
+    for (chain_id, short, caip, wrong) in [
+        (8453, "base", "eip155:8453", "eip155:84532"),
+        (84532, "base-sepolia", "eip155:84532", "base"),
+    ] {
+        for protocol_version in [1, 2] {
+            let expect = SettlementExpect {
+                protocol_version,
+                chain_id,
+                ..V1
+            };
+            for network in [short, caip] {
+                let fields = json!({"network":network, "payer":V1.payer.to_ascii_lowercase(), "amount":"10000"});
+                assert_eq!(classify(&expect, fields), Verified { tx: tx.clone() });
+            }
+            for fields in [
+                json!({"network":wrong}),
+                json!({"network":null}),
+                json!({"network":chain_id}),
+                json!({"network":""}),
+                json!({"network":caip, "payer":"0xdead"}),
+                json!({"network":caip, "payer":null}),
+                json!({"network":caip, "amount":"10001"}),
+                json!({"network":caip, "amount":"0.01"}),
+                json!({"network":caip, "amount":10000}),
+                json!({"network":caip, "amount":null}),
+                json!({"network":wrong, "success":false}),
+            ] {
+                assert_eq!(classify(&expect, fields.clone()), Unverified, "{fields}");
+            }
+        }
+    }
+}
+
+#[test]
+fn pending_precedes_http_and_success_but_only_links_matching_transactions() {
+    use SettlementEvidence::*;
+    let tx = format!("0x{}", "aB".repeat(32));
+    for http_ok in [true, false] {
+        let classify = |raw: Value| classify_settlement(http_ok, &B64.encode(raw.to_string()), &V2);
+        for key in ["transaction", "txHash"] {
+            for success in [true, false] {
+                let evidence = classify(json!({
+                    "success":success, "errorReason":"settlement_pending", (key):tx,
+                    "network":"eip155:8453", "payer":V2.payer, "amount":V2.amount
+                }));
+                assert_eq!(evidence, Pending { tx: tx.clone() });
+                assert_eq!(evidence.record(), None);
+            }
+        }
+        for mut raw in [
+            json!({"network":"base"}),
+            json!({"network":"base","transaction":"0x1"}),
+            json!({"transaction":tx}),
+            json!({"network":"base-sepolia","transaction":tx}),
+            json!({"network":"base","transaction":tx,"payer":"0xdead"}),
+            json!({"network":"base","transaction":tx,"amount":"9"}),
+        ] {
+            raw["errorReason"] = json!("settlement_pending");
+            assert_eq!(classify(raw), Pending { tx: String::new() });
+        }
+        let other = classify(json!({
+            "success":false, "transaction":tx, "network":"base", "errorReason":"SETTLEMENT_PENDING"
+        }));
+        assert_eq!(
+            other,
+            if http_ok {
+                Failed { tx: tx.clone() }
+            } else {
+                HttpRejected
+            }
+        );
+        for raw in ["%%%", &B64.encode("{")] {
+            assert_eq!(
+                classify_settlement(http_ok, raw, &V2),
+                if http_ok { Unverified } else { HttpRejected }
+            );
+        }
+    }
 }

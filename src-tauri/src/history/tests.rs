@@ -23,7 +23,6 @@ const SCOPE: Scope<'static> = Scope {
 fn apply_settlements_in(
     inbox: &Path,
     indices: &[u32],
-    incomplete: bool,
     path_for: impl Fn(u32) -> Result<PathBuf, String>,
 ) -> u32 {
     let accounts = indices
@@ -38,7 +37,7 @@ fn apply_settlements_in(
         inbox,
         &inbox.with_file_name("x402_pending.json"),
         &mut Retry::default(),
-        || (accounts, incomplete),
+        || accounts,
         path_for,
     )
 }
@@ -693,7 +692,7 @@ fn claimed_files(dir: &std::path::Path) -> Vec<PathBuf> {
         .collect()
 }
 
-// 계정 열거 실패·경로 계산 실패·본 파일 손상 시 미매칭 정산의 소비 파일을 보존해 다음 폴링에서 복구한다.
+// 계정 내역을 다시 읽을 수 있을 때까지 미매칭 정산을 대기 목록에 보관한다.
 #[test]
 fn settlements_preserved_when_scan_incomplete_or_unreadable() {
     let dir = std::env::temp_dir().join(format!("kura-settle-incomplete-{}", std::process::id()));
@@ -707,14 +706,15 @@ fn settlements_preserved_when_scan_incomplete_or_unreadable() {
     s1.status = "signed".into();
     record_at(&h1, s1, 10).unwrap();
 
-    // 비활성 계정 열거 실패 시 미매칭 정산이 남으면 소비 파일을 유지한다.
+    let pending = dir.join("x402_pending.json");
     fs::write(&sp, r#"[{"nonce":"0xN1","tx":"0xTX1","success":true}]"#).unwrap();
-    let applied = apply_settlements_in(&sp, &[0], true, |i| Ok(dir.join(format!("h-{i}.json"))));
+    let applied = apply_settlements_in(&sp, &[0], |i| Ok(dir.join(format!("h-{i}.json"))));
     assert_eq!(applied, 0);
-    assert_eq!(claimed_files(&dir).len(), 1);
+    assert!(claimed_files(&dir).is_empty());
+    assert_eq!(PendingStore::load(&pending).unwrap().entries.len(), 1);
 
-    // 계정 열거가 복구되면 남겨 둔 소비 파일을 이어서 반영하고 삭제한다.
-    let applied = apply_settlements_in(&sp, &[0, 1], false, |i| Ok(dir.join(format!("h-{i}.json"))));
+    // 계정을 다시 읽을 수 있으면 대기 중인 정산을 반영한다.
+    let applied = apply_settlements_in(&sp, &[0, 1], |i| Ok(dir.join(format!("h-{i}.json"))));
     assert_eq!(applied, 1);
     assert!(claimed_files(&dir).is_empty());
     let list1 = read_history_at(&h1);
@@ -723,12 +723,11 @@ fn settlements_preserved_when_scan_incomplete_or_unreadable() {
         ("settled", "0xTX1")
     );
 
-    // 경로 계산 실패 시 미매칭 정산이 남으면 소비 파일을 유지한다.
     let mut s2 = entry("0xN2");
     s2.status = "signed".into();
     record_at(&h1, s2, 10).unwrap();
     fs::write(&sp, r#"[{"nonce":"0xN2","tx":"0xTX2","success":true}]"#).unwrap();
-    let applied = apply_settlements_in(&sp, &[0, 1], false, |i| {
+    let applied = apply_settlements_in(&sp, &[0, 1], |i| {
         if i == 1 {
             Err("path error".into())
         } else {
@@ -736,13 +735,14 @@ fn settlements_preserved_when_scan_incomplete_or_unreadable() {
         }
     });
     assert_eq!(applied, 0);
-    assert_eq!(claimed_files(&dir).len(), 1);
+    assert!(claimed_files(&dir).is_empty());
+    assert_eq!(PendingStore::load(&pending).unwrap().entries.len(), 1);
 
-    // 본 파일이 손상(Unreadable)이면 다른 계정에서 매칭되더라도 소비 파일을 유지한다.
     fs::write(&h0, "[{ 손상").unwrap();
-    let applied = apply_settlements_in(&sp, &[0, 1], false, |i| Ok(dir.join(format!("h-{i}.json"))));
+    let applied = apply_settlements_in(&sp, &[0, 1], |i| Ok(dir.join(format!("h-{i}.json"))));
     assert_eq!(applied, 1);
-    assert_eq!(claimed_files(&dir).len(), 1);
+    assert!(claimed_files(&dir).is_empty());
+    assert!(!pending.exists());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -756,7 +756,7 @@ fn unmatched_settlements_retained_when_all_accounts_scanned() {
     record_at(&dir.join("h-0.json"), entry("0xa"), 10).unwrap();
     record_at(&dir.join("h-1.json"), entry("0xb"), 10).unwrap();
     fs::write(&sp, r#"[{"nonce":"0xGHOST","tx":"0xTX","success":true}]"#).unwrap();
-    let applied = apply_settlements_in(&sp, &[0, 1], false, |i| Ok(dir.join(format!("h-{i}.json"))));
+    let applied = apply_settlements_in(&sp, &[0, 1], |i| Ok(dir.join(format!("h-{i}.json"))));
     assert_eq!(applied, 0);
     assert!(claimed_files(&dir).is_empty());
     assert!(!sp.exists());
@@ -766,9 +766,8 @@ fn unmatched_settlements_retained_when_all_accounts_scanned() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// 계정 열거가 실패했더라도 활성 계정에서 모든 정산이 매칭되면 소비 파일을 정상 삭제한다.
 #[test]
-fn settlements_dropped_when_active_matches_all_despite_incomplete_scan() {
+fn settlements_consumed_when_active_matches_all() {
     let dir = std::env::temp_dir().join(format!("kura-settle-active-hit-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -778,7 +777,7 @@ fn settlements_dropped_when_active_matches_all_despite_incomplete_scan() {
     s0.status = "signed".into();
     record_at(&h0, s0, 10).unwrap();
     fs::write(&sp, r#"[{"nonce":"0xN0","tx":"0xTX0","success":true}]"#).unwrap();
-    let applied = apply_settlements_in(&sp, &[0], true, |i| Ok(dir.join(format!("h-{i}.json"))));
+    let applied = apply_settlements_in(&sp, &[0], |i| Ok(dir.join(format!("h-{i}.json"))));
     assert_eq!(applied, 1);
     assert!(claimed_files(&dir).is_empty());
     let list0 = read_history_at(&h0);
@@ -901,7 +900,7 @@ fn get_history_redacts_leaked_url_in_detail() {
     assert_eq!(out[0].detail, "RPC 연결 실패: [RPC]");
 }
 
-// 본 내역 파일 저장(`write_json`)이 실패하면 반영 건수를 증가시키지 않고 정산 파일을 보존한다.
+// 내역 쓰기에 실패한 정산은 다음에 다시 반영할 수 있도록 보관한다.
 #[test]
 fn settlement_write_failure_does_not_increment_applied_count() {
     let dir = std::env::temp_dir().join(format!("kura-settle-wf-{}", std::process::id()));
@@ -929,17 +928,14 @@ fn settlement_write_failure_does_not_increment_applied_count() {
     .unwrap();
 
     crate::store::fault::fail_next_atomic();
-    let applied = apply_settlements_in(&settle_path, &[0], false, |_| Ok(hist.clone()));
+    let applied = apply_settlements_in(&settle_path, &[0], |_| Ok(hist.clone()));
 
     assert_eq!(applied, 0, "쓰기 실패 시 반영 건수를 올리면 안 된다");
-    let claimed_left = fs::read_dir(&dir)
-        .unwrap()
-        .flatten()
-        .any(|e| e.file_name().to_string_lossy().contains(".claimed."));
-    assert!(claimed_left, "쓰기 실패 시 정산 파일을 보존해야 한다");
+    assert!(claimed_files(&dir).is_empty());
+    let store = PendingStore::load(&dir.join("x402_pending.json")).unwrap();
+    assert_eq!(store.entries[0].nonce, "0xnonce-wf");
 
-    // 다음 시도에서 저장이 성공하면 정상 반영(1건)되고 정산 파일이 정리된다.
-    let applied2 = apply_settlements_in(&settle_path, &[0], false, |_| Ok(hist.clone()));
+    let applied2 = apply_settlements_in(&settle_path, &[0], |_| Ok(hist.clone()));
     assert_eq!(applied2, 1);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -966,7 +962,7 @@ fn run_scan(dir: &Path, retry: &mut Retry, accounts: Vec<crate::policy::Account>
         &dir.join("x402_settlements.json"),
         &dir.join("x402_pending.json"),
         retry,
-        || (accounts, false),
+        || accounts,
         |i| Ok(dir.join(format!("h-{i}.json"))),
     )
 }
@@ -1229,7 +1225,7 @@ async fn chain_switch_and_inbox_lock_preserve_both_batches() {
     let inbox = dir.0.join("x402_settlements-8453.json");
     let pending = dir.0.join("x402_pending-8453.json");
     let sepolia = dir.0.join("x402_pending.json");
-    let tick = |chain| with_pinned_chain(chain, async { apply_x402_settlements() });
+    let tick = |chain| with_pinned_chain(chain, async { apply_inbox() });
     let lock = fs::File::create(inbox.with_extension("lock")).unwrap();
     lock.lock().unwrap();
     fs::write(&inbox, r#"[{"nonce":"N","tx":"main","success":true}]"#).unwrap();
@@ -1283,4 +1279,151 @@ fn idle_skips_account_scan_but_claimed_replay_bypasses_it() {
     let entries = PendingStore::load(&pending).unwrap().entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].first_seen, seen);
+}
+
+#[test]
+fn corrupt_pending_is_quarantined_before_applying_new_reports() {
+    let dir = crate::store::test_dir::use_temp("corrupt-pending");
+    let pending = dir.0.join("x402_pending.json");
+    let hot = dir.0.join("h-0.json");
+    record_at(&hot, signed("N", "A", "A"), 10).unwrap();
+    fs::write(&pending, b"{broken").unwrap();
+    fs::write(
+        dir.0.join("x402_settlements.json"),
+        r#"[{"nonce":"N","tx":"TX","success":true},{"nonce":"other","tx":"Y","success":false}]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        run_scan(&dir.0, &mut Retry::default(), vec![account(0, "A")]),
+        1
+    );
+    let row = read_history_at(&hot).remove(0);
+    assert_eq!(
+        (row.status.as_str(), row.settle_tx.as_str()),
+        ("settled", "TX")
+    );
+    assert!(!row.checked);
+    assert!(claimed_files(&dir.0).is_empty());
+    let saved = PendingStore::load(&pending).unwrap();
+    assert_eq!(saved.entries.len(), 1);
+    assert_eq!(saved.entries[0].nonce, "other");
+    let broken = fs::read_dir(&dir.0)
+        .unwrap()
+        .flatten()
+        .find(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("x402_pending.broken.")
+        })
+        .unwrap();
+    assert_eq!(fs::read(broken.path()).unwrap(), b"{broken");
+
+    let main = dir.0.join("x402_pending-8453.json");
+    for body in ["{one", "{two"] {
+        fs::write(&main, body).unwrap();
+        assert!(PendingStore::load_or_quarantine(&main, 123)
+            .unwrap()
+            .entries
+            .is_empty());
+    }
+    let mut files: Vec<_> = fs::read_dir(&dir.0)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("x402_pending-8453.broken.123.")
+        })
+        .map(|e| fs::read_to_string(e.path()).unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["{one", "{two"]);
+}
+
+#[test]
+fn incompatible_or_unreadable_store_preserves_claims_and_throttles() {
+    use super::pending::PendingLoadError;
+    for io in [false, true] {
+        let dir = crate::store::test_dir::use_temp("pending-unavailable");
+        let pending = dir.0.join("x402_pending.json");
+        let inbox = dir.0.join("x402_settlements.json");
+        let future = r#"{"v":300,"entries":{"new":[]}}"#;
+        let error = if io {
+            fs::create_dir(&pending).unwrap();
+            PendingLoadError::Io
+        } else {
+            fs::write(&pending, future).unwrap();
+            PendingLoadError::UnsupportedVersion
+        };
+        assert_eq!(PendingStore::load(&pending).err(), Some(error));
+        fs::write(&inbox, r#"[{"nonce":"N","tx":"TX","success":true}]"#).unwrap();
+        record_at(&dir.0.join("h-0.json"), signed("N", "A", "A"), 10).unwrap();
+        let mut retry = Retry::default();
+        for _ in 0..2 {
+            assert_eq!(
+                scan(&inbox, &pending, &mut retry, || panic!(), |_| panic!()),
+                0
+            );
+            assert!(retry.blocked && retry.idle(&pending, now_secs()));
+            assert_eq!(claimed_files(&dir.0).len(), 1);
+        }
+        if io {
+            fs::remove_dir(&pending).unwrap();
+        } else {
+            assert_eq!(fs::read_to_string(&pending).unwrap(), future);
+            fs::remove_file(&pending).unwrap();
+        }
+        assert_eq!(run_scan(&dir.0, &mut retry, vec![account(0, "A")]), 1);
+        assert!(claimed_files(&dir.0).is_empty());
+    }
+}
+
+#[test]
+fn corrupt_inactive_history_cannot_bypass_pending_cap_or_idle_retry() {
+    let dir = crate::store::test_dir::use_temp("pending-inactive");
+    let pending = dir.0.join("x402_pending.json");
+    let inbox = dir.0.join("x402_settlements.json");
+    let inactive = dir.0.join("h-1.json");
+    fs::write(&inactive, "{").unwrap();
+    record_at(&dir.0.join("h-0.json"), signed("0000", "A", "A"), 10).unwrap();
+    let mut retry = Retry::default();
+    let accounts = || vec![account(0, "A"), account(1, "B")];
+    for batch in 0..3 {
+        let reports: Vec<_> = (0..400)
+            .map(|i| Settlement {
+                nonce: format!("{:04}", batch * 400 + i),
+                tx: "TX".into(),
+                success: true,
+                ..Default::default()
+            })
+            .collect();
+        write_json(inbox.clone(), &reports).unwrap();
+        assert_eq!(
+            run_scan(&dir.0, &mut retry, accounts()),
+            u32::from(batch == 0)
+        );
+        assert!(claimed_files(&dir.0).is_empty());
+        assert!(retry.idle(&pending, now_secs()));
+        assert_eq!(
+            scan(
+                &inbox,
+                &pending,
+                &mut retry,
+                || panic!("계정 재조회"),
+                |_| panic!()
+            ),
+            0
+        );
+    }
+    let saved = PendingStore::load(&pending).unwrap();
+    assert_eq!(saved.entries.len(), PENDING_MAX_ENTRIES);
+    assert_eq!(saved.entries[0].nonce, "0176");
+    assert_eq!(fs::read_to_string(&inactive).unwrap(), "{");
+    write_json(inactive, &[signed("1199", "B", "A")]).unwrap();
+    assert_eq!(run_scan(&dir.0, &mut retry, accounts()), 1);
+    assert_eq!(
+        PendingStore::load(&pending).unwrap().entries.len(),
+        PENDING_MAX_ENTRIES - 1
+    );
+    assert!(retry.idle(&pending, now_secs()));
 }

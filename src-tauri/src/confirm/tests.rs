@@ -1,8 +1,15 @@
 // 온체인 결말 확인·상태 전이·한도 환불 판정 단위 테스트.
 
 use super::*;
+use scan::RpcBudget;
 
 const HASH: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
+
+fn used_verdict() -> Verdict {
+    Verdict::AuthUsed {
+        tx: Some(HASH.into()),
+    }
+}
 
 fn rec(ts: u64, status: &str, detail: &str) -> HistoryEntry {
     HistoryEntry {
@@ -89,38 +96,38 @@ fn rotation_reaches_every_candidate() {
 #[test]
 fn verdicts_change_only_expected_states() {
     let mut e = rec(0, "unknown", HASH);
-    assert_eq!(apply_verdict(&mut e, Verdict::Mined), (true, false));
+    assert_eq!(apply_verdict(&mut e, &Verdict::Mined), (true, false));
     assert_eq!((e.status.as_str(), e.checked), ("sent", true));
-    assert_eq!(apply_verdict(&mut e, Verdict::Reverted), (false, false));
+    assert_eq!(apply_verdict(&mut e, &Verdict::Reverted), (false, false));
 
     let mut e = rec(0, "sent", HASH);
-    assert_eq!(apply_verdict(&mut e, Verdict::Reverted), (true, true));
+    assert_eq!(apply_verdict(&mut e, &Verdict::Reverted), (true, true));
     assert_eq!(e.status, "reverted");
 
     let mut e = rec(0, "signed", HASH);
-    assert_eq!(apply_verdict(&mut e, Verdict::AuthUsed), (true, false));
+    assert_eq!(apply_verdict(&mut e, &used_verdict()), (true, false));
     assert_eq!(e.status, "settled");
     let mut e = rec(0, "signed", HASH);
-    assert_eq!(apply_verdict(&mut e, Verdict::AuthExpired), (true, true));
+    assert_eq!(apply_verdict(&mut e, &Verdict::AuthExpired), (true, true));
     assert_eq!(e.status, "expired");
 
     let mut e = rec(0, "settle_failed", HASH);
-    assert_eq!(apply_verdict(&mut e, Verdict::AuthUsed), (true, false));
+    assert_eq!(apply_verdict(&mut e, &used_verdict()), (true, false));
     assert_eq!(e.status, "settled");
     let mut e = rec(0, "settle_failed", HASH);
-    assert_eq!(apply_verdict(&mut e, Verdict::AuthExpired), (true, true));
+    assert_eq!(apply_verdict(&mut e, &Verdict::AuthExpired), (true, true));
     assert_eq!(e.status, "expired");
 
     // settled 상태에서 온체인 미사용 확정 시 만료로 전환하고 외부 정산 해시를 지운다.
     let mut e = rec(0, "settled", HASH);
     e.settle_tx = "0xfake".into();
-    assert_eq!(apply_verdict(&mut e, Verdict::AuthExpired), (true, true));
+    assert_eq!(apply_verdict(&mut e, &Verdict::AuthExpired), (true, true));
     assert_eq!((e.status.as_str(), e.settle_tx.as_str()), ("expired", ""));
     let mut e = rec(0, "settled", HASH);
-    assert_eq!(apply_verdict(&mut e, Verdict::AuthUsed), (true, false));
+    assert_eq!(apply_verdict(&mut e, &used_verdict()), (true, false));
     assert!(e.checked && e.status == "settled");
     let mut e = rec(0, "signed", HASH);
-    assert_eq!(apply_verdict(&mut e, Verdict::Mined), (false, false));
+    assert_eq!(apply_verdict(&mut e, &Verdict::Mined), (false, false));
 }
 
 // 당일 미지출 확정 내역만 환불 대상이 되고 키 생성이 올바른지 검증한다.
@@ -298,8 +305,24 @@ async fn only_verified_reservations_refund_after_legacy_ledger_conversion() {
     };
     let retained = reserve(3).await.unwrap();
     let refundable = reserve(1).await.unwrap();
-    log_pending("USDC", "0xabc", "3", HASH, &retained).unwrap();
-    let id = log_signed("USDC", "0xabc", "1", HASH, &refundable).unwrap();
+    assert_eq!(
+        log_pending("", "USDC", "0xabc", "3", HASH, &retained),
+        Err(None)
+    );
+    assert_eq!(
+        log_signed(" ", "USDC", "0xabc", "1", HASH, &refundable),
+        Err(None)
+    );
+    let id = crate::wallet::with_pinned_account(1, async {
+        let path = dir.0.join("wallet.enc");
+        let raw = fs::read(&path).unwrap();
+        fs::write(&path, "{").unwrap();
+        log_pending(&sender, "USDC", "0xabc", "3", HASH, &retained).unwrap();
+        let id = log_signed(&sender, "USDC", "0xabc", "1", HASH, &refundable).unwrap();
+        fs::write(path, raw).unwrap();
+        id
+    })
+    .await;
     drop(permit);
 
     let reload = || ledger::parse_spend_file(&fs::read_to_string(&spend).unwrap(), day).unwrap();
@@ -361,7 +384,12 @@ fn auth_log(sig: B256, block: u64) -> Log {
 #[test]
 fn authorization_log_checks_all_fields_and_inclusive_bounds() {
     let check = |l: &Log| verify_auth_log(l, USDC, OWNER, NONCE, Some((10, 20)));
-    assert_eq!(check(&auth_log(USED, 10)), AuthEvidence::Used);
+    assert_eq!(
+        check(&auth_log(USED, 10)),
+        AuthEvidence::Used {
+            tx: Some(HASH.into())
+        }
+    );
     assert_eq!(check(&auth_log(CANCELED, 20)), AuthEvidence::Canceled);
     let good = auth_log(CANCELED, 12);
     let mut wrong = good.clone();
@@ -402,7 +430,7 @@ fn authorization_log_checks_all_fields_and_inclusive_bounds() {
 
 async fn resolve(
     queue: &Asserter,
-    budget: &mut RpcBudget,
+    budget: &mut RpcBudget<'_>,
     entry: &HistoryEntry,
 ) -> Option<Verdict> {
     let provider = ProviderBuilder::new().connect_mocked_client(queue.clone());
@@ -418,7 +446,7 @@ async fn receipt_needs_success_and_matching_events() {
     let mut entry = rec(1000, "settled", HASH);
     entry.settle_tx = HASH.into();
     for (status, logs, expected) in [
-        ("0x1", vec![auth_log(USED, 500)], Some(Verdict::AuthUsed)),
+        ("0x1", vec![auth_log(USED, 500)], Some(used_verdict())),
         (
             "0x1",
             vec![auth_log(CANCELED, 500)],
@@ -427,7 +455,7 @@ async fn receipt_needs_success_and_matching_events() {
         (
             "0x1",
             vec![auth_log(CANCELED, 500), auth_log(USED, 500)],
-            Some(Verdict::AuthUsed),
+            Some(used_verdict()),
         ),
         ("0x0", vec![auth_log(CANCELED, 500)], None),
         ("0x1", vec![auth_log(CANCELED, 501)], None),
@@ -440,7 +468,10 @@ async fn receipt_needs_success_and_matching_events() {
             "logsBloom":format!("0x{}", "00".repeat(256))
         }));
         q.push_failure_msg("logs unavailable");
-        assert_eq!(resolve(&q, &mut RpcBudget::new(), &entry).await, expected);
+        assert_eq!(
+            resolve(&q, &mut ScanCache::default().budget(1, "rpc"), &entry).await,
+            expected
+        );
         assert_eq!(q.read_q().len(), usize::from(expected.is_some()));
     }
 }
@@ -450,7 +481,7 @@ async fn split_search_requires_complete_cancellation_evidence() {
     let entry = rec(1000, "signed", HASH);
     for (last, expected) in [
         (Some(vec![]), Some(Verdict::AuthCanceled)),
-        (Some(vec![auth_log(USED, 1899)]), Some(Verdict::AuthUsed)),
+        (Some(vec![auth_log(USED, 1899)]), Some(used_verdict())),
         (None, None),
     ] {
         let q = Asserter::new();
@@ -465,7 +496,10 @@ async fn split_search_requires_complete_cancellation_evidence() {
         } else {
             q.push_failure_msg("unavailable");
         }
-        assert_eq!(resolve(&q, &mut RpcBudget::new(), &entry).await, expected);
+        assert_eq!(
+            resolve(&q, &mut ScanCache::default().budget(1, "rpc"), &entry).await,
+            expected
+        );
         assert!(q.read_q().is_empty());
     }
 }
@@ -485,7 +519,7 @@ async fn historical_state_narrows_search_or_defers_without_refund() {
             q.push_failure_msg("historical state unavailable");
         }
         assert_eq!(
-            resolve(&q, &mut RpcBudget::new(), &entry).await,
+            resolve(&q, &mut ScanCache::default().budget(1, "rpc"), &entry).await,
             archive.then_some(Verdict::AuthCanceled)
         );
         assert!(q.read_q().is_empty());
@@ -497,7 +531,10 @@ async fn historical_state_narrows_search_or_defers_without_refund() {
         q.push_success(&Vec::<Log>::new());
         state(&q, true);
         q.push_success(&Vec::<Log>::new());
-        assert_eq!(resolve(&q, &mut RpcBudget::new(), &entry).await, None);
+        assert_eq!(
+            resolve(&q, &mut ScanCache::default().budget(1, "rpc"), &entry).await,
+            None
+        );
         assert!(q.read_q().is_empty());
         assert_eq!(refund_due(&entry, 3000), None);
     }
@@ -506,7 +543,7 @@ async fn historical_state_narrows_search_or_defers_without_refund() {
     let q = Asserter::new();
     state(&q, false);
     assert_eq!(
-        resolve(&q, &mut RpcBudget::new(), &entry).await,
+        resolve(&q, &mut ScanCache::default().budget(1, "rpc"), &entry).await,
         Some(Verdict::AuthExpired)
     );
 }
@@ -515,7 +552,8 @@ async fn historical_state_narrows_search_or_defers_without_refund() {
 async fn rate_limit_and_call_count_stop_extra_queries_across_jobs() {
     let entry = rec(1000, "signed", HASH);
     for limited in [true, false] {
-        let mut budget = RpcBudget::new();
+        let mut cache = ScanCache::default();
+        let mut budget = cache.budget(1, "rpc");
         if limited {
             let q = Asserter::new();
             state(&q, true);
@@ -528,10 +566,7 @@ async fn rate_limit_and_call_count_stop_extra_queries_across_jobs() {
                 let q = Asserter::new();
                 state(&q, true);
                 q.push_success(&[auth_log(USED, 500)]);
-                assert_eq!(
-                    resolve(&q, &mut budget, &entry).await,
-                    Some(Verdict::AuthUsed)
-                );
+                assert_eq!(resolve(&q, &mut budget, &entry).await, Some(used_verdict()));
             }
         }
         let q = Asserter::new();
@@ -570,9 +605,14 @@ async fn canceled_refunds_only_the_same_seed_and_day_once() {
     e.from = accounts[0].address.clone();
     e.reserved_day = day;
     e.spend_owner = Some(owner.to_string());
-    assert_eq!(apply_verdict(&mut e, Verdict::AuthCanceled), (true, true));
+    let verdict = limited_scan(CANCELED, e.from.parse().unwrap()).await;
+    assert_eq!(verdict, Verdict::AuthCanceled);
+    assert_eq!(apply_verdict(&mut e, &verdict), (true, true));
     assert!(e.checked && e.status == "canceled" && e.settle_tx.is_empty());
-    assert_eq!(apply_verdict(&mut e, Verdict::AuthCanceled), (false, false));
+    assert_eq!(
+        apply_verdict(&mut e, &Verdict::AuthCanceled),
+        (false, false)
+    );
     assert_eq!(refund_due(&e, now), Some(day));
     assert_eq!(refund_due(&e, now + 86_400), None);
     let legacy = HistoryEntry {
@@ -605,7 +645,218 @@ async fn elapsed_budget_leaves_receipt_unrequested() {
     let q = Asserter::new();
     state(&q, true);
     q.push_success(&serde_json::Value::Null);
-    let mut budget = RpcBudget::starting_at(tokio::time::Instant::now() - CALL_WAIT);
+    let mut cache = ScanCache::default();
+    let mut budget = cache.budget(1, "rpc");
+    budget.deadline = tokio::time::Instant::now();
     assert_eq!(resolve(&q, &mut budget, &entry).await, None);
     assert_eq!(q.read_q().len(), 1);
+}
+
+struct LimitedRpc {
+    root: alloy::providers::RootProvider,
+    ranges: std::sync::Mutex<Vec<(u64, u64)>>,
+    event: Log,
+}
+
+impl Provider for LimitedRpc {
+    fn root(&self) -> &alloy::providers::RootProvider {
+        &self.root
+    }
+
+    fn get_logs<'a, 'b, 'f>(
+        &'a self,
+        filter: &'b alloy::rpc::types::Filter,
+    ) -> alloy::transports::RpcFut<'f, Vec<Log>>
+    where
+        'a: 'f,
+        'b: 'f,
+        Self: 'f,
+    {
+        Box::pin(async move {
+            let lo = filter.get_from_block().unwrap();
+            let hi = filter.get_to_block().unwrap();
+            self.ranges.lock().unwrap().push((lo, hi));
+            if hi - lo >= 10 {
+                return Err(alloy::transports::TransportErrorKind::custom_str(
+                    "10 block range limit",
+                ));
+            }
+            Ok(if (lo..=hi).contains(&self.event.block_number.unwrap()) {
+                vec![self.event.clone()]
+            } else {
+                vec![]
+            })
+        })
+    }
+}
+
+async fn limited_scan(sig: B256, authorizer: Address) -> Verdict {
+    let queue = Asserter::new();
+    let mut event = auth_log(sig, 999);
+    event.topics_mut()[1] = authorizer.into_word();
+    let provider = LimitedRpc {
+        root: ProviderBuilder::new()
+            .connect_mocked_client(queue.clone())
+            .root()
+            .clone(),
+        ranges: Default::default(),
+        event,
+    };
+    let entry = rec(1000, "signed", HASH);
+    let mut cache = ScanCache::default();
+    let mut next = 399;
+    for tick in 0..20 {
+        state(&queue, true);
+        let head = (1999 + tick * 15, 3000 + tick * 30);
+        let result = authorization::confirm(
+            &provider,
+            &mut cache.budget(1, "limited"),
+            USDC,
+            authorizer,
+            NONCE,
+            head,
+            &entry,
+        )
+        .await;
+        let calls = std::mem::take(&mut *provider.ranges.lock().unwrap());
+        assert!(!calls.is_empty() && calls.len() <= 20);
+        if tick == 0 {
+            assert_eq!(calls[0], (399, 1398));
+        } else {
+            assert_eq!(calls[0], (next, next + 6));
+        }
+        for (lo, hi) in calls {
+            assert_eq!(lo, next);
+            if hi - lo < 10 {
+                next = hi + 1;
+            } else {
+                assert_eq!(tick, 0);
+            }
+        }
+        if let Some(verdict) = result {
+            assert!(tick > 1 && next > 999);
+            if sig == CANCELED {
+                assert_eq!(next, 1900);
+            }
+            assert!(cache
+                .budget(1, "limited")
+                .resume((1, USDC, authorizer, NONCE))
+                .is_none());
+            assert_eq!(*cache.budget(1, "other").chunk, 1000);
+            assert_eq!(*cache.budget(2, "limited").chunk, 1000);
+            return verdict;
+        }
+    }
+    panic!("로그 조회가 끝나지 않음")
+}
+
+#[tokio::test]
+async fn limited_rpc_resumes_used_log_across_ticks() {
+    assert_eq!(limited_scan(USED, OWNER).await, used_verdict());
+}
+
+#[tokio::test]
+async fn used_log_replaces_failed_or_missing_hash_and_rejects_late_report() {
+    let dir = crate::store::test_dir::use_temp("verified-hash");
+    let root = OWNER.to_string();
+    crate::store::write_json(
+        dir.0.join("wallet.enc"),
+        &serde_json::json!({
+            "version":3, "address":root, "salt":"", "nonce":"", "ciphertext":""
+        }),
+    )
+    .unwrap();
+    let h2 = B256::repeat_byte(0x22);
+    for (status, h1, verified) in [
+        ("settle_failed", HASH, Some(h2)),
+        ("settled", "", Some(h2)),
+        ("settle_failed", HASH, None),
+    ] {
+        let mut e = rec(1000, status, HASH);
+        e.from = root.clone();
+        e.settle_tx = h1.into();
+        let q = Asserter::new();
+        state(&q, true);
+        if !h1.is_empty() {
+            q.push_success(&serde_json::json!({
+                "transactionHash": HASH, "status":"0x0", "logs":[], "blockNumber":"0x1f4",
+                "type":"0x2", "from":OWNER, "gasUsed":"0x1", "cumulativeGasUsed":"0x1",
+                "logsBloom":format!("0x{}", "00".repeat(256))
+            }));
+        }
+        q.push_success(&[Log {
+            transaction_hash: verified,
+            ..auth_log(USED, 501)
+        }]);
+        let verdict = resolve(&q, &mut ScanCache::default().budget(1, "rpc"), &e)
+            .await
+            .unwrap();
+        let hot = dir.0.join(crate::chain::chain_file("history"));
+        crate::store::write_json(hot, &[&e]).unwrap();
+        assert!(crate::history::apply_confirmation(0, &e, verdict).unwrap());
+        let saved = crate::history::read_account_history(0).remove(0);
+        assert!(saved.checked && saved.status == "settled");
+        assert_eq!(
+            saved.settle_tx,
+            verified.map(|h| h.to_string()).unwrap_or_default()
+        );
+        crate::store::write_json(
+            dir.0.join(crate::chain::chain_file("x402_settlements")),
+            &serde_json::json!([{"nonce":HASH, "success":true, "tx":HASH}]),
+        )
+        .unwrap();
+        assert_eq!(crate::history::apply_inbox(), 0);
+        assert_eq!(crate::history::read_account_history(0), [saved]);
+    }
+}
+
+#[test]
+fn scan_cache_bounds_and_expires_unresolved_nonces() {
+    use scan::{Cursor, Phase};
+    let mut cache = ScanCache::default();
+    let key = |n: u64| (1, USDC, OWNER, B256::left_padding_from(&n.to_be_bytes()));
+    let mut budget = cache.budget(1, "rpc");
+    for n in 0..513 {
+        budget.pause(
+            key(n),
+            100,
+            Cursor {
+                phase: Phase::Window,
+                start: 300,
+                next_from_block: 311,
+                end: 500,
+                canceled: true,
+            },
+        );
+    }
+    assert!(budget.resume(key(0)).is_none());
+    cache.prune(100 + LOOKBACK_SECS);
+    let mut budget = cache.budget(1, "rpc");
+    assert!(budget.resume(key(1)).unwrap().canceled);
+    cache.prune(101 + LOOKBACK_SECS);
+    assert!(cache.budget(1, "rpc").resume(key(512)).is_none());
+}
+
+#[tokio::test]
+async fn historical_scan_resumes_after_rate_limit_and_prefers_used() {
+    let mut cache = ScanCache::default();
+    let entry = rec(1000, "signed", HASH);
+    let q = Asserter::new();
+    state(&q, true);
+    q.push_success(&Vec::<Log>::new());
+    q.push_success(&Vec::<Log>::new());
+    state(&q, false);
+    q.push_failure_msg("block range too large");
+    q.push_success(&[auth_log(CANCELED, 1100)]);
+    q.push_failure_msg("429 too many requests");
+    assert_eq!(resolve(&q, &mut cache.budget(1, "rpc"), &entry).await, None);
+    assert!(q.read_q().is_empty());
+
+    state(&q, true);
+    q.push_success(&[auth_log(USED, 1950)]);
+    assert_eq!(
+        resolve(&q, &mut cache.budget(1, "rpc"), &entry).await,
+        Some(used_verdict())
+    );
+    assert!(q.read_q().is_empty());
 }

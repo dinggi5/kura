@@ -66,9 +66,9 @@ pub(super) fn confirm_at(
         .filter(|(_, r)| r.1.as_ref().is_some_and(&same))
         .map(|(i, _)| i)
         .collect();
-    let target = crate::confirm::verdict_status(verdict);
+    let target = crate::confirm::verdict_status(&verdict);
     let already = |e: &HistoryEntry| e.checked && e.status == target;
-    let accepts = |e: &HistoryEntry| crate::confirm::apply_verdict(&mut e.clone(), verdict).0;
+    let accepts = |e: &HistoryEntry| crate::confirm::apply_verdict(&mut e.clone(), &verdict).0;
     let copies: Vec<&HistoryEntry> = hot_hits
         .iter()
         .map(|&i| &list[i])
@@ -79,7 +79,7 @@ pub(super) fn confirm_at(
     }
     let mut hot_changed = false;
     for &i in &hot_hits {
-        hot_changed |= crate::confirm::apply_verdict(&mut list[i], verdict).0;
+        hot_changed |= crate::confirm::apply_verdict(&mut list[i], &verdict).0;
     }
     if hot_changed {
         write_json(path.to_path_buf(), &list)?;
@@ -87,7 +87,7 @@ pub(super) fn confirm_at(
     let mut arch_changed = false;
     for &i in &arch_hits {
         if let Some(e) = rows[i].1.as_mut() {
-            if crate::confirm::apply_verdict(e, verdict).0 {
+            if crate::confirm::apply_verdict(e, &verdict).0 {
                 rows[i].0 = serde_json::to_vec(e).map_err(|e| e.to_string())?;
                 arch_changed = true;
             }
@@ -162,20 +162,29 @@ pub(super) fn apply_settlement(
     ApplyResult::Changed
 }
 
+// 내역 저장에 실패하면 대기 목록을 그대로 다시 저장한다.
 fn apply_reports(
-    pending: &mut Vec<Settlement>,
+    pending: &[Settlement],
     mut apply: impl FnMut(&Settlement) -> ApplyResult,
-) -> u32 {
+) -> (u32, Vec<bool>) {
     let mut hit = 0;
-    pending.retain(|s| match apply(s) {
-        ApplyResult::Unmatched => true,
-        ApplyResult::Changed => {
-            hit += 1;
-            false
-        }
-        ApplyResult::AlreadyApplied | ApplyResult::Conflict => false,
-    });
-    hit
+    let keep = pending
+        .iter()
+        .map(|s| match apply(s) {
+            ApplyResult::Unmatched => true,
+            ApplyResult::Changed => {
+                hit += 1;
+                false
+            }
+            ApplyResult::AlreadyApplied | ApplyResult::Conflict => false,
+        })
+        .collect();
+    (hit, keep)
+}
+
+fn retain_unmatched(pending: &mut Vec<Settlement>, keep: Vec<bool>) {
+    let mut keep = keep.into_iter();
+    pending.retain(|_| keep.next().unwrap());
 }
 
 pub(super) fn settle_in_archive(
@@ -185,7 +194,7 @@ pub(super) fn settle_in_archive(
 ) -> Result<u32, String> {
     let mut rows = read_archive_rows(path)?;
     let mut changed = Vec::new();
-    let hit = apply_reports(pending, |s| {
+    let (hit, keep) = apply_reports(pending, |s| {
         for (i, (_, entry)) in rows.iter_mut().enumerate() {
             let Some(e) = entry else { continue };
             let result = apply_settlement(std::slice::from_mut(e), s, scope);
@@ -209,6 +218,7 @@ pub(super) fn settle_in_archive(
         }
         crate::store::write_atomic(path, &body)?;
     }
+    retain_unmatched(pending, keep);
     Ok(hit)
 }
 
@@ -216,44 +226,45 @@ pub(super) fn apply_settlements_in(
     inbox: &Path,
     path: &PathBuf,
     retry: &mut Retry,
-    accounts: impl FnOnce() -> (Vec<Account>, bool),
+    accounts: impl FnOnce() -> Vec<Account>,
     path_for: impl Fn(u32) -> Result<PathBuf, String>,
 ) -> u32 {
     let now = now_secs();
-    let (incoming, claimed) = claim_settlements(inbox);
-    if claimed.is_empty() && retry.idle(path, now) {
+    let idle = retry.idle(path, now);
+    if idle && retry.blocked && !inbox.exists() {
         return 0;
     }
-    // 실패한 회차는 대기 시간 없이 재시도한다.
-    *retry = Retry::default();
-    let Ok(mut store) = PendingStore::load(path) else {
+    let (incoming, claimed) = claim_settlements(inbox);
+    if idle && claimed.is_empty() {
+        return 0;
+    }
+    retry.begin(path, now);
+    let Ok(mut store) = PendingStore::load_or_quarantine(path, now) else {
+        retry.blocked = true;
+        retry.watch(path.clone());
         return 0;
     };
-    let mut next = Retry::default();
-    next.begin(path, now);
     if claimed.is_empty() && store.entries.is_empty() {
-        next.watch(path.clone());
-        *retry = next;
+        retry.watch(path.clone());
         return 0;
     }
     let previous_len = store.entries.len();
     store.merge(incoming, now);
     let pending = &mut store.entries;
-    let (accounts, mut incomplete) = accounts();
+    let _guard = history_guard();
+    let accounts = accounts();
     let root = accounts
         .iter()
         .find(|a| a.index == 0)
         .map(|a| a.address.as_str())
         .unwrap_or("");
     let mut applied = 0;
-    let mut failed = false;
     let mut archives = Vec::new();
     for account in &accounts {
         if pending.is_empty() {
             break;
         }
         let Ok(hot) = path_for(account.index) else {
-            incomplete = true;
             continue;
         };
         let scope = Scope {
@@ -261,54 +272,54 @@ pub(super) fn apply_settlements_in(
             address: &account.address,
         };
         let archive = history_archive_path(&hot);
-        next.watch(hot.clone());
-        next.watch(archive.clone());
         archives.push((archive, scope));
-        let mut list = match read_history_checked(&hot) {
-            HistoryRead::Loaded(list) => list,
-            HistoryRead::Missing => continue,
-            HistoryRead::Unreadable => {
-                failed = true;
-                continue;
+        if let HistoryRead::Loaded(mut list) = read_history_checked(&hot) {
+            let (hit, keep) = apply_reports(pending, |s| apply_settlement(&mut list, s, scope));
+            if hit == 0 || write_json(hot.clone(), &list).is_ok() {
+                retain_unmatched(pending, keep);
+                applied += hit;
             }
-        };
-        let hit = apply_reports(pending, |s| apply_settlement(&mut list, s, scope));
-        if hit > 0 {
-            if write_json(hot, &list).is_err() {
-                return applied;
-            }
-            applied += hit;
         }
+        retry.watch(hot);
     }
     for (archive, scope) in archives {
         if pending.is_empty() {
             break;
         }
-        match settle_in_archive(&archive, pending, scope) {
-            Ok(hit) => applied += hit,
-            Err(_) => return applied,
+        if let Ok(hit) = settle_in_archive(&archive, pending, scope) {
+            applied += hit;
         }
+        retry.watch(archive);
     }
-    let keep_claimed = failed || (incomplete && !pending.is_empty());
+    drop(_guard);
     // 교체 후 디렉터리 동기화까지 성공해야 원본 묶음을 지울 수 있다.
     let unchanged = claimed.is_empty()
         && previous_len == pending.len()
         && previous_len <= super::pending::PENDING_MAX_ENTRIES;
-    if (unchanged || store.save(path).is_ok()) && !keep_claimed {
+    if unchanged || store.save(path).is_ok() {
         for file in claimed {
             let _ = fs::remove_file(file);
         }
-        next.watch(path.clone());
-        *retry = next;
+    } else {
+        retry.blocked = true;
     }
+    retry.watch(path.clone());
     applied
 }
 
 #[tauri::command]
-pub(crate) fn apply_x402_settlements() -> u32 {
+pub(crate) fn apply_x402_settlements(app: tauri::AppHandle) -> u32 {
+    use tauri::Emitter;
+    let applied = apply_inbox();
+    if applied > 0 {
+        let _ = app.emit("history-changed", ());
+    }
+    applied
+}
+
+pub(crate) fn apply_inbox() -> u32 {
     static RETRY: std::sync::LazyLock<std::sync::Mutex<Retry>> =
         std::sync::LazyLock::new(Default::default);
-    let _guard = history_guard();
     let Ok(dir) = jigap_dir() else { return 0 };
     let chain = active_chain().chain_id;
     let file = |stem| chain_file_name(chain, stem);
@@ -319,12 +330,12 @@ pub(crate) fn apply_x402_settlements() -> u32 {
         &mut retry,
         || {
             let Ok(wallet) = crate::wallet::read_encrypted() else {
-                return (vec![], true);
+                return vec![];
             };
             let mut accounts = wallet.accounts();
             let active = wallet.active_account().index;
             accounts.sort_by_key(|a| a.index != active);
-            (accounts, false)
+            accounts
         },
         |i| Ok(dir.join(account_file_name(&file("history"), i))),
     )

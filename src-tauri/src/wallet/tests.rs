@@ -427,7 +427,7 @@ async fn account_flow_in_temp_home() {
         r#"[{"nonce":"0xnonce1","tx":"0xsettle","success":true}]"#,
     )
     .unwrap();
-    assert_eq!(crate::history::apply_x402_settlements(), 1);
+    assert_eq!(crate::history::apply_inbox(), 1);
     let a1 = fs::read_to_string(dir.join("history-a1.json")).unwrap();
     assert!(
         a1.contains("\"settled\"") && a1.contains("0xsettle"),

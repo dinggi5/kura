@@ -1,81 +1,21 @@
+use super::scan::{Cursor, Phase, RpcBudget, RpcFailure, CHUNK};
 use super::{auth_settled_by, HistoryEntry, Verdict, CALL_WAIT, SIGN_VALID_SECS};
 use crate::chain::IEIP3009;
 use alloy::primitives::{Address, B256};
 use alloy::providers::Provider;
 use alloy::rpc::types::{Filter, Log, TransactionReceipt};
 use alloy::sol_types::SolEvent;
-use std::future::IntoFuture;
-use tokio::time::{timeout, timeout_at, Instant};
+use tokio::time::timeout;
 
 const USED: B256 = IEIP3009::AuthorizationUsed::SIGNATURE_HASH;
 const CANCELED: B256 = IEIP3009::AuthorizationCanceled::SIGNATURE_HASH;
-const CHUNK: u64 = 1_000;
 const MARGIN: u64 = 600;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum AuthEvidence {
-    Used,
+    Used { tx: Option<String> },
     Canceled,
     Inconclusive,
-}
-
-pub(super) struct RpcBudget {
-    remaining: u8,
-    deadline: Instant,
-    rate_limited: bool,
-}
-
-impl RpcBudget {
-    pub(super) fn new() -> Self {
-        Self::starting_at(Instant::now())
-    }
-
-    pub(super) fn starting_at(start: Instant) -> Self {
-        Self {
-            remaining: 20,
-            deadline: start + CALL_WAIT,
-            rate_limited: false,
-        }
-    }
-
-    pub(super) fn note_error(&mut self, error: &str) {
-        let msg = error.to_ascii_lowercase();
-        self.rate_limited |=
-            msg.contains("429") || msg.contains("rate limit") || msg.contains("too many requests");
-    }
-
-    async fn extra<T, E: std::fmt::Display>(
-        &mut self,
-        call: impl IntoFuture<Output = Result<T, E>>,
-    ) -> Result<T, RpcFailure> {
-        if self.rate_limited || self.remaining == 0 || Instant::now() >= self.deadline {
-            return Err(RpcFailure::Stop);
-        }
-        self.remaining -= 1;
-        match timeout_at(self.deadline, call).await {
-            Ok(Ok(value)) => Ok(value),
-            Ok(Err(e)) => {
-                let msg = e.to_string().to_ascii_lowercase();
-                self.note_error(&msg);
-                if !self.rate_limited
-                    && (msg.contains("range")
-                        || msg.contains("too large")
-                        || msg.contains("too many results")
-                        || msg.contains("limit the query"))
-                {
-                    Err(RpcFailure::Range)
-                } else {
-                    Err(RpcFailure::Stop)
-                }
-            }
-            Err(_) => Err(RpcFailure::Stop),
-        }
-    }
-}
-
-enum RpcFailure {
-    Range,
-    Stop,
 }
 
 pub(super) fn verify_auth_log(
@@ -98,7 +38,10 @@ pub(super) fn verify_auth_log(
         return AuthEvidence::Inconclusive;
     }
     match *sig {
-        USED => AuthEvidence::Used,
+        USED => AuthEvidence::Used {
+            // B256의 전체 바이트를 0x 접두사와 64자리 16진수로 기록한다.
+            tx: log.transaction_hash.map(alloy::hex::encode_prefixed),
+        },
         CANCELED => AuthEvidence::Canceled,
         _ => AuthEvidence::Inconclusive,
     }
@@ -115,7 +58,7 @@ impl Authorization {
         let mut result = AuthEvidence::Inconclusive;
         for log in logs {
             match verify_auth_log(log, self.usdc, self.authorizer, self.nonce, Some(range)) {
-                AuthEvidence::Used => return AuthEvidence::Used,
+                used @ AuthEvidence::Used { .. } => return used,
                 AuthEvidence::Canceled => result = AuthEvidence::Canceled,
                 AuthEvidence::Inconclusive => {}
             }
@@ -126,14 +69,12 @@ impl Authorization {
     async fn scan(
         &self,
         provider: &impl Provider,
-        budget: &mut RpcBudget,
-        mut lo: u64,
-        hi: u64,
+        budget: &mut RpcBudget<'_>,
+        cursor: &mut Cursor,
     ) -> Result<AuthEvidence, RpcFailure> {
-        let mut chunk = CHUNK;
-        let mut result = AuthEvidence::Inconclusive;
         loop {
-            let end = lo.saturating_add(chunk - 1).min(hi);
+            let lo = cursor.next_from_block;
+            let end = lo.saturating_add(*budget.chunk - 1).min(cursor.end);
             let filter = Filter::new()
                 .address(self.usdc)
                 .event_signature(vec![USED, CANCELED])
@@ -144,21 +85,25 @@ impl Authorization {
             let logs = match budget.extra(provider.get_logs(&filter)).await {
                 Ok(logs) => logs,
                 Err(RpcFailure::Range) if end > lo => {
-                    chunk = (end - lo).div_ceil(2);
+                    *budget.chunk = (end - lo).div_ceil(2);
                     continue;
                 }
                 Err(e) => return Err(e),
             };
             // 취소를 발견해도 나머지 구간에서 사용 기록이 나오면 환급하지 않는다.
             match self.evidence(&logs, (lo, end)) {
-                AuthEvidence::Used => return Ok(AuthEvidence::Used),
-                AuthEvidence::Canceled => result = AuthEvidence::Canceled,
+                used @ AuthEvidence::Used { .. } => return Ok(used),
+                AuthEvidence::Canceled => cursor.canceled = true,
                 AuthEvidence::Inconclusive => {}
             }
-            if end == hi {
-                return Ok(result);
+            if end == cursor.end {
+                return Ok(if cursor.canceled {
+                    AuthEvidence::Canceled
+                } else {
+                    AuthEvidence::Inconclusive
+                });
             }
-            lo = end + 1;
+            cursor.next_from_block = end + 1;
         }
     }
 
@@ -186,9 +131,10 @@ impl Authorization {
     async fn resolve(
         &self,
         provider: &impl Provider,
-        budget: &mut RpcBudget,
-        (head, ts): (u64, u64),
+        budget: &mut RpcBudget<'_>,
+        head: u64,
         entry: &HistoryEntry,
+        cursor: &mut Cursor,
     ) -> Result<AuthEvidence, RpcFailure> {
         let tx = &entry.settle_tx;
         if let Some(hash) = tx
@@ -204,36 +150,37 @@ impl Authorization {
             }
         }
 
-        // Base 블록 간격을 2초로 추정하고 서명 전후에 여유를 둔다.
-        let signed = head.saturating_sub(ts.saturating_sub(entry.ts) / 2);
-        let start = signed.saturating_sub(MARGIN);
-        let end = signed
-            .saturating_add(SIGN_VALID_SECS / 2 + MARGIN)
-            .min(head);
-        let proof = self.scan(provider, budget, start, end).await?;
-        if proof != AuthEvidence::Inconclusive || (start == 0 && end == head) {
-            return Ok(proof);
+        if cursor.phase == Phase::Window {
+            let proof = self.scan(provider, budget, cursor).await?;
+            if proof != AuthEvidence::Inconclusive || (cursor.end == head && cursor.start == 0) {
+                return Ok(proof);
+            }
+            cursor.phase = Phase::Narrow;
+            cursor.next_from_block = 0;
+            cursor.end = head;
         }
 
         // 취소는 서명 유효 기간 밖에서도 가능하므로 상태가 바뀐 블록을 좁힌다.
-        let contract = IEIP3009::new(self.usdc, provider);
-        let (mut lo, mut hi) = (0, head);
-        while hi - lo >= CHUNK {
-            let mid = lo + (hi - lo) / 2;
-            let state = contract.authorizationState(self.authorizer, self.nonce);
-            if budget.extra(state.call().block(mid.into())).await? {
-                hi = mid;
-            } else {
-                lo = mid + 1;
+        if cursor.phase == Phase::Narrow {
+            let contract = IEIP3009::new(self.usdc, provider);
+            while cursor.end - cursor.next_from_block >= CHUNK {
+                let mid = cursor.next_from_block + (cursor.end - cursor.next_from_block) / 2;
+                let state = contract.authorizationState(self.authorizer, self.nonce);
+                if budget.extra(state.call().block(mid.into())).await? {
+                    cursor.end = mid;
+                } else {
+                    cursor.next_from_block = mid + 1;
+                }
             }
+            cursor.phase = Phase::Historical;
         }
-        self.scan(provider, budget, lo, hi).await
+        self.scan(provider, budget, cursor).await
     }
 }
 
 pub(super) async fn confirm(
     provider: &impl Provider,
-    budget: &mut RpcBudget,
+    budget: &mut RpcBudget<'_>,
     usdc: Address,
     authorizer: Address,
     nonce: B256,
@@ -243,10 +190,14 @@ pub(super) async fn confirm(
     if !auth_settled_by(head.1, entry) {
         return None;
     }
+    let key = (budget.chain_id, usdc, authorizer, nonce);
     let contract = IEIP3009::new(usdc, provider);
     let state = contract.authorizationState(authorizer, nonce);
     match timeout(CALL_WAIT, state.call().block(head.0.into())).await {
-        Ok(Ok(false)) => return Some(Verdict::AuthExpired),
+        Ok(Ok(false)) => {
+            budget.resume(key);
+            return Some(Verdict::AuthExpired);
+        }
         Ok(Ok(true)) => {}
         Ok(Err(e)) => {
             budget.note_error(&e.to_string());
@@ -259,14 +210,33 @@ pub(super) async fn confirm(
         authorizer,
         nonce,
     };
+    let mut cursor = budget
+        .resume(key)
+        .filter(|c| c.end <= head.0)
+        .unwrap_or_else(|| {
+            // Base 블록 간격을 2초로 추정하고 서명 전후에 여유를 둔다.
+            let signed = head.0.saturating_sub(head.1.saturating_sub(entry.ts) / 2);
+            Cursor {
+                phase: Phase::Window,
+                start: signed.saturating_sub(MARGIN),
+                next_from_block: signed.saturating_sub(MARGIN),
+                end: signed
+                    .saturating_add(SIGN_VALID_SECS / 2 + MARGIN)
+                    .min(head.0),
+                canceled: false,
+            }
+        });
     match auth
-        .resolve(provider, budget, head, entry)
+        .resolve(provider, budget, head.0, entry, &mut cursor)
         .await
-        .unwrap_or(AuthEvidence::Inconclusive)
     {
-        AuthEvidence::Used => Some(Verdict::AuthUsed),
-        AuthEvidence::Canceled => Some(Verdict::AuthCanceled),
-        AuthEvidence::Inconclusive => None,
+        Ok(AuthEvidence::Used { tx }) => Some(Verdict::AuthUsed { tx }),
+        Ok(AuthEvidence::Canceled) => Some(Verdict::AuthCanceled),
+        Ok(AuthEvidence::Inconclusive) => None,
+        Err(_) => {
+            budget.pause(key, entry.ts, cursor);
+            None
+        }
     }
 }
 

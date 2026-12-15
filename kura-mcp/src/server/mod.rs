@@ -210,7 +210,9 @@ impl WalletServer {
         (`settlement_tx` and `settlement_explorer`). Kura has not checked it on-chain. A payment of \"none\" \
         means nothing was paid. For \"unknown\", settlement may have occurred. Status settlement_unverified \
         means the server returned a 2xx response with unverified settlement proof. Use the returned content. \
-        Status settlement_failed means the server reported failure or returned a non-2xx response. Status \
+        Status settlement_pending means on-chain settlement is still pending, even on a non-2xx response. \
+        Use any returned content and track `settlement_tx` via `settlement_explorer` when available. \
+        Status settlement_failed means the server reported failure or returned a non-2xx response without a pending report. Status \
         unknown means no reply arrived after sending the signed authorization. Never automatically pay again \
         for \"confirmed\" or \"unknown\", even when content arrived. Tell the user and check wallet history. \
         `paid` is kept for older callers and is simply payment != \"none\". Read `notice` when present, \
@@ -298,7 +300,9 @@ impl ServerHandler for WalletServer {
                  over MCP.\n\n\
                  Never automatically pay again for status unknown or an x402 payment of \"confirmed\" or \
                  \"unknown\", even when content arrived. Status settlement_unverified means the server returned \
-                 content but settlement proof could not be verified. Use that content. Tell the user, show any tx hash, and check \
+                 content but settlement proof could not be verified. Status settlement_pending means on-chain \
+                 settlement is still pending, even on a non-2xx response. Use any returned content. Tell the user, \
+                 show settlement_tx and settlement_explorer when available, and check \
                  get_history. A canceled entry means the x402 authorization was canceled and no money was spent.\n\n\
                  lookup_agent reads an ERC-8004 record on-chain; registration there is permissionless, so a \
                  record is a claim, not proof of safety.\n\n\

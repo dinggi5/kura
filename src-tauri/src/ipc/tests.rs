@@ -769,3 +769,59 @@ fn expired_lease_blocks_approval_and_rejection_before_recording() {
         .is_none());
     assert!(path.exists());
 }
+
+#[test]
+fn lockless_withdrawal_during_sending_restores_previous_attempt() {
+    use crate::finance::{FinanceOp, FINANCE_GATE, TEST_GATE};
+    let _serial = TEST_GATE.blocking_lock();
+    let dir = crate::store::test_dir::use_temp("withdraw-during-sending");
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualApproval).unwrap();
+    for (id, previous) in [
+        ("11", None),
+        (
+            "12",
+            Some(rec("12", crate::policy::ATTEMPT_FAILED, "failed", "")),
+        ),
+        ("13", Some(rec("13", crate::policy::ATTEMPT_HANDED, "", ""))),
+        ("14", None),
+    ] {
+        let mut req = req_created(now_secs());
+        req.id = id.into();
+        req.lease = true;
+        let path = request_path().unwrap();
+        write_json(path.clone(), &req).unwrap();
+        if let Some(record) = &previous {
+            write_attempt(record).unwrap();
+        }
+        let mut wrote = false;
+        let result = approval::begin_approval_with(&permit, &req, |record| {
+            assert!(PaymentSlot::try_acquire(&dir.0).is_err());
+            assert_eq!(record.state, crate::policy::ATTEMPT_SENDING);
+            match id {
+                "13" => put_request("99"),
+                "14" => fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(
+                        std::time::SystemTime::now()
+                            - std::time::Duration::from_secs(crate::policy::REQUEST_LEASE_SECS + 5),
+                    )
+                    .unwrap(),
+                _ => fs::remove_file(&path).unwrap(),
+            }
+            write_attempt(record)?;
+            wrote = true;
+            Ok(())
+        });
+        assert!(wrote && result.is_err());
+        assert!(!approval_in_flight());
+        assert_eq!(
+            crate::policy::read_attempt_at(&dir.0, id).unwrap(),
+            previous
+        );
+        if id == "13" {
+            assert_eq!(read_request().unwrap().id, "99");
+        }
+    }
+}

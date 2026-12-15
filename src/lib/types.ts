@@ -81,10 +81,15 @@ export type HistoryEntry = {
   token: string;
   to: string;
   amount: string;
-  /** "sent" | "settled" | "received" | "signed" | "blocked" | "failed" | "settle_failed" | "unknown" | "reverted" | "expired". */
-  status: string;
-  /** 상태별 부가 값: sent·unknown·reverted·received=tx 해시, blocked·failed=사유, signed·settled·expired=인가 nonce. */
+  /** settled는 판매자 성공 보고 또는 온체인 인가 사용, canceled는 온체인 인가 취소를 뜻한다. */
+  status:
+    | "sent" | "received" | "unknown" | "reverted" | "blocked" | "failed"
+    | "signed" | "settled" | "settle_failed" | "expired" | "canceled";
+  /** signed·settled·settle_failed·expired·canceled는 인가 nonce, blocked·failed는 사유, 나머지는 거래 해시다. */
   detail: string;
+  /** 온체인에서 결과를 확인했을 때만 true다. 판매자 보고만 받은 settled는 미확인 상태다. */
+  checked?: boolean;
+  /** 확인 전에는 판매자가 보고한 정산 해시다. 해시를 모르면 비워 둔다. */
   settle_tx?: string;
 };
 

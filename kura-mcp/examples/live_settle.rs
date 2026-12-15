@@ -126,7 +126,9 @@ async fn main() {
         .get("payment-required")
         .and_then(|v| v.to_str().ok())
         .map(String::from);
-    let evidence = x402::classify_settlement(paid.status().is_success(), &settlement);
+    let expect =
+        x402::SettlementExpect::new(required.version, chain.chain_id, &signed.authorization);
+    let evidence = x402::classify_settlement(paid.status().is_success(), &settlement, &expect);
     if let Some((tx, success)) = evidence.record() {
         match payment::record_settlement(chain.chain_id, &signed.authorization.nonce, tx, success) {
             Ok(()) => println!("  정산 기록됨 → GUI 내역 갱신 대상: tx={tx} success={success}"),
@@ -143,6 +145,12 @@ async fn main() {
 
     match evidence {
         SettlementEvidence::Verified { tx } => println!("판매자가 정산 성공을 보고했습니다. tx={tx}"),
+        SettlementEvidence::Pending { tx } => {
+            eprintln!("온체인 정산이 진행 중입니다. 자동으로 재시도하거나 다시 결제하지 마세요. tx={tx}");
+            if !(200..300).contains(&paid_status) {
+                std::process::exit(1);
+            }
+        }
         SettlementEvidence::Unverified => eprintln!("응답을 받았지만 정산 증빙을 확인하지 못했습니다. 다시 결제하지 말고 지갑 내역을 확인하세요."),
         SettlementEvidence::Failed { .. } | SettlementEvidence::HttpRejected => {
             eprintln!("정산 여부를 확인하지 못했습니다(HTTP {paid_status}). 다시 결제하지 말고 지갑 내역을 확인하세요.");

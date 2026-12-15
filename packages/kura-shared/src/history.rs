@@ -16,16 +16,15 @@ pub struct HistoryEntry {
     pub to: String,
     /// 십진수 금액 문자열.
     pub amount: String,
-    /// 상태 값:
-    /// - `"sent"` | `"settled"` | `"received"`: 온체인 반영 완료
-    /// - `"signed"`: x402 서명 완료, 정산 대기
-    /// - `"blocked"` | `"failed"` | `"settle_failed"`: 차단·실패
-    /// - `"unknown"`: 제출·정산 결과 미확인(한도 미환불)
-    /// - `"reverted"` | `"expired"`: 온체인 미반영 확정(한도 환불 검토 대상)
+    /// `sent`는 송금 제출, `received`는 입금, `unknown`은 제출 결과 미확인이다.
+    /// `blocked`와 `failed`는 차단과 실패, `reverted`는 온체인 실행 실패다.
+    /// x402는 `signed`로 시작한다. 판매자가 성공을 보고하면 `settled`, 실패를 보고하면 `settle_failed`로 바뀐다.
+    /// 온체인에서 인가 사용을 확인하면 `settled`, 취소는 `canceled`, 미사용 만료는 `expired`로 확정한다.
     pub status: String,
-    /// 상태별 부가 값: `sent`·`unknown`·`reverted`·`received`=tx 해시, `blocked`·`failed`=사유, `signed`·`settled`·`expired`=인가 nonce.
+    /// `signed`·`settled`·`settle_failed`·`canceled`·`expired`는 인가 nonce,
+    /// `blocked`·`failed`는 사유, 나머지는 거래 해시다.
     pub detail: String,
-    /// x402 정산 tx 해시(정산 전에는 빈 문자열).
+    /// x402 정산 해시. 확인 전에는 판매자 보고값이며, 해시를 모르면 비워 둔다.
     #[serde(default)]
     pub settle_tx: String,
     /// 항목 고유 ID. 같은 초·금액·사유인 두 기록이 아카이브 중복 검사에서 합쳐지지 않게 구분한다.
@@ -35,7 +34,7 @@ pub struct HistoryEntry {
     /// 구버전 기록(빈 값)은 소유자 필터를 통과한다.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub from: String,
-    /// 온체인 영수증 또는 `authorizationState`로 최종 상태가 확정되었는지 여부.
+    /// 온체인에서 결과를 확인했을 때만 참이다. 판매자 보고만으로는 `settled`여도 거짓이다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checked: bool,
     /// 한도를 예약한 UTC 일 번호. 온체인 미반영 확정 시 이 날의 사용액만 환불한다.

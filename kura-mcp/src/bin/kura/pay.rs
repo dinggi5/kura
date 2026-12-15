@@ -8,7 +8,9 @@ use kura_mcp::x402::SettlementEvidence;
 use kura_mcp::{tf, ts};
 
 use crate::cli::{agent_opt, Cli};
-use crate::format::{agent_line, format_x402_outcome, print_json, x402_json, OutputStream};
+use crate::format::{
+    agent_line, format_x402_notice, format_x402_outcome, print_json, x402_json, OutputStream,
+};
 
 /// 송금을 요청하고 승인(`approved`) 여부를 반환한다.
 pub(crate) async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> {
@@ -127,7 +129,10 @@ pub(crate) fn fetch_succeeded(out: &X402Outcome) -> bool {
         out,
         X402Outcome::NotPaid { .. }
             | X402Outcome::Paid {
-                evidence: SettlementEvidence::Verified { .. } | SettlementEvidence::Unverified,
+                http_status: 200..=299,
+                evidence: SettlementEvidence::Verified { .. }
+                    | SettlementEvidence::Unverified
+                    | SettlementEvidence::Pending { .. },
                 ..
             }
     )
@@ -175,11 +180,11 @@ pub(crate) async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String
         if matches!(
             out,
             X402Outcome::Paid {
-                evidence: SettlementEvidence::Unverified,
+                evidence: SettlementEvidence::Unverified | SettlementEvidence::Pending { .. },
                 ..
             }
         ) {
-            eprintln!("{}", out.notice(lang()));
+            eprintln!("{}", format_x402_notice(&out, lang()));
         }
     } else {
         if let Some(a) = &agent {

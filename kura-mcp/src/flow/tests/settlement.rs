@@ -1,4 +1,4 @@
-use super::{seller_settlement_link, x402, SettlementEvidence};
+use super::{expected_payment, seller_settlement_link, x402, SettlementEvidence};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::json;
 
@@ -12,7 +12,10 @@ fn reports() -> Vec<(String, bool)> {
             B64.encode(json!({"txHash": format!("0x{}", "aa".repeat(32))}).to_string()),
             false,
         ),
-        (B64.encode(r#"{"success":false}"#), true),
+        (
+            B64.encode(r#"{"success":false,"network":"eip155:84532"}"#),
+            true,
+        ),
     ];
     // 66바이트라도 두 번째 바이트가 문자 경계가 아닐 수 있다.
     for tx in [
@@ -23,7 +26,7 @@ fn reports() -> Vec<(String, bool)> {
         format!("0x{}z", "a".repeat(63)),
     ] {
         for failed in [false, true] {
-            let raw = json!({"success": !failed, "transaction": tx});
+            let raw = json!({"success": !failed, "transaction": tx, "network":"eip155:84532"});
             cases.push((B64.encode(raw.to_string()), failed));
         }
     }
@@ -33,7 +36,7 @@ fn reports() -> Vec<(String, bool)> {
 #[test]
 fn unusable_hash_preserves_only_explicit_failure() {
     for (report, failed) in reports() {
-        let evidence = x402::classify_settlement(true, &report);
+        let evidence = x402::classify_settlement(true, &report, &expected_payment("10000"));
         let expected = if failed {
             SettlementEvidence::Failed { tx: String::new() }
         } else {
@@ -47,9 +50,41 @@ fn unusable_hash_preserves_only_explicit_failure() {
     }
 }
 
+#[test]
+fn matching_receipts_link_to_the_paid_chain() {
+    use crate::chain::{BASE_MAINNET, BASE_SEPOLIA};
+    let tx = format!("0x{}", "ab".repeat(32));
+    for chain in [BASE_MAINNET, BASE_SEPOLIA] {
+        for (protocol_version, network) in [
+            (1, None),
+            (1, Some(chain.x402_network_v1)),
+            (2, Some(chain.x402_network_caip2)),
+        ] {
+            let expect = x402::SettlementExpect {
+                protocol_version,
+                chain_id: chain.chain_id,
+                ..expected_payment("10000")
+            };
+            let mut receipt = json!({"success": true, "transaction": tx});
+            if let Some(network) = network {
+                receipt["network"] = json!(network);
+            }
+            let evidence =
+                x402::classify_settlement(true, &B64.encode(receipt.to_string()), &expect);
+            assert_eq!(evidence, SettlementEvidence::Verified { tx: tx.clone() });
+            assert_eq!(evidence.record(), Some((tx.as_str(), true)));
+            assert_eq!(
+                seller_settlement_link(&evidence, chain.explorer_tx_prefix),
+                (tx.clone(), format!("{}{tx}", chain.explorer_tx_prefix))
+            );
+        }
+    }
+}
+
 #[cfg(unix)]
 mod isolated {
-    use super::super::resilience::{isolated_home, read_entries, settlements};
+    use super::super::contract::{challenge, Contract};
+    use super::super::resilience::{isolated_home, read_entries, run_approved, settlements};
     use super::super::*;
     use super::reports;
     use crate::chain::{BASE_MAINNET, BASE_SEPOLIA};
@@ -85,11 +120,10 @@ mod isolated {
                 sub: submission(),
                 url: &base,
                 request: &sample_request(),
-                payment_nonce: Some(nonce.clone()),
-                authorizer: None,
+                payment_nonce: Some(&nonce),
+                expect: expected_payment("10000"),
                 root_owner: None,
                 explorer_prefix: BASE_SEPOLIA.explorer_tx_prefix,
-                chain_id: BASE_SEPOLIA.chain_id,
                 amount: "0.01".into(),
                 pay_to: "0xabc".into(),
                 resource: base.clone(),
@@ -112,7 +146,7 @@ mod isolated {
             if failed {
                 assert_eq!(out.payment_state(), PAYMENT_UNKNOWN);
                 assert_eq!(result["status"], "settlement_failed");
-                expected.push(json!({"nonce": nonce, "tx": "", "success": false}));
+                expected.push(json!({"nonce": nonce, "tx": "", "success": false, "authorizer": expected_payment("10000").payer}));
             } else {
                 assert_eq!(out.payment_state(), PAYMENT_UNKNOWN);
                 assert_eq!(result["status"], "settlement_unverified");
@@ -144,7 +178,7 @@ mod isolated {
             ("500 Error", false),
             ("200 OK", false),
         ] {
-            let raw = json!({"success": success, "transaction": tx});
+            let raw = json!({"success": success, "transaction": tx, "network":"eip155:84532"});
             let header = format!("PAYMENT-RESPONSE: {}\r\n", B64.encode(raw.to_string()));
             let (url, _rx) = spawn_mock(vec![http(status, &header, "{}")]);
             let nonce = format!("0x{:064x}", 1);
@@ -152,11 +186,10 @@ mod isolated {
                 sub: submission(),
                 url: &url,
                 request: &sample_request(),
-                payment_nonce: Some(nonce.clone()),
-                authorizer: None,
+                payment_nonce: Some(&nonce),
+                expect: expected_payment("10000"),
                 root_owner: None,
                 explorer_prefix: BASE_SEPOLIA.explorer_tx_prefix,
-                chain_id: BASE_SEPOLIA.chain_id,
                 amount: "0.01".into(),
                 pay_to: "0xabc".into(),
                 resource: url.clone(),
@@ -171,11 +204,106 @@ mod isolated {
             if status.starts_with("200") {
                 assert_eq!(
                     read_entries(&path),
-                    [json!({"nonce": nonce, "tx": tx, "success": false})]
+                    [
+                        json!({"nonce": nonce, "tx": tx, "success": false, "authorizer": expected_payment("10000").payer})
+                    ]
                 );
             } else {
                 assert!(!path.exists());
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn mismatched_and_pending_receipts_leave_signed_history_untouched() {
+        use super::{Engine, B64};
+        let Some(dir) = isolated_home(&[BASE_MAINNET]) else {
+            return;
+        };
+        let tx = format!("0x{}", "ab".repeat(32));
+        for (status, pending, fields, linked) in [
+            ("200 OK", false, json!({"network":"eip155:84532"}), false),
+            ("200 OK", false, json!({}), false),
+            (
+                "200 OK",
+                false,
+                json!({"network":"base","payer":"0xdead"}),
+                false,
+            ),
+            (
+                "200 OK",
+                false,
+                json!({"network":"base","amount":"1234568"}),
+                false,
+            ),
+            ("200 OK", true, json!({"network":"eip155:8453"}), true),
+            (
+                "402 Payment Required",
+                true,
+                json!({"network":"eip155:8453"}),
+                true,
+            ),
+            (
+                "502 Bad Gateway",
+                true,
+                json!({"network":"base-sepolia"}),
+                false,
+            ),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/paid", listener.local_addr().unwrap());
+            let case = Contract::new(BASE_MAINNET, 2, &url);
+            let mut receipt = fields;
+            receipt["transaction"] = json!(tx);
+            receipt["success"] = json!(!pending);
+            if pending {
+                receipt["errorReason"] = json!("settlement_pending");
+                receipt["payer"] = case.payload["authorization"]["from"].clone();
+                receipt["amount"] = case.payload["authorization"]["value"].clone();
+            }
+            let raw = B64.encode(receipt.to_string());
+            let response = http(status, &format!("PAYMENT-RESPONSE: {raw}\r\n"), "content");
+            let _rx = serve_mock(
+                listener.try_clone().unwrap(),
+                vec![challenge(&case.required), response],
+            );
+            let out = run_approved(&dir, &case, &url, &FetchRequest::get())
+                .await
+                .unwrap()
+                .outcome;
+            let result = out.to_json();
+            assert_eq!(result["payment"], "unknown");
+            assert_eq!(result["paid"], true);
+            assert_eq!(
+                result["status"],
+                if pending {
+                    "settlement_pending"
+                } else {
+                    "settlement_unverified"
+                }
+            );
+            assert_eq!(result["settlement"], raw);
+            assert_eq!(
+                result["settlement_tx"],
+                if linked { tx.as_str() } else { "" }
+            );
+            assert_eq!(
+                result["settlement_explorer"],
+                if linked {
+                    format!("https://basescan.org/tx/{tx}")
+                } else {
+                    String::new()
+                }
+            );
+            assert_eq!(result["body"], "content");
+            assert_eq!(result["content_type"], "application/json");
+            assert!(result["notice"]
+                .as_str()
+                .unwrap()
+                .contains("Do not pay again"));
+            assert!(!settlements(&dir, BASE_MAINNET).exists());
+            assert!(!settlements(&dir, BASE_SEPOLIA).exists());
+            assert_no_retry(&listener);
         }
     }
 

@@ -1,10 +1,11 @@
 // 내역과 장부를 따로 저장하므로 미지출 확정 후에도 환급 여부를 다시 확인한다.
 
 mod authorization;
+mod scan;
 
 use alloy::primitives::{Address, B256};
 use alloy::providers::{Provider, ProviderBuilder};
-use authorization::RpcBudget;
+use scan::ScanCache;
 use std::time::Duration;
 
 use crate::chain::{chain_by_id, with_pinned_chain};
@@ -55,14 +56,16 @@ enum Ask {
 }
 
 /// 온체인에서 확정한 거래 결말.
-#[derive(Debug, PartialEq, Clone, Copy)]
+#[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Verdict {
     /// 채굴 및 실행 성공.
     Mined,
     /// 채굴됐으나 revert(가스비 외 토큰 미지출).
     Reverted,
     /// x402 인가가 온체인 정산에 사용됨.
-    AuthUsed,
+    AuthUsed {
+        tx: Option<String>,
+    },
     AuthCanceled,
     /// x402 인가가 유효 시간 내 미사용으로 만료됨.
     AuthExpired,
@@ -88,25 +91,25 @@ fn ask_for(e: &HistoryEntry, now: u64) -> Option<Ask> {
 }
 
 /// 결말을 내역 상태 문자열로 변환한다.
-pub(crate) fn verdict_status(v: Verdict) -> &'static str {
+pub(crate) fn verdict_status(v: &Verdict) -> &'static str {
     match v {
         Verdict::Mined => "sent",
         Verdict::Reverted => "reverted",
-        Verdict::AuthUsed => "settled",
+        Verdict::AuthUsed { .. } => "settled",
         Verdict::AuthCanceled => "canceled",
         Verdict::AuthExpired => "expired",
     }
 }
 
 /// 결말을 내역 항목에 반영한다. `(변경 여부, 환불 필요 여부)`를 반환한다.
-pub(crate) fn apply_verdict(e: &mut HistoryEntry, v: Verdict) -> (bool, bool) {
+pub(crate) fn apply_verdict(e: &mut HistoryEntry, v: &Verdict) -> (bool, bool) {
     if e.checked {
         return (false, false);
     }
     let (from, refund): (&[&str], bool) = match v {
         Verdict::Mined => (&["sent", "unknown"], false),
         Verdict::Reverted => (&["sent", "unknown"], true),
-        Verdict::AuthUsed => (&["signed", "settle_failed", "settled"], false),
+        Verdict::AuthUsed { .. } => (&["signed", "settle_failed", "settled"], false),
         Verdict::AuthCanceled | Verdict::AuthExpired => {
             (&["signed", "settle_failed", "settled"], true)
         }
@@ -116,9 +119,13 @@ pub(crate) fn apply_verdict(e: &mut HistoryEntry, v: Verdict) -> (bool, bool) {
     }
     e.status = verdict_status(v).into();
     e.checked = true;
-    // 온체인 미사용으로 확정된 서명의 외부 정산 해시는 제거한다.
-    if matches!(v, Verdict::AuthExpired | Verdict::AuthCanceled) {
-        e.settle_tx.clear();
+    // 사용 로그에 해시가 없으면 판매자가 보고한 해시를 확정값으로 남기지 않는다.
+    match v {
+        Verdict::AuthUsed { tx: Some(tx) } => e.settle_tx.clone_from(tx),
+        Verdict::AuthUsed { tx: None } | Verdict::AuthExpired | Verdict::AuthCanceled => {
+            e.settle_tx.clear()
+        }
+        _ => {}
     }
     (true, refund)
 }
@@ -141,13 +148,14 @@ fn auth_settled_by(block_ts: u64, e: &HistoryEntry) -> bool {
 }
 
 /// 활성 체인의 모든 계정 내역에서 미확정 거래를 확인하고 환불을 처리한다.
-pub(crate) async fn tick() -> Result<usize, String> {
+async fn tick(cache: &mut ScanCache) -> Result<usize, String> {
+    cache.prune(now_secs());
     if crate::wallet::needs_setup() {
         return Ok(0);
     }
     let chain = crate::chain::active_chain();
     let url = effective_rpc();
-    with_pinned_chain(chain.chain_id, tick_with(chain.chain_id, url)).await
+    with_pinned_chain(chain.chain_id, tick_with(chain.chain_id, url, cache)).await
 }
 
 struct Job {
@@ -157,7 +165,7 @@ struct Job {
     ask: Ask,
 }
 
-async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
+async fn tick_with(chain_id: u64, url: String, cache: &mut ScanCache) -> Result<usize, String> {
     let now = now_secs();
     let wallet = crate::wallet::read_encrypted()?;
     let root_owner = crate::wallet::identity::root_owner_from_encrypted(&wallet)?;
@@ -208,7 +216,7 @@ async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
     } else {
         None
     };
-    let mut budget = RpcBudget::new();
+    let mut budget = cache.budget(chain_id, &url);
     let mut fixed = 0usize;
     for job in jobs {
         let verdict = match job.ask {
@@ -325,8 +333,9 @@ fn refund_value(e: &HistoryEntry) -> Option<alloy::primitives::U256> {
 pub(crate) fn spawn(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         use tauri::Emitter;
+        let mut cache = ScanCache::default();
         loop {
-            match tick().await {
+            match tick(&mut cache).await {
                 Ok(n) if n > 0 => {
                     let _ = app.emit("history-changed", n);
                 }

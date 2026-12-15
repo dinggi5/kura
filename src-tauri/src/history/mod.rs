@@ -62,25 +62,27 @@ pub(crate) fn log_attempt(token: &str, to: &str, amount: &str, status: &str, det
 /// `Err(Some(id))` 는 파일에 줄이 기록됐으나 디렉터리 동기화만 실패한 상태로, 호출자가
 /// 제출을 중단하고 해당 id 를 "failed" 로 정리해야 한다.
 pub(crate) fn log_pending(
+    from: &str,
     token: &str,
     to: &str,
     amount: &str,
     hash: &str,
     reservation: &Reservation,
 ) -> Result<String, Option<String>> {
-    log_entry_with(token, to, amount, "unknown", hash, Some(reservation))
+    log_entry_with(from, token, to, amount, "unknown", hash, Some(reservation))
 }
 
 /// x402 서명("signed")을 예약 일자와 함께 디스크까지 동기화해 기록한다.
 /// 기록에 실패(`Err`)하면 호출자는 서명을 외부로 내보내지 않는다.
 pub(crate) fn log_signed(
+    from: &str,
     token: &str,
     to: &str,
     amount: &str,
     nonce: &str,
     reservation: &Reservation,
 ) -> Result<String, Option<String>> {
-    log_entry_with(token, to, amount, "signed", nonce, Some(reservation))
+    log_entry_with(from, token, to, amount, "signed", nonce, Some(reservation))
 }
 
 /// `log_pending` 으로 선기록한 줄을 최종 상태로 갱신한다(아직 "unknown" 인 경우에만).
@@ -156,11 +158,15 @@ fn pending_settled_elsewhere(path: &Path, id: &str) -> bool {
 
 /// 내역 1건을 기록하고 생성된 id 를 반환한다(실패 시 None).
 fn log_entry(token: &str, to: &str, amount: &str, status: &str, detail: &str) -> Option<String> {
-    log_entry_with(token, to, amount, status, detail, None).ok()
+    let from = crate::wallet::active_account()
+        .map(|a| a.address)
+        .unwrap_or_default();
+    log_entry_with(&from, token, to, amount, status, detail, None).ok()
 }
 
 /// 예약한 거래는 제출 전에 내역과 중복 검사 기록을 디스크에 동기화한다.
 fn log_entry_with(
+    from: &str,
     token: &str,
     to: &str,
     amount: &str,
@@ -168,6 +174,10 @@ fn log_entry_with(
     detail: &str,
     reservation: Option<&Reservation>,
 ) -> Result<String, Option<String>> {
+    // 보낸 계정이 없으면 미지출을 확인해도 예약액을 환급할 수 없다.
+    if reservation.is_some() && from.trim().is_empty() {
+        return Err(None);
+    }
     let entry = HistoryEntry {
         ts: now_secs(),
         token: token.into(),
@@ -176,9 +186,7 @@ fn log_entry_with(
         status: status.into(),
         detail: detail.into(),
         id: new_record_id(),
-        from: crate::wallet::active_account()
-            .map(|a| a.address)
-            .unwrap_or_default(),
+        from: from.into(),
         reserved_day: reservation.map_or(0, |r| r.day),
         spend_owner: reservation.map(|r| r.owner.to_string()),
         ..Default::default()

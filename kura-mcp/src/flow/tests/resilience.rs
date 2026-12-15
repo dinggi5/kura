@@ -98,7 +98,7 @@ async fn reply(dir: &Path, address: &str, url: &str, signed: Option<&Value>) {
     fs::rename(dir.join("result.tmp"), dir.join("payment_result.json")).unwrap();
 }
 
-async fn run_approved(
+pub(super) async fn run_approved(
     dir: &Path,
     case: &Contract,
     url: &str,
@@ -167,7 +167,13 @@ async fn base_approval_reaches_seller_and_records_the_signed_nonce() {
             let url = format!("http://{}/data?q=1", listener.local_addr().unwrap());
             let case = Contract::new(chain, version, &url);
             let tx = format!("0x{:064x}", expected.len() + 1);
-            let settlement = B64.encode(json!({"success": true, "transaction": tx}).to_string());
+            let mut receipt = json!({"success": true, "transaction": tx});
+            if version == 2 {
+                receipt["network"] = json!(chain.x402_network_caip2);
+                receipt["payer"] = case.payload["authorization"]["from"].clone();
+                receipt["amount"] = case.payload["authorization"]["value"].clone();
+            }
+            let settlement = B64.encode(receipt.to_string());
             let ok = http(
                 "200 OK",
                 &format!("{}: {settlement}\r\n", case.response),

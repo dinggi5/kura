@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::chain::active_chain;
 
 mod settlement;
-pub use settlement::{classify_settlement, is_tx_hash, SettlementEvidence};
+pub use settlement::{classify_settlement, is_tx_hash, SettlementEvidence, SettlementExpect};
 
 #[cfg(test)]
 mod tests;
