@@ -1,0 +1,304 @@
+// MCP 도구 라우터(`WalletServer`)와 서버 메타데이터(`ServerHandler`).
+// 읽기 전용 도구와 GUI 파일 IPC 승인을 거치는 결제 도구를 rmcp 서버로 노출한다.
+
+use kura_mcp::fetch::FetchRequest;
+use kura_mcp::flow::{self, X402Result};
+use kura_mcp::{erc8004, wallet};
+
+use rmcp::{
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{CallToolResult, Content, Implementation, ServerCapabilities, ServerInfo},
+    tool, tool_handler, tool_router,
+    ErrorData as McpError, ServerHandler,
+};
+
+mod args;
+#[cfg(test)]
+mod tests;
+
+use args::{AgentArgs, HistoryArgs, PayArgs, X402Args};
+
+#[derive(Clone)]
+pub(crate) struct WalletServer {
+    tool_router: ToolRouter<WalletServer>,
+}
+
+/// JSON 직렬화 결과를 MCP 텍스트 콘텐츠로 감싼다.
+fn json_result<T: serde::Serialize>(value: &T) -> Result<CallToolResult, McpError> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| {
+        McpError::internal_error(format!("Couldn't serialize the result: {e}"), None)
+    })?;
+    Ok(CallToolResult::success(vec![Content::text(text)]))
+}
+
+/// 응답이 인라인 이미지면 MCP image content로 첨부한다(저장 경로는 JSON의 `saved_file`).
+fn with_image(
+    mut result: CallToolResult,
+    outcome: &flow::X402Outcome,
+) -> Result<CallToolResult, McpError> {
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    if let Some(img) = outcome.body().and_then(|b| b.image.as_ref()) {
+        result
+            .content
+            .push(Content::image(B64.encode(&img.data), img.mime.clone()));
+    }
+    Ok(result)
+}
+
+#[tool_router]
+impl WalletServer {
+    pub(crate) fn new() -> Self {
+        Self {
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    #[tool(
+        title = "Wallet status",
+        description = "Returns the wallet's state, active account, and active Base network. state is encrypted (normal), legacy, or none. \
+        address is the ACTIVE account's address; accounts lists every account in the wallet (index, address, \
+        label) and account is the active index. chain_id and network identify the active Base network (8453/base or 84532/base-sepolia); \
+        legacy_arc_fallback is true when saved settings still reference retired Arc so Kura safely fell back to Base Sepolia. \
+        Balances, history, and payment requests all use the active account, and only the user can switch accounts or networks in the wallet app. No password needed — read only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_wallet_status(&self) -> Result<CallToolResult, McpError> {
+        let status = wallet::wallet_status().map_err(|e| McpError::internal_error(e, None))?;
+        json_result(&status)
+    }
+
+    #[tool(
+        title = "Balances",
+        description = "Reads the active account's USDC (for payments) and ETH (for gas) balances on the active Base network (Base mainnet or Base Sepolia, per the user's setting). Errors if there is no wallet.",
+        annotations(read_only_hint = true, open_world_hint = true)
+    )]
+    async fn get_balances(&self) -> Result<CallToolResult, McpError> {
+        let status = wallet::wallet_status().map_err(|e| McpError::internal_error(e, None))?;
+        let addr = status
+            .address
+            .ok_or_else(|| McpError::internal_error("There is no wallet yet", None))?;
+        let balances = wallet::get_balances(&addr)
+            .await
+            .map_err(|e| McpError::internal_error(e, None))?;
+        json_result(&balances)
+    }
+
+    #[tool(
+        title = "History",
+        description = "Returns the active account's recent transaction attempts, newest first. status is one of sent, blocked, failed, \
+        signed (x402 signed, awaiting settlement), settled (x402 settled, settle_tx is the settlement tx), \
+        settle_failed, unknown (a signed transaction was submitted but the wallet couldn't confirm the \
+        chain received it — detail is its tx hash; it may have gone through, so never resend on the strength \
+        of this entry alone; the wallet app later rechecks it on-chain and turns it into sent or reverted), \
+        reverted (mined but reverted on-chain — no money moved, only gas), expired (an x402 signature that was \
+        never used before it expired — no money moved), or received (money that came in — to is the sender, detail the tx hash; both are \
+        empty for ETH a contract sent; found on-chain by the wallet app while it runs, back to 90 days). \
+        Use limit to cap how many come back (default 20).",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_history(
+        &self,
+        Parameters(args): Parameters<HistoryArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let list = wallet::read_history(args.limit.unwrap_or(20));
+        json_result(&list)
+    }
+
+    #[tool(
+        title = "Request a payment",
+        description = "Asks the user to make a payment. The wallet app opens an approval window, and the \
+        payment is only sent once the user approves it with their password (it waits up to 5 minutes). The one \
+        exception is autopay, which the user turns on themselves — only then can a payment be approved \
+        automatically, and only within an unlocked session, a small limit, and a trusted address. \
+        Arguments: to (recipient address), amount (decimal string), token (USDC by default, or ETH), memo \
+        (what the payment is for — the user reads it to decide, so always fill it in), and optionally \
+        agent_id (the recipient's ERC-8004 number, if a service told you one — the wallet then shows the \
+        user whether the address matches that agent's registered wallet). Per-payment and daily \
+        limits and the emergency lock are enforced by the app. Never send a password as an argument — the \
+        user types it in the app. Returns: status, tx_hash, detail, and an explorer link. status is approved \
+        (the chain accepted the transfer), rejected or failed (nothing was sent — safe to ask again), or \
+        unknown: the user approved but the wallet couldn't confirm whether the transfer reached the chain \
+        (tx_hash is set when known). unknown means it MAY have been sent — never ask again on your own; \
+        tell the user and have them check the history or the tx.",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+    )]
+    async fn request_payment(
+        &self,
+        Parameters(args): Parameters<PayArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let token = args.token.as_deref().unwrap_or("USDC");
+        let out = flow::run_payment(
+            token,
+            args.to.trim(),
+            args.amount.trim(),
+            args.memo.as_deref().unwrap_or("").trim(),
+            args.agent_id,
+            // MCP 도구 호출은 단일 응답이라 대기 중 중간 알림을 보내지 않는다.
+            || {},
+        )
+        .await
+        .map_err(|e| McpError::internal_error(e, None))?;
+        let mut body = serde_json::json!({
+            "status": out.status,   // approved | rejected | failed
+            "tx_hash": out.tx_hash,
+            "detail": out.detail,
+            "explorer": out.explorer,
+        });
+        // 대조 결과가 있을 때만 필드를 추가한다.
+        if let Some(a) = out.agent {
+            body["agent"] = serde_json::to_value(a).unwrap_or(serde_json::Value::Null);
+        }
+        if !out.agent_note.is_empty() {
+            body["agent_note"] = serde_json::Value::String(out.agent_note);
+        }
+        json_result(&body)
+    }
+
+    #[tool(
+        title = "Fetch a paid URL (x402)",
+        description = "Calls an x402 paid API or URL. It sends the request first — GET by default, or the \
+        given method (POST, PUT, PATCH, DELETE) with optional headers and a JSON object body; if the server \
+        answers 402 Payment Required, it asks the user to approve the required payment (exact scheme, active \
+        Base network USDC, settled by a facilitator via EIP-3009 — no ETH gas from this wallet) in the \
+        wallet app, then sends the SAME request (same method, headers and body) again with the payment \
+        header and returns the content. If no payment is required (no 402), it just returns the response. \
+        Redirects are not followed once a payment header is attached (nor at all when method, headers or \
+        body are given) — a redirect comes back as an error with the new address. Text and JSON come back \
+        in `body`. Binary responses (images, PDF, audio) are saved to a file whose path is in `saved_file` \
+        (with `content_type`); a PNG/JPEG/GIF/WebP image up to 3 MB is also attached as an image. Text \
+        longer than 100,000 characters is cut in `body` and kept whole in `saved_file`. If saving takes too \
+        long (macOS asking for Downloads access), the result comes back first and `saving_file` names where \
+        the file will appear. Approval works exactly as in request_payment (password by default; automatic \
+        only when the user has turned autopay on), and the app enforces per-payment and daily limits and \
+        the emergency lock. Never send a password as an argument. Arguments: url (required), method, \
+        headers, body (JSON object), memo (what the payment is for — the user reads it to decide), \
+        agent_id. Returns: payment, paid, status, http_status, body, and amount/pay_to/settlement when \
+        paid, plus `settlement_tx`/`settlement_explorer` carrying the transaction the seller reports in its \
+        receipt (the seller's word, not checked on-chain by the wallet). IMPORTANT — decide on `payment`, \
+        which says where the money is: \"none\" = nothing was paid, trying again is safe (declined or no \
+        402); \"confirmed\" = the payment settled; \"unknown\" = it MAY have been settled (status unknown \
+        after sending the signed authorization, or settlement_failed, where the server's refusal doesn't \
+        prove the facilitator didn't settle). For confirmed and unknown without content, asking again can \
+        pay a second time — stop and tell the user so they can check the wallet history before retrying. \
+        `paid` is kept for older callers and is simply payment != \"none\". Read `notice` when present, \
+        and never retry on an HTTP status alone.",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+    )]
+    async fn x402_fetch(
+        &self,
+        Parameters(args): Parameters<X402Args>,
+    ) -> Result<CallToolResult, McpError> {
+        // 전송 전에 method·headers·body를 검증한다.
+        let headers: Vec<(String, String)> = args.headers.unwrap_or_default().into_iter().collect();
+        let body = args.body.map(serde_json::Value::Object);
+        let request = FetchRequest::build(args.method.as_deref(), &headers, body.as_ref())
+            .map_err(|e| McpError::invalid_params(e, None))?;
+        let out = flow::run_x402(args.url.trim(), &request, args.memo.as_deref(), args.agent_id)
+            .await
+            .map_err(|e| McpError::internal_error(e, None))?;
+        let X402Result {
+            outcome,
+            agent,
+            agent_note,
+        } = out;
+        // CLI와 동일한 JSON 형식을 사용한다.
+        let mut body = outcome.to_json();
+        // 대조 사실만 전달하고 안전 판정은 내리지 않는다.
+        if let Some(a) = agent {
+            body["agent"] = serde_json::to_value(a).unwrap_or(serde_json::Value::Null);
+            body["agent_caution"] = serde_json::json!(CAUTION);
+        }
+        if !agent_note.is_empty() {
+            body["agent_lookup_note"] = serde_json::json!(agent_note);
+        }
+        with_image(json_result(&body)?, &outcome)
+    }
+
+    #[tool(
+        title = "Look up an agent (ERC-8004)",
+        description = "Reads an agent's ERC-8004 record from the registry on the active network \
+        (read-only, on-chain only — the wallet never fetches the agent's website). Give it agent_id, the \
+        agent's number in the Identity Registry. Returns: registered, owner, wallet (the registered \
+        agentWallet), token_uri and the uri_domain read from it, declared_name (what the record calls \
+        itself), and feedback_clients (how many addresses left feedback). Pass pay_to and/or resource to \
+        also get a comparison: whether the address equals the registered wallet and whether the resource's \
+        domain equals the domain listed on-chain. IMPORTANT: registration is permissionless — anyone can \
+        register any name, domain, or wallet, and anyone can leave feedback. Being registered is NOT proof \
+        of safety. Only a mismatch is a strong signal, and only when the agent number came from a source \
+        you trust (the service's own docs), not from the payment response itself.",
+        annotations(read_only_hint = true, open_world_hint = true)
+    )]
+    async fn lookup_agent(
+        &self,
+        Parameters(args): Parameters<AgentArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if !erc8004::lookup_enabled() {
+            return Err(McpError::internal_error(
+                "The user has turned agent identity lookup off in the wallet settings. Ask them to \
+                 turn it back on (Settings → Network) if they want it.",
+                None,
+            ));
+        }
+        let rec = erc8004::lookup(args.agent_id)
+            .await
+            .map_err(|e| McpError::internal_error(e, None))?;
+        let mut body = serde_json::to_value(&rec).unwrap_or(serde_json::Value::Null);
+        let pay_to = args.pay_to.unwrap_or_default();
+        let resource = args.resource.unwrap_or_default();
+        if !pay_to.trim().is_empty() || !resource.trim().is_empty() {
+            let trust = erc8004::trust_from(&rec, pay_to.trim(), resource.trim());
+            body["comparison"] = serde_json::to_value(trust).unwrap_or(serde_json::Value::Null);
+        }
+        body["caution"] = serde_json::json!(CAUTION);
+        json_result(&body)
+    }
+}
+
+/// ERC-8004 조회 결과에 항상 첨부하는 경고(무허가 등록이므로 등록 자체가 안전을 증명하지 않음).
+const CAUTION: &str = "ERC-8004 registration is permissionless: anyone can register any name, \
+domain, or wallet, and anyone can leave feedback. Registration is not proof of safety — treat \
+these as claims. A mismatch is meaningful; a match only means the claim is self-consistent.";
+
+#[tool_handler]
+impl ServerHandler for WalletServer {
+    fn get_info(&self) -> ServerInfo {
+        ServerInfo {
+            instructions: Some(
+                "Kura — a local Ethereum wallet for AI agents on Base (mainnet or Base Sepolia testnet, per the \
+                 user's setting; on Base mainnet the funds are real). The wallet can hold several accounts from one \
+                 seed; every tool works on the active one, and only the user can switch accounts, in the app.\n\n\
+                 Reading is free: get_wallet_status, get_balances, get_history and lookup_agent never move \
+                 money and need no approval. Check get_balances before paying — USDC is used for payments and \
+                 ETH covers gas for on-chain transfers (x402 signatures are settled by the facilitator without ETH gas).\n\n\
+                 Paying: request_payment sends to an address; x402_fetch calls a URL or API (GET, or POST etc. \
+                 with a JSON body) and pays only if the server answers 402. Either way the wallet app opens an approval window, and by default a \
+                 human approves with their password (it waits up to 5 minutes). Only when the user has turned \
+                 autopay on can a payment go through by itself — within an unlocked session, a small limit, \
+                 and a trusted address — and even then the same payment again (same token, recipient and \
+                 amount) within 10 minutes goes to the human. Never ask for or accept a password in chat or \
+                 over MCP.\n\n\
+                 The rule that matters most: when a result says the money MAY have moved — status unknown, \
+                 or an x402 payment of \"confirmed\" or \"unknown\" that came back without content — do not \
+                 pay again on your own. Tell the user and show any tx hash. The app rechecks such payments \
+                 on-chain, and get_history later shows how each one ended.\n\n\
+                 lookup_agent reads an ERC-8004 record on-chain; registration there is permissionless, so a \
+                 record is a claim, not proof of safety.\n\n\
+                 What x402_fetch can do — examples, not endorsements; check each seller's own docs for the current \
+                 endpoint, price and network, and that the network matches the user's setting (many take \
+                 Base mainnet USDC): web search for sources, e.g. Exa (POST https://api.exa.ai/search with a \
+                 body like {\"query\": \"...\"}; see exa.ai/docs/reference/x402-guide); image generation, e.g. \
+                 AiSpace (x402.aispace.bot) — the image comes back as a file in saved_file and, when small, as an \
+                 attached image."
+                    .into(),
+            ),
+            capabilities: ServerCapabilities::builder().enable_tools().build(),
+            // SDK 기본 이름 대신 서버 이름과 버전을 명시한다.
+            server_info: Implementation {
+                name: "kura".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}

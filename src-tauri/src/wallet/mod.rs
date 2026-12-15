@@ -1,0 +1,272 @@
+// 지갑 키 관리 — 암호화 지갑 스키마 및 생성·가져오기·마이그레이션·백업 Tauri 커맨드.
+// 키는 ~/.jigap/wallet.enc 에 암호화 저장하며, 공개 정보인 주소·계정 목록만 평문으로 둔다.
+// 암호화·파생(`crypto`), 파일 저장·업그레이드(`storage`), 다중 계정(`accounts`)은 하위 모듈에 둔다.
+
+mod accounts;
+mod crypto;
+mod storage;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use crate::policy::{account_file_name, Account};
+pub(crate) use accounts::*;
+pub(crate) use crypto::{decrypt_wallet, signer_for_account};
+pub(crate) use storage::{maybe_upgrade_kdf, read_encrypted, unlock_signer};
+
+use crate::i18n::{tf, ts};
+use crate::policy;
+use alloy::signers::local::coins_bip39::{English, Mnemonic};
+use crypto::{
+    build_imported_wallet, default_kdf_m, default_kdf_p, default_kdf_t, derive_address,
+    encrypt_wallet,
+};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use storage::{
+    create_encrypted, create_encrypted_strict, enc_path, legacy_path, wallet_guard, write_encrypted,
+};
+use zeroize::Zeroizing;
+
+/// 프론트로 전달하는 지갑 정보(비밀 정보 제외).
+#[derive(Serialize)]
+pub(crate) struct WalletInfo {
+    address: String,
+}
+
+/// 지갑 파일 상태("encrypted" | "legacy" | "none").
+#[derive(Serialize)]
+pub(crate) struct WalletStatus {
+    state: String,
+    /// 활성 계정의 주소.
+    address: Option<String>,
+    /// 시드 백업 완료 여부(encrypted 상태에서만 유효).
+    backed_up: bool,
+    /// 인덱스 순 계정 목록.
+    accounts: Vec<Account>,
+    /// 활성 계정 파생 인덱스.
+    active: u32,
+}
+
+/// 암호화 지갑 설정이 필요한지 반환한다. 읽기 실패 시 안내 화면을 띄우도록 보수적으로 true.
+pub(crate) fn needs_setup() -> bool {
+    get_wallet_status()
+        .map(|s| s.state != "encrypted")
+        .unwrap_or(true)
+}
+
+/// 암호화된 지갑 파일(v2/v3). 주소와 계정 목록만 평문으로 두고 니모닉은 암호화한다.
+/// v2 파일은 serde 기본값으로 복호화한 뒤 잠금 해제 성공 시 v3 로 재암호화한다.
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct EncryptedWallet {
+    version: u32,
+    pub(crate) address: String,
+    salt: String,       // base64
+    nonce: String,      // base64
+    ciphertext: String, // base64 (암호화된 니모닉)
+    /// 시드 백업 완료 여부(구버전 파일 기본 false).
+    #[serde(default)]
+    backed_up: bool,
+    /// Argon2id 파라미터(구버전 v2 파일은 v2 기본값 폴백).
+    #[serde(default = "default_kdf_m")]
+    kdf_m: u32,
+    #[serde(default = "default_kdf_t")]
+    kdf_t: u32,
+    #[serde(default = "default_kdf_p")]
+    kdf_p: u32,
+    /// 계정 목록(계정 0 의 주소 정본은 상위 `address` 필드).
+    #[serde(default)]
+    accounts: Vec<Account>,
+    /// 활성 계정의 파생 인덱스(구버전 파일 기본 0).
+    #[serde(default)]
+    active: u32,
+}
+
+impl EncryptedWallet {
+    /// 인덱스 순으로 정규화된 계정 목록(MCP 와 같은 `policy::normalize_accounts` 사용).
+    pub(crate) fn accounts(&self) -> Vec<Account> {
+        policy::normalize_accounts(&self.address, &self.accounts)
+    }
+
+    /// 활성 계정. `active` 가 목록에 없으면 계정 0 으로 폴백한다(MCP 와 같은 함수).
+    pub(crate) fn active_account(&self) -> Account {
+        policy::pick_active(&self.accounts(), self.active)
+    }
+}
+
+/// 구버전 평문 지갑 형식(v1, 마이그레이션 읽기 전용).
+#[derive(Deserialize)]
+struct LegacyWallet {
+    mnemonic: String,
+    address: String,
+}
+
+/// 활성 계정 기준 `WalletStatus` 응답을 구성한다.
+fn status_of(w: &EncryptedWallet) -> WalletStatus {
+    let active = w.active_account();
+    WalletStatus {
+        state: "encrypted".into(),
+        address: Some(active.address),
+        backed_up: w.backed_up,
+        accounts: w.accounts(),
+        active: active.index,
+    }
+}
+
+/// 지갑 상태를 반환한다(공개 정보만 포함, 비밀번호 불필요).
+#[tauri::command]
+pub(crate) fn get_wallet_status() -> Result<WalletStatus, String> {
+    if enc_path()?.exists() {
+        let w = read_encrypted()?;
+        return Ok(status_of(&w));
+    }
+    if legacy_path()?.exists() {
+        let data = fs::read_to_string(legacy_path()?).map_err(|e| {
+            tf!(
+                "지갑 파일 읽기 실패: {e}",
+                "Couldn't read the wallet file: {e}"
+            )
+        })?;
+        let lw: LegacyWallet = serde_json::from_str(&data).map_err(|e| {
+            tf!(
+                "지갑 파일 파싱 실패: {e}",
+                "Couldn't parse the wallet file: {e}"
+            )
+        })?;
+        return Ok(WalletStatus {
+            state: "legacy".into(),
+            address: Some(lw.address),
+            backed_up: false,
+            accounts: Vec::new(),
+            active: 0,
+        });
+    }
+    Ok(WalletStatus {
+        state: "none".into(),
+        address: None,
+        backed_up: false,
+        accounts: Vec::new(),
+        active: 0,
+    })
+}
+
+/// 새 12단어 니모닉을 생성하고 암호화 저장한다.
+#[tauri::command]
+pub(crate) fn create_wallet(password: String) -> Result<WalletInfo, String> {
+    let password = Zeroizing::new(password);
+    let _g = wallet_guard();
+    if enc_path()?.exists() {
+        return Err(ts!("이미 지갑이 있습니다", "A wallet already exists").into());
+    }
+    let mut rng = rand::thread_rng();
+    let mnemonic = Mnemonic::<English>::new_with_count(&mut rng, 12).map_err(|e| {
+        tf!(
+            "니모닉 생성 실패: {e}",
+            "Couldn't generate a recovery phrase: {e}"
+        )
+    })?;
+    let phrase = Zeroizing::new(mnemonic.to_phrase());
+    let address = derive_address(&phrase)?;
+
+    let w = encrypt_wallet(&phrase, &address, &password)?;
+    create_encrypted(&w)?;
+
+    Ok(WalletInfo { address })
+}
+
+/// 구버전 평문 wallet.json 을 암호화 지갑으로 마이그레이션한 뒤 평문 파일을 삭제한다.
+#[tauri::command]
+pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
+    let password = Zeroizing::new(password);
+    let _g = wallet_guard();
+    if enc_path()?.exists() {
+        return Err(ts!(
+            "이미 암호화된 지갑이 있습니다",
+            "An encrypted wallet already exists"
+        )
+        .into());
+    }
+    let legacy = legacy_path()?;
+    let data = fs::read_to_string(&legacy).map_err(|e| {
+        tf!(
+            "기존 지갑 읽기 실패: {e}",
+            "Couldn't read the existing wallet: {e}"
+        )
+    })?;
+    let lw: LegacyWallet = serde_json::from_str(&data).map_err(|e| {
+        tf!(
+            "기존 지갑 파싱 실패: {e}",
+            "Couldn't parse the existing wallet: {e}"
+        )
+    })?;
+    let mnemonic = Zeroizing::new(lw.mnemonic);
+
+    // 저장된 주소가 니모닉 파생 주소와 일치하는지 확인한다.
+    let derived = derive_address(&mnemonic)?;
+    if !derived.eq_ignore_ascii_case(&lw.address) {
+        return Err(ts!(
+            "기존 지갑 파일이 손상되었습니다 (주소 불일치)",
+            "The existing wallet file is damaged (address mismatch)"
+        )
+        .into());
+    }
+
+    let w = encrypt_wallet(&mnemonic, &derived, &password)?;
+    // 평문 원본은 유일한 사본일 수 있으므로 암호화본의 디스크 동기화 및 복호화 검증이 끝난 뒤에만 삭제한다.
+    create_encrypted_strict(&w).map_err(|e| match e {
+        crate::store::DurableError::NotWritten(e) | crate::store::DurableError::NotDurable(e) => e,
+    })?;
+    let back = read_encrypted()?;
+    let again = decrypt_wallet(&back, &password)?;
+    if *again != *mnemonic {
+        return Err(ts!(
+            "암호화한 지갑을 다시 확인하지 못해 기존 파일을 남겼어요",
+            "Couldn't verify the encrypted wallet, so the existing file was kept"
+        )
+        .into());
+    }
+
+    fs::remove_file(&legacy).map_err(|e| {
+        tf!(
+            "기존 평문 파일 삭제 실패: {e}",
+            "Couldn't delete the old unencrypted file: {e}"
+        )
+    })?;
+
+    Ok(WalletInfo { address: derived })
+}
+
+/// 기존 BIP-39 복구 문구를 가져와 암호화 저장한다(기존 wallet.enc 가 있으면 덮어쓰지 않고 거부).
+#[tauri::command]
+pub(crate) fn import_wallet(password: String, phrase: String) -> Result<WalletInfo, String> {
+    let password = Zeroizing::new(password);
+    let phrase = Zeroizing::new(phrase);
+    let _g = wallet_guard();
+    if enc_path()?.exists() {
+        return Err(ts!("이미 지갑이 있습니다", "A wallet already exists").into());
+    }
+    let w = build_imported_wallet(&phrase, &password)?;
+    let address = w.address.clone();
+    create_encrypted(&w)?;
+    Ok(WalletInfo { address })
+}
+
+/// 비밀번호로 시드 니모닉을 복호화해 단어 목록으로 반환한다(백업 화면 전용).
+#[tauri::command]
+pub(crate) fn reveal_mnemonic(password: String) -> Result<Vec<String>, String> {
+    let password = Zeroizing::new(password);
+    let w = read_encrypted()?;
+    let phrase = decrypt_wallet(&w, &password)?;
+    Ok(phrase.split_whitespace().map(|s| s.to_string()).collect())
+}
+
+/// 시드 백업 완료 상태를 기록한다.
+#[tauri::command]
+pub(crate) fn mark_backed_up() -> Result<(), String> {
+    let _g = wallet_guard();
+    let mut w = read_encrypted()?;
+    if !w.backed_up {
+        w.backed_up = true;
+        write_encrypted(&w)?;
+    }
+    Ok(())
+}

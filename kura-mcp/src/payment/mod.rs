@@ -1,0 +1,135 @@
+// GUI 앱과의 파일 기반 결제 승인 IPC(`~/.jigap`).
+// 비밀번호·서명·전송·한도 강제는 GUI만 수행하며, 이 모듈은 요청 파일 작성과 결과 대기만 담당한다.
+// 한 번에 대기 요청 1건만 허용한다(single-flight).
+
+use crate::erc8004::AgentTrust;
+use crate::ts;
+use crate::wallet::jigap_dir;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+mod heartbeat;
+mod io;
+mod request;
+#[cfg(test)]
+mod tests;
+mod wait;
+
+pub use heartbeat::{
+    app_alive, clear_mcp_heartbeat, ensure_app_alive, ui_stalled, write_mcp_heartbeat,
+};
+pub use io::record_settlement;
+pub use request::{has_pending, new_id, write_request_agent, write_x402_request};
+pub use wait::await_result;
+
+/// 사용자 승인 대기 타임아웃(GUI 팝업 카운트다운과 동일한 5분).
+pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// 승인 대기 종료 시 GUI가 이미 전송 중일 때 추가로 대기하는 상한.
+/// GUI 전송 단계 타임아웃 합계와 복호화·잔액 조회 시간을 덮으며, 초과 시 미응답이 아닌 `unknown`을 반환한다.
+pub const LATE_SEND_WAIT: Duration = Duration::from_secs(150);
+
+/// 에이전트가 GUI에 전달하는 결제 요청(비밀 정보 없음).
+#[derive(Serialize, Deserialize, Clone)]
+pub struct PaymentRequest {
+    pub id: String,
+    pub token: String,
+    pub to: String,
+    pub amount: String,
+    pub memo: String,
+    pub created: u64,
+    /// 결제 방식(`"transfer"` | `"x402"`). 하위 호환을 위해 기본값은 `"transfer"`.
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    /// x402 결제 대상 리소스 URL(transfer일 때는 빈 문자열).
+    #[serde(default)]
+    pub resource: String,
+    /// 요청 생성 시점 활성 체인 ID(GUI가 승인 시 현재 체인과 대조).
+    #[serde(default)]
+    pub chain_id: u64,
+    /// 요청 생성 시점 활성 계정 파생 인덱스와 주소(GUI가 승인 시 대조 후 해당 계정으로 고정).
+    #[serde(default)]
+    pub account: u32,
+    #[serde(default)]
+    pub from: String,
+    /// ERC-8004 대조 결과(`agent_id`가 전달된 경우에만 설정).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentTrust>,
+    /// 요청 임대 갱신 여부. 대기 측이 주기적으로 mtime을 갱신하며,
+    /// 프로세스 비정상 종료로 갱신이 멈추면 GUI가 `REQUEST_LEASE_SECS` 후 승인을 차단한다.
+    #[serde(default)]
+    pub lease: bool,
+}
+
+fn default_kind() -> String {
+    crate::policy::KIND_TRANSFER.to_string()
+}
+
+/// GUI가 작성하는 승인 처리 결과.
+#[derive(Deserialize)]
+pub struct PaymentResult {
+    pub id: String,
+    pub status: String,
+    pub tx_hash: String,
+    pub detail: String,
+    /// x402 승인 시 GUI가 서명한 결제 인가 페이로드(transfer일 때는 None).
+    #[serde(default)]
+    pub x402: Option<crate::x402::X402Payment>,
+}
+
+impl PaymentResult {
+    /// 요청 회수 후 결과 파일이 없을 때 GUI의 시도 기록에서 결과를 복원한다.
+    pub(super) fn from_record(r: crate::policy::AttemptRecord) -> Self {
+        PaymentResult {
+            id: r.id,
+            status: r.status,
+            tx_hash: r.tx_hash,
+            detail: r.detail,
+            x402: r.x402.and_then(|v| serde_json::from_value(v).ok()),
+        }
+    }
+
+    /// 추가 대기까지 초과했으나 GUI가 처리 중일 때 반환할 불명 결과.
+    pub(super) fn still_sending(id: &str, rec: Option<crate::policy::AttemptRecord>) -> Self {
+        PaymentResult {
+            id: id.to_string(),
+            status: "unknown".into(),
+            tx_hash: rec.map(|r| r.tx_hash).unwrap_or_default(),
+            detail: ts!(
+                "사용자가 승인해서 지갑이 결제를 처리하는 중이었는데, 끝나는 걸 기다리지 못했어요. 나갔을 수 있으니 다시 요청하기 전에 사용자에게 알리고 지갑 내역을 확인하세요.",
+                "The user approved and the wallet was still processing the payment when this call stopped waiting. It may have gone through — tell the user and check the wallet history before asking again."
+            )
+            .into(),
+            x402: None,
+        }
+    }
+}
+
+pub(super) fn request_path() -> Result<PathBuf, String> {
+    Ok(jigap_dir()?.join("payment_request.json"))
+}
+
+pub(super) fn result_path() -> Result<PathBuf, String> {
+    Ok(jigap_dir()?.join("payment_result.json"))
+}
+
+pub(super) fn heartbeat_path() -> Result<PathBuf, String> {
+    Ok(jigap_dir()?.join("app_alive.json"))
+}
+
+pub(super) fn mcp_alive_path() -> Result<PathBuf, String> {
+    Ok(jigap_dir()?.join("mcp_alive.json"))
+}
+
+/// 결제 시점 `chain_id`에 해당하는 정산 기록 파일 경로.
+pub(super) fn settlements_path(chain_id: u64) -> Result<PathBuf, String> {
+    Ok(jigap_dir()?.join(crate::policy::chain_file_name(chain_id, "x402_settlements")))
+}
+
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}

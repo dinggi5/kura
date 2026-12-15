@@ -1,0 +1,169 @@
+// 온체인 결말 확인·상태 전이·한도 환불 판정 단위 테스트.
+
+use super::*;
+
+const HASH: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
+
+fn rec(ts: u64, status: &str, detail: &str) -> HistoryEntry {
+    HistoryEntry {
+        ts,
+        token: "USDC".into(),
+        to: "0xabc".into(),
+        amount: "1".into(),
+        status: status.into(),
+        detail: detail.into(),
+        ..Default::default()
+    }
+}
+
+// 상태·경과 시간·확인 여부에 따른 온체인 질의 대상 선별을 검증한다.
+#[test]
+fn what_to_ask() {
+    let now = 1_000_000;
+    let h: B256 = HASH.parse().unwrap();
+    assert_eq!(
+        ask_for(&rec(now - 20, "sent", HASH), now),
+        Some(Ask::Receipt(h))
+    );
+    assert_eq!(
+        ask_for(&rec(now - 20, "unknown", HASH), now),
+        Some(Ask::Receipt(h))
+    );
+    assert_eq!(ask_for(&rec(now - 5, "sent", HASH), now), None);
+    let expired = now - SIGN_VALID_SECS - SIGN_EXPIRY_MARGIN_SECS - 1;
+    assert_eq!(
+        ask_for(&rec(expired, "signed", HASH), now),
+        Some(Ask::AuthUsed(h))
+    );
+    assert_eq!(ask_for(&rec(expired + 2, "signed", HASH), now), None);
+    for st in ["settle_failed", "settled"] {
+        assert_eq!(ask_for(&rec(expired, st, HASH), now), Some(Ask::AuthUsed(h)), "{st}");
+    }
+    let mut done = rec(now - 20, "sent", HASH);
+    done.checked = true;
+    assert_eq!(ask_for(&done, now), None);
+    assert_eq!(
+        ask_for(&rec(now - LOOKBACK_SECS - 1, "sent", HASH), now),
+        None
+    );
+    assert_eq!(ask_for(&rec(now - 20, "sent", "사유"), now), None);
+    for s in [
+        "blocked", "failed", "received", "reverted", "expired",
+    ] {
+        assert_eq!(ask_for(&rec(now - 20_000, s, HASH), now), None, "{s}");
+    }
+    assert_eq!(ask_for(&rec(now + 60, "sent", HASH), now), None);
+}
+
+// 서명 만료 판정이 온체인 블록 시각 기준인지 검증한다.
+#[test]
+fn expiry_judged_by_chain_time() {
+    let e = rec(1_000, "signed", HASH);
+    let d = 1_000 + SIGN_VALID_SECS + SIGN_EXPIRY_MARGIN_SECS;
+    assert!(!auth_settled_by(d, &e));
+    assert!(!auth_settled_by(d - 100, &e));
+    assert!(auth_settled_by(d + 1, &e));
+}
+
+// 회차별 오프셋 회전으로 모든 후보가 순회되는지 검증한다.
+#[test]
+fn rotation_reaches_every_candidate() {
+    let list: Vec<u32> = (0..30).collect();
+    let mut seen = std::collections::HashSet::new();
+    for t in 0..3 {
+        for x in rotate_take(list.clone(), t * 12, 12) {
+            seen.insert(x);
+        }
+    }
+    assert_eq!(seen.len(), 30);
+    assert_eq!(rotate_take(list.clone(), 0, 12), (0..12).collect::<Vec<_>>());
+    assert_eq!(rotate_take(Vec::<u32>::new(), 5, 12), Vec::<u32>::new());
+}
+
+// 허용된 상태 전이만 1회 적용되고 환불 여부와 settle_tx 정리가 올바른지 검증한다.
+#[test]
+fn verdicts_change_only_expected_states() {
+    let mut e = rec(0, "unknown", HASH);
+    assert_eq!(apply_verdict(&mut e, Verdict::Mined), (true, false));
+    assert_eq!((e.status.as_str(), e.checked), ("sent", true));
+    assert_eq!(apply_verdict(&mut e, Verdict::Reverted), (false, false));
+
+    let mut e = rec(0, "sent", HASH);
+    assert_eq!(apply_verdict(&mut e, Verdict::Reverted), (true, true));
+    assert_eq!(e.status, "reverted");
+
+    let mut e = rec(0, "signed", HASH);
+    assert_eq!(apply_verdict(&mut e, Verdict::AuthUsed), (true, false));
+    assert_eq!(e.status, "settled");
+    let mut e = rec(0, "signed", HASH);
+    assert_eq!(apply_verdict(&mut e, Verdict::AuthExpired), (true, true));
+    assert_eq!(e.status, "expired");
+
+    let mut e = rec(0, "settle_failed", HASH);
+    assert_eq!(apply_verdict(&mut e, Verdict::AuthUsed), (true, false));
+    assert_eq!(e.status, "settled");
+    let mut e = rec(0, "settle_failed", HASH);
+    assert_eq!(apply_verdict(&mut e, Verdict::AuthExpired), (true, true));
+    assert_eq!(e.status, "expired");
+
+    // settled 상태에서 온체인 미사용 확정 시 만료로 전환하고 외부 정산 해시를 지운다.
+    let mut e = rec(0, "settled", HASH);
+    e.settle_tx = "0xfake".into();
+    assert_eq!(apply_verdict(&mut e, Verdict::AuthExpired), (true, true));
+    assert_eq!((e.status.as_str(), e.settle_tx.as_str()), ("expired", ""));
+    let mut e = rec(0, "settled", HASH);
+    assert_eq!(apply_verdict(&mut e, Verdict::AuthUsed), (true, false));
+    assert!(e.checked && e.status == "settled");
+    let mut e = rec(0, "signed", HASH);
+    assert_eq!(apply_verdict(&mut e, Verdict::Mined), (false, false));
+}
+
+// 당일 미지출 확정 내역만 환불 대상이 되고 키 생성이 올바른지 검증한다.
+#[test]
+fn refund_due_only_for_confirmed_unpaid_today() {
+    let now = 20_000 * 86_400 + 43_200;
+    let mut e = rec(now - 60, "reverted", HASH);
+    assert_eq!(refund_due(&e, now), None);
+    e.checked = true;
+    assert_eq!(refund_due(&e, now), Some(20_000));
+    e.status = "expired".into();
+    assert_eq!(refund_due(&e, now), Some(20_000));
+    for s in ["sent", "settled", "unknown", "failed"] {
+        e.status = s.into();
+        assert_eq!(refund_due(&e, now), None, "{s}");
+    }
+    e.status = "reverted".into();
+    e.ts = now - 86_400;
+    assert_eq!(refund_due(&e, now), None);
+    assert_eq!(refund_key(&e), format!("{}:{HASH}", e.ts));
+    e.id = "abc".into();
+    assert_eq!(refund_key(&e), "abc");
+}
+
+// 예약일이 기록된 경우 자정 경계에서도 예약일 기준으로 환불 여부를 판정한다.
+#[test]
+fn refund_uses_reserved_day_when_recorded() {
+    let day = 20_000u64;
+    let recorded = (day + 1) * 86_400 + 360;
+    let mut e = rec(recorded, "reverted", HASH);
+    e.checked = true;
+    assert_eq!(refund_due(&e, recorded + 60), Some(day + 1));
+    e.reserved_day = day;
+    assert_eq!(refund_due(&e, recorded + 60), None);
+    e.reserved_day = day + 1;
+    assert_eq!(refund_due(&e, recorded + 60), Some(day + 1));
+}
+
+// 구 내역 환불일 추정이 당일이며 자정 5분 이후일 때만 허용되는지 검증한다.
+#[test]
+fn refund_only_same_day_away_from_midnight() {
+    let day = 20_000u64;
+    let noon = day * 86_400 + 43_200;
+    assert_eq!(refund_day(noon, noon + 60), Some(day));
+    assert_eq!(refund_day(noon, noon + 86_400), None);
+    let just_after_midnight = day * 86_400 + 100;
+    assert_eq!(
+        refund_day(just_after_midnight, just_after_midnight + 10),
+        None
+    );
+}

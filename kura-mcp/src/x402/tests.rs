@@ -1,0 +1,283 @@
+// x402 프로토콜 파싱·필터링·제출 조립·정산 응답 단위 테스트.
+
+use super::*;
+
+/// 유효한 32바이트 tx 해시 형식만 통과시킨다.
+#[test]
+fn tx_hash_shape() {
+    let h = format!("0x{}", "aB".repeat(32));
+    assert!(is_tx_hash(&h));
+    assert!(!is_tx_hash(&h[..65]));
+    assert!(!is_tx_hash(&format!("{h}0")));
+    assert!(!is_tx_hash(&h.replacen("0x", "0X", 1)));
+    assert!(!is_tx_hash(&format!("0x{}", "g".repeat(64))));
+    assert!(!is_tx_hash("https://evil.example/0x00"));
+}
+
+/// `settlement_says_failed`는 tx가 없어도 `success: false`를 감지한다.
+#[test]
+fn settlement_failure_is_read_without_tx() {
+    let enc = |j: &str| B64.encode(j);
+    assert!(settlement_says_failed(&enc(r#"{"success":false}"#)));
+    assert!(settlement_says_failed(&enc(
+        r#"{"success":false,"transaction":"0x1"}"#
+    )));
+    assert!(!settlement_says_failed(&enc(
+        r#"{"success":true,"transaction":"0x1"}"#
+    )));
+    assert!(!settlement_says_failed(&enc(r#"{"transaction":"0x1"}"#)));
+    assert!(!settlement_says_failed(""));
+    assert!(!settlement_says_failed("%%%"));
+}
+
+/// V1 402 응답 본문 샘플.
+fn sample_v1_body() -> &'static str {
+    r#"{
+      "x402Version": 1,
+      "accepts": [
+        {
+          "scheme": "exact",
+          "network": "base-sepolia",
+          "maxAmountRequired": "10000",
+          "resource": "https://example.com/data",
+          "description": "프리미엄 데이터",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "maxTimeoutSeconds": 60,
+          "extra": { "name": "USDC", "version": "2" }
+        }
+      ]
+    }"#
+}
+
+/// V2 402 응답 JSON 샘플(solana 옵션 포함).
+fn sample_v2_json() -> &'static str {
+    r#"{
+      "x402Version": 2,
+      "error": "Payment required",
+      "resource": { "url": "https://www.x402.org/protected", "description": "Access to protected content", "mimeType": "" },
+      "accepts": [
+        { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "10000",
+          "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", "payTo": "CKPKsol", "maxTimeoutSeconds": 300 },
+        { "scheme": "exact", "network": "eip155:84532", "amount": "10000",
+          "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "payTo": "0x209693Bc6afc0C5328bA36FaF03C514EF312287C", "maxTimeoutSeconds": 300,
+          "extra": { "name": "USDC", "version": "2" } }
+      ]
+    }"#
+}
+
+fn sample_payment() -> X402Payment {
+    X402Payment {
+        signature: "0xabcd".into(),
+        authorization: X402Authorization {
+            from: "0xaaa".into(),
+            to: "0xbbb".into(),
+            value: "10000".into(),
+            valid_after: "0".into(),
+            valid_before: "9999999999".into(),
+            nonce: "0x1234".into(),
+        },
+    }
+}
+
+fn decode(value: &str) -> Value {
+    serde_json::from_slice(&B64.decode(value).unwrap()).unwrap()
+}
+
+/// 다른 EIP-712 서명 도메인을 요구하는 항목은 거부하고 도메인 이름을 오류에 포함한다.
+#[test]
+fn reject_requirement_asking_for_another_signing_domain() {
+    let body = r#"{
+      "x402Version": 2,
+      "accepts": [
+        { "scheme": "exact", "network": "eip155:84532", "amount": "10000",
+          "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "payTo": "0x1111111111111111111111111111111111111111",
+          "extra": { "name": "GatewayWalletBatched", "version": "1",
+                     "verifyingContract": "0x0077777d7eba4688bdef3e311b846f25870a19b9" } }
+      ]
+    }"#;
+    let pr = parse_required(None, body).unwrap();
+    let err = match pick_requirement(&pr) {
+        Ok(_) => panic!("Gateway 도메인 요구를 골랐다 — 가드가 안 걸렸다"),
+        Err(e) => e,
+    };
+    assert!(err.contains("GatewayWalletBatched"), "{err}");
+}
+
+/// `assetTransferMethod`가 지정된 요구는 거부하고 미지정·공백만 허용한다.
+#[test]
+fn non_facilitator_transfer_method_is_not_picked() {
+    for method in ["some-future-scheme", "eip3009-client-broadcast"] {
+        let body = format!(
+            r#"{{"x402Version":2,"accepts":[
+              {{"scheme":"exact","network":"base-sepolia","amount":"10000",
+               "payTo":"0x1111111111111111111111111111111111111111",
+               "asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+               "extra":{{"name":"USDC","version":"2","assetTransferMethod":"{method}"}}}}]}}"#
+        );
+        let pr = parse_required(None, &body).unwrap();
+        let err = match pick_requirement(&pr) {
+            Ok(_) => panic!("지원하지 않는 전송 방식({method})을 골랐다"),
+            Err(e) => e,
+        };
+        assert!(err.contains(method), "{err}");
+    }
+
+    // 필드 미지정·공백은 표준 페이실리테이터 정산으로 통과한다.
+    for raw in [
+        r#"{"extra":{"name":"USDC"}}"#,
+        r#"{"scheme":"exact"}"#,
+        r#"{"extra":{"assetTransferMethod":"  "}}"#,
+    ] {
+        let entry: Value = serde_json::from_str(raw).unwrap();
+        assert!(transfer_method_ok(&entry), "{raw}");
+    }
+}
+
+/// `extra`가 없거나 활성 체인 USDC 도메인과 일치하면 통과한다.
+#[test]
+fn extra_absent_or_matching_still_passes() {
+    let no_extra = r#"{"x402Version":1,"accepts":[
+      {"scheme":"exact","network":"base-sepolia","maxAmountRequired":"1",
+       "payTo":"0x1111111111111111111111111111111111111111",
+       "asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e"}]}"#;
+    assert!(pick_requirement(&parse_required(None, no_extra).unwrap()).is_ok());
+    // verifyingContract는 대소문자를 무시하고 비교한다.
+    let checksum = r#"{"x402Version":1,"accepts":[
+      {"scheme":"exact","network":"base-sepolia","maxAmountRequired":"1",
+       "payTo":"0x1111111111111111111111111111111111111111",
+       "asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+       "extra":{"name":"USDC","version":"2",
+                "verifyingContract":"0x036cbd53842c5426634e7929541ec2318f3dcf7e"}}]}"#;
+    assert!(pick_requirement(&parse_required(None, checksum).unwrap()).is_ok());
+}
+
+/// 빈 네트워크 표기는 거부하고 활성 체인의 V1/V2 표기만 허용한다.
+#[test]
+fn empty_network_is_not_supported() {
+    assert!(!network_supported("", &active_chain()));
+    assert!(!network_supported("   ", &active_chain()));
+    assert!(network_supported("base-sepolia", &active_chain()));
+    assert!(network_supported("eip155:84532", &active_chain()));
+}
+
+/// V1 본문 파싱과 요구 선택을 검증한다.
+#[test]
+fn v1_body_parse_and_pick() {
+    let pr = parse_required(None, sample_v1_body()).unwrap();
+    assert_eq!(pr.version, 1);
+    let req = pick_requirement(&pr).unwrap();
+    assert_eq!(req.scheme, "exact");
+    assert_eq!(req.amount, "10000");
+    assert_eq!(req.pay_to, "0x1111111111111111111111111111111111111111");
+    assert_eq!(pr.description(&req), "프리미엄 데이터");
+}
+
+/// V2 `payment-required` 헤더 파싱과 비-EVM(solana) 항목 건너뛰기를 검증한다.
+#[test]
+fn v2_header_parse_and_pick() {
+    let header = B64.encode(sample_v2_json());
+    let pr = parse_required(Some(&header), "").unwrap();
+    assert_eq!(pr.version, 2);
+    let req = pick_requirement(&pr).unwrap();
+    assert_eq!(req.network, "eip155:84532");
+    assert_eq!(req.amount, "10000");
+    assert_eq!(req.pay_to, "0x209693Bc6afc0C5328bA36FaF03C514EF312287C");
+    assert_eq!(pr.description(&req), "Access to protected content");
+}
+
+/// `payment-required` 헤더가 있으면 본문보다 우선한다.
+#[test]
+fn header_takes_precedence_over_body() {
+    let header = B64.encode(sample_v2_json());
+    let pr = parse_required(Some(&header), "not json").unwrap();
+    assert_eq!(pr.version, 2);
+}
+
+/// 체크섬 대소문자가 섞인 `asset` 주소를 허용한다.
+#[test]
+fn pick_matches_checksummed_asset() {
+    let pr = parse_required(None, sample_v1_body()).unwrap();
+    assert!(pick_requirement(&pr).is_ok());
+}
+
+/// 활성 체인이 아닌 네트워크(base 메인넷) 요구를 거부한다.
+#[test]
+fn reject_unsupported_network() {
+    let body = r#"{"x402Version":1,"accepts":[
+      {"scheme":"exact","network":"base","maxAmountRequired":"10000",
+       "payTo":"0x1","asset":"0x036cbd53842c5426634e7929541ec2318f3dcf7e"}]}"#;
+    let pr = parse_required(None, body).unwrap();
+    assert!(pick_requirement(&pr).is_err());
+}
+
+/// 비-EVM 네트워크만 제시된 경우 거부한다.
+#[test]
+fn reject_solana_only() {
+    let body = r#"{"x402Version":2,"accepts":[
+      {"scheme":"exact","network":"solana:Et","amount":"10000",
+       "payTo":"CK","asset":"4zMMC"}]}"#;
+    let pr = parse_required(None, body).unwrap();
+    assert!(pick_requirement(&pr).is_err());
+}
+
+/// 정산 응답의 V1/V2 tx 키, `success` 기본값, 오류 처리를 검증한다.
+#[test]
+fn settlement_parse() {
+    let v2 = B64.encode(r#"{"success":true,"transaction":"0xSETTLE","network":"eip155:84532"}"#);
+    assert_eq!(parse_settlement(&v2), Some(("0xSETTLE".into(), true)));
+    let v1 = B64.encode(r#"{"success":false,"txHash":"0xT1"}"#);
+    assert_eq!(parse_settlement(&v1), Some(("0xT1".into(), false)));
+    let no_succ = B64.encode(r#"{"transaction":"0xT2"}"#);
+    assert_eq!(parse_settlement(&no_succ), Some(("0xT2".into(), true)));
+    let no_tx = B64.encode(r#"{"success":true}"#);
+    assert_eq!(parse_settlement(&no_tx), None);
+    assert_eq!(parse_settlement("!!notb64!!"), None);
+}
+
+/// base unit에서 USDC 십진수 문자열 변환을 검증한다.
+#[test]
+fn base_units_format() {
+    assert_eq!(base_units_to_usdc("10000").unwrap(), "0.01");
+    assert_eq!(base_units_to_usdc("1000000").unwrap(), "1");
+    assert_eq!(base_units_to_usdc("1500000").unwrap(), "1.5");
+    assert_eq!(base_units_to_usdc("1").unwrap(), "0.000001");
+    assert_eq!(base_units_to_usdc("0").unwrap(), "0");
+}
+
+/// V1 제출 헤더(`X-PAYMENT`)와 페이로드 구조를 검증한다.
+#[test]
+fn submission_v1() {
+    let pr = parse_required(None, sample_v1_body()).unwrap();
+    let req = pick_requirement(&pr).unwrap();
+    let sub = pr.build_submission(&req, &sample_payment()).unwrap();
+    assert_eq!(sub.header_name, "X-PAYMENT");
+    assert_eq!(sub.response_header, "X-PAYMENT-RESPONSE");
+    let v = decode(&sub.value);
+    assert_eq!(v["x402Version"], 1);
+    assert_eq!(v["scheme"], "exact");
+    assert_eq!(v["network"], "base-sepolia");
+    assert_eq!(v["payload"]["authorization"]["value"], "10000");
+    assert!(v.get("accepted").is_none());
+}
+
+/// V2 제출 헤더(`PAYMENT-SIGNATURE`)와 `resource`/`accepted` 원시 에코를 검증한다.
+#[test]
+fn submission_v2() {
+    let header = B64.encode(sample_v2_json());
+    let pr = parse_required(Some(&header), "").unwrap();
+    let req = pick_requirement(&pr).unwrap();
+    let sub = pr.build_submission(&req, &sample_payment()).unwrap();
+    assert_eq!(sub.header_name, "PAYMENT-SIGNATURE");
+    assert_eq!(sub.response_header, "PAYMENT-RESPONSE");
+    let v = decode(&sub.value);
+    assert_eq!(v["x402Version"], 2);
+    assert_eq!(v["resource"]["url"], "https://www.x402.org/protected");
+    assert_eq!(v["accepted"]["network"], "eip155:84532");
+    assert_eq!(v["accepted"]["amount"], "10000");
+    assert_eq!(v["accepted"]["extra"]["version"], "2");
+    assert_eq!(v["payload"]["signature"], "0xabcd");
+    assert_eq!(v["payload"]["authorization"]["value"], "10000");
+}

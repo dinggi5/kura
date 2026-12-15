@@ -1,0 +1,153 @@
+// HD 다중 계정 관리 — 작업 단위 계정 고정(`PINNED_ACCOUNT`), 계정별 파일명 규칙 및 계정 전환·추가·이름 변경 커맨드.
+
+use super::crypto::{decrypt_wallet, signer_for_account};
+use super::storage::{read_encrypted, wallet_guard, write_encrypted};
+use super::{status_of, Account, WalletStatus};
+use crate::chain::chain_file;
+use crate::i18n::ts;
+use crate::policy::account_file_name;
+use zeroize::Zeroizing;
+
+/// 계정 라벨 최대 글자 수.
+pub(super) const LABEL_MAX_CHARS: usize = 24;
+
+tokio::task_local! {
+    /// 단일 송금·서명·승인 작업 동안 고정되는 계정 인덱스.
+    /// 작업 도중 사용자가 계정을 전환해도 서명 키와 내역 파일이 요청 계정에 고정된다.
+    static PINNED_ACCOUNT: u32;
+}
+
+/// 비동기 작업 동안 계정 인덱스를 고정해 실행한다.
+pub(crate) async fn with_pinned_account<F: std::future::Future>(index: u32, fut: F) -> F::Output {
+    PINNED_ACCOUNT.scope(index, fut).await
+}
+
+/// 현재 태스크에 고정된 계정 인덱스가 있으면 반환한다.
+pub(super) fn pinned_account_index() -> Option<u32> {
+    PINNED_ACCOUNT.try_with(|i| *i).ok()
+}
+
+/// 현재 작업의 대상 계정 인덱스(고정값 우선, 없으면 wallet.enc 활성 계정, 실패 시 0).
+pub(crate) fn active_account_index() -> u32 {
+    if let Some(i) = pinned_account_index() {
+        return i;
+    }
+    read_encrypted()
+        .map(|w| w.active_account().index)
+        .unwrap_or(0)
+}
+
+/// 활성 계정(고정값 우선) 정보를 반환한다. 고정 인덱스가 지갑에 없으면 오류를 반환한다.
+pub(crate) fn active_account() -> Result<Account, String> {
+    let w = read_encrypted()?;
+    let index = pinned_account_index().unwrap_or_else(|| w.active_account().index);
+    w.accounts()
+        .into_iter()
+        .find(|a| a.index == index)
+        .ok_or_else(|| {
+            ts!(
+                "이 지갑에 없는 계정이에요",
+                "That account doesn't exist in this wallet"
+            )
+            .to_string()
+        })
+}
+
+/// 계정별로 분리되는 데이터 파일 이름(현재 내역 파일만 분리).
+/// 계정 0 은 기존 이름을 유지하고 그 외는 `-a{n}` 접미를 붙인다(MCP 와 동일한 규칙).
+/// 한도 장부와 신뢰 주소는 계정 추가로 가드레일이 우회되지 않도록 계정 공용으로 둔다.
+pub(crate) fn account_file(stem: &str) -> String {
+    account_file_name(&chain_file(stem), active_account_index())
+}
+
+/// 승인 대기 중인 결제 요청이 있으면 계정 전환·추가를 차단한다.
+/// 단, 전환 경합으로 어긋난 요청의 각인 계정(`target`)으로 복귀하는 전환은 허용한다.
+fn ensure_no_pending_payment(target: Option<u32>) -> Result<(), String> {
+    if let Some(req) = crate::ipc::live_request() {
+        if target != Some(crate::ipc::request_account_index(&req)) {
+            return Err(ts!(
+                "승인 대기 중인 결제가 있어요. 먼저 처리한 뒤 계정을 바꾸세요.",
+                "A payment is waiting for approval. Handle it first, then switch accounts."
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// 다음 HD 인덱스(최대 인덱스 + 1)로 새 계정을 파생하고 활성 계정으로 전환한다.
+#[tauri::command]
+pub(crate) fn add_account(password: String) -> Result<WalletStatus, String> {
+    let password = Zeroizing::new(password);
+    let _g = wallet_guard();
+    ensure_no_pending_payment(None)?;
+    let mut w = read_encrypted()?;
+    let phrase = decrypt_wallet(&w, &password)?;
+    let list = w.accounts();
+    let next = list.iter().map(|a| a.index).max().unwrap_or(0) + 1;
+    let address = signer_for_account(&phrase, next)?.address().to_string();
+    // 구버전 파일의 accounts 에는 계정 0 이 없을 수 있으므로 정규화 목록을 기준으로 갱신한다.
+    let mut accounts = list;
+    accounts.push(Account {
+        index: next,
+        address,
+        label: String::new(),
+    });
+    w.accounts = accounts;
+    // KDF 복호화 중 MCP 요청이 도착했을 수 있으므로 활성 전환 직전에 한 번 더 확인한다.
+    ensure_no_pending_payment(None)?;
+    w.active = next;
+    write_encrypted(&w)?;
+    Ok(status_of(&w))
+}
+
+/// 활성 계정을 변경한다(존재하지 않는 인덱스는 거부).
+#[tauri::command]
+pub(crate) fn switch_account(index: u32) -> Result<WalletStatus, String> {
+    let _g = wallet_guard();
+    ensure_no_pending_payment(Some(index))?;
+    let mut w = read_encrypted()?;
+    if !w.accounts().iter().any(|a| a.index == index) {
+        return Err(ts!(
+            "이 지갑에 없는 계정이에요",
+            "That account doesn't exist in this wallet"
+        )
+        .into());
+    }
+    if w.active != index {
+        w.active = index;
+        write_encrypted(&w)?;
+    }
+    Ok(status_of(&w))
+}
+
+/// 계정 라벨의 앞뒤 공백·제어 문자를 제거하고 최대 길이로 자른다.
+pub(super) fn clean_label(label: &str) -> String {
+    label
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(LABEL_MAX_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
+/// 계정 라벨을 변경한다(빈 값은 기본 표시명 사용).
+#[tauri::command]
+pub(crate) fn rename_account(index: u32, label: String) -> Result<WalletStatus, String> {
+    let _g = wallet_guard();
+    let mut w = read_encrypted()?;
+    let mut accounts = w.accounts();
+    let Some(a) = accounts.iter_mut().find(|a| a.index == index) else {
+        return Err(ts!(
+            "이 지갑에 없는 계정이에요",
+            "That account doesn't exist in this wallet"
+        )
+        .into());
+    };
+    a.label = clean_label(&label);
+    w.accounts = accounts;
+    write_encrypted(&w)?;
+    Ok(status_of(&w))
+}
