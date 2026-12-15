@@ -230,6 +230,48 @@ pub(super) fn dead_window_result(id: String) -> Option<(PaymentResult, bool)> {
     }
 }
 
+/// 거부·감시 실패 등 미착수 종결 결과를 시도 기록(`done`)으로 먼저 영속화한다.
+/// 결과 전달 뒤 요청 파일 회수에 실패하더라도 해당 요청 ID 의 재승인을 차단한다.
+pub(super) fn record_terminal_attempt(
+    req: &PaymentRequest,
+    res: &PaymentResult,
+) -> Result<(), String> {
+    record_terminal_attempt_in(&jigap_dir()?, req, res)
+}
+
+pub(super) fn record_terminal_attempt_in(
+    dir: &std::path::Path,
+    req: &PaymentRequest,
+    res: &PaymentResult,
+) -> Result<(), String> {
+    let now = now_secs();
+    let started = crate::policy::read_attempt_at(dir, &req.id)
+        .ok()
+        .flatten()
+        .map(|r| r.started)
+        .unwrap_or(now);
+    let path = crate::policy::attempt_path(dir, &req.id).ok_or(ts!(
+        "결제 요청 번호가 올바르지 않아요.",
+        "That payment request id isn't valid."
+    ))?;
+    write_json(
+        path,
+        &crate::policy::AttemptRecord {
+            v: 1,
+            id: req.id.clone(),
+            state: crate::policy::ATTEMPT_DONE.into(),
+            kind: req.kind.clone(),
+            chain_id: req.chain_id,
+            started,
+            updated: now,
+            status: res.status.clone(),
+            tx_hash: res.tx_hash.clone(),
+            detail: res.detail.clone(),
+            x402: res.x402.as_ref().and_then(|p| serde_json::to_value(p).ok()),
+        },
+    )
+}
+
 /// 결제 시도 기록을 읽는다(없으면 Ok(None), 읽기·파싱 실패 시 Err).
 fn read_attempt(id: &str) -> Result<Option<crate::policy::AttemptRecord>, ()> {
     crate::policy::read_attempt_at(&jigap_dir().map_err(|_| ())?, id).map_err(|_| ())

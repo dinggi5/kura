@@ -224,8 +224,9 @@ pub(super) fn apply_settlements_in(
         pending.retain(|s| !apply_settlement(&mut list, s));
         let hit = (before - pending.len()) as u32;
         if hit > 0 {
-            applied += hit;
-            if write_json(hp, &list).is_err() {
+            if write_json(hp, &list).is_ok() {
+                applied += hit;
+            } else {
                 write_failed = true;
             }
         }

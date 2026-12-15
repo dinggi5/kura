@@ -149,6 +149,8 @@ export function WalletScreen({
     return withModal(
       <HistoryScreen
         entries={state.history}
+        error={state.historyError}
+        onRetry={state.retryHistory}
         onMore={
           state.history && state.history.length >= state.historyLimit
             ? () => state.setHistoryPage(state.historyLimit + HISTORY_PAGE)
