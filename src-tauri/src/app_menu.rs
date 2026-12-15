@@ -46,6 +46,9 @@ fn set_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .paste_with_text(ts!("붙여넣기", "Paste"))
         .select_all_with_text(ts!("모두 선택", "Select All"))
         .build()?;
+    let view = SubmenuBuilder::new(app, ts!("보기", "View"))
+        .fullscreen_with_text(ts!("전체 화면 시작", "Enter Full Screen"))
+        .build()?;
     let window = SubmenuBuilder::with_id(app, WINDOW_SUBMENU_ID, ts!("윈도우", "Window"))
         .minimize_with_text(ts!("최소화", "Minimize"))
         .maximize_with_text(ts!("확대/축소", "Zoom"))
@@ -54,7 +57,7 @@ fn set_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .build()?;
     app.set_menu(
         MenuBuilder::new(app)
-            .items(&[&kura, &edit, &window])
+            .items(&[&kura, &edit, &view, &window])
             .build()?,
     )?;
     Ok(())

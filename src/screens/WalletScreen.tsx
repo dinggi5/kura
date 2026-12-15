@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
-import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, X } from "lucide-react";
 import type { Account, WalletStatus } from "@/lib/types";
 import { ChainProvider } from "@/lib/chain";
 import { useCopy } from "@/lib/useCopy";
@@ -234,6 +234,26 @@ export function WalletScreen({
     return null;
   };
 
+  const lockAlert = state.lockError && (
+    <div
+      role="alert"
+      className="flex w-full max-w-md win:max-w-[600px] items-center gap-3 rounded-[var(--radius-card)] bg-danger-tint px-4 py-3 text-sm text-danger"
+    >
+      <p className="min-w-0 flex-1 break-words">{state.lockError}</p>
+      <button type="button" onClick={state.retryLock} className="shrink-0 font-medium underline">
+        {t("다시 시도", "Retry")}
+      </button>
+      <button
+        type="button"
+        onClick={state.dismissLockError}
+        aria-label={t("잠금 오류 닫기", "Dismiss lock error")}
+        className="shrink-0 p-1 hover:text-danger-hover"
+      >
+        <X size={14} />
+      </button>
+    </div>
+  );
+
   const homeHeader = (
     <WalletHeader
       account={account}
@@ -334,6 +354,11 @@ export function WalletScreen({
         onSelectTab={navigate}
         onToggleLock={state.toggleLock}
       >
+        {lockAlert && (
+          <div className="sticky top-0 z-10 flex justify-center bg-bg px-5 pt-12 min-[640px]:px-10">
+            {lockAlert}
+          </div>
+        )}
         {subContent ?? (
           <WindowHomeLayout sidePanel={sidePanel}>
             {homeHeader}
@@ -353,6 +378,7 @@ export function WalletScreen({
   return withModal(
     <main className={shell}>
       {homeHeader}
+      {lockAlert}
       {homeMain}
       {homeActions}
     </main>,

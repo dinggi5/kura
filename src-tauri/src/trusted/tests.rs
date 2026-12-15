@@ -217,6 +217,23 @@ fn first_approval_preserves_only_the_original_legacy_array() {
 }
 
 #[test]
+fn legacy_backup_stays_read_only_when_directory_sync_fails() {
+    let _dir = test_dir::use_temp("trusted-backup-sync");
+    let (a, _) = owners();
+    let chain = active_chain().chain_id;
+    let path = trusted_path_for(chain).unwrap();
+    let backup = path.with_extension("legacy.json");
+    let raw = json!([A]).to_string();
+    fs::write(&path, &raw).unwrap();
+    crate::store::fault::next(crate::store::fault::Fail::NotDurable);
+    trust_addr_for_owner(chain, &a, B).unwrap();
+    assert_eq!(fs::read_to_string(&backup).unwrap(), raw);
+    assert!(fs::metadata(&backup).unwrap().permissions().readonly());
+    let active: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(active, json!({"v": 2, "by_owner": {(A): [B]}}));
+}
+
+#[test]
 fn failed_legacy_backup_does_not_block_approval() {
     let _dir = test_dir::use_temp("trusted-backup-failure");
     let (a, _) = owners();

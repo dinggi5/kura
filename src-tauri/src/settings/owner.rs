@@ -1,10 +1,22 @@
 use super::{read_settings_for_update, save_settings, Settings};
 use crate::policy::WalletOwner;
+use crate::store::jigap_dir;
 use crate::wallet::identity::current_root_owner;
-use std::sync::{Mutex, MutexGuard};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 // 앱 관리 필드도 같은 파일을 쓰므로 읽기부터 교체까지 직렬화한다.
 static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+
+// 같은 시드를 다시 가져와도 초기화 전 한도를 쓰지 않도록 저장 실패를 기억한다.
+static PENDING_AUTO_RESET_DIRS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
+pub(super) fn pending_auto_resets() -> MutexGuard<'static, HashSet<PathBuf>> {
+    PENDING_AUTO_RESET_DIRS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
 
 pub(crate) fn settings_guard() -> MutexGuard<'static, ()> {
     SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -12,6 +24,10 @@ pub(crate) fn settings_guard() -> MutexGuard<'static, ()> {
 
 impl Settings {
     pub(crate) fn wallet_owner_matches(&self, owner: &WalletOwner) -> bool {
+        self.has_owner(owner) && jigap_dir().is_ok_and(|dir| !pending_auto_resets().contains(&dir))
+    }
+
+    fn has_owner(&self, owner: &WalletOwner) -> bool {
         self.wallet_owner
             .as_deref()
             .and_then(|s| WalletOwner::parse(s).ok())
@@ -19,7 +35,7 @@ impl Settings {
             == Some(owner)
     }
 
-    fn reset_auto(&mut self) {
+    pub(super) fn reset_auto(&mut self) {
         self.auto_trusted_only = true;
         self.auto_approve_usdc = "0".into();
         for limits in self.limits_by_chain.values_mut() {
@@ -50,7 +66,7 @@ impl Settings {
             self.reset_auto();
             return Ok(());
         };
-        if form.wallet_owner.is_some() && !form.wallet_owner_matches(&owner) {
+        if form.wallet_owner.is_some() && !form.has_owner(&owner) {
             return Err(crate::finance::GateError::WalletChanged.user_message());
         }
         if !self.wallet_owner_matches(&owner) {
@@ -70,5 +86,8 @@ pub(crate) fn bind_wallet_owner_and_reset_auto(owner: &WalletOwner) -> Result<()
     let mut settings = settings.hydrated();
     settings.wallet_owner = Some(owner.to_string());
     settings.reset_auto();
-    save_settings(&settings)
+    let dir = jigap_dir()?;
+    save_settings(&settings).inspect_err(|_| {
+        pending_auto_resets().insert(dir);
+    })
 }

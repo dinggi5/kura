@@ -1,5 +1,6 @@
 use crate::i18n::ts;
 use crate::policy::{owner::deserialize_by_owner, WalletOwner};
+use crate::store::DurableError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -31,12 +32,17 @@ pub(super) fn is_legacy(raw: &str) -> bool {
 pub(super) fn backup_legacy(path: &std::path::Path, raw: &str) {
     let backup = path.with_extension("legacy.json");
     // 최초 원본만 보존하고 백업 실패가 새 승인 저장을 막지 않게 한다.
-    if !backup.exists() && crate::store::create_durable(&backup, raw.as_bytes()).is_ok() {
-        if let Ok(meta) = std::fs::metadata(&backup) {
-            let mut permissions = meta.permissions();
-            permissions.set_readonly(true);
-            let _ = std::fs::set_permissions(backup, permissions);
-        }
+    if backup.exists() {
+        return;
+    }
+    match crate::store::create_durable(&backup, raw.as_bytes()) {
+        Ok(()) | Err(DurableError::NotDurable(_)) => {}
+        Err(DurableError::NotWritten(_)) => return,
+    }
+    if let Ok(meta) = std::fs::metadata(&backup) {
+        let mut permissions = meta.permissions();
+        permissions.set_readonly(true);
+        let _ = std::fs::set_permissions(backup, permissions);
     }
 }
 

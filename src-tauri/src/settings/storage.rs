@@ -1,5 +1,6 @@
 // 설정 파일(~/.jigap/settings.json) 읽기·복구·저장 및 유효 RPC 조회.
 
+use super::owner::pending_auto_resets;
 use super::{normalized_chain_id, ChainLimits, Settings, SUPPORTED_CHAIN_IDS};
 use crate::chain::active_chain;
 use crate::policy::{self, SettingsFile};
@@ -125,7 +126,17 @@ pub(super) fn settings_for_update(file: &SettingsFile, wallet_exists: bool) -> O
 
 /// 설정을 입력 검증 없이 디스크에 저장한다(앱 관리 필드 단독 갱신용).
 pub(crate) fn save_settings(settings: &Settings) -> Result<(), String> {
-    write_json(settings_path()?, settings)
+    let dir = jigap_dir()?;
+    let path = dir.join("settings.json");
+    if !pending_auto_resets().contains(&dir) {
+        return write_json(path, settings);
+    }
+    // 언어 등 앱 관리 필드만 저장해도 이전 자율 결제 한도가 되살아나지 않게 한다.
+    let mut safe = settings.clone();
+    safe.reset_auto();
+    write_json(path, &safe)?;
+    pending_auto_resets().remove(&dir);
+    Ok(())
 }
 
 /// 활성 체인에 적용할 실제 RPC URL 을 반환한다(MCP 와 같은 `policy` 함수 사용).

@@ -623,3 +623,54 @@ async fn committed_wallet_survives_settings_write_failure() {
         assert!(!dir.0.join("payment_result.json").exists());
     }
 }
+
+#[test]
+fn same_seed_reimport_blocks_autopay_until_reset_is_saved() {
+    use crate::{settings, store};
+
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let _dir = store::test_dir::use_temp("same-seed");
+    let owner = policy::WalletOwner::parse(&derive_address(HARDHAT).unwrap()).unwrap();
+    let stale = settings::Settings {
+        wallet_owner: Some(owner.to_string()),
+        auto_approve_usdc: "5".into(),
+        auto_trusted_only: false,
+        ..Default::default()
+    };
+    settings::save_settings(&stale).unwrap();
+    assert!(settings::read_settings().wallet_owner_matches(&owner));
+
+    store::fault::fail_next_atomic();
+    let info = import_wallet("pw".into(), HARDHAT.into()).unwrap();
+    assert_eq!(policy::WalletOwner::parse(&info.address).unwrap(), owner);
+    let saved = settings::read_settings();
+    assert_eq!(saved.auto_approve_usdc, "5");
+    assert!(!saved.auto_trusted_only);
+    assert!(!saved.wallet_owner_matches(&owner));
+    let form = settings::get_settings();
+    assert_eq!(form.auto_approve_usdc, "0");
+    assert!(form.auto_trusted_only);
+    assert!(form
+        .limits_by_chain
+        .values()
+        .all(|l| l.auto_approve_usdc == "0"));
+
+    store::fault::fail_next_atomic();
+    assert!(settings::set_auto_check_update(true).is_err());
+    assert!(!settings::read_settings().wallet_owner_matches(&owner));
+    settings::save_settings_edit(form, vec![], saved.chain_id).unwrap();
+    let reset = settings::read_settings();
+    assert!(reset.wallet_owner_matches(&owner));
+    assert_eq!(reset.auto_approve_usdc, "0");
+    assert!(reset.auto_trusted_only);
+
+    settings::save_settings(&stale).unwrap();
+    store::fault::fail_next_atomic();
+    assert!(settings::bind_wallet_owner_and_reset_auto(&owner).is_err());
+    settings::set_auto_check_update(true).unwrap();
+    let managed = settings::read_settings();
+    assert!(managed.wallet_owner_matches(&owner));
+    assert!(managed.auto_check_update);
+    assert_eq!(managed.auto_approve_usdc, "0");
+    assert!(managed.auto_trusted_only);
+}
