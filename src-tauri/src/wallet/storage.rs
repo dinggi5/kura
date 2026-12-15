@@ -1,6 +1,6 @@
 // 암호화 지갑 파일(~/.jigap/wallet.enc) 직렬화 저장·읽기, v2→v3 KDF 업그레이드 및 서명자 잠금 해제.
 
-use super::crypto::{decrypt_wallet, encrypt_wallet, signer_for_account};
+use super::crypto::{decrypt_wallet, encrypt_wallet};
 use super::{pinned_account_index, EncryptedWallet};
 use crate::i18n::tf;
 use crate::store::jigap_dir;
@@ -141,10 +141,13 @@ pub(super) fn carry_metadata(
 }
 
 /// 비밀번호로 복호화해 활성 계정(고정값 우선)의 서명자를 반환한다. 성공 시 v2 파일은 v3 로 업그레이드한다.
-pub(crate) fn unlock_signer(password: &str) -> Result<PrivateKeySigner, String> {
+pub(crate) fn unlock_signer(
+    password: &str,
+) -> Result<(crate::policy::WalletOwner, PrivateKeySigner), String> {
     let w = read_encrypted()?;
     let phrase = decrypt_wallet(&w, password)?;
-    maybe_upgrade_kdf(&w, &phrase, password);
     let index = pinned_account_index().unwrap_or_else(|| w.active_account().index);
-    signer_for_account(&phrase, index)
+    let verified = super::identity::verify_encrypted_and_derive(&phrase, &w, index)?;
+    maybe_upgrade_kdf(&w, &phrase, password);
+    Ok(verified)
 }

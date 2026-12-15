@@ -9,6 +9,11 @@ use crate::x402;
 use super::deliver::{deliver, payment_url_ok, seller_settlement_link, Delivery};
 use super::*;
 
+mod contract;
+#[cfg(unix)]
+mod resilience;
+mod settlement;
+
 /// 결제는 HTTPS 또는 로컬 루프백 HTTP만 허용한다.
 #[test]
 fn payment_only_over_https_or_loopback() {
@@ -42,7 +47,7 @@ impl Seen {
     }
 }
 
-fn read_request(s: &mut TcpStream) -> Seen {
+fn read_request(s: &mut TcpStream, body_limit: usize) -> Seen {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let head_end = loop {
@@ -70,7 +75,7 @@ fn read_request(s: &mut TcpStream) -> Seen {
         .and_then(|(_, v)| v.parse().ok())
         .unwrap_or(0);
     let mut body = buf[head_end..].to_vec();
-    while body.len() < len {
+    while body.len() < len.min(body_limit) {
         let n = s.read(&mut chunk).unwrap_or(0);
         if n == 0 {
             break;
@@ -89,19 +94,32 @@ fn read_request(s: &mut TcpStream) -> Seen {
 fn spawn_mock(answers: Vec<String>) -> (String, std::sync::mpsc::Receiver<Seen>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    (base, serve_mock(listener, answers))
+}
+
+fn serve_mock(listener: TcpListener, answers: Vec<String>) -> std::sync::mpsc::Receiver<Seen> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for answer in answers {
             let Ok((mut s, _)) = listener.accept() else {
                 return;
             };
-            let seen = read_request(&mut s);
+            let seen = read_request(&mut s, usize::MAX);
             let _ = s.write_all(answer.as_bytes());
             let _ = s.flush();
             let _ = tx.send(seen);
         }
     });
-    (base, rx)
+    rx
+}
+
+fn assert_no_retry(listener: &TcpListener) {
+    // 응답 횟수만 제한하면 재시도한 연결을 놓칠 수 있다.
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }
 
 fn http(status: &str, extra: &str, body: &str) -> String {
@@ -255,31 +273,47 @@ async fn paid_retry_does_not_follow_redirects() {
 /// 결제 후 응답 본문이 중간에 끊기면 부분 본문을 보존하고 재결제 경고 `notice`를 포함한다.
 #[tokio::test]
 async fn paid_response_cut_short_is_not_plain_success() {
-    // Content-Length(100)보다 적은 10바이트만 전송 후 종료.
-    let (base, _rx) = spawn_mock(vec![
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"part\":1,".to_string(),
-    ]);
-    let url = format!("{base}/gen");
-    let out = deliver(Delivery {
-        sub: submission(),
-        url: &url,
-        request: &sample_request(),
-        payment_nonce: None,
-        explorer_prefix: "https://x/tx/",
-        chain_id: 84532,
-        amount: "0.03".into(),
-        pay_to: "0xabc".into(),
-        resource: url.clone(),
-    })
-    .await
-    .unwrap();
-    let X402Outcome::Paid { notice, body, .. } = &out else {
-        panic!("Paid 가 아니다");
-    };
-    assert!(body.incomplete);
-    assert!(body.text.starts_with("{\"part\":1,"), "{}", body.text);
-    assert!(!notice.is_empty());
-    assert_eq!(out.to_json()["notice"], *notice);
+    for status in ["200 OK", "502 Bad Gateway"] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/gen", listener.local_addr().unwrap());
+        let answer = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{{\"part\":1,"
+        );
+        let rx = serve_mock(listener.try_clone().unwrap(), vec![answer]);
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            deliver(Delivery {
+                sub: submission(),
+                url: &url,
+                request: &sample_request(),
+                payment_nonce: None,
+                explorer_prefix: "https://x/tx/",
+                chain_id: 84532,
+                amount: "0.03".into(),
+                pay_to: "0xabc".into(),
+                resource: url.clone(),
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            rx.recv().unwrap().header("payment-signature"),
+            Some("c2lnbmVk")
+        );
+        assert_no_retry(&listener);
+        let X402Outcome::Paid { notice, body, .. } = &out else {
+            panic!("Paid 가 아니다");
+        };
+        assert!(body.incomplete);
+        assert!(body.text.starts_with("{\"part\":1,"), "{}", body.text);
+        assert!(!notice.is_empty());
+        assert_eq!(out.to_json()["notice"], *notice);
+        assert_ne!(out.payment_state(), PAYMENT_NONE);
+        if status.starts_with("502") {
+            assert_eq!(out.payment_state(), PAYMENT_UNKNOWN);
+        }
+    }
 }
 
 /// 상대 경로 Location을 절대 URL로 안내하고 304는 리다이렉트로 차단하지 않는다.

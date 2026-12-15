@@ -1,6 +1,7 @@
 // 결제 승인 직렬화(single-flight), RAII 진행 가드, 시도 기록 영속화 및 결과 매핑.
 
 use super::{lease_lapsed, read_request, resolve_request, PaymentRequest, PaymentResult};
+use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
 use crate::i18n::ts;
 use crate::store::{jigap_dir, now_secs, write_json};
 use std::fs;
@@ -32,7 +33,21 @@ impl Drop for ApprovalGuard {
 /// 승인 처리를 시작하고 RAII 가드를 반환한다.
 /// 이미 진행 중인 승인이 있거나, 업데이트 설치 중이거나, 요청이 취소·만료·중복 처리 대상이면 거절한다.
 /// 순차 재시도(이전 승인이 끝난 뒤의 새 요청)는 한도·신뢰 주소·중복 결제 감지가 담당한다.
-pub(crate) fn begin_approval(req: &PaymentRequest) -> Result<ApprovalGuard, String> {
+pub(crate) fn begin_approval(
+    permit: &FinancePermit<'_>,
+    req: &PaymentRequest,
+) -> Result<ApprovalGuard, String> {
+    // 업데이트 설치로 곧 재시작하므로 새 승인을 시작하지 않는다.
+    if crate::update::is_installing() {
+        return Err(ts!(
+            "업데이트를 설치하는 중이에요. 앱이 다시 켜진 뒤 승인하세요.",
+            "An update is installing. Approve once the app has restarted."
+        )
+        .into());
+    }
+    FINANCE_GATE
+        .validate_before_commit(permit, permit.op() == FinanceOp::AutoApproval)
+        .map_err(|e| e.user_message())?;
     let _lock = APPROVAL_ARBITER.lock().map_err(|_| {
         ts!(
             "승인을 시작할 수 없어요. 앱을 다시 시작해 주세요.",
@@ -42,14 +57,6 @@ pub(crate) fn begin_approval(req: &PaymentRequest) -> Result<ApprovalGuard, Stri
     // 진행 중인 승인의 시도 기록을 덮어쓰지 않도록 기록 접근 전에 겹침을 먼저 거절한다.
     if approval_in_flight() {
         return Err(in_flight_message());
-    }
-    // 업데이트 설치로 곧 재시작하므로 새 승인을 시작하지 않는다.
-    if crate::update::installing() {
-        return Err(ts!(
-            "업데이트를 설치하는 중이에요. 앱이 다시 켜진 뒤 승인하세요.",
-            "An update is installing. Approve once the app has restarted."
-        )
-        .into());
     }
     // 프로세스 간 잠금이 없으므로 순서 규약(GUI: 시도 기록 쓰기 -> 요청 확인, MCP: 요청 삭제 -> 시도 기록 읽기)을
     // 지켜 전송 시작을 MCP 가 놓치지 않게 한다. 기존 기록을 읽지 못하면 이중 결제 방지를 위해 거부한다.
@@ -105,6 +112,7 @@ fn in_flight_message() -> String {
 /// - Ok(approved) -> done, Ok(unknown) -> unknown(요청 소비)
 /// - Err(NEEDS_PASSWORD) -> handed(사람 승인 전환), 그 외 Err -> failed(요청 유지)
 pub(crate) fn finish_approval(
+    permit: &FinancePermit<'_>,
     req: &PaymentRequest,
     outcome: Result<PaymentResult, String>,
 ) -> Result<PaymentResult, String> {
@@ -126,6 +134,13 @@ pub(crate) fn finish_approval(
         detail: String::new(),
         x402: None,
     };
+    // 시도 기록에도 외부에서 읽을 수 있는 서명이 담긴다.
+    let outcome = outcome.and_then(|r| {
+        if r.x402.is_some() {
+            crate::x402::validate_release(permit, permit.op() == FinanceOp::AutoApproval)?;
+        }
+        Ok(r)
+    });
     match outcome {
         Ok(r) => {
             rec.state = if r.status == "unknown" {

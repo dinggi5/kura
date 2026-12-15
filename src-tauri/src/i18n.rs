@@ -80,6 +80,7 @@ pub(crate) fn init() {
         detect_system()
     };
     set(chosen);
+    let _guard = crate::settings::settings_guard();
     if let Some(mut s) = crate::settings::read_settings_for_update() {
         s.lang = Some(code(chosen).to_string());
         let _ = crate::settings::save_settings(&s);

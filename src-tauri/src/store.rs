@@ -20,20 +20,6 @@ pub(crate) fn jigap_dir() -> Result<PathBuf, String> {
     Ok(policy::jigap_dir_in(&home))
 }
 
-pub(crate) use crate::app_lock::{acquire_app_lock, app_lock_held, AppLockOutcome};
-
-// 기존 시작 코드에서 지정한 대기 시간도 그대로 적용한다.
-pub(crate) use AppLockOutcome as AppLock;
-
-pub(crate) fn hold_app_lock(wait: std::time::Duration) -> AppLockOutcome {
-    let policy = crate::app_lock::LockPolicy::default();
-    if wait == policy.wait {
-        acquire_app_lock()
-    } else {
-        crate::app_lock::acquire_with_policy(crate::app_lock::LockPolicy { wait, ..policy }).outcome
-    }
-}
-
 /// 현재 유닉스 시각(초).
 pub(crate) fn now_secs() -> u64 {
     SystemTime::now()

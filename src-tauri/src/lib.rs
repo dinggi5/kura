@@ -26,7 +26,7 @@ mod update;
 mod wallet;
 mod x402;
 
-use session::SessionKey;
+use finance::FINANCE_GATE;
 
 /// 자리비움 잠금이 blur 후 대기하는 시간(ms, 같은 앱 내 창 전환을 오판하지 않기 위함).
 const BLUR_LOCK_DELAY_MS: u64 = 300;
@@ -50,11 +50,11 @@ fn raise_main_window(app: tauri::AppHandle) {
 
 /// ⌘W 단축키로 창을 닫는다.
 /// 팝오버는 `decorations: false`로 AppKit 기본 닫기가 비활성화되므로 별도 커맨드로 `hide_by_user`를 호출한다.
-/// 별도 앱 창에서 호출된 경우 수동 송금 중이 아닐 때만 해당 창을 닫는다.
+/// 별도 앱 창에서 호출된 경우 진행 중인 작업이 없을 때만 해당 창을 닫는다.
 #[tauri::command]
 fn hide_main_window(app: tauri::AppHandle, window: tauri::WebviewWindow) {
     if window.label() == appwin::LABEL {
-        if !appwin::busy_sending() {
+        if !appwin::close_blocked() {
             let _ = window.close();
         }
         return;
@@ -70,17 +70,26 @@ fn release_main_window(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 데이터 폴더당 단일 인스턴스를 보장한다. 잠금 획득 불가 시 조회는 허용하되 결제는 차단한다.
-    match store::hold_app_lock(std::time::Duration::from_secs(8)) {
-        store::AppLock::Busy => {
-            eprintln!("[kura] 같은 지갑 폴더를 쓰는 Kura 가 이미 떠 있어요 — 이 실행은 끝냅니다");
+    use app_lock::AppLockOutcome;
+    let report = app_lock::acquire_app_lock_report();
+    match report.outcome {
+        AppLockOutcome::Held if report.attempts > 1 => {
+            eprintln!(
+                "[kura] 지갑 폴더 잠금 획득 ({}회, {:?})",
+                report.attempts, report.elapsed
+            );
+        }
+        AppLockOutcome::Held => {}
+        AppLockOutcome::Busy => {
+            eprintln!("[kura] 같은 지갑 폴더를 사용하는 Kura가 이미 실행 중입니다.");
             return;
         }
-        store::AppLock::Unavailable => {
-            eprintln!("[kura] 지갑 폴더 잠금을 못 잡았어요 — 결제는 막힌 채로 뜹니다");
+        AppLockOutcome::Unavailable => {
+            eprintln!("[kura] 지갑 폴더를 잠글 수 없어 실행을 중단합니다.");
+            return;
         }
-        store::AppLock::Held => {}
     }
+    FINANCE_GATE.set_emergency_locked(lock::is_locked());
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
@@ -88,7 +97,6 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(SessionKey::default())
         .manage(tray::PopoverState::default())
         .manage(update::PendingUpdate::default())
         .setup(|app| {
@@ -115,9 +123,9 @@ pub fn run() {
             // 팝오버 닫기는 종료 대신 숨기기로 처리해 백그라운드에서 결제 요청을 계속 수신한다.
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 use tauri::Manager;
-                // 별도 앱 창은 실제 닫기를 허용하되 수동 송금 진행 중에는 보류한다.
+                // 별도 앱 창은 실제 닫기를 허용하되 금융 작업이나 설치 중에는 보류한다.
                 if window.label() == appwin::LABEL {
-                    if appwin::busy_sending() {
+                    if appwin::close_blocked() {
                         api.prevent_close();
                     }
                     return;
@@ -134,9 +142,7 @@ pub fn run() {
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(BLUR_LOCK_DELAY_MS));
                         if !appwin::any_focused(&app) {
-                            if let Ok(mut g) = app.state::<SessionKey>().0.lock() {
-                                *g = None;
-                            }
+                            session::clear();
                         }
                     });
                 }
@@ -201,6 +207,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { ref api, .. } = event {
+                if !FINANCE_GATE.is_restarting() && FINANCE_GATE.try_begin_exit().is_err() {
+                    api.prevent_exit();
+                }
+            }
+            if let tauri::RunEvent::Exit = event {
+                session::clear();
+            }
             // Dock 아이콘 클릭 시 창을 복원한다(승인 대기 중이거나 별도 창이 없으면 팝오버 표시).
             if let tauri::RunEvent::Reopen { .. } = event {
                 if ipc::live_request().is_some() || !appwin::focus_if_open(app) {

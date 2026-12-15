@@ -1,12 +1,16 @@
 // 사용자 설정 — 한도·자율 결제·RPC·잠금 스키마와 기본값 정의 및 모듈 재노출.
 
 mod commands;
+mod managed;
+mod owner;
 mod storage;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use crate::policy::redact_urls;
 pub(crate) use commands::*;
+pub(crate) use managed::*;
+pub(crate) use owner::{bind_wallet_owner_and_reset_auto, settings_guard};
 pub(crate) use storage::{
     effective_rpc, read_settings, read_settings_for_update, save_settings, wallet_exists,
 };
@@ -99,6 +103,8 @@ fn default_chain_id() -> u64 {
 /// 사용자 설정(한도는 십진수 문자열).
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct Settings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wallet_owner: Option<String>,
     pub(crate) single_usdc: String,
     pub(crate) daily_usdc: String,
     pub(crate) single_eth: String,
@@ -139,7 +145,6 @@ pub(crate) struct Settings {
 
     // --- 앱 관리 필드 ---
     // 설정 폼에서 오지 않으므로 `set_settings` 는 디스크 값을 유지한다(`preserve_managed`).
-
     /// 로그인 시 자동 시작 희망값. `None` 은 미설정(첫 실행 시 OS 상태 채택).
     /// 패키지 업그레이드 시 LaunchAgent 제거와 사용자 의도를 구별하기 위해 별도 저장한다.
     #[serde(default)]
@@ -170,6 +175,7 @@ fn default_auto_lock_mins() -> String {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            wallet_owner: None,
             single_usdc: DEFAULT_SINGLE_USDC.into(),
             daily_usdc: DEFAULT_DAILY_USDC.into(),
             single_eth: DEFAULT_SINGLE_ETH.into(),
@@ -240,9 +246,7 @@ impl Settings {
             self.limits_by_chain.insert(active_key, self.top_limits());
         }
         for id in SUPPORTED_CHAIN_IDS {
-            self.limits_by_chain
-                .entry(id.to_string())
-                .or_default();
+            self.limits_by_chain.entry(id.to_string()).or_default();
         }
         self
     }

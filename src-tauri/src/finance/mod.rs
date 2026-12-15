@@ -1,5 +1,3 @@
-#![cfg_attr(not(test), allow(dead_code, reason = "결제 경로 연동 전"))]
-
 use self::FinanceOp::*;
 use self::GatePhase::*;
 use crate::i18n::ts;
@@ -112,6 +110,12 @@ impl Drop for FinancePermit<'_> {
     }
 }
 
+pub(crate) fn wallet_mutation() -> Result<FinancePermit<'static>, String> {
+    FINANCE_GATE
+        .try_enter(WalletMutation)
+        .map_err(|e| e.user_message())
+}
+
 impl FinanceGate {
     pub(crate) const fn new() -> Self {
         Self {
@@ -177,7 +181,7 @@ impl FinanceGate {
 
     pub(crate) fn commit_restart(&self, mut permit: FinancePermit<'_>) -> Result<(), GateError> {
         let mut state = self.checked()?;
-        if permit.op != Install || !permit.active_in(self, state.phase) {
+        if permit.op() != Install || !permit.active_in(self, state.phase) {
             return Err(GateError::Busy(permit.op));
         }
         state.phase = Restarting;
@@ -218,6 +222,15 @@ impl FinanceGate {
             state.session_epoch = state.session_epoch.wrapping_add(1);
         }
         state.session_epoch
+    }
+    // 복호화 중 새로 요청한 긴급 잠금은 이전 해제 요청보다 우선한다.
+    pub(crate) fn unlock_if_current(&self, epoch: u64) -> Result<(), GateError> {
+        let mut state = self.checked()?;
+        if state.session_epoch != epoch {
+            return Err(GateError::SessionInvalidated);
+        }
+        state.emergency_locked = false;
+        Ok(())
     }
     pub(crate) fn is_emergency_locked(&self) -> bool {
         self.checked().map_or(true, |s| s.emergency_locked)
@@ -263,10 +276,10 @@ impl FinanceGate {
         if state.emergency_locked && permit.op.requires_unlocked() {
             return Err(GateError::EmergencyLocked);
         }
-        if state.wallet_epoch != permit.wallet_epoch {
+        if state.wallet_epoch != permit.wallet_epoch() {
             return Err(GateError::WalletChanged);
         }
-        if require_session && state.session_epoch != permit.session_epoch {
+        if require_session && state.session_epoch != permit.session_epoch() {
             return Err(GateError::SessionInvalidated);
         }
         Ok(())
@@ -274,4 +287,10 @@ impl FinanceGate {
 }
 
 #[cfg(test)]
+pub(crate) static TEST_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod integration_tests;

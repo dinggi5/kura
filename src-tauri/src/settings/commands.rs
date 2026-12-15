@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 /// 현재 설정을 반환한다.
 #[tauri::command]
 pub(crate) fn get_settings() -> Settings {
-    read_settings()
+    read_settings().for_form()
 }
 
 /// 설정 파일이 존재하지만 읽거나 파싱할 수 없는 상태인지 반환한다(경고 배너 표시용).
@@ -20,45 +20,6 @@ pub(crate) fn get_settings() -> Settings {
 #[tauri::command]
 pub(crate) fn settings_file_broken() -> bool {
     read_settings_for_update().is_none()
-}
-
-/// 시작 시 업데이트 자동 확인 토글(앱 관리 필드, 즉시 저장).
-#[tauri::command]
-pub(crate) fn set_auto_check_update(enabled: bool) -> Result<(), String> {
-    let mut s = read_settings_for_update().ok_or(ts!(
-        "설정 파일을 읽지 못해서 저장하지 않았어요",
-        "Couldn't read the settings file, so nothing was saved."
-    ))?;
-    s.auto_check_update = enabled;
-    save_settings(&s)
-}
-
-/// 화면 언어를 변경하고 즉시 저장한다. 저장 실패 시 메모리 언어도 변경하지 않는다.
-#[tauri::command]
-pub(crate) fn set_lang(app: tauri::AppHandle, lang: String) -> Result<(), String> {
-    let parsed = crate::i18n::parse(&lang);
-    let mut s = read_settings_for_update().ok_or_else(|| {
-        crate::i18n::ts!(
-            ts!(
-                "설정 파일을 읽지 못해서 저장하지 않았어요",
-                "Couldn't read the settings file, so nothing was saved."
-            ),
-            "Couldn't read the settings file, so nothing was saved."
-        )
-        .to_string()
-    })?;
-    s.lang = Some(crate::i18n::code(parsed).to_string());
-    save_settings(&s)?;
-    crate::i18n::set(parsed);
-    // 시작 시 생성된 트레이 메뉴를 새 언어로 갱신한다.
-    crate::tray::retitle(&app);
-    Ok(())
-}
-
-/// 현재 화면 언어 코드("ko"/"en")를 반환한다.
-#[tauri::command]
-pub(crate) fn get_lang() -> String {
-    crate::i18n::code(crate::i18n::lang()).to_string()
 }
 
 /// 지정 체인의 결제·자율 한도를 검증한다. Base 메인넷에서는 4개 결제 한도의 0(무제한)을 거부한다.
@@ -234,6 +195,8 @@ pub(super) fn preserved_unknown_for(
 /// 설정 값을 검증한 뒤 저장한다.
 #[tauri::command]
 pub(crate) fn set_settings(settings: Settings) -> Result<(), String> {
+    let _permit = crate::finance::wallet_mutation()?;
+    let _guard = super::settings_guard();
     set_settings_with_preserved(settings, &BTreeMap::new())
 }
 
@@ -244,6 +207,7 @@ fn set_settings_with_preserved(
     let mut settings = validate_for_save(settings, preserved_unknown)?;
     // 프론트 폼에 없는 앱 관리 필드는 디스크 값을 보존한다.
     preserve_managed(&mut settings, &read_settings());
+    settings.stamp_owner();
     save_settings(&settings)
 }
 
@@ -286,11 +250,14 @@ pub(crate) fn save_settings_edit(
     changed: Vec<String>,
     base_chain_id: u64,
 ) -> Result<(), String> {
-    let Some(cur) = read_settings_for_update() else {
+    let _permit = crate::finance::wallet_mutation()?;
+    let _guard = super::settings_guard();
+    let Some(mut cur) = read_settings_for_update() else {
         let salvaged = read_settings();
         let preserved = preserved_unknown_for(&salvaged, form.chain_id, &changed);
         return set_settings_with_preserved(form, &preserved);
     };
+    cur.prepare_edit(&form)?;
     let merged = merge_edit(&cur, &form, &changed, base_chain_id)?;
     let preserved = preserved_unknown_for(&cur, merged.chain_id, &changed);
     set_settings_with_preserved(merged, &preserved)
@@ -325,7 +292,7 @@ pub(super) fn merge_edit(
             continue;
         }
         // 알 수 없는 키는 무시한다.
-        if o.contains_key(k) {
+        if k != "wallet_owner" && o.contains_key(k) {
             if let Some(v) = f.get(k) {
                 o.insert(k.clone(), v.clone());
             }
@@ -352,14 +319,14 @@ pub(super) fn merge_edit(
     for k in changed {
         if let Some(rest) = k.strip_prefix("limits:") {
             if let Some((cid_str, field)) = rest.split_once(':') {
-                if let Some(cid) = cid_str.parse::<u64>().ok().filter(|&id| chain_by_id(id).is_some()) {
-                    let src_lim = form
-                        .limits_by_chain
-                        .get(cid_str)
-                        .cloned()
-                        .or_else(|| {
-                            (cid == normalized_chain_id(form.chain_id)).then(|| form_top.clone())
-                        });
+                if let Some(cid) = cid_str
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&id| chain_by_id(id).is_some())
+                {
+                    let src_lim = form.limits_by_chain.get(cid_str).cloned().or_else(|| {
+                        (cid == normalized_chain_id(form.chain_id)).then(|| form_top.clone())
+                    });
                     if let Some(val) = src_lim.as_ref().and_then(|l| read_limit_field(l, field)) {
                         let dst = merged
                             .limits_by_chain

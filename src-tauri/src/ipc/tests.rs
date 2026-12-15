@@ -1,7 +1,7 @@
 // 결제 승인 IPC 프로토콜·직렬화·시도 기록·감시 스레드·거부/무응답 보호 단위 테스트.
 
 use super::approval::{
-    admit_approval, dead_window_result, settled_attempt_result, write_attempt, ApprovalGuard,
+    admit_approval, approval_in_flight, dead_window_result, settled_attempt_result, write_attempt, ApprovalGuard,
 };
 use super::commands::{approve_kind, McpAlive};
 use super::watchdog::{
@@ -174,7 +174,7 @@ fn settled_attempt_result_reads_the_record() {
 // 거부 요청이 이미 처리됐거나 진행 중인 결제를 "rejected" 로 덮어쓰지 않는다.
 #[test]
 fn reject_never_overwrites_a_settled_payment() {
-    let _g = globals();
+    let _g = crate::finance::TEST_GATE.blocking_lock();
     let _d = crate::store::test_dir::use_temp("reject");
 
     put_request("21");
@@ -224,10 +224,12 @@ fn dead_window_keeps_settled_and_sending_payments() {
 // 지원하지 않는 결제 방식은 송금으로 폴백하지 않고 즉시 거절한다.
 #[tokio::test]
 async fn unknown_kind_is_rejected() {
+    let gate = crate::finance::FinanceGate::new();
+    let permit = gate.try_enter(crate::finance::FinanceOp::ManualApproval).unwrap();
     for kind in ["x402-direct", "unknown-future-kind"] {
         let mut req = req_created(now_secs());
         req.kind = kind.into();
-        let err = approve_kind(&req, String::new())
+        let err = approve_kind(&permit, &req, String::new())
             .await
             .err()
             .expect("알 수 없는 kind 가 통과했다");
@@ -297,17 +299,10 @@ fn send_outcomes_map_to_results() {
     );
 }
 
-// 전역 승인 카운터를 공유하는 테스트 간 직렬화 잠금.
-static GLOBALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn globals() -> std::sync::MutexGuard<'static, ()> {
-    GLOBALS.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 // ApprovalGuard 의 획득과 중첩 Drop 이 진행 중 카운터를 정확히 복원한다.
 #[test]
 fn approval_guard_marks_in_flight() {
-    let _g = globals();
+    let _g = crate::finance::TEST_GATE.blocking_lock();
     assert!(!approval_in_flight());
     {
         let _g = ApprovalGuard::acquire();

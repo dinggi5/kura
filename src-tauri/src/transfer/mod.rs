@@ -20,7 +20,6 @@ use alloy::primitives::{
 };
 use alloy::providers::{Provider, ProviderBuilder};
 use serde::Serialize;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 잔액(십진수 문자열, ETH 가스용 + USDC 결제용).
 #[derive(Serialize)]
@@ -172,33 +171,6 @@ pub(crate) fn parse_to_addr(to: &str) -> Result<Address, String> {
     })
 }
 
-/// 현재 진행 중인 수동 송금 수(업데이트 설치의 재시작 차단 기준).
-static MANUAL_SENDS: AtomicU64 = AtomicU64::new(0);
-
-/// 수동 송금 구간 가드. 업데이트 설치와 상호 SeqCst 펜스로 경합을 차단한다.
-struct ManualSend;
-
-impl ManualSend {
-    fn begin() -> Result<Self, String> {
-        MANUAL_SENDS.fetch_add(1, Ordering::SeqCst);
-        let g = ManualSend;
-        if crate::update::installing() {
-            return Err(ts!(
-                "업데이트를 설치하는 중이에요. 앱이 다시 켜진 뒤 보내세요.",
-                "An update is installing. Send once the app has restarted."
-            )
-            .into());
-        }
-        Ok(g)
-    }
-}
-
-impl Drop for ManualSend {
-    fn drop(&mut self) {
-        MANUAL_SENDS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 /// 보내기 화면을 연 시점의 체인·계정이 현재 활성 값과 일치하는지 검증한다(다중 창 전환 방어).
 fn ensure_seen_target(chain_id: u64, account: u32) -> Result<(), String> {
     if chain_id != active_chain().chain_id {
@@ -251,6 +223,6 @@ impl From<String> for ManualSendError {
     }
 }
 
-pub(crate) fn manual_send_in_flight() -> bool {
-    MANUAL_SENDS.load(Ordering::SeqCst) > 0
+pub(crate) fn is_sending() -> bool {
+    crate::finance::FINANCE_GATE.is_manual_send_active()
 }

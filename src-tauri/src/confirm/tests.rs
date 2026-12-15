@@ -37,7 +37,11 @@ fn what_to_ask() {
     );
     assert_eq!(ask_for(&rec(expired + 2, "signed", HASH), now), None);
     for st in ["settle_failed", "settled"] {
-        assert_eq!(ask_for(&rec(expired, st, HASH), now), Some(Ask::AuthUsed(h)), "{st}");
+        assert_eq!(
+            ask_for(&rec(expired, st, HASH), now),
+            Some(Ask::AuthUsed(h)),
+            "{st}"
+        );
     }
     let mut done = rec(now - 20, "sent", HASH);
     done.checked = true;
@@ -47,9 +51,7 @@ fn what_to_ask() {
         None
     );
     assert_eq!(ask_for(&rec(now - 20, "sent", "사유"), now), None);
-    for s in [
-        "blocked", "failed", "received", "reverted", "expired",
-    ] {
+    for s in ["blocked", "failed", "received", "reverted", "expired"] {
         assert_eq!(ask_for(&rec(now - 20_000, s, HASH), now), None, "{s}");
     }
     assert_eq!(ask_for(&rec(now + 60, "sent", HASH), now), None);
@@ -76,7 +78,10 @@ fn rotation_reaches_every_candidate() {
         }
     }
     assert_eq!(seen.len(), 30);
-    assert_eq!(rotate_take(list.clone(), 0, 12), (0..12).collect::<Vec<_>>());
+    assert_eq!(
+        rotate_take(list.clone(), 0, 12),
+        (0..12).collect::<Vec<_>>()
+    );
     assert_eq!(rotate_take(Vec::<u32>::new(), 5, 12), Vec::<u32>::new());
 }
 
@@ -165,5 +170,64 @@ fn refund_only_same_day_away_from_midnight() {
     assert_eq!(
         refund_day(just_after_midnight, just_after_midnight + 10),
         None
+    );
+}
+
+#[tokio::test]
+async fn refund_pass_uses_scan_owner_even_after_seed_change() {
+    use crate::finance::{FinanceOp, FINANCE_GATE, TEST_GATE};
+    use crate::limits::{ledger, reserve_spend};
+    use crate::wallet::identity::current_root_owner;
+    use alloy::primitives::U256;
+
+    let _serial = TEST_GATE.lock().await;
+    let dir = crate::store::test_dir::use_temp("confirm-cross-seed");
+    let mut wallet = crate::wallet::fixture_wallet();
+    let accounts = wallet.accounts();
+    let a = current_root_owner().unwrap();
+    let now = now_secs();
+    let today = now / 86_400;
+    let amount = U256::from(1_000_000);
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
+    let _a = reserve_spend(&permit, &a, "USDC", amount, amount, amount, 6)
+        .await
+        .unwrap();
+    let mut entry = rec(now, "reverted", HASH);
+    entry.from = wallet.address.clone();
+    entry.checked = true;
+    entry.reserved_day = today;
+    entry.id = "a".into();
+    let mut legacy = entry.clone();
+    legacy.id = "legacy".into();
+    legacy.from.clear();
+    crate::store::write_json(
+        dir.0.join(crate::chain::chain_file("history")),
+        &[entry, legacy],
+    )
+    .unwrap();
+
+    wallet.address = "0x1111111111111111111111111111111111111111".into();
+    crate::store::write_json(dir.0.join("wallet.enc"), &wallet).unwrap();
+    let b = current_root_owner().unwrap();
+    let _b = reserve_spend(&permit, &b, "USDC", amount, amount, amount, 6)
+        .await
+        .unwrap();
+    drop(permit);
+    assert_eq!(refund_pass(&a, &accounts, now).await, 1);
+    assert_eq!(refund_pass(&a, &accounts, now).await, 0);
+    assert_eq!(refund_pass(&b, &wallet.accounts(), now).await, 0);
+    let raw = std::fs::read_to_string(dir.0.join(crate::chain::chain_file("spend"))).unwrap();
+    let ledger = ledger::parse_spend_file(&raw, today).unwrap();
+    assert_eq!(
+        ledger::effective_today_totals(&ledger, &a, today)
+            .unwrap()
+            .0,
+        U256::ZERO
+    );
+    assert_eq!(
+        ledger::effective_today_totals(&ledger, &b, today)
+            .unwrap()
+            .0,
+        amount
     );
 }
