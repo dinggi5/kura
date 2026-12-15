@@ -208,6 +208,10 @@ fn claim_request_is_single_flight() {
 }
 
 fn write_req(path: &Path, id: &str) {
+    write_req_kind(path, id, "transfer");
+}
+
+fn write_req_kind(path: &Path, id: &str, kind: &str) {
     let r = PaymentRequest {
         id: id.into(),
         token: "USDC".into(),
@@ -215,7 +219,7 @@ fn write_req(path: &Path, id: &str) {
         amount: "1".into(),
         memo: String::new(),
         created: 0,
-        kind: "transfer".into(),
+        kind: kind.into(),
         resource: String::new(),
         chain_id: 0,
         account: 0,
@@ -523,4 +527,87 @@ async fn timeout_cancel_readonly_dir_returns_unknown() {
     assert_eq!(r.status, "unknown");
     assert!(req_path.exists(), "회수 실패한 요청 파일은 그대로 남아 있다");
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn signed_result(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "status": "approved", "tx_hash": "", "detail": "",
+        "x402": {"signature": "0xsig", "authorization": {
+            "from": "0xaaa", "to": "0xbbb", "value": "1234567",
+            "validAfter": "1", "validBefore": "61", "nonce": format!("0x{}", "ab".repeat(32))
+        }}
+    })
+}
+
+#[tokio::test]
+async fn late_signature_wins_over_unconfirmed_cancel_only_for_its_request() {
+    use crate::policy::RemoveOutcome;
+
+    let dir = tmp_dir("x402-cancel");
+    let req = dir.join("payment_request.json");
+    let res = dir.join("payment_result.json");
+    write_req_kind(&req, "A", "x402");
+    for id in ["B", "A"] {
+        let approval = signed_result(id);
+        let result = await_result_with(&dir, "A", Duration::ZERO, Duration::ZERO, |_, _| {
+            // 첫 폴링과 회수 직후 재확인 사이에 GUI가 결과를 남긴다.
+            io::write_atomic(&res, approval.to_string().as_bytes()).unwrap();
+            RemoveOutcome::IoError
+        })
+        .await
+        .expect("회수 미확정 상태를 미결제로 처리했다");
+        assert_eq!(result.id, "A");
+        assert!(req.exists());
+        if id == "B" {
+            assert_eq!(result.status, "unknown");
+            assert!(result.x402.is_none());
+            assert_eq!(fs::read_to_string(&res).unwrap(), approval.to_string());
+        } else {
+            assert_eq!(result.status, "approved");
+            assert_eq!(
+                serde_json::to_value(result.x402.unwrap()).unwrap(),
+                approval["x402"]
+            );
+            assert!(!res.exists());
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn late_signed_attempt_survives_missing_result_and_repeated_recovery() {
+    use crate::policy::{self, ATTEMPT_DONE, ATTEMPT_SENDING};
+
+    let dir = tmp_dir("x402-recovery");
+    let req = dir.join("payment_request.json");
+    write_req_kind(&req, "A", "x402");
+    let path = policy::attempt_path(&dir, "A").unwrap();
+    let mut record = serde_json::json!({
+        "v": 1, "id": "A", "state": ATTEMPT_SENDING, "kind": "x402",
+        "chain_id": 84532, "started": 1, "updated": 1
+    });
+    io::write_atomic(&path, record.to_string().as_bytes()).unwrap();
+    let payload = signed_result("A")["x402"].clone();
+    // 회수와 첫 시도 기록 조회를 끝낸 뒤에만 승인 완료 기록을 쓴다.
+    let (late, ()) = tokio::join!(
+        biased;
+        await_result_in(&dir, "A", Duration::ZERO, Duration::from_secs(5)),
+        async {
+            assert!(!req.exists());
+            record["state"] = ATTEMPT_DONE.into();
+            record["status"] = "approved".into();
+            record["x402"] = payload.clone();
+            io::write_atomic(&path, record.to_string().as_bytes()).unwrap();
+        }
+    );
+    let recovered = await_result_in(&dir, "A", Duration::ZERO, Duration::ZERO).await;
+    for result in [late, recovered] {
+        let result = result.expect("서명 완료 기록을 미결제로 처리했다");
+        assert_eq!(result.id, "A");
+        assert_eq!(result.status, "approved");
+        assert_eq!(serde_json::to_value(result.x402.unwrap()).unwrap(), payload);
+    }
+    let prior = policy::read_attempt_at(&dir, "A").unwrap();
+    assert!(!policy::attempt_allows_retry(prior.as_ref()));
+    fs::remove_dir_all(dir).unwrap();
 }

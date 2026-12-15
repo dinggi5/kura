@@ -8,10 +8,12 @@ pub(crate) mod identity;
 mod storage;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::fixture_wallet;
 
 pub(crate) use crate::policy::{account_file_name, Account};
 pub(crate) use accounts::*;
-pub(crate) use crypto::{decrypt_wallet, signer_for_account};
+pub(crate) use crypto::decrypt_wallet;
 pub(crate) use storage::{maybe_upgrade_kdf, read_encrypted, unlock_signer};
 
 use crate::i18n::{tf, ts};
@@ -170,6 +172,7 @@ pub(crate) fn get_wallet_status() -> Result<WalletStatus, String> {
 #[tauri::command]
 pub(crate) fn create_wallet(password: String) -> Result<WalletInfo, String> {
     let password = Zeroizing::new(password);
+    let permit = crate::finance::wallet_mutation()?;
     let _g = wallet_guard();
     if enc_path()?.exists() {
         return Err(ts!("이미 지갑이 있습니다", "A wallet already exists").into());
@@ -185,7 +188,10 @@ pub(crate) fn create_wallet(password: String) -> Result<WalletInfo, String> {
     let address = derive_address(&phrase)?;
 
     let w = encrypt_wallet(&phrase, &address, &password)?;
+    crate::session::clear();
+    crate::finance::FINANCE_GATE.bump_wallet_epoch(&permit);
     create_encrypted(&w)?;
+    crate::settings::bind_wallet_owner_and_reset_auto(&identity::root_owner_from_encrypted(&w)?)?;
 
     Ok(WalletInfo { address })
 }
@@ -194,6 +200,7 @@ pub(crate) fn create_wallet(password: String) -> Result<WalletInfo, String> {
 #[tauri::command]
 pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
     let password = Zeroizing::new(password);
+    let permit = crate::finance::wallet_mutation()?;
     let _g = wallet_guard();
     if enc_path()?.exists() {
         return Err(ts!(
@@ -229,11 +236,16 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
 
     let w = encrypt_wallet(&mnemonic, &derived, &password)?;
     // 평문 원본은 유일한 사본일 수 있으므로 암호화본의 디스크 동기화 및 복호화 검증이 끝난 뒤에만 삭제한다.
+    crate::session::clear();
+    crate::finance::FINANCE_GATE.bump_wallet_epoch(&permit);
     create_encrypted_strict(&w).map_err(|e| match e {
         crate::store::DurableError::NotWritten(e) | crate::store::DurableError::NotDurable(e) => e,
     })?;
+    let owner = identity::root_owner_from_encrypted(&w)?;
+    crate::settings::bind_wallet_owner_and_reset_auto(&owner)?;
     let back = read_encrypted()?;
     let again = decrypt_wallet(&back, &password)?;
+    identity::verify_mnemonic_root(&again, &identity::root_owner_from_encrypted(&back)?)?;
     if *again != *mnemonic {
         return Err(ts!(
             "암호화한 지갑을 다시 확인하지 못해 기존 파일을 남겼어요",
@@ -257,13 +269,17 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
 pub(crate) fn import_wallet(password: String, phrase: String) -> Result<WalletInfo, String> {
     let password = Zeroizing::new(password);
     let phrase = Zeroizing::new(phrase);
+    let permit = crate::finance::wallet_mutation()?;
     let _g = wallet_guard();
     if enc_path()?.exists() {
         return Err(ts!("이미 지갑이 있습니다", "A wallet already exists").into());
     }
     let w = build_imported_wallet(&phrase, &password)?;
     let address = w.address.clone();
+    crate::session::clear();
+    crate::finance::FINANCE_GATE.bump_wallet_epoch(&permit);
     create_encrypted(&w)?;
+    crate::settings::bind_wallet_owner_and_reset_auto(&identity::root_owner_from_encrypted(&w)?)?;
     Ok(WalletInfo { address })
 }
 
@@ -273,12 +289,14 @@ pub(crate) fn reveal_mnemonic(password: String) -> Result<Vec<String>, String> {
     let password = Zeroizing::new(password);
     let w = read_encrypted()?;
     let phrase = decrypt_wallet(&w, &password)?;
+    identity::verify_mnemonic_root(&phrase, &identity::root_owner_from_encrypted(&w)?)?;
     Ok(phrase.split_whitespace().map(|s| s.to_string()).collect())
 }
 
 /// 시드 백업 완료 상태를 기록한다.
 #[tauri::command]
 pub(crate) fn mark_backed_up() -> Result<(), String> {
+    let _permit = crate::finance::wallet_mutation()?;
     let _g = wallet_guard();
     let mut w = read_encrypted()?;
     if !w.backed_up {

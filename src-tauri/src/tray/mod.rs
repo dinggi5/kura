@@ -30,7 +30,7 @@ const ICON_LOCKED: &[u8] = include_bytes!("../../icons/tray-locked.png");
 
 /// 긴급 잠금 상태를 트레이 아이콘과 툴팁에 반영한다.
 pub(crate) fn refresh_icon<R: Runtime>(app: &AppHandle<R>) {
-    let locked = crate::lock::read_lock();
+    let locked = crate::lock::is_locked();
     let bytes = if locked { ICON_LOCKED } else { ICON_NORMAL };
     let Ok(icon) = Image::from_bytes(bytes) else {
         return;
@@ -89,7 +89,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show(app),
             "window" => crate::appwin::open(app),
-            "quit" => app.exit(0),
+            "quit" if crate::finance::FINANCE_GATE.try_begin_exit().is_ok() => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

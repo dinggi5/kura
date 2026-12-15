@@ -344,6 +344,7 @@ async fn plain_success_sends_once() {
 #[ignore = "네트워크 필요 — Base Sepolia RPC (잔액 0 키, 돈 안 듦)"]
 async fn broadcast_from_an_empty_key_is_a_definite_failure() {
     use crate::chain::BASE_SEPOLIA;
+    let permit = crate::finance::FINANCE_GATE.try_enter(crate::finance::FinanceOp::ManualSend).unwrap();
     let signer = PrivateKeySigner::random();
     let to = Address::from([0x11u8; 20]);
     with_pinned_chain(BASE_SEPOLIA.chain_id, async {
@@ -357,7 +358,7 @@ async fn broadcast_from_an_empty_key_is_a_definite_failure() {
                 }
                 .abi_encode(),
             );
-        match broadcast(&signer, tx, &Journal::unrecorded("USDC")).await {
+        match broadcast(&permit, false, &signer, tx, &Journal::unrecorded("USDC")).await {
             Err(SendError::Failed(m)) => println!("① Failed: {m}"),
             other => panic!("① 확실한 실패여야 한다: {other:?}"),
         }
@@ -365,7 +366,7 @@ async fn broadcast_from_an_empty_key_is_a_definite_failure() {
         let tx = TransactionRequest::default()
             .with_to(to)
             .with_value(U256::ZERO);
-        match broadcast(&signer, tx, &Journal::unrecorded("ETH")).await {
+        match broadcast(&permit, false, &signer, tx, &Journal::unrecorded("ETH")).await {
             Err(SendError::Failed(m)) => println!("② Failed: {m}"),
             other => panic!("② 확실한 실패여야 한다: {other:?}"),
         }

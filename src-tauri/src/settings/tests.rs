@@ -404,6 +404,7 @@ fn form_save_does_not_wipe_app_managed_fields() {
 // 음수 한도는 저장을 거부한다.
 #[test]
 fn set_settings_rejects_negative_limits() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
     let neg_single = Settings {
         single_usdc: "-1".into(),
         ..Default::default()
@@ -426,6 +427,7 @@ fn set_settings_rejects_negative_limits() {
 // 미지원 체인 ID 저장을 거부한다(실제 설정 파일을 건드리지 않도록 거부 경로만 검증).
 #[test]
 fn set_settings_rejects_unknown_chain() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
     for unsupported in [1, 5042, 5_042_002] {
         let bad = Settings {
             chain_id: unsupported,
@@ -469,6 +471,7 @@ fn legacy_testnet_unlimited_does_not_leak_to_mainnet() {
 // Base 메인넷에서는 4개 결제 한도의 0(무제한) 저장을 거부하고 자율 한도 0(비활성)과 테스트넷 0은 허용한다.
 #[test]
 fn mainnet_rejects_zero_spend_caps_but_allows_zero_autopay_and_testnet_zero() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
     // 메인넷 기본값(자율 한도 0 포함)은 유효하다.
     assert!(validate_chain_limits(BASE_MAINNET.chain_id, &ChainLimits::default()).is_ok());
 
@@ -643,6 +646,7 @@ fn unreadable_and_partial_corrupt_files_keep_other_chains_unknown() {
 // 비활성 체인의 미확인 한도는 다른 체인을 저장해도 기본값으로 완화되지 않고 차단 상태를 유지한다.
 #[test]
 fn saving_one_chain_never_relaxes_other_chain_unknown_limits_to_defaults() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
     // 1) 손상 파일에서 메인넷 한도를 복구하지 못한 상태에서 Sepolia 만 복구 저장.
     let salvaged = settings_for_read(
         &SettingsFile::Text(

@@ -6,9 +6,10 @@
 //   3. 플러그인이 minisign 서명 검증(tauri.conf.json의 pubkey)을 강제한다.
 //   4. 결제 승인 대기 또는 송금 진행 중에는 재시작을 동반하는 설치를 차단한다.
 
+use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
 use crate::i18n::{tf, ts};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -20,7 +21,84 @@ const PROGRESS_EVENT: &str = "update://progress";
 /// `check_update`가 확인한 업데이트 객체를 `install_update`까지 보관한다.
 /// 설치 시 재조회하면 사용자가 승인한 버전과 다른 릴리스가 설치될 수 있으므로 보여준 객체만 사용한다.
 #[derive(Default)]
-pub(crate) struct PendingUpdate(pub(crate) Mutex<Option<Update>>);
+pub(crate) struct PendingUpdate(Arc<Mutex<Candidate<Update>>>);
+
+struct Candidate<T> {
+    check_id: u64,
+    generation: u64,
+    update: Option<T>,
+}
+
+impl<T> Default for Candidate<T> {
+    fn default() -> Self {
+        Self {
+            check_id: 0,
+            generation: 0,
+            update: None,
+        }
+    }
+}
+
+impl<T> Candidate<T> {
+    fn start_check(&mut self) -> u64 {
+        self.check_id = self.check_id.wrapping_add(1);
+        self.check_id
+    }
+
+    fn publish(&mut self, id: u64, update: Option<T>) -> Result<(), String> {
+        if self.check_id != id {
+            return Err(ts!(
+                "새 업데이트 확인이 진행 중이에요.",
+                "A newer check has started."
+            )
+            .into());
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.update = update;
+        Ok(())
+    }
+}
+
+static DOWNLOADING: AtomicBool = AtomicBool::new(false);
+
+struct DownloadGuard;
+
+impl DownloadGuard {
+    fn start() -> Result<Self, String> {
+        DOWNLOADING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Self)
+            .map_err(|_| ts!("이미 업데이트 중이에요.", "An update is in progress.").into())
+    }
+}
+
+impl Drop for DownloadGuard {
+    fn drop(&mut self) {
+        DOWNLOADING.store(false, Ordering::Release);
+    }
+}
+
+// 다운로드 취소나 설치 실패 시 그동안 새로 확인한 후보를 덮어쓰지 않는다.
+struct Download<T> {
+    slot: Arc<Mutex<Candidate<T>>>,
+    generation: u64,
+    update: Option<T>,
+    _guard: DownloadGuard,
+}
+
+impl<T> Drop for Download<T> {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.slot.lock() {
+            if slot.generation == self.generation {
+                slot.update = self.update.take();
+            }
+        }
+    }
+}
+
+fn broken() -> String {
+    ts!("업데이트 상태가 깨졌어요", "The update state is broken").into()
+}
 
 /// 프론트엔드에 전달하는 업데이트 정보.
 #[derive(Serialize, Clone)]
@@ -44,6 +122,7 @@ pub(crate) async fn check_update(
     app: AppHandle,
     state: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, String> {
+    let id = state.0.lock().map_err(|_| broken())?.start_check();
     let updater = app.updater().map_err(|e| {
         tf!(
             "업데이트 확인을 준비하지 못했어요: {e}",
@@ -56,164 +135,206 @@ pub(crate) async fn check_update(
         .await
         .map_err(|e| tf!("업데이트 확인 실패: {e}", "Couldn't check for updates: {e}"))?;
 
-    // std Mutex 가드를 await 너머로 유지하지 않도록 조회 완료 후 잠근다.
-    let mut slot = state
-        .0
-        .lock()
-        .map_err(|_| ts!("업데이트 상태가 깨졌어요", "The update state is broken").to_string())?;
-    match found {
-        Some(update) => {
-            let info = UpdateInfo {
-                version: update.version.clone(),
-                current_version: update.current_version.clone(),
-                notes: update.body.clone(),
-                date: update.date.map(|d| d.to_string()),
-            };
-            *slot = Some(update);
-            Ok(Some(info))
-        }
-        None => {
-            // 최신 상태이면 이전 후보를 비운다.
-            *slot = None;
-            Ok(None)
-        }
-    }
+    let info = found.as_ref().map(|update| UpdateInfo {
+        version: update.version.clone(),
+        current_version: update.current_version.clone(),
+        notes: update.body.clone(),
+        date: update.date.map(|d| d.to_string()),
+    });
+    state.0.lock().map_err(|_| broken())?.publish(id, found)?;
+    Ok(info)
 }
 
-/// 최종 확인을 통과해 설치·재시작 구간에 진입했음을 표시한다(수동 송금·승인 진입 차단용).
-static INSTALLING: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn installing() -> bool {
-    INSTALLING.load(Ordering::SeqCst)
+pub(crate) fn is_installing() -> bool {
+    FINANCE_GATE.is_installing_or_restarting()
 }
 
-/// 대기·진행 중인 결제나 수동 송금이 있으면 차단 사유를 반환한다.
-fn money_busy() -> Option<&'static str> {
-    if crate::ipc::has_pending() || crate::ipc::approval_in_flight() {
-        return Some(ts!(
-            "처리 중인 결제가 있어요. 먼저 끝낸 뒤 업데이트하세요.",
-            "A payment is being handled. Let it finish, then update."
-        ));
-    }
-    if crate::transfer::manual_send_in_flight() {
-        return Some(ts!(
-            "보내는 중인 송금이 있어요. 끝난 뒤 업데이트하세요.",
-            "A transfer is going out. Update once it's done."
-        ));
-    }
-    None
+fn busy() -> String {
+    ts!(
+        "처리 중인 작업이 끝난 뒤 업데이트하세요.",
+        "Finish the current task before updating."
+    )
+    .into()
 }
 
-/// 보관된 업데이트를 다운로드·설치하고 앱을 재시작한다.
+fn take_candidate(
+    state: &PendingUpdate,
+    version: Option<&str>,
+) -> Result<Download<Update>, String> {
+    let guard = DownloadGuard::start()?;
+    if crate::transfer::is_sending() {
+        return Err(ts!(
+            "송금이 끝난 뒤 업데이트하세요.",
+            "Wait for the transfer to finish."
+        )
+        .into());
+    }
+    if FINANCE_GATE.is_busy() || crate::ipc::has_pending() {
+        return Err(busy());
+    }
+    let mut slot = state.0.lock().map_err(|_| broken())?;
+    let update = slot.update.as_ref().ok_or_else(|| {
+        ts!(
+            "설치할 업데이트가 없어요. 다시 확인해 주세요.",
+            "There's no update to install. Check again."
+        )
+        .to_string()
+    })?;
+    if version.is_some_and(|v| v != update.version) {
+        return Err(ts!(
+            "업데이트 정보를 다시 확인하세요.",
+            "Check the update details again."
+        )
+        .into());
+    }
+    Ok(Download {
+        slot: state.0.clone(),
+        generation: slot.generation,
+        update: slot.update.take(),
+        _guard: guard,
+    })
+}
+
 #[tauri::command]
 pub(crate) async fn install_update(
     app: AppHandle,
     state: State<'_, PendingUpdate>,
     version: Option<String>,
 ) -> Result<(), String> {
-    // 설치는 앱 재시작으로 끝나므로 결제·송금 진행 중에는 진입을 차단한다.
-    if let Some(why) = money_busy() {
-        return Err(why.into());
-    }
-
-    // await 너머로 락을 잡지 않도록 객체를 꺼내고, 실패 시 재시도할 수 있게 슬롯에 복구한다.
-    let update = {
-        let mut slot = state.0.lock().map_err(|_| {
-            ts!("업데이트 상태가 깨졌어요", "The update state is broken").to_string()
-        })?;
-        // 사용자가 확인한 버전과 보관된 후보가 일치할 때만 설치를 진행한다.
-        if let (Some(want), Some(have)) = (version.as_deref(), slot.as_ref()) {
-            if have.version != want {
-                return Err(ts!(
-                    "그 사이 새 버전을 다시 확인했어요. 업데이트 정보를 다시 확인한 뒤 설치하세요.",
-                    "The update was re-checked in the meantime. Check the update details again, then install."
-                )
-                .into());
-            }
-        }
-        slot.take().ok_or_else(|| {
-            ts!(
-                "설치할 업데이트가 없어요. 다시 확인해 주세요.",
-                "There's no update to install. Check again."
-            )
-            .to_string()
-        })?
-    };
-
-    // 다운로드와 설치를 분리해, 다운로드 도중 유입된 결제 요청을 설치 직전에 한 번 더 검사한다.
+    let download = take_candidate(&state, version.as_deref())?;
     let progress_app = app.clone();
-    let mut downloaded: u64 = 0;
-    let bytes = match update
+    let mut downloaded = 0;
+    let bytes = download
+        .update
+        .as_ref()
+        .ok_or_else(broken)?
         .download(
             move |chunk, total| {
                 downloaded += chunk as u64;
-                // 진행률 이벤트 전송 실패는 무시한다.
                 let _ = progress_app.emit(PROGRESS_EVENT, UpdateProgress { downloaded, total });
             },
             || {},
         )
         .await
-    {
-        Ok(b) => b,
-        Err(e) => {
-            return Err(restore_slot(
-                &state,
-                update,
-                tf!(
-                    "업데이트 내려받기 실패: {e}",
-                    "Couldn't download the update: {e}"
-                ),
-            ))
+        .map_err(|e| {
+            tf!(
+                "업데이트 내려받기 실패: {e}",
+                "Couldn't download the update: {e}"
+            )
+        })?;
+
+    let permit = FINANCE_GATE
+        .try_enter(FinanceOp::Install)
+        .map_err(|e| e.user_message())?;
+    if crate::ipc::has_pending() {
+        drop(download);
+        return Err(busy());
+    }
+    // 호출 창이 사라져도 설치가 끝나면 재시작까지 마친다.
+    tokio::spawn(install_and_restart(app, download, bytes, permit))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+async fn install_and_restart(
+    app: AppHandle,
+    mut download: Download<Update>,
+    bytes: Vec<u8>,
+    permit: FinancePermit<'static>,
+) -> Result<(), String> {
+    let permit = blocking_install(permit, move || {
+        let result = download
+            .update
+            .as_ref()
+            .ok_or_else(broken)
+            .and_then(|update| {
+                update.install(bytes).map_err(|e| {
+                    tf!(
+                        "업데이트 설치 실패: {e}",
+                        "Couldn't install the update: {e}"
+                    )
+                })
+            });
+        if result.is_ok() {
+            download.update = None;
         }
-    };
-
-    // INSTALLING을 먼저 세운 뒤 진행 중인 결제를 재확인한다.
-    // 송금 측은 카운터를 올린 뒤 INSTALLING을 읽으므로(transfer::ManualSend) 두 경로가 서로를 놓치지 않는다.
-    INSTALLING.store(true, Ordering::SeqCst);
-    if let Some(why) = money_busy() {
-        INSTALLING.store(false, Ordering::SeqCst);
-        return Err(restore_slot(
-            &state,
-            update,
-            tf!(
-                "내려받는 사이에 결제가 시작됐어요 — {why}",
-                "A payment started while downloading — {why}"
-            ),
-        ));
-    }
-
-    if let Err(e) = update.install(bytes) {
-        INSTALLING.store(false, Ordering::SeqCst);
-        return Err(restore_slot(
-            &state,
-            update,
-            tf!(
-                "업데이트 설치 실패: {e}",
-                "Couldn't install the update: {e}"
-            ),
-        ));
-    }
-
-    // 새 번들이 디스크에 설치됐으므로 재시작해 새 버전을 실행한다(restart는 반환하지 않음).
+        drop(download);
+        result
+    })
+    .await?;
+    FINANCE_GATE
+        .commit_restart(permit)
+        .map_err(|e| e.user_message())?;
     app.restart()
 }
 
-/// 실패한 업데이트 객체를 대기 슬롯에 되돌려 재시도할 수 있게 한다.
-fn restore_slot(state: &State<'_, PendingUpdate>, update: Update, msg: String) -> String {
-    if let Ok(mut slot) = state.0.lock() {
-        *slot = Some(update);
-    }
-    msg
+async fn blocking_install(
+    permit: FinancePermit<'static>,
+    install: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<FinancePermit<'static>, String> {
+    let (result, permit) = tokio::task::spawn_blocking(move || (install(), permit))
+        .await
+        .map_err(|e| e.to_string())?;
+    result?;
+    Ok(permit)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // 대기 슬롯은 초기에 비어 있어야 한다.
     #[test]
-    fn pending_update_starts_empty() {
-        let p = PendingUpdate::default();
-        assert!(p.0.lock().unwrap().is_none());
+    fn failure_restores_only_the_current_generation() {
+        let slot = Arc::new(Mutex::new(Candidate::<u64>::default()));
+        assert!(slot.lock().unwrap().update.is_none());
+        for newer in [false, true] {
+            let mut c = slot.lock().unwrap();
+            let id = c.start_check();
+            c.publish(id, Some(1)).unwrap();
+            let download = Download {
+                slot: slot.clone(),
+                generation: c.generation,
+                update: c.update.take(),
+                _guard: DownloadGuard::start().unwrap(),
+            };
+            assert!(DownloadGuard::start().is_err());
+            if newer {
+                let next = c.start_check();
+                c.publish(next, Some(2)).unwrap();
+                assert!(c.publish(id, Some(3)).is_err());
+            }
+            drop(c);
+            drop(download);
+            assert_eq!(slot.lock().unwrap().update, Some(if newer { 2 } else { 1 }));
+        }
+        assert!(DownloadGuard::start().is_ok());
+    }
+
+    #[tokio::test]
+    async fn cancelling_waiter_cannot_release_a_running_install() {
+        let _serial = crate::finance::TEST_GATE.lock().await;
+        let permit = FINANCE_GATE.try_enter(FinanceOp::Install).unwrap();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let waiter = tokio::spawn(blocking_install(permit, move || {
+            started.send(()).unwrap();
+            wait.recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            Err("설치 실패".into())
+        }));
+        ready.await.unwrap();
+        waiter.abort();
+        assert!(waiter.await.is_err());
+        assert!(is_installing());
+        assert!(FINANCE_GATE.try_enter(FinanceOp::ManualSend).is_err());
+        assert!(FINANCE_GATE.try_begin_exit().is_err());
+        release.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while FINANCE_GATE.is_busy() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
     }
 }

@@ -63,10 +63,15 @@ fn ensure_no_pending_payment(target: Option<u32>) -> Result<(), String> {
 #[tauri::command]
 pub(crate) fn add_account(password: String) -> Result<WalletStatus, String> {
     let password = Zeroizing::new(password);
+    let _permit = crate::finance::wallet_mutation()?;
     let _g = wallet_guard();
     ensure_no_pending_payment(None)?;
     let mut w = read_encrypted()?;
     let phrase = decrypt_wallet(&w, &password)?;
+    super::identity::verify_mnemonic_root(
+        &phrase,
+        &super::identity::root_owner_from_encrypted(&w)?,
+    )?;
     let list = w.accounts();
     let next = list.iter().map(|a| a.index).max().unwrap_or(0) + 1;
     let address = signer_for_account(&phrase, next)?.address().to_string();
@@ -88,6 +93,7 @@ pub(crate) fn add_account(password: String) -> Result<WalletStatus, String> {
 /// 활성 계정을 변경한다(존재하지 않는 인덱스는 거부).
 #[tauri::command]
 pub(crate) fn switch_account(index: u32) -> Result<WalletStatus, String> {
+    let _permit = crate::finance::wallet_mutation()?;
     let _g = wallet_guard();
     ensure_no_pending_payment(Some(index))?;
     let mut w = read_encrypted()?;
@@ -120,6 +126,7 @@ pub(super) fn clean_label(label: &str) -> String {
 /// 계정 라벨을 변경한다(빈 값은 기본 표시명 사용).
 #[tauri::command]
 pub(crate) fn rename_account(index: u32, label: String) -> Result<WalletStatus, String> {
+    let _permit = crate::finance::wallet_mutation()?;
     let _g = wallet_guard();
     let mut w = read_encrypted()?;
     let mut accounts = w.accounts();
