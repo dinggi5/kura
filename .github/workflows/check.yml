@@ -1,0 +1,47 @@
+# PR · main 푸시마다 `npm run check` 를 실행한다 — 로컬과 같은 한 줄(scripts/check.mjs).
+# macOS 러너에서 문서 검사 · tsc · Rust clippy(-D warnings) · 전체 단위 테스트를 확인한다.
+name: check
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', '.github/readme/**']
+  pull_request:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      # 로컬과 같은 버전으로 고정 — stable 이 오를 때 새 clippy lint 가 무관한 PR 을 깨지 않도록.
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            kura-mcp
+            src-tauri
+
+      - name: npm ci
+        run: npm ci
+
+      - name: npm run check
+        run: npm run check

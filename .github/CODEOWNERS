@@ -1,0 +1,13 @@
+# 릴리스(서명·공증)·빌드·CI에 닿는 파일은 저장소 주인 승인 없이 바뀌지 않는다.
+/.github/workflows/           @dinggi5
+/.github/CODEOWNERS           @dinggi5
+/package.json                 @dinggi5
+/package-lock.json            @dinggi5
+/scripts/check.mjs            @dinggi5
+/scripts/build-sidecars.sh    @dinggi5
+/scripts/build-mcpb.sh        @dinggi5
+/scripts/release.sh           @dinggi5
+/scripts/publish-registry.sh  @dinggi5
+/src-tauri/tauri.conf.json    @dinggi5
+/src-tauri/build.rs           @dinggi5
+/mcpb/                        @dinggi5
