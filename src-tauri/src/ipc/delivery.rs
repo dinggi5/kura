@@ -20,6 +20,20 @@ pub(super) fn write_attempt(rec: &AttemptRecord) -> Result<(), String> {
     durable(policy::attempt_path(&jigap_dir()?, &rec.id), rec)
 }
 
+pub(super) fn restore_attempt(id: &str, previous: Option<&AttemptRecord>) -> Result<(), String> {
+    if let Some(record) = previous {
+        return write_attempt(record);
+    }
+    let dir = jigap_dir()?;
+    let path = policy::attempt_path(&dir, id).ok_or(ts!(
+        "결제 요청 번호가 올바르지 않아요.",
+        "That payment request id isn't valid."
+    ))?;
+    fs::remove_file(path)
+        .and_then(|()| fs::File::open(dir.join(policy::APPROVALS_DIR))?.sync_all())
+        .map_err(|e| e.to_string())
+}
+
 pub(super) fn record_terminal_attempt(
     req: &PaymentRequest,
     res: &PaymentResult,

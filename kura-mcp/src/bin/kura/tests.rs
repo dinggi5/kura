@@ -422,3 +422,48 @@ fn unverified_keeps_content_and_warns_on_stderr() {
     assert!(!fetch_succeeded(&out));
     assert_eq!(out.to_json()["status"], "settlement_failed");
 }
+
+#[test]
+fn pending_exit_code_follows_http_and_stderr_tracks_the_transaction() {
+    let tx = format!("0x{}", "ab".repeat(32));
+    let link = format!("https://basescan.org/tx/{tx}");
+    for http_status in [200, 202, 299, 300, 402, 503] {
+        let out = X402Outcome::Paid {
+            notice: String::new(),
+            http_status,
+            evidence: SettlementEvidence::Pending { tx: tx.clone() },
+            amount: "0.01".into(),
+            pay_to: "0xabc".into(),
+            resource: "https://example.com".into(),
+            settlement: "raw".into(),
+            settlement_tx: tx.clone(),
+            settlement_explorer: link.clone(),
+            body: FetchedBody::text("content"),
+        };
+        assert_eq!(fetch_succeeded(&out), http_status < 300);
+        let json = crate::format::x402_json(&out, None, "");
+        assert_eq!(json["status"], "settlement_pending");
+        assert_eq!(json["payment"], "unknown");
+        assert_eq!(json["paid"], true);
+        assert_eq!(json["body"], "content");
+        assert_eq!(json["settlement_tx"], tx);
+        assert_eq!(json["settlement_explorer"], link);
+        for (lang, warning, pending) in [
+            (Lang::Ko, "다시 결제하지 말고", "온체인 정산"),
+            (Lang::En, "Do not pay again", "pending on-chain"),
+        ] {
+            let lines = format_x402_outcome(&out, lang);
+            let stderr = crate::format::format_x402_notice(&out, lang);
+            assert!(stderr.contains(&tx) && stderr.contains(&format!("HTTP {http_status}")));
+            assert!(stderr.contains(warning) && stderr.contains(pending));
+            assert!(lines.contains(&(OutputStream::Stderr, stderr)));
+            assert!(lines
+                .iter()
+                .any(|(s, l)| *s == OutputStream::Stdout && l.contains("content")));
+            assert!(lines.iter().any(|(_, l)| l.contains(&link)));
+            assert!(lines
+                .iter()
+                .all(|(_, l)| !l.contains('✓') && !l.contains("settlement_failed")));
+        }
+    }
+}

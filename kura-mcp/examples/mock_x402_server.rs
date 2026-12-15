@@ -57,7 +57,8 @@ fn main() {
                 Ok(signer) => {
                     println!("✅ 서명 검증 통과 — 서명자 {signer} → 200 콘텐츠 반환");
                     let receipt = serde_json::json!({
-                        "success": true, "transaction": format!("0x{}", "ab".repeat(32))
+                        "success": true, "transaction": format!("0x{}", "ab".repeat(32)),
+                        "network": format!("eip155:{CHAIN_ID}"), "payer": signer.to_string(), "amount": MAX_AMOUNT
                     });
                     write_response(
                         &mut s,

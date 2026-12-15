@@ -67,7 +67,11 @@ pub(super) fn seller_settlement_link(
     explorer_prefix: &str,
 ) -> (String, String) {
     match evidence {
-        SettlementEvidence::Verified { tx } => (tx.clone(), format!("{explorer_prefix}{tx}")),
+        SettlementEvidence::Verified { tx } | SettlementEvidence::Pending { tx }
+            if !tx.is_empty() =>
+        {
+            (tx.clone(), format!("{explorer_prefix}{tx}"))
+        }
         _ => (String::new(), String::new()),
     }
 }
@@ -80,13 +84,11 @@ pub(super) struct Delivery<'a> {
     /// 첫 요청과 동일한 요청 정의.
     pub(super) request: &'a FetchRequest,
     /// 서명 인가 nonce(GUI 내역의 "signed" 항목과 정산 기록 매칭용).
-    pub(super) payment_nonce: Option<String>,
-    pub(super) authorizer: Option<String>,
+    pub(super) payment_nonce: Option<&'a str>,
+    pub(super) expect: x402::SettlementExpect<'a>,
     pub(super) root_owner: Option<String>,
     /// 결제 체인의 익스플로러 tx URL 접두사.
     pub(super) explorer_prefix: &'static str,
-    /// 결제 시점 체인 ID(대기 중 체인 전환과 무관하게 해당 체인 정산 파일에 기록).
-    pub(super) chain_id: u64,
     pub(super) amount: String,
     pub(super) pay_to: String,
     pub(super) resource: String,
@@ -99,10 +101,9 @@ pub(super) async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
         url,
         request,
         payment_nonce,
-        authorizer,
+        expect,
         root_owner,
         explorer_prefix,
-        chain_id,
         amount,
         pay_to,
         resource,
@@ -137,14 +138,14 @@ pub(super) async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
         .map(String::from)
         .unwrap_or_default();
     let http_ok = paid_resp.status().is_success();
-    let evidence = x402::classify_settlement(http_ok, &settlement_raw);
-    if let (Some(nonce), Some((tx, success))) = (&payment_nonce, evidence.record()) {
+    let evidence = x402::classify_settlement(http_ok, &settlement_raw, &expect);
+    if let (Some(nonce), Some((tx, success))) = (payment_nonce, evidence.record()) {
         if let Err(e) = payment::record_settlement_with_owner(
-            chain_id,
+            expect.chain_id,
             nonce,
             tx,
             success,
-            authorizer.as_deref(),
+            Some(expect.payer),
             root_owner.as_deref(),
         ) {
             eprintln!("[kura] 정산 기록 실패: {e}");

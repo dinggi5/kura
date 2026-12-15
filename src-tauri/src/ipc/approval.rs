@@ -37,6 +37,14 @@ pub(crate) fn begin_approval(
     permit: &FinancePermit<'_>,
     req: &PaymentRequest,
 ) -> Result<ApprovalGuard, String> {
+    begin_approval_with(permit, req, write_attempt)
+}
+
+pub(super) fn begin_approval_with(
+    permit: &FinancePermit<'_>,
+    req: &PaymentRequest,
+    write_sending: impl FnOnce(&crate::policy::AttemptRecord) -> Result<(), String>,
+) -> Result<ApprovalGuard, String> {
     // 업데이트 설치로 곧 재시작하므로 새 승인을 시작하지 않는다.
     if crate::update::is_installing() {
         return Err(ts!(
@@ -60,8 +68,11 @@ pub(crate) fn begin_approval(
     }
     // 요청 확인과 sending 기록 사이에 MCP가 취소하지 못하도록 한다.
     let slot = acquire_slot()?;
-    let pending = live_locked(&slot);
-    admit_approval(pending.as_ref().map(|r| r.id.as_str()), &req.id, false)?;
+    let verify = || {
+        let pending = live_locked(&slot).filter(|r| r.lease == req.lease);
+        admit_approval(pending.as_ref().map(|r| r.id.as_str()), &req.id, false)
+    };
+    verify()?;
     let Ok(prev) = read_attempt(&req.id) else {
         return Err(ts!(
             "이 결제의 처리 기록을 읽지 못했어요. 이미 나갔을 수 있어 다시 승인하지 않습니다 — 내역을 확인하세요.",
@@ -77,7 +88,7 @@ pub(crate) fn begin_approval(
         .into());
     }
     let now = now_secs();
-    write_attempt(&crate::policy::AttemptRecord {
+    write_sending(&crate::policy::AttemptRecord {
         v: crate::policy::ATTEMPT_VERSION,
         id: req.id.clone(),
         state: crate::policy::ATTEMPT_SENDING.into(),
@@ -90,6 +101,11 @@ pub(crate) fn begin_approval(
         detail: String::new(),
         x402: None,
     })?;
+    // 구버전 MCP는 잠금 없이 기록 도중에도 요청을 회수할 수 있다.
+    if let Err(error) = verify() {
+        super::delivery::restore_attempt(&req.id, prev.as_ref())?;
+        return Err(error);
+    }
     Ok(ApprovalGuard::acquire())
 }
 
