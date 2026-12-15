@@ -81,6 +81,8 @@ pub(super) struct Delivery<'a> {
     pub(super) request: &'a FetchRequest,
     /// 서명 인가 nonce(GUI 내역의 "signed" 항목과 정산 기록 매칭용).
     pub(super) payment_nonce: Option<String>,
+    pub(super) authorizer: Option<String>,
+    pub(super) root_owner: Option<String>,
     /// 결제 체인의 익스플로러 tx URL 접두사.
     pub(super) explorer_prefix: &'static str,
     /// 결제 시점 체인 ID(대기 중 체인 전환과 무관하게 해당 체인 정산 파일에 기록).
@@ -97,6 +99,8 @@ pub(super) async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
         url,
         request,
         payment_nonce,
+        authorizer,
+        root_owner,
         explorer_prefix,
         chain_id,
         amount,
@@ -135,7 +139,16 @@ pub(super) async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
     let http_ok = paid_resp.status().is_success();
     let evidence = x402::classify_settlement(http_ok, &settlement_raw);
     if let (Some(nonce), Some((tx, success))) = (&payment_nonce, evidence.record()) {
-        let _ = payment::record_settlement(chain_id, nonce, tx, success);
+        if let Err(e) = payment::record_settlement_with_owner(
+            chain_id,
+            nonce,
+            tx,
+            success,
+            authorizer.as_deref(),
+            root_owner.as_deref(),
+        ) {
+            eprintln!("[kura] 정산 기록 실패: {e}");
+        }
     }
     let (settlement_tx, settlement_explorer) = seller_settlement_link(&evidence, explorer_prefix);
     let body = fetch::read_response(paid_resp).await;
