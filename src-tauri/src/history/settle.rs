@@ -3,7 +3,9 @@
 use super::archive::{
     archive_tail, read_archive_rows, read_history_at, read_history_checked, HistoryRead,
 };
-use super::pending::{claim_settlements, PendingSettlement as Settlement, PendingStore, Retry};
+use super::pending::{
+    claim_settlements, has_settlements, PendingSettlement as Settlement, PendingStore, Retry,
+};
 use super::{history_guard, history_path_for, HistoryEntry};
 use crate::chain::{active_chain, chain_file_name};
 use crate::policy::{account_file_name, history_archive_path, Account};
@@ -231,19 +233,19 @@ pub(super) fn apply_settlements_in(
 ) -> u32 {
     let now = now_secs();
     let idle = retry.idle(path, now);
-    if idle && retry.blocked && !inbox.exists() {
+    if idle && (retry.blocked || !has_settlements(inbox)) {
         return 0;
     }
+    // 대기 파일을 읽지 못하면 새 보고는 수신함에 남겨 둔다.
+    let Ok(mut store) = PendingStore::load_or_quarantine(path, now) else {
+        retry.block_load(path, now);
+        return 0;
+    };
     let (incoming, claimed) = claim_settlements(inbox);
     if idle && claimed.is_empty() {
         return 0;
     }
     retry.begin(path, now);
-    let Ok(mut store) = PendingStore::load_or_quarantine(path, now) else {
-        retry.blocked = true;
-        retry.watch(path.clone());
-        return 0;
-    };
     if claimed.is_empty() && store.entries.is_empty() {
         retry.watch(path.clone());
         return 0;
@@ -312,7 +314,7 @@ pub(crate) fn apply_x402_settlements(app: tauri::AppHandle) -> u32 {
     use tauri::Emitter;
     let applied = apply_inbox();
     if applied > 0 {
-        let _ = app.emit("history-changed", ());
+        let _ = app.emit("history-changed", applied);
     }
     applied
 }

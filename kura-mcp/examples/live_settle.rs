@@ -146,7 +146,7 @@ async fn main() {
     match evidence {
         SettlementEvidence::Verified { tx } => println!("판매자가 정산 성공을 보고했습니다. tx={tx}"),
         SettlementEvidence::Pending { tx } => {
-            eprintln!("온체인 정산이 진행 중입니다. 자동으로 재시도하거나 다시 결제하지 마세요. tx={tx}");
+            eprintln!("판매자가 정산 대기 중이라고 알려 왔습니다. 아직 온체인 정산을 확인하지 못했습니다. 자동으로 재시도하거나 다시 결제하지 마세요. tx={tx}");
             if !(200..300).contains(&paid_status) {
                 std::process::exit(1);
             }

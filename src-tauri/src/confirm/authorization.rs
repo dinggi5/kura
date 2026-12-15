@@ -166,10 +166,14 @@ impl Authorization {
             while cursor.end - cursor.next_from_block >= CHUNK {
                 let mid = cursor.next_from_block + (cursor.end - cursor.next_from_block) / 2;
                 let state = contract.authorizationState(self.authorizer, self.nonce);
-                if budget.extra(state.call().block(mid.into())).await? {
-                    cursor.end = mid;
-                } else {
-                    cursor.next_from_block = mid + 1;
+                match budget.extra(state.call().block(mid.into())).await {
+                    Ok(true) => cursor.end = mid,
+                    Ok(false) => cursor.next_from_block = mid + 1,
+                    Err(RpcFailure::Paused) => return Err(RpcFailure::Paused),
+                    // 과거 상태를 읽을 수 없으면 다음 주기에 서명 구간의 로그를 다시 확인한다.
+                    Err(RpcFailure::Failed | RpcFailure::Range) => {
+                        return Ok(AuthEvidence::Inconclusive)
+                    }
                 }
             }
             cursor.phase = Phase::Historical;
@@ -190,7 +194,7 @@ pub(super) async fn confirm(
     if !auth_settled_by(head.1, entry) {
         return None;
     }
-    let key = (budget.chain_id, usdc, authorizer, nonce);
+    let key = (usdc, authorizer, nonce);
     let contract = IEIP3009::new(usdc, provider);
     let state = contract.authorizationState(authorizer, nonce);
     match timeout(CALL_WAIT, state.call().block(head.0.into())).await {
