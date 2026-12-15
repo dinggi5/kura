@@ -85,6 +85,8 @@ export function SettingsScreen({
   const base = useRef<Settings | null>(current);
   // 지원 종료된 체인(Arc)에서 표시용으로 Base Sepolia 를 선택한 것과, 사용자가 네트워크 버튼을 직접 누른 것을 가른다.
   const chainPicked = useRef(false);
+  // 네트워크 버튼 전환에 따른 자동 RPC 매핑·초기화와 사용자가 RPC 컨트롤을 직접 고른 것을 가른다.
+  const rpcEdited = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -133,13 +135,14 @@ export function SettingsScreen({
   }, [currentChainId]);
 
   // 언마운트 시 닫힘 표시 + 자동 닫기 타이머 정리(이중 onClose·늦은 setState 방지).
-  useEffect(
-    () => () => {
+  // StrictMode 의 개발 모드 이중 마운트에서 재마운트 시 false 로 복원한다.
+  useEffect(() => {
+    closed.current = false;
+    return () => {
       closed.current = true;
       if (closeTimer.current) clearTimeout(closeTimer.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   async function toggleAutostart() {
     if (autostart === null) return;
@@ -184,6 +187,7 @@ export function SettingsScreen({
     if (current && s && !dirty && !busy && current !== base.current) {
       base.current = current;
       chainPicked.current = false;
+      rpcEdited.current = false;
       setS(normalizeForm(current));
       const c = chainFromId(current.chain_id);
       setRpcCustom(!rpcPresets(c).some((p) => p.url === presetUrl(current.rpc_url, c)));
@@ -194,6 +198,7 @@ export function SettingsScreen({
     if (current && !s) {
       base.current = current;
       chainPicked.current = false;
+      rpcEdited.current = false;
       setS(normalizeForm(current));
       const c = chainFromId(current.chain_id);
       setRpcCustom(!rpcPresets(c).some((p) => p.url === presetUrl(current.rpc_url, c)));
@@ -205,6 +210,7 @@ export function SettingsScreen({
   const presets = rpcPresets(chain);
 
   function field(key: keyof Settings, value: string) {
+    if (key === "rpc_url") rpcEdited.current = true;
     setS((prev) => (prev ? { ...prev, [key]: value } : prev));
     setSaved(false);
     setDirty(true);
@@ -223,6 +229,7 @@ export function SettingsScreen({
   function selectChain(id: number) {
     const next = chainFromId(id);
     chainPicked.current = true;
+    rpcEdited.current = false;
     setS((prev) => {
       if (!prev) return prev;
       const rpc_url = rpcCustom
@@ -251,6 +258,12 @@ export function SettingsScreen({
           // 지원 종료된 체인에서 표시용 정규화만 된 상태는 "네트워크 변경"으로 치지 않는다 —
           // 다른 창이 그사이 메인넷으로 바꿨을 때 백엔드의 드리프트 검사가 막아 주게 하기 위해.
           return chainPicked.current;
+        }
+        if (k === "rpc_url") {
+          // 체인 전환 시 자동 재매핑·초기화된 rpc_url 은 직접 편집으로 치지 않는다 —
+          // 실제 체인이 다르면 백엔드가 폼 RPC 를 함께 반영하고, 다른 창이 이미 같은 체인의
+          // RPC 를 저장해 뒀다면 손대지 않은 RPC 를 덮어쓰지 않게 한다.
+          return rpcEdited.current && (chainPicked.current || s.rpc_url !== from.rpc_url);
         }
         return s[k] !== from[k];
       });

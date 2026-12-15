@@ -66,31 +66,6 @@ export function PaymentApprovalModal({
   // 받는 주소가 이전에 비번으로 승인된 적 있는지 (null = 조회 중).
   const [trusted, setTrusted] = useState<boolean | null>(null);
 
-  // 카운트다운(5분). 0이 되면 MCP가 요청을 거둬가고 폴링이 팝업을 닫는다.
-  useEffect(() => {
-    const h = setInterval(() => setRemaining(secsLeft(request.created)), 1000);
-    return () => clearInterval(h);
-  }, [request.created]);
-
-  useEffect(() => {
-    invoke<boolean>("is_trusted_addr", { to: request.to })
-      .then(setTrusted)
-      .catch(() => setTrusted(null));
-  }, [request.to]);
-
-  // 같은 곳으로 같은 금액이 방금(10분 안) 나갔는가 — 자율 결제가 이 창으로 넘어온 흔한 이유이고,
-  // AI 가 응답을 놓치고 다시 요청한 중복 결제를 사람이 알아보는 유일한 자리다. 몇 초 전인지, 없으면 null.
-  const [repeatSecs, setRepeatSecs] = useState<number | null>(null);
-  useEffect(() => {
-    invoke<number | null>("recent_same_payment_secs", {
-      token: request.token,
-      to: request.to,
-      amount: request.amount,
-    })
-      .then(setRepeatSecs)
-      .catch(() => setRepeatSecs(null));
-  }, [request.token, request.to, request.amount]);
-
   const isX402 = request.kind === "x402";
   const kindOk = !request.kind || request.kind === "transfer" || request.kind === "x402";
   const reqChainId = request.chain_id && request.chain_id !== 0 ? request.chain_id : null;
@@ -99,6 +74,55 @@ export function PaymentApprovalModal({
   // x402는 USDC 결제만, transfer는 USDC/ETH 송금.
   const tokenOk =
     kindOk && (isX402 ? request.token === "USDC" : request.token === "USDC" || request.token === "ETH");
+
+  // 카운트다운(5분). 0이 되면 MCP가 요청을 거둬가고 폴링이 팝업을 닫는다.
+  useEffect(() => {
+    const h = setInterval(() => setRemaining(secsLeft(request.created)), 1000);
+    return () => clearInterval(h);
+  }, [request.created]);
+
+  useEffect(() => {
+    if (chainMismatch) {
+      setTrusted(null);
+      return;
+    }
+    let alive = true;
+    invoke<boolean>("is_trusted_addr", { to: request.to })
+      .then((v) => {
+        if (alive) setTrusted(v);
+      })
+      .catch(() => {
+        if (alive) setTrusted(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [request.to, chain.id, chainMismatch]);
+
+  // 같은 곳으로 같은 금액이 방금(10분 안) 나갔는가 — 자율 결제가 이 창으로 넘어온 흔한 이유이고,
+  // AI 가 응답을 놓치고 다시 요청한 중복 결제를 사람이 알아보는 유일한 자리다. 몇 초 전인지, 없으면 null.
+  const [repeatSecs, setRepeatSecs] = useState<number | null>(null);
+  useEffect(() => {
+    if (chainMismatch) {
+      setRepeatSecs(null);
+      return;
+    }
+    let alive = true;
+    invoke<number | null>("recent_same_payment_secs", {
+      token: request.token,
+      to: request.to,
+      amount: request.amount,
+    })
+      .then((v) => {
+        if (alive) setRepeatSecs(v);
+      })
+      .catch(() => {
+        if (alive) setRepeatSecs(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [request.token, request.to, request.amount, chain.id, chainMismatch]);
 
   // 사전 잔액 검사 — 거부밖에 못 누르는 막다른 길(잔액 부족 revert)을 미리 막는다. 잔액을 아직
   // 못 읽었으면(balances=null)·파싱 실패면 검사를 생략한다. ⚠️ 이건 UX 가드일 뿐 보안 경계가

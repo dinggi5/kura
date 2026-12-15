@@ -151,6 +151,12 @@ pub fn env_forces_other_chain() -> bool {
     }
 }
 
+/// `settings.json` 의 체인이 `chain_id` 와 다른가 — 환경변수 강제이거나 그사이 설정이 바뀐 경우
+/// settings.json 의 `rpc_url` 을 해당 체인에 쓰지 않도록 판별한다.
+pub fn rpc_differs_from_chain(chain_id: u64) -> bool {
+    settings_chain_id() != chain_id
+}
+
 /// 활성 체인과 Arc 폴백 여부를 같은 설정 스냅샷에서 한 번에 읽는다.
 /// 환경변수로 Base 체인을 명시 고정한 경우엔 폴백이 아니다(`false`).
 pub fn active_chain_state() -> (ChainConfig, bool) {

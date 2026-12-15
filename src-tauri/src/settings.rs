@@ -680,6 +680,41 @@ mod tests {
         let out = merge_edit(&moved_sepolia, &form_limit, &["chain_id".into()], 5042).unwrap();
         assert_eq!(out.chain_id, BASE_SEPOLIA.chain_id);
         assert_eq!(out.rpc_url, "https://base-sepolia-rpc.publicnode.com");
+
+        // ⑨ 두 창이 Base 메인넷 + 커스텀/PublicNode RPC 에서 열려 둘 다 Sepolia 를 선택.
+        //    A창이 Sepolia PublicNode 를 먼저 저장하고, B창은 RPC 를 직접 편집하지 않아 `changed=["chain_id"]` 로 저장
+        //    → 이미 같은 체인(Sepolia)이므로 A창의 Sepolia RPC 가 유지된다.
+        let form_sepolia_pn = Settings {
+            chain_id: BASE_SEPOLIA.chain_id,
+            rpc_url: "https://base-sepolia-rpc.publicnode.com".into(),
+            ..Default::default()
+        };
+        let moved_sepolia_custom = Settings {
+            chain_id: BASE_SEPOLIA.chain_id,
+            rpc_url: "https://my-sepolia.example".into(),
+            ..Default::default()
+        };
+        let out = merge_edit(
+            &moved_sepolia_custom,
+            &form_sepolia_pn,
+            &["chain_id".into()],
+            BASE_MAINNET.chain_id,
+        )
+        .unwrap();
+        assert_eq!(out.chain_id, BASE_SEPOLIA.chain_id);
+        assert_eq!(out.rpc_url, "https://my-sepolia.example");
+
+        // ⑩ 반대로 디스크가 아직 Base 메인넷 + PublicNode 인 상태에서 이 창이 Sepolia 로 전환
+        //    (자동 재매핑된 Sepolia PublicNode, `changed=["chain_id"]`) → 실제 체인이 바뀌므로 폼의 새 RPC 가 적용된다.
+        let out = merge_edit(
+            &moved_mainnet,
+            &form_sepolia_pn,
+            &["chain_id".into()],
+            BASE_MAINNET.chain_id,
+        )
+        .unwrap();
+        assert_eq!(out.chain_id, BASE_SEPOLIA.chain_id);
+        assert_eq!(out.rpc_url, "https://base-sepolia-rpc.publicnode.com");
     }
 
     /// ERC-8004 조회는 신규·기존 파일 모두 켜짐이어야 한다.

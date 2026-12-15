@@ -82,15 +82,21 @@ fn settings_path() -> Result<PathBuf, String> {
 /// 없다(예전엔 GUI 가 Settings 전체를 파싱해 한도 필드 하나 깨진 파일에서 공식 RPC 로 접는
 /// 동안 여기는 rpc_url 만 읽어 커스텀 RPC 를 썼다). 지정한 게 없으면 활성 체인의
 /// 공식 RPC. 단, 환경변수로 체인을 갈아탄 경우엔 그 rpc_url 이 딴 체인 것이므로 쓰지 않는다(pick_rpc 주석).
-pub fn effective_rpc() -> String {
+/// 지정한 체인 스냅샷에 맞는 RPC — settings.json 의 체인이 `chain` 과 다르면(환경변수 강제·
+/// 레거시 폴백·조회 도중 네트워크 변경) 커스텀 RPC 를 무시하고 해당 체인의 공식 RPC 를 쓴다.
+pub fn effective_rpc_for(chain: crate::chain::ChainConfig) -> String {
     let file = settings_path()
         .map(|p| SettingsFile::read(&p))
         .unwrap_or(SettingsFile::Unreadable);
     policy::pick_rpc(
         &policy::rpc_url_for(&file),
-        crate::chain::env_forces_other_chain(),
-        active_chain().default_rpc,
+        crate::chain::rpc_differs_from_chain(chain.chain_id),
+        chain.default_rpc,
     )
+}
+
+pub fn effective_rpc() -> String {
+    effective_rpc_for(active_chain())
 }
 
 /// AI(MCP)/CLI 로 나가는 문자열의 URL 을 `[RPC]` 로 가린다 — 정본은 `policy::redact_urls`(GUI 와 같은 함수).
@@ -249,12 +255,20 @@ fn rpc_chain_matches(got: u64, want: u64) -> Result<(), String> {
 
 /// 지갑 주소의 네이티브(가스) + USDC(결제) 잔액을 활성 체인에서 조회한다.
 pub async fn get_balances(addr_hex: &str) -> Result<Balances, String> {
+    get_balances_on(addr_hex, active_chain()).await
+}
+
+/// 지갑 주소의 네이티브(가스) + USDC(결제) 잔액을 주어진 체인 스냅샷에서 조회한다.
+pub async fn get_balances_on(
+    addr_hex: &str,
+    chain: crate::chain::ChainConfig,
+) -> Result<Balances, String> {
     let addr: Address = addr_hex
         .parse()
         .map_err(|e| tf!("주소 파싱 실패: {e}", "Couldn't read that address: {e}"))?;
 
     let provider = ProviderBuilder::new()
-        .connect(&effective_rpc())
+        .connect(&effective_rpc_for(chain))
         .await
         .map_err(|e| {
             tf!(
@@ -264,9 +278,9 @@ pub async fn get_balances(addr_hex: &str) -> Result<Balances, String> {
             )
         })?;
 
-    let usdc_contract = IERC20::new(active_chain().usdc_address, &provider);
+    let usdc_contract = IERC20::new(chain.usdc_address, &provider);
     // 🔴 지정 RPC 가 다른 체인이면 잔액을 내지 않는다 — 앱 `transfer::get_balances` 와 같은 대조.
-    let want = active_chain().chain_id;
+    let want = chain.chain_id;
     let (_, wei, raw): ((), U256, U256) = tokio::try_join!(
         async {
             let got = provider.get_chain_id().await.map_err(|e| {
@@ -300,7 +314,7 @@ pub async fn get_balances(addr_hex: &str) -> Result<Balances, String> {
 
     Ok(Balances {
         eth: format_ether(wei),
-        usdc: format_units(raw, active_chain().usdc_decimals).map_err(|e| {
+        usdc: format_units(raw, chain.usdc_decimals).map_err(|e| {
             tf!(
                 "USDC 단위 변환 실패: {e}",
                 "Couldn't convert the USDC amount: {e}"
