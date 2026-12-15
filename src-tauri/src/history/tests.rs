@@ -1,8 +1,14 @@
 // 거래 내역 보관·중복 결제 감지·온체인 확인·x402 정산 반영 단위 테스트.
 
 use super::archive::{archive_tail, archive_tail_checked};
-use super::repeat::{archive_covers_window, last_same_payment, recent_in_memory, set_aside_recently};
-use super::settle::{apply_settlement, claim_settlements, confirm_at, settle_in_archive, Settlement};
+use super::repeat::{
+    archive_covers_window, last_same_payment, needs_human_for_repeat_at, recent_in_memory,
+    set_aside_recently,
+};
+use super::settle::{
+    apply_settlement, apply_settlements_in, claim_settlements, confirm_at, settle_in_archive,
+    Settlement,
+};
 use super::*;
 
 // 정산 파일 rename 가져오기 시 연속 쓰기 보존과 읽기 불가 묶음 유지를 검증한다.
@@ -606,18 +612,219 @@ fn apply_settlement_updates_matching_signed_entry() {
     assert_eq!(list2[0].status, "settle_failed");
 }
 
-// history_unreadable 은 파일이 존재하고 손상된 경우에만 true 를 반환한다.
+// read_history_checked 가 파일 없음·정상·손상·읽기 불가를 단일 읽기로 정확히 구분한다.
 #[test]
-fn history_unreadable_only_when_present_and_broken() {
-    let dir = std::env::temp_dir().join(format!("kura-hist-{}", std::process::id()));
+fn read_history_checked_distinguishes_missing_loaded_and_unreadable() {
+    let dir = std::env::temp_dir().join(format!("kura-hist-checked-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let p = dir.join("history.json");
-    assert!(!history_unreadable(&p));
+    assert_eq!(read_history_checked(&p), HistoryRead::Missing);
     fs::write(&p, "[]").unwrap();
-    assert!(!history_unreadable(&p));
+    assert_eq!(read_history_checked(&p), HistoryRead::Loaded(Vec::new()));
+    let one = entry("ok");
+    write_json(p.clone(), &vec![one.clone()]).unwrap();
+    assert_eq!(read_history_checked(&p), HistoryRead::Loaded(vec![one]));
     fs::write(&p, "[{ 반쪽").unwrap();
-    assert!(history_unreadable(&p));
+    assert_eq!(read_history_checked(&p), HistoryRead::Unreadable);
+    let blocked = dir.join("dir.json");
+    fs::create_dir_all(&blocked).unwrap();
+    assert_eq!(read_history_checked(&blocked), HistoryRead::Unreadable);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn claimed_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(".x402_settlements.json.claimed."))
+        })
+        .collect()
+}
+
+// 계정 열거 실패·경로 계산 실패·본 파일 손상 시 미매칭 정산의 소비 파일을 보존해 다음 폴링에서 복구한다.
+#[test]
+fn settlements_preserved_when_scan_incomplete_or_unreadable() {
+    let dir = std::env::temp_dir().join(format!("kura-settle-incomplete-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let sp = dir.join("x402_settlements.json");
+    let h0 = dir.join("h-0.json");
+    let h1 = dir.join("h-1.json");
+    record_at(&h0, entry("0xother"), 10).unwrap();
+    let mut s1 = entry("0xN1");
+    s1.status = "signed".into();
+    record_at(&h1, s1, 10).unwrap();
+
+    // 비활성 계정 열거 실패 시 미매칭 정산이 남으면 소비 파일을 유지한다.
+    fs::write(&sp, r#"[{"nonce":"0xN1","tx":"0xTX1","success":true}]"#).unwrap();
+    let applied = apply_settlements_in(&sp, &[0], true, |i| Ok(dir.join(format!("h-{i}.json"))));
+    assert_eq!(applied, 0);
+    assert_eq!(claimed_files(&dir).len(), 1);
+
+    // 계정 열거가 복구되면 남겨 둔 소비 파일을 이어서 반영하고 삭제한다.
+    let applied = apply_settlements_in(&sp, &[0, 1], false, |i| Ok(dir.join(format!("h-{i}.json"))));
+    assert_eq!(applied, 1);
+    assert!(claimed_files(&dir).is_empty());
+    let list1 = read_history_at(&h1);
+    assert_eq!(
+        (list1[0].status.as_str(), list1[0].settle_tx.as_str()),
+        ("settled", "0xTX1")
+    );
+
+    // 경로 계산 실패 시 미매칭 정산이 남으면 소비 파일을 유지한다.
+    let mut s2 = entry("0xN2");
+    s2.status = "signed".into();
+    record_at(&h1, s2, 10).unwrap();
+    fs::write(&sp, r#"[{"nonce":"0xN2","tx":"0xTX2","success":true}]"#).unwrap();
+    let applied = apply_settlements_in(&sp, &[0, 1], false, |i| {
+        if i == 1 {
+            Err("path error".into())
+        } else {
+            Ok(dir.join(format!("h-{i}.json")))
+        }
+    });
+    assert_eq!(applied, 0);
+    assert_eq!(claimed_files(&dir).len(), 1);
+
+    // 본 파일이 손상(Unreadable)이면 다른 계정에서 매칭되더라도 소비 파일을 유지한다.
+    fs::write(&h0, "[{ 손상").unwrap();
+    let applied = apply_settlements_in(&sp, &[0, 1], false, |i| Ok(dir.join(format!("h-{i}.json"))));
+    assert_eq!(applied, 1);
+    assert_eq!(claimed_files(&dir).len(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// 모든 계정을 정상 탐색한 뒤 단순 미매칭만 남은 경우에는 소비 파일을 정상 삭제한다.
+#[test]
+fn unmatched_settlements_dropped_when_all_accounts_scanned() {
+    let dir = std::env::temp_dir().join(format!("kura-settle-miss-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let sp = dir.join("x402_settlements.json");
+    record_at(&dir.join("h-0.json"), entry("0xa"), 10).unwrap();
+    record_at(&dir.join("h-1.json"), entry("0xb"), 10).unwrap();
+    fs::write(&sp, r#"[{"nonce":"0xGHOST","tx":"0xTX","success":true}]"#).unwrap();
+    let applied = apply_settlements_in(&sp, &[0, 1], false, |i| Ok(dir.join(format!("h-{i}.json"))));
+    assert_eq!(applied, 0);
+    assert!(claimed_files(&dir).is_empty());
+    assert!(!sp.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// 계정 열거가 실패했더라도 활성 계정에서 모든 정산이 매칭되면 소비 파일을 정상 삭제한다.
+#[test]
+fn settlements_dropped_when_active_matches_all_despite_incomplete_scan() {
+    let dir = std::env::temp_dir().join(format!("kura-settle-active-hit-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let sp = dir.join("x402_settlements.json");
+    let h0 = dir.join("h-0.json");
+    let mut s0 = entry("0xN0");
+    s0.status = "signed".into();
+    record_at(&h0, s0, 10).unwrap();
+    fs::write(&sp, r#"[{"nonce":"0xN0","tx":"0xTX0","success":true}]"#).unwrap();
+    let applied = apply_settlements_in(&sp, &[0], true, |i| Ok(dir.join(format!("h-{i}.json"))));
+    assert_eq!(applied, 1);
+    assert!(claimed_files(&dir).is_empty());
+    let list0 = read_history_at(&h0);
+    assert_eq!(
+        (list0[0].status.as_str(), list0[0].settle_tx.as_str()),
+        ("settled", "0xTX0")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// get_history_for 는 활성 계정 조회 실패·빈 주소 시 오류를 반환해 소유자 필터 해제를 막는다.
+#[test]
+fn get_history_for_rejects_missing_or_empty_account_and_filters_by_owner() {
+    let dir = std::env::temp_dir().join(format!("kura-get-hist-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let h1 = dir.join("h-1.json");
+    let mut mine = entry("RPC 오류: https://base.alchemy.com/v2/SECRET");
+    mine.from = "0xACC1".into();
+    mine.id = "m1".into();
+    let mut other = entry("other-owner");
+    other.from = "0xOTHER".into();
+    other.id = "o1".into();
+    record_at(&h1, other, 10).unwrap();
+    record_at(&h1, mine, 10).unwrap();
+
+    // 활성 계정 조회 실패 시 경로 계산이나 소유자 없는 폴백 없이 즉시 오류를 반환한다.
+    let err = get_history_for(
+        10,
+        Err("wallet unreadable".into()),
+        |_| panic!("계정 조회 실패 시 경로를 열면 안 됨"),
+        || panic!("계정 조회 실패 시 입금을 읽으면 안 됨"),
+    );
+    assert!(err.is_err());
+
+    // 주소가 비어 있으면 소유자 필터가 풀리므로 오류를 반환한다.
+    let empty_acc = crate::wallet::Account {
+        index: 0,
+        address: "   ".into(),
+        label: String::new(),
+    };
+    let err = get_history_for(
+        10,
+        Ok(empty_acc),
+        |_| panic!("빈 주소로 경로를 열면 안 됨"),
+        Vec::new,
+    );
+    assert!(err.is_err());
+
+    // 정상 활성 계정은 해당 계정 파일만 읽고 소유자 필터와 URL 마스킹을 적용한다.
+    let acc1 = crate::wallet::Account {
+        index: 1,
+        address: "0xacc1".into(),
+        label: String::new(),
+    };
+    let got = get_history_for(
+        10,
+        Ok(acc1),
+        |idx| {
+            assert_eq!(idx, 1);
+            Ok(h1.clone())
+        },
+        Vec::new,
+    )
+    .unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].id, "m1");
+    assert_eq!(got[0].detail, "RPC 오류: [RPC]");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// 자율 결제 중복 검사는 본 파일 단일 읽기로 없음·정상·손상을 정확히 분기한다.
+#[test]
+fn repeat_single_read_handles_missing_loaded_and_unreadable() {
+    let dir = std::env::temp_dir().join(format!("kura-repeat-checked-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let hot = dir.join("history-8453.json");
+    let now = 10_000;
+
+    // 본 파일 없음: 빈 목록으로 판정 함수에 전달된다.
+    assert!(!needs_human_for_repeat_at(&hot, now, Vec::new(), |list| {
+        assert!(list.is_empty());
+        false
+    }));
+
+    // 본 파일 정상: 파싱된 목록이 그대로 판정 함수에 전달된다.
+    record_at(&hot, entry("loaded"), 10).unwrap();
+    assert!(needs_human_for_repeat_at(&hot, now, Vec::new(), |list| {
+        tags(&list) == ["loaded"]
+    }));
+
+    // 본 파일 손상: 판정 함수를 호출하지 않고 즉시 사람 승인(true)으로 차단한다.
+    fs::write(&hot, "[{ broken").unwrap();
+    assert!(needs_human_for_repeat_at(&hot, now, Vec::new(), |_| {
+        panic!("손상된 파일은 판정 전에 차단해야 함")
+    }));
     let _ = fs::remove_dir_all(&dir);
 }
 

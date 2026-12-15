@@ -13,15 +13,19 @@ pub(crate) use crate::policy::HistoryEntry;
 pub(crate) use repeat::*;
 pub(crate) use settle::*;
 
-use archive::{append_archive, history_unreadable, read_archive_rows, read_history_at, with_entry};
+use archive::{
+    append_archive, read_archive_rows, read_history_at, read_history_checked, with_entry,
+    HistoryRead,
+};
 use repeat::{forget_recent, remember_recent, settle_recent};
 
 use crate::chain::chain_file;
+use crate::i18n::ts;
 use crate::settings::redact_urls;
 use crate::store::{jigap_dir, now_secs, write_json};
 use crate::wallet::{account_file, account_file_name};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 내역 파일의 읽기-수정-쓰기를 직렬화하는 프로세스 내 잠금(기록은 GUI 프로세스만 수행).
 /// 동시 송금 완료와 x402 정산 반영이 서로의 갱신을 덮어쓰는 것을 막는다.
@@ -99,7 +103,7 @@ pub(crate) fn finish_pending(id: &str, token: &str, to: &str, amount: &str, stat
 }
 
 /// `finish_pending` 의 본체(본 파일과 보관 파일 모두 갱신해 넘침·크래시 사본에도 결말을 반영).
-fn finish_at(path: &PathBuf, id: &str, status: &str, detail: &str) -> Result<bool, String> {
+fn finish_at(path: &Path, id: &str, status: &str, detail: &str) -> Result<bool, String> {
     let pending = |e: &HistoryEntry| e.id == id && e.status == "unknown";
     let finish = |e: &mut HistoryEntry| {
         e.status = status.into();
@@ -109,7 +113,7 @@ fn finish_at(path: &PathBuf, id: &str, status: &str, detail: &str) -> Result<boo
     let mut done = false;
     if let Some(e) = list.iter_mut().find(|e| pending(e)) {
         finish(e);
-        write_json(path.clone(), &list)?;
+        write_json(path.to_path_buf(), &list)?;
         done = true;
     }
     let archive = crate::policy::history_archive_path(path);
@@ -137,7 +141,7 @@ fn finish_at(path: &PathBuf, id: &str, status: &str, detail: &str) -> Result<boo
 
 /// 해당 id 가 본 파일(이미 다른 상태)이나 보관 파일에 존재하는지 확인한다.
 /// 중복 줄 추가로 인한 이중 환불을 막기 위해 보관 파일 읽기 실패 시에도 보수적으로 true 를 반환한다.
-fn pending_settled_elsewhere(path: &PathBuf, id: &str) -> bool {
+fn pending_settled_elsewhere(path: &Path, id: &str) -> bool {
     let _g = history_guard();
     if read_history_at(path).iter().any(|e| e.id == id) {
         return true;
@@ -238,11 +242,16 @@ fn record_at_with(
     cap: usize,
     durable: bool,
 ) -> Result<(), RecordError> {
-    if history_unreadable(path) {
-        let aside = path.with_extension(format!("broken.{}.json", now_secs()));
-        fs::rename(path, &aside).map_err(|e| e.to_string())?;
-    }
-    let (mut list, evicted) = with_entry(read_history_at(path), entry, cap);
+    let existing = match read_history_checked(path) {
+        HistoryRead::Loaded(list) => list,
+        HistoryRead::Missing => Vec::new(),
+        HistoryRead::Unreadable => {
+            let aside = path.with_extension(format!("broken.{}.json", now_secs()));
+            fs::rename(path, &aside).map_err(|e| e.to_string())?;
+            Vec::new()
+        }
+    };
+    let (mut list, evicted) = with_entry(existing, entry, cap);
     if !evicted.is_empty()
         && append_archive(&crate::policy::history_archive_path(path), &evicted).is_err()
     {
@@ -266,19 +275,37 @@ fn redact_details(mut list: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
     list
 }
 
+/// 활성 계정 조회·경로 계산·입금 읽기를 주입받아 최신 `limit` 건의 통합 내역을 반환한다.
+/// 활성 계정을 확정하지 못하면 빈 소유자 폴백 없이 오류를 반환해 다른 계정·이전 지갑 기록 노출을 막는다.
+fn get_history_for(
+    limit: usize,
+    account: Result<crate::wallet::Account, String>,
+    path_for: impl FnOnce(u32) -> Result<PathBuf, String>,
+    deposits: impl FnOnce() -> Vec<crate::policy::Deposit>,
+) -> Result<Vec<HistoryEntry>, String> {
+    let acc = account?;
+    let owner = acc.address.trim();
+    if owner.is_empty() {
+        return Err(ts!(
+            "활성 계정 주소를 확인할 수 없어요",
+            "Couldn't determine the active account address"
+        )
+        .into());
+    }
+    let path = path_for(acc.index)?;
+    let sent = crate::policy::read_sent_history(&path, limit, owner);
+    let mut list = crate::policy::merge_received(redact_details(sent), &deposits());
+    list.truncate(limit);
+    Ok(list)
+}
+
 /// 보낸 내역(본 파일 + 보관 파일)과 입금 내역을 시각순으로 병합해 최신 `limit` 건을 반환한다.
 #[tauri::command]
-pub(crate) fn get_history(limit: Option<usize>) -> Vec<HistoryEntry> {
-    let limit = limit.unwrap_or(HISTORY_CAP);
-    // 다른 시드 지갑이 남긴 기록이 섞이지 않도록 현재 활성 주소 소유 기록만 필터링한다.
-    let owner = crate::wallet::active_account()
-        .map(|a| a.address)
-        .unwrap_or_default();
-    let sent = history_path()
-        .map(|p| crate::policy::read_sent_history(&p, limit, &owner))
-        .unwrap_or_default();
-    let mut list =
-        crate::policy::merge_received(redact_details(sent), &crate::deposits::read_deposits());
-    list.truncate(limit);
-    list
+pub(crate) fn get_history(limit: Option<usize>) -> Result<Vec<HistoryEntry>, String> {
+    get_history_for(
+        limit.unwrap_or(HISTORY_CAP),
+        crate::wallet::active_account(),
+        history_path_for,
+        crate::deposits::read_deposits,
+    )
 }
