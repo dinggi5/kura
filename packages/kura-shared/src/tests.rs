@@ -1,22 +1,55 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
-/// id가 일치하는 요청만 삭제하고 다른 요청과 임시 파일은 남기지 않는다.
+/// id가 일치하는 요청만 삭제하고 Absent·OtherRequest·IoError 결과를 구분한다.
 #[test]
-fn remove_request_if_mine_leaves_others_alone() {
-    let dir = std::env::temp_dir().join(format!("kura-req-{}", std::process::id()));
+fn remove_request_if_mine_classifies_outcomes() {
+    let dir = std::env::temp_dir().join(format!(
+        "kura-req-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join("payment_request.json");
+    assert_eq!(remove_request_if_mine(&p, "A"), RemoveOutcome::Absent);
+    assert!(RemoveOutcome::Absent.confirmed_gone());
+
     std::fs::write(&p, r#"{"id":"B","to":"0x1"}"#).unwrap();
-    assert!(!remove_request_if_mine(&p, "A"));
+    assert_eq!(remove_request_if_mine(&p, "A"), RemoveOutcome::OtherRequest);
+    assert!(RemoveOutcome::OtherRequest.confirmed_gone());
     assert_eq!(
         std::fs::read_to_string(&p).unwrap(),
         r#"{"id":"B","to":"0x1"}"#
     );
-    assert!(remove_request_if_mine(&p, "B"));
+
+    assert_eq!(remove_request_if_mine(&p, "B"), RemoveOutcome::Removed);
+    assert!(RemoveOutcome::Removed.confirmed_gone());
     assert!(!p.exists());
-    assert!(!remove_request_if_mine(&p, "B"));
+    assert_eq!(remove_request_if_mine(&p, "B"), RemoveOutcome::Absent);
+
+    // 손상된 JSON은 내 요청 삭제 여부를 확정할 수 없으므로 IoError를 반환하고 파일을 복원한다.
+    std::fs::write(&p, "{ 깨진 JSON").unwrap();
+    assert_eq!(remove_request_if_mine(&p, "B"), RemoveOutcome::IoError);
+    assert!(!RemoveOutcome::IoError.confirmed_gone());
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ 깨진 JSON");
+    std::fs::remove_file(&p).unwrap();
+
+    // rename 자체가 실패하는 IO 오류(읽기 전용 디렉터리)에서는 IoError를 반환하고 요청 파일이 유지된다.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&p, r#"{"id":"C","to":"0x1"}"#).unwrap();
+        let ro = std::fs::Permissions::from_mode(0o500);
+        let rw = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(&dir, ro).unwrap();
+        let outcome = remove_request_if_mine(&p, "C");
+        std::fs::set_permissions(&dir, rw).unwrap();
+        assert_eq!(outcome, RemoveOutcome::IoError);
+        assert!(p.exists());
+        std::fs::remove_file(&p).unwrap();
+    }
+
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }

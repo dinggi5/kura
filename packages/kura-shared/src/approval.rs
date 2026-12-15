@@ -22,12 +22,34 @@ pub fn kinds_supported() -> Vec<String> {
 
 // --- 요청 파일 제거 ---
 
-/// 요청 파일의 `id`가 일치할 때만 삭제하고 삭제 여부를 반환한다.
+/// 요청 파일 회수 결과.
+/// 호출자는 `confirmed_gone()`이 참일 때만 해당 요청이 더 이상 승인될 수 없다고 판단해야 한다.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoveOutcome {
+    /// 지정한 `id`의 요청 파일을 정상 회수(삭제)했다.
+    Removed,
+    /// 요청 파일이 이미 존재하지 않는다(`NotFound`).
+    Absent,
+    /// 다른 유효한 `id`의 요청 파일이 들어 있어 원복을 시도하고 삭제하지 않았다.
+    OtherRequest,
+    /// 파일 이동·읽기·파싱 실패로 요청이 실제로 제거되었는지 확정하지 못했다.
+    IoError,
+}
+
+impl RemoveOutcome {
+    /// 내 요청이 슬롯에서 사라졌음이 확정되었는지 반환한다.
+    pub fn confirmed_gone(self) -> bool {
+        matches!(self, Self::Removed | Self::Absent | Self::OtherRequest)
+    }
+}
+
+/// 요청 파일의 `id`가 일치할 때만 삭제하고 회수 결과를 구분해 반환한다.
 /// 읽기→삭제 사이의 TOCTOU로 다른 요청이 지워지지 않도록 먼저 고유 이름으로 원자적 rename한 뒤
 /// id를 확인하고, 내 것이 아니면 `hard_link`로 원복한다.
 /// 다른 요청을 원복하기 전에 새 요청이 등록되면 새 파일을 보존하며,
 /// 원복하지 못한 요청은 대기 측에서 시간 초과로 처리된다.
-pub fn remove_request_if_mine(path: &Path, id: &str) -> bool {
+pub fn remove_request_if_mine(path: &Path, id: &str) -> RemoveOutcome {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = path
@@ -35,27 +57,39 @@ pub fn remove_request_if_mine(path: &Path, id: &str) -> bool {
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
     let taken = path.with_file_name(format!(".{name}.taking.{}.{n}", std::process::id()));
-    if std::fs::rename(path, &taken).is_err() {
-        return false; // 이미 제거되었거나 IO 오류로 이동 실패
+    if let Err(e) = std::fs::rename(path, &taken) {
+        return if e.kind() == std::io::ErrorKind::NotFound {
+            RemoveOutcome::Absent
+        } else {
+            RemoveOutcome::IoError
+        };
     }
-    let mine = std::fs::read_to_string(&taken)
+    let parsed_id = std::fs::read_to_string(&taken)
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(|i| i == id))
-        .unwrap_or(false);
-    if !mine {
-        let _ = std::fs::hard_link(&taken, path);
-    }
+        .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(str::to_owned));
+    let outcome = match parsed_id.as_deref() {
+        Some(found) if found == id => RemoveOutcome::Removed,
+        Some(_) => {
+            let _ = std::fs::hard_link(&taken, path);
+            RemoveOutcome::OtherRequest
+        }
+        None => {
+            let _ = std::fs::hard_link(&taken, path);
+            RemoveOutcome::IoError
+        }
+    };
     let _ = std::fs::remove_file(&taken);
-    mine
+    outcome
 }
 
 // --- 결제 시도 기록 (~/.jigap/approvals/<id>.json) ---
 // GUI만 작성하며 요청별 승인 상태(sending → done | failed | unknown)와 결과를 영속화한다.
-// 잠금 없는 두 프로세스 간 경합을 줄이는 순서 규약:
+// 잠금 없는 두 프로세스 간 경합을 닫는 순서 규약:
 //   GUI: 기록을 `sending`으로 먼저 기록 → 요청 파일 존재 확인 → 진행(없으면 롤백)
-//   MCP: 시간 초과 시 요청 파일을 먼저 회수 시도 → 기록 확인
-// 요청 회수가 정상 완료되면, GUI가 진행한 승인은 이후 기록에서 관측된다.
+//   MCP: 시간 초과 시 요청 파일을 먼저 회수 → `confirmed_gone()` 확인 → 기록 확인
+// 회수가 확인(`Removed`/`Absent`/`OtherRequest`)된 뒤에만 시도 기록의 미진행을 미전송으로 해석하며,
+// `IoError`로 회수를 확정하지 못하면 `unknown`으로 처리해 이중 결제를 막는다.
 
 /// 결제 시도 기록 디렉터리 이름.
 pub const APPROVALS_DIR: &str = "approvals";

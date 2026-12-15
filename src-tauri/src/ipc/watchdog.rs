@@ -92,7 +92,7 @@ fn clear_dead_request() {
     if should_clear_request(req.as_ref(), approval_in_flight()) {
         if let (Ok(p), Some(r)) = (request_path(), req) {
             // 판정 후 새 요청으로 교체됐을 수 있으므로 ID 일치 시에만 삭제한다.
-            crate::policy::remove_request_if_mine(&p, &r.id);
+            let _ = crate::policy::remove_request_if_mine(&p, &r.id);
         }
     }
 }

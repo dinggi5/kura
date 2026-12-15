@@ -9,10 +9,10 @@ use crate::wallet::jigap_dir;
 
 use super::{PaymentRequest, PaymentResult, LATE_SEND_WAIT};
 
-/// `id`가 일치할 때만 요청 파일 삭제를 시도한다(`policy::remove_request_if_mine`).
+/// `id`가 일치할 때만 요청 파일 삭제를 시도하고 결과를 반환한다(`policy::remove_request_if_mine`).
 /// 다른 요청을 원복하기 전에 새 요청이 등록되면 새 파일을 보존하며, 원복하지 못한 요청은 대기 측에서 시간 초과로 처리된다.
-pub(super) fn cancel_request_at(path: &Path, id: &str) {
-    crate::policy::remove_request_if_mine(path, id);
+pub(super) fn cancel_request_at(path: &Path, id: &str) -> crate::policy::RemoveOutcome {
+    crate::policy::remove_request_if_mine(path, id)
 }
 
 /// 대기 future가 취소(프로세스 종료 등)되면 내 요청 파일을 회수하는 드롭 가드.
@@ -30,17 +30,24 @@ pub(super) struct CancelOnDrop<'a> {
 impl Drop for CancelOnDrop<'_> {
     fn drop(&mut self) {
         if self.armed {
-            cancel_request_at(self.path, self.id);
+            let outcome = cancel_request_at(self.path, self.id);
+            if !outcome.confirmed_gone() {
+                eprintln!(
+                    "[kura] 요청 {}: 중도 종료 시 요청 파일 회수를 확정하지 못했다({outcome:?})",
+                    self.id
+                );
+            }
         }
     }
 }
 
-/// 결제 결과를 `timeout`까지 폴링한다. 결과 수신 시 `Some`, 시도 기록상 미진행 타임아웃 시 `None`.
+/// 결제 결과를 `timeout`까지 폴링한다. 결과 수신 또는 회수 실패 시 `Some`, 미전송 확정 타임아웃 시 `None`.
 ///
 /// 타임아웃 시 경합 규약(`kura-shared`):
-/// 1) 요청 파일 회수를 먼저 시도하고,
+/// 1) 요청 파일을 먼저 회수하고 회수 결과를 확인한다(`RemoveOutcome`),
 /// 2) GUI의 시도 기록을 확인해 진행 중(`sending`)이면 `LATE_SEND_WAIT`까지 추가 대기 후
-///    완료 결과 또는 `status = "unknown"`을 반환한다.
+///    완료 결과 또는 `status = "unknown"`을 반환하며,
+///    회수를 확정하지 못한 상태(`IoError`)에서는 미전송으로 단정하지 않고 `status = "unknown"`을 반환한다.
 ///
 /// future가 중도 drop되면 `CancelOnDrop`이 요청 파일 회수를 시도한다.
 pub async fn await_result(id: &str, timeout: Duration) -> Option<PaymentResult> {
@@ -55,6 +62,17 @@ pub(super) async fn await_result_in(
     id: &str,
     timeout: Duration,
     late_wait: Duration,
+) -> Option<PaymentResult> {
+    await_result_with(dir, id, timeout, late_wait, cancel_request_at).await
+}
+
+/// 회수 함수를 주입받아 타임아웃·회수 실패 경로를 결정적으로 검증할 수 있는 내부 구현.
+pub(super) async fn await_result_with(
+    dir: &Path,
+    id: &str,
+    timeout: Duration,
+    late_wait: Duration,
+    cancel_fn: impl FnOnce(&Path, &str) -> crate::policy::RemoveOutcome,
 ) -> Option<PaymentResult> {
     let req_path = dir.join("payment_request.json");
     let res_path = dir.join("payment_result.json");
@@ -84,11 +102,13 @@ pub(super) async fn await_result_in(
         }
         tokio::time::sleep(Duration::from_millis(700)).await;
     }
-    // 1) 요청 파일 회수 시도(정상 회수 시 이후 GUI의 신규 승인 시작 차단).
-    cancel_request_at(&req_path, id);
+    // 1) 요청 파일 회수 시도 및 회수 확정 여부 확인.
+    let cancel_outcome = cancel_fn(&req_path, id);
     guard.armed = false;
     // MCP stdout 오염 방지를 위해 로그는 stderr로 출력한다.
-    eprintln!("[kura] 요청 {id}: 승인 대기 시간이 다 됐다 — 거두고 결제 시도 기록을 본다");
+    eprintln!(
+        "[kura] 요청 {id}: 승인 대기 시간이 다 됐다 — 회수 결과({cancel_outcome:?})와 결제 시도 기록을 본다"
+    );
     // 2) 회수 직전 도착한 결과 파일과 시도 기록을 함께 확인한다.
     let late_start = SystemTime::now();
     loop {
@@ -106,6 +126,12 @@ pub(super) async fn await_result_in(
         };
         match verdict {
             crate::policy::AfterTimeout::NothingSent => {
+                if !cancel_outcome.confirmed_gone() {
+                    eprintln!(
+                        "[kura] 요청 {id}: 요청 파일 회수 미확정({cancel_outcome:?}) — 미전송으로 단정하지 않고 불명 반환"
+                    );
+                    return Some(PaymentResult::cancel_unconfirmed(id));
+                }
                 eprintln!("[kura] 요청 {id}: 아무것도 안 나감으로 끝남");
                 return None;
             }

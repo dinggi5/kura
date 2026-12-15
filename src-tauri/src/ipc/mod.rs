@@ -225,7 +225,7 @@ fn resolve_request(result: &PaymentResult) -> Result<(), String> {
     write_json(result_path()?, result)?;
     // 판정 직후 다른 요청으로 교체됐으면 지우지 않도록 ID 일치 시에만 삭제한다.
     if let Ok(p) = request_path() {
-        crate::policy::remove_request_if_mine(&p, &result.id);
+        let _ = crate::policy::remove_request_if_mine(&p, &result.id);
     }
     Ok(())
 }

@@ -8,7 +8,9 @@ use crate::erc8004::AgentTrust;
 
 use super::heartbeat::{bundle_of, is_fresh, Heartbeat};
 use super::request::{claim_request_file, write_request_kind};
-use super::wait::{await_result_in, cancel_request_at, touch_if_mine, CancelOnDrop};
+use super::wait::{
+    await_result_in, await_result_with, cancel_request_at, touch_if_mine, CancelOnDrop,
+};
 use super::*;
 
 /// `.app/Contents/MacOS/` 내부 바이너리만 앱 번들 경로를 반환한다.
@@ -232,12 +234,21 @@ fn cancel_only_removes_my_request() {
     let path = dir.join("payment_request.json");
 
     write_req(&path, "A");
-    cancel_request_at(&path, "B");
+    assert_eq!(
+        cancel_request_at(&path, "B"),
+        crate::policy::RemoveOutcome::OtherRequest
+    );
     assert!(path.exists(), "다른 id 의 요청은 남아야 한다");
-    cancel_request_at(&path, "A");
+    assert_eq!(
+        cancel_request_at(&path, "A"),
+        crate::policy::RemoveOutcome::Removed
+    );
     assert!(!path.exists(), "내 요청은 거둬야 한다");
 
-    cancel_request_at(&path, "A");
+    assert_eq!(
+        cancel_request_at(&path, "A"),
+        crate::policy::RemoveOutcome::Absent
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -441,5 +452,75 @@ fn touch_only_refreshes_my_existing_request() {
     );
     touch_if_mine(&path, "A");
     assert!(m(&path) > old + Duration::from_secs(500));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 회수가 IoError로 실패하면 시도 기록이 없거나 failed·handed여도 미전송(None)으로 단정하지 않고 unknown을 반환한다.
+#[tokio::test]
+async fn timeout_cancel_io_error_returns_unknown_not_none() {
+    let dir = tmp_dir("cancel-io-err");
+    let r = await_result_with(
+        &dir,
+        "A",
+        Duration::ZERO,
+        Duration::from_secs(1),
+        |_, _| crate::policy::RemoveOutcome::IoError,
+    )
+    .await
+    .expect("회수 실패 시 None 이 아니라 unknown 을 반환해야 한다");
+    assert_eq!(r.status, "unknown");
+    assert!(r.tx_hash.is_empty());
+
+    // failed·handed 기록은 요청 파일이 재승인 가능 상태로 남으므로 동일하게 unknown 을 반환한다.
+    for state in [
+        crate::policy::ATTEMPT_FAILED,
+        crate::policy::ATTEMPT_HANDED,
+    ] {
+        write_attempt(&dir, "A", state, "", "");
+        let r = await_result_with(
+            &dir,
+            "A",
+            Duration::ZERO,
+            Duration::from_secs(1),
+            |_, _| crate::policy::RemoveOutcome::IoError,
+        )
+        .await
+        .expect("재승인 가능 상태에서도 회수 실패는 unknown 이어야 한다");
+        assert_eq!(r.status, "unknown");
+    }
+
+    // 이미 완료된 시도 기록이 있으면 회수 실패와 무관하게 최종 결과를 반환한다.
+    write_attempt(&dir, "A", crate::policy::ATTEMPT_DONE, "approved", "0xDone");
+    let r = await_result_with(
+        &dir,
+        "A",
+        Duration::ZERO,
+        Duration::from_secs(1),
+        |_, _| crate::policy::RemoveOutcome::IoError,
+    )
+    .await
+    .unwrap();
+    assert_eq!((r.status.as_str(), r.tx_hash.as_str()), ("approved", "0xDone"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 실제 파일 시스템 권한 오류로 요청 파일을 옮기지 못해도 await_result_in 이 unknown 을 반환한다.
+#[cfg(unix)]
+#[tokio::test]
+async fn timeout_cancel_readonly_dir_returns_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tmp_dir("cancel-ro");
+    let req_path = dir.join("payment_request.json");
+    write_req(&req_path, "A");
+    let ro = fs::Permissions::from_mode(0o500);
+    let rw = fs::Permissions::from_mode(0o700);
+    fs::set_permissions(&dir, ro).unwrap();
+    let res = await_result_in(&dir, "A", Duration::ZERO, Duration::from_secs(1)).await;
+    fs::set_permissions(&dir, rw).unwrap();
+
+    let r = res.expect("읽기 전용 디렉터리에서 회수 실패 시 unknown 이어야 한다");
+    assert_eq!(r.status, "unknown");
+    assert!(req_path.exists(), "회수 실패한 요청 파일은 그대로 남아 있다");
     let _ = fs::remove_dir_all(&dir);
 }

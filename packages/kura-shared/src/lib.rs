@@ -9,9 +9,9 @@ mod settings;
 pub use approval::{
     after_timeout, attempt_allows_retry, attempt_id_ok, attempt_path, attempt_prunable,
     kinds_legacy, kinds_supported, lease_lapsed, read_attempt_at, remove_request_if_mine,
-    AfterTimeout, AttemptRecord, APPROVALS_DIR, APPROVAL_KEEP_SECS, ATTEMPT_DONE, ATTEMPT_FAILED,
-    ATTEMPT_HANDED, ATTEMPT_SENDING, ATTEMPT_UNKNOWN, KIND_TRANSFER, KIND_X402, LEASE_TOUCH_SECS,
-    REQUEST_LEASE_SECS,
+    AfterTimeout, AttemptRecord, RemoveOutcome, APPROVALS_DIR, APPROVAL_KEEP_SECS, ATTEMPT_DONE,
+    ATTEMPT_FAILED, ATTEMPT_HANDED, ATTEMPT_SENDING, ATTEMPT_UNKNOWN, KIND_TRANSFER, KIND_X402,
+    LEASE_TOUCH_SECS, REQUEST_LEASE_SECS,
 };
 pub use history::{
     deposit_as_history, deposits_of, history_archive_path, history_owned_by, merge_received,
