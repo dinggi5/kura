@@ -1,16 +1,16 @@
 // 결제 승인 직렬화(single-flight), RAII 진행 가드, 시도 기록 영속화 및 결과 매핑.
 
-use super::{lease_lapsed, read_request, resolve_request, PaymentRequest, PaymentResult};
+use super::delivery::{persist_executed, resolve_request, write_attempt};
+use super::{acquire_slot, live_locked, PaymentRequest, PaymentResult};
 use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
 use crate::i18n::ts;
-use crate::store::{jigap_dir, now_secs, write_json};
-use std::fs;
+use crate::store::{jigap_dir, now_secs};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 현재 진행 중인 승인 수(실제 동시 실행은 `begin_approval` 이 1건으로 제한, RAII Drop 대칭용 카운터).
 static APPROVALS_IN_FLIGHT: AtomicU64 = AtomicU64::new(0);
 
-/// 승인 시작, 거부, 감시 스레드의 실패 처리 간 순서 역전(이중 결제)을 막는 직렬화 잠금.
+/// 교착을 피하려면 FinancePermit → APPROVAL_ARBITER → PaymentSlot 순서로 잠근다.
 pub(super) static APPROVAL_ARBITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// 승인 처리 구간을 표시하는 RAII 가드(조기 반환 시 Drop 이 카운터를 복원).
@@ -58,8 +58,10 @@ pub(crate) fn begin_approval(
     if approval_in_flight() {
         return Err(in_flight_message());
     }
-    // 프로세스 간 잠금이 없으므로 순서 규약(GUI: 시도 기록 쓰기 -> 요청 확인, MCP: 요청 삭제 -> 시도 기록 읽기)을
-    // 지켜 전송 시작을 MCP 가 놓치지 않게 한다. 기존 기록을 읽지 못하면 이중 결제 방지를 위해 거부한다.
+    // 요청 확인과 sending 기록 사이에 MCP가 취소하지 못하도록 한다.
+    let slot = acquire_slot()?;
+    let pending = live_locked(&slot);
+    admit_approval(pending.as_ref().map(|r| r.id.as_str()), &req.id, false)?;
     let Ok(prev) = read_attempt(&req.id) else {
         return Err(ts!(
             "이 결제의 처리 기록을 읽지 못했어요. 이미 나갔을 수 있어 다시 승인하지 않습니다 — 내역을 확인하세요.",
@@ -76,7 +78,7 @@ pub(crate) fn begin_approval(
     }
     let now = now_secs();
     write_attempt(&crate::policy::AttemptRecord {
-        v: 1,
+        v: crate::policy::ATTEMPT_VERSION,
         id: req.id.clone(),
         state: crate::policy::ATTEMPT_SENDING.into(),
         kind: req.kind.clone(),
@@ -88,13 +90,6 @@ pub(crate) fn begin_approval(
         detail: String::new(),
         x402: None,
     })?;
-    // 임대가 만료되지 않은 요청이 여전히 대기 중인지 파일에서 재확인한다.
-    let pending = read_request().filter(|r| !lease_lapsed(r)).map(|r| r.id);
-    if let Err(e) = admit_approval(pending.as_deref(), &req.id, false) {
-        // 그사이 요청이 취소됐으면 기록한 sending 상태를 원복한다.
-        restore_attempt(&req.id, prev.as_ref());
-        return Err(e);
-    }
     Ok(ApprovalGuard::acquire())
 }
 
@@ -116,63 +111,69 @@ pub(crate) fn finish_approval(
     req: &PaymentRequest,
     outcome: Result<PaymentResult, String>,
 ) -> Result<PaymentResult, String> {
-    let started = read_attempt(&req.id)
-        .ok()
-        .flatten()
-        .map(|r| r.started)
-        .unwrap_or_else(now_secs);
-    let mut rec = crate::policy::AttemptRecord {
-        v: 1,
-        id: req.id.clone(),
-        state: String::new(),
-        kind: req.kind.clone(),
-        chain_id: req.chain_id,
-        started,
-        updated: now_secs(),
-        status: String::new(),
-        tx_hash: String::new(),
-        detail: String::new(),
-        x402: None,
-    };
-    // 시도 기록에도 외부에서 읽을 수 있는 서명이 담긴다.
-    let outcome = outcome.and_then(|r| {
-        if r.x402.is_some() {
-            crate::x402::validate_release(permit, permit.op() == FinanceOp::AutoApproval)?;
-        }
-        Ok(r)
-    });
     match outcome {
         Ok(r) => {
-            rec.state = if r.status == "unknown" {
-                crate::policy::ATTEMPT_UNKNOWN
-            } else {
-                crate::policy::ATTEMPT_DONE
+            if r.x402.is_some() {
+                // 세션이 만료되면 서명은 공개하지 않고 승인 시도만 종결한다.
+                if let Err(e) =
+                    crate::x402::validate_release(permit, permit.op() == FinanceOp::AutoApproval)
+                {
+                    deliver_executed(
+                        req,
+                        &PaymentResult {
+                            id: req.id.clone(),
+                            status: "failed".into(),
+                            tx_hash: String::new(),
+                            detail: e.clone(),
+                            x402: None,
+                        },
+                    );
+                    return Err(e);
+                }
             }
-            .into();
-            rec.status = r.status.clone();
-            rec.tx_hash = r.tx_hash.clone();
-            rec.detail = r.detail.clone();
-            rec.x402 = r.x402.as_ref().and_then(|p| serde_json::to_value(p).ok());
-            let _ = write_attempt(&rec);
-            // 결제는 완료됐으므로 결과 파일 쓰기 실패로 전체를 실패 반환하지 않는다(MCP 는 시도 기록에서 확인).
-            if let Err(e) = resolve_request(&r) {
-                eprintln!("[ipc] 결과 파일을 못 씀: {e}");
-            }
+            deliver_executed(req, &r);
             Ok(r)
         }
-        // 자율 승인이 비밀번호 입력으로 넘어간 경우는 실패가 아닌 handed 로 기록한다.
-        Err(e) if e == crate::session::NEEDS_PASSWORD => {
-            rec.state = crate::policy::ATTEMPT_HANDED.into();
-            let _ = write_attempt(&rec);
-            Err(e)
-        }
         Err(e) => {
-            rec.state = crate::policy::ATTEMPT_FAILED.into();
-            rec.status = "failed".into();
-            rec.detail = e.clone();
-            let _ = write_attempt(&rec);
+            let handed = e == crate::session::NEEDS_PASSWORD;
+            let rec = crate::policy::AttemptRecord {
+                v: crate::policy::ATTEMPT_VERSION,
+                id: req.id.clone(),
+                state: if handed {
+                    crate::policy::ATTEMPT_HANDED
+                } else {
+                    crate::policy::ATTEMPT_FAILED
+                }
+                .into(),
+                kind: req.kind.clone(),
+                chain_id: req.chain_id,
+                started: read_attempt(&req.id)
+                    .ok()
+                    .flatten()
+                    .map_or_else(now_secs, |r| r.started),
+                updated: now_secs(),
+                status: if handed {
+                    String::new()
+                } else {
+                    "failed".into()
+                },
+                tx_hash: String::new(),
+                detail: if handed { String::new() } else { e.clone() },
+                x402: None,
+            };
+            write_attempt(&rec)?;
             Err(e)
         }
+    }
+}
+
+fn deliver_executed(req: &PaymentRequest, res: &PaymentResult) {
+    persist_executed(req, res);
+    let Ok(_lock) = APPROVAL_ARBITER.lock() else {
+        return;
+    };
+    if let Err(e) = resolve_request(req, res) {
+        eprintln!("[ipc] 결제 결과 전달 실패: {e}");
     }
 }
 
@@ -218,7 +219,11 @@ pub(super) fn settled_attempt_result(id: &str) -> Result<Option<PaymentResult>, 
         status: rec.status,
         tx_hash: rec.tx_hash,
         detail: rec.detail,
-        x402: rec.x402.and_then(|v| serde_json::from_value(v).ok()),
+        x402: rec
+            .x402
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| ())?,
     }))
 }
 
@@ -245,101 +250,9 @@ pub(super) fn dead_window_result(id: String) -> Option<(PaymentResult, bool)> {
     }
 }
 
-/// 거부·감시 실패 등 미착수 종결 결과를 시도 기록(`done`)으로 먼저 영속화한다.
-/// 결과 전달 뒤 요청 파일 회수에 실패하더라도 해당 요청 ID 의 재승인을 차단한다.
-pub(super) fn record_terminal_attempt(
-    req: &PaymentRequest,
-    res: &PaymentResult,
-) -> Result<(), String> {
-    record_terminal_attempt_in(&jigap_dir()?, req, res)
-}
-
-pub(super) fn record_terminal_attempt_in(
-    dir: &std::path::Path,
-    req: &PaymentRequest,
-    res: &PaymentResult,
-) -> Result<(), String> {
-    let now = now_secs();
-    let started = crate::policy::read_attempt_at(dir, &req.id)
-        .ok()
-        .flatten()
-        .map(|r| r.started)
-        .unwrap_or(now);
-    let path = crate::policy::attempt_path(dir, &req.id).ok_or(ts!(
-        "결제 요청 번호가 올바르지 않아요.",
-        "That payment request id isn't valid."
-    ))?;
-    write_json(
-        path,
-        &crate::policy::AttemptRecord {
-            v: 1,
-            id: req.id.clone(),
-            state: crate::policy::ATTEMPT_DONE.into(),
-            kind: req.kind.clone(),
-            chain_id: req.chain_id,
-            started,
-            updated: now,
-            status: res.status.clone(),
-            tx_hash: res.tx_hash.clone(),
-            detail: res.detail.clone(),
-            x402: res.x402.as_ref().and_then(|p| serde_json::to_value(p).ok()),
-        },
-    )
-}
-
 /// 결제 시도 기록을 읽는다(없으면 Ok(None), 읽기·파싱 실패 시 Err).
 fn read_attempt(id: &str) -> Result<Option<crate::policy::AttemptRecord>, ()> {
     crate::policy::read_attempt_at(&jigap_dir().map_err(|_| ())?, id).map_err(|_| ())
-}
-
-pub(super) fn write_attempt(rec: &crate::policy::AttemptRecord) -> Result<(), String> {
-    let path = crate::policy::attempt_path(&jigap_dir()?, &rec.id).ok_or(ts!(
-        "결제 요청 번호가 올바르지 않아요.",
-        "That payment request id isn't valid."
-    ))?;
-    write_json(path, rec)
-}
-
-/// 승인 진입 실패 시 직전 시도 기록으로 복원하거나 삭제한다.
-fn restore_attempt(id: &str, prev: Option<&crate::policy::AttemptRecord>) {
-    match prev {
-        Some(r) => {
-            let _ = write_attempt(r);
-        }
-        None => {
-            if let Some(p) = jigap_dir()
-                .ok()
-                .and_then(|d| crate::policy::attempt_path(&d, id))
-            {
-                let _ = fs::remove_file(p);
-            }
-        }
-    }
-}
-
-/// 보존 기간을 넘긴 오래된 결제 시도 기록을 정리한다(감시 스레드가 1시간마다 호출).
-pub(super) fn prune_attempts() {
-    let Some(dir) = jigap_dir()
-        .ok()
-        .map(|d| d.join(crate::policy::APPROVALS_DIR))
-    else {
-        return;
-    };
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return;
-    };
-    let now = std::time::SystemTime::now();
-    for e in entries.flatten() {
-        let age = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| now.duration_since(t).ok())
-            .map(|d| d.as_secs());
-        if age.is_some_and(crate::policy::attempt_prunable) {
-            let _ = fs::remove_file(e.path());
-        }
-    }
 }
 
 /// `begin_approval` 의 진입 가능 여부 판정(`APPROVAL_ARBITER` 잠금 안에서 호출).

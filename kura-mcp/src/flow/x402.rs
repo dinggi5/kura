@@ -160,7 +160,7 @@ pub async fn run_x402(
         .into());
     }
     // 요청에 실제 반영된 대조 결과만 응답에 포함한다.
-    let (id, agent) = payment::write_x402_request(
+    let claimed = payment::write_x402_request_with_owner(
         req.pay_to.trim(),
         &amount_usdc,
         &memo,
@@ -168,7 +168,8 @@ pub async fn run_x402(
         agent,
         picked.chain_id,
     )?;
-    let result = match payment::await_result(&id, payment::APPROVAL_TIMEOUT).await {
+    let agent = claimed.agent;
+    let result = match payment::await_result(&claimed.id, payment::APPROVAL_TIMEOUT).await {
         Some(r) => r,
         // None은 미전송 확정 시에만 반환된다(서명 진행 중 타임아웃이면 status "unknown").
         None => {
@@ -216,6 +217,8 @@ pub async fn run_x402(
         url: final_url.as_str(),
         request,
         payment_nonce: Some(payment.authorization.nonce),
+        authorizer: Some(payment.authorization.from),
+        root_owner: claimed.root_owner,
         explorer_prefix: picked.explorer_tx_prefix,
         chain_id: picked.chain_id,
         amount: amount_usdc,

@@ -1,15 +1,14 @@
 // 생존 감시 스레드 — GUI 하트비트 기록, 고아/손상 요청 정리, 잠든 WebView 깨우기 및 무응답 복구.
 // 메뉴바 상주 앱은 창이 숨겨진 동안 WebView 타이머가 억제돼 프론트 폴링이 멈출 수 있어 독립 스레드가 감시한다.
 
-use super::approval::{
-    approval_in_flight, dead_window_result, prune_attempts, record_terminal_attempt,
-    APPROVAL_ARBITER,
-};
+use super::approval::{approval_in_flight, dead_window_result, APPROVAL_ARBITER};
+use super::delivery::{prune_attempts, record_terminal_attempt, resolve_request};
 use super::{
-    heartbeat_path, live_request, read_request, request_path, resolve_request, secs_left,
-    PaymentRequest, APPROVAL_WINDOW_SECS, STALE_GRACE_SECS,
+    acquire_slot, heartbeat_path, live_request, read_locked, secs_left, PaymentRequest,
+    APPROVAL_WINDOW_SECS, STALE_GRACE_SECS,
 };
 use crate::i18n::ts;
+use crate::policy::PaymentSlot;
 use crate::store::{now_secs, write_json};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -85,44 +84,43 @@ fn clear_dead_request() {
     let Ok(_lock) = APPROVAL_ARBITER.lock() else {
         return;
     };
-    let req = read_request();
-    // 파싱 불가 요청 파일도 만료 유예가 지났으면 격리해 single-flight 영구 차단을 푼다.
-    if req.is_none() {
-        if let Ok(p) = request_path() {
-            set_aside_if_stale_unreadable(&p);
-        }
+    if approval_in_flight() {
+        return;
     }
-    if should_clear_request(req.as_ref(), approval_in_flight()) {
-        if let (Ok(p), Some(r)) = (request_path(), req) {
-            // 판정 후 새 요청으로 교체됐을 수 있으므로 ID 일치 시에만 삭제한다.
-            let _ = crate::policy::remove_request_if_mine(&p, &r.id);
+    let Ok(slot) = acquire_slot() else { return };
+    match read_locked(&slot) {
+        Some(r) if should_clear_request(Some(&r), false) => {
+            let _ = slot.remove_if_mine(&r.id);
         }
+        None => set_aside_if_stale_unreadable(&slot),
+        _ => {}
     }
 }
 
-/// 파싱 불가한 요청 파일이 만료 유예보다 오래됐으면 `.broken.<초>` 로 이름 변경한다.
-pub(super) fn set_aside_if_stale_unreadable(path: &std::path::Path) {
-    // 잘못된 UTF-8 파일도 격리할 수 있도록 바이트 단위로 읽는다.
-    let Ok(bytes) = fs::read(path) else {
-        return;
-    };
-    if serde_json::from_slice::<PaymentRequest>(&bytes).is_ok() {
-        return;
-    }
-    let old = fs::metadata(path)
+pub(super) fn set_aside_if_stale_unreadable(slot: &PaymentSlot) {
+    let path = slot.request_path();
+    let old = fs::metadata(&path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
         .is_some_and(|age| age.as_secs() > APPROVAL_WINDOW_SECS + STALE_GRACE_SECS);
-    if old {
-        let name = path
-            .file_name()
-            .map(|f| f.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let _ = fs::rename(
-            path,
-            path.with_file_name(format!("{name}.broken.{}", now_secs())),
-        );
+    if !old {
+        return;
+    }
+    let name = format!("payment_request.json.broken.{}", now_secs());
+    if !matches!(slot.quarantine_if_corrupt(&name), Ok(false)) {
+        return;
+    }
+    // ID만 정상인 손상 요청도 원본을 보관한 뒤 회수한다.
+    let Ok(Some(raw)) = slot.read_raw() else {
+        return;
+    };
+    if serde_json::from_str::<PaymentRequest>(&raw).is_err() {
+        if let Ok(Some(id)) = slot.pending_id() {
+            if fs::hard_link(&path, path.with_file_name(name)).is_ok() {
+                let _ = slot.remove_if_mine(&id);
+            }
+        }
     }
 }
 
@@ -176,12 +174,14 @@ fn watchdog(app: tauri::AppHandle) {
         if out.resolve_dead {
             if let Ok(_lock) = APPROVAL_ARBITER.lock() {
                 if !approval_in_flight() {
-                    if let Some(req) = live_request() {
+                    if let Some(req) =
+                        live_request().filter(|r| live.as_ref().is_some_and(|l| l.id == r.id))
+                    {
                         if let Some((r, failed)) = dead_window_result(req.id.clone()) {
                             // 신규 무응답 실패는 종결 시도 기록을 먼저 영속화한 뒤에만 결과를 전달한다.
                             if !failed || record_terminal_attempt(&req, &r).is_ok() {
                                 told_dead = failed;
-                                let _ = resolve_request(&r);
+                                let _ = resolve_request(&req, &r);
                             }
                         }
                     }

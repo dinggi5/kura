@@ -1,13 +1,14 @@
 // IPC Tauri 커맨드 — 대기 요청 폴링, 비밀번호 승인·거부 처리 및 AI 연결 상태 조회.
 
 use super::approval::{
-    approval_in_flight, begin_approval, finish_approval, record_terminal_attempt, result_from_send,
-    settled_attempt_result, APPROVAL_ARBITER,
+    approval_in_flight, begin_approval, finish_approval, result_from_send, settled_attempt_result,
+    APPROVAL_ARBITER,
 };
+use super::delivery::{record_terminal_attempt, resolve_request};
 use super::watchdog::record_front_poll;
 use super::{
     ensure_request_account, ensure_request_chain, live_request, read_request,
-    request_account_index, resolve_request, PaymentRequest, PaymentResult,
+    request_account_index, PaymentRequest, PaymentResult,
 };
 use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
 use crate::i18n::{tf, ts};
@@ -127,17 +128,6 @@ pub(super) async fn approve_kind(
 /// 진행 중인 승인이나 이미 처리된 결제가 "rejected" 로 덮이지 않도록 `APPROVAL_ARBITER` 잠금 안에서 판정·기록한다.
 #[tauri::command]
 pub(crate) fn reject_payment(id: String, reason: Option<String>) -> Result<(), String> {
-    let req = read_request().ok_or(ts!(
-        "대기 중인 결제 요청이 없습니다",
-        "There's no payment request waiting"
-    ))?;
-    if req.id != id {
-        return Err(ts!(
-            "요청 ID가 일치하지 않습니다",
-            "That request ID doesn't match"
-        )
-        .into());
-    }
     let _lock = APPROVAL_ARBITER.lock().map_err(|_| {
         ts!(
             "거부를 처리할 수 없어요. 앱을 다시 시작해 주세요.",
@@ -151,10 +141,21 @@ pub(crate) fn reject_payment(id: String, reason: Option<String>) -> Result<(), S
         )
         .into());
     }
+    let req = super::live_locked(&super::acquire_slot()?).ok_or(ts!(
+        "대기 중인 결제 요청이 없습니다",
+        "There's no payment request waiting"
+    ))?;
+    if req.id != id {
+        return Err(ts!(
+            "요청 ID가 일치하지 않습니다",
+            "That request ID doesn't match"
+        )
+        .into());
+    }
     match settled_attempt_result(&req.id) {
         Ok(None) => {}
         Ok(Some(r)) => {
-            resolve_request(&r)?;
+            resolve_request(&req, &r)?;
             return Err(ts!(
                 "이 결제는 이미 처리돼서 거부할 수 없어요. 처리 결과를 AI 에게 다시 전했어요 — 내역을 확인하세요.",
                 "This payment was already processed, so it can't be rejected. Its result was passed to the AI again — check the history."
@@ -179,7 +180,7 @@ pub(crate) fn reject_payment(id: String, reason: Option<String>) -> Result<(), S
     };
     // 결과 전달 뒤 요청 회수에 실패해도 재승인되지 않도록 종결 시도 기록을 먼저 남긴다.
     record_terminal_attempt(&req, &res)?;
-    resolve_request(&res)
+    resolve_request(&req, &res)
 }
 
 /// MCP 서버의 생존 하트비트.

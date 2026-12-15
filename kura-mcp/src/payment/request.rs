@@ -1,27 +1,54 @@
 // 결제 승인 요청 파일 작성과 single-flight 슬롯 획득.
 // 활성 체인·계정을 요청에 각인하고 `hard_link`로 원자 등록해 동시 승인 경합을 막는다.
 
+use crate::policy::{self, PaymentSlot};
 use std::fs;
-use std::path::PathBuf;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::erc8004::AgentTrust;
 use crate::{tf, ts};
 
-use super::{now_secs, request_path, result_path, PaymentRequest};
+use super::{now_secs, request_path, PaymentRequest};
 
 /// 대기 중인 결제 요청 파일 존재 여부(single-flight 사전 검사).
 pub fn has_pending() -> bool {
     request_path().map(|p| p.exists()).unwrap_or(false)
 }
 
-/// 유닉스 나노초 기반 요청 ID.
 pub fn new_id() -> String {
-    SystemTime::now()
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut bytes = [0u8; 16];
+        if fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut bytes))
+            .is_ok()
+        {
+            return format!("{:032x}", u128::from_be_bytes(bytes));
+        }
+    }
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0)
-        .to_string()
+        .unwrap_or_default()
+        .as_nanos();
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    format!(
+        "{:016x}{:08x}{:08x}",
+        nanos as u64,
+        std::process::id(),
+        n as u32
+    )
+}
+
+#[derive(Debug)]
+pub(crate) struct ClaimedRequest {
+    pub id: String,
+    pub agent: Option<AgentTrust>,
+    pub root_owner: Option<String>,
+    explorer: &'static str,
 }
 
 /// 온체인 송금 요청(`kind = "transfer"`)을 작성하고 `(id, 반영된 agent, 익스플로러 접두사)`를 반환한다.
@@ -42,6 +69,7 @@ pub fn write_request_agent(
         agent,
         None,
     )
+    .map(|r| (r.id, r.agent, r.explorer))
 }
 
 /// x402 서명 요청(`kind = "x402"`, USDC)을 작성하고 `(id, 반영된 agent)`를 반환한다.
@@ -53,6 +81,18 @@ pub fn write_x402_request(
     agent: Option<AgentTrust>,
     picked_chain: u64,
 ) -> Result<(String, Option<AgentTrust>), String> {
+    write_x402_request_with_owner(to, amount, memo, resource, agent, picked_chain)
+        .map(|r| (r.id, r.agent))
+}
+
+pub(crate) fn write_x402_request_with_owner(
+    to: &str,
+    amount: &str,
+    memo: &str,
+    resource: &str,
+    agent: Option<AgentTrust>,
+    picked_chain: u64,
+) -> Result<ClaimedRequest, String> {
     write_request_kind(
         "USDC",
         to,
@@ -63,10 +103,8 @@ pub fn write_x402_request(
         agent,
         Some(picked_chain),
     )
-    .map(|(id, agent, _)| (id, agent))
 }
 
-/// 결제 요청 공통 작성기. 반환: `(요청 id, 체인 필터 후 agent, 각인한 체인의 익스플로러 접두사)`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_request_kind(
     token: &str,
@@ -77,7 +115,7 @@ pub(super) fn write_request_kind(
     resource: &str,
     agent: Option<AgentTrust>,
     pin: Option<u64>,
-) -> Result<(String, Option<AgentTrust>, &'static str), String> {
+) -> Result<ClaimedRequest, String> {
     let id = new_id();
     let chain = crate::chain::active_chain();
     let chain_id = chain.chain_id;
@@ -89,8 +127,22 @@ pub(super) fn write_request_kind(
         )
         .into());
     }
-    // 활성 계정을 읽지 못하면 출금 계정이 불명확하므로 요청을 생성하지 않는다.
-    let account = crate::wallet::active_account()?;
+    // 대기 중 지갑을 교체해도 서명 계정과 소유자는 같은 시점의 정보를 쓴다.
+    let wallet = crate::wallet::wallet_status()?;
+    let account = wallet
+        .accounts
+        .iter()
+        .find(|a| a.index == wallet.account)
+        .ok_or(ts!(
+            "활성 계정을 찾을 수 없습니다",
+            "Couldn't find the active account"
+        ))?;
+    let root_owner = wallet
+        .accounts
+        .iter()
+        .find(|a| a.index == 0)
+        .map(|a| a.address.clone())
+        .filter(|a| !a.is_empty());
     // 조회와 요청 작성 사이에 네트워크가 바뀌었으면 다른 체인의 대조 결과를 버린다.
     let agent = agent.filter(|a| a.chain_id == chain_id);
     let req = PaymentRequest {
@@ -104,32 +156,27 @@ pub(super) fn write_request_kind(
         resource: resource.to_string(),
         chain_id,               // 요청 시점 활성 체인 각인(승인 시 GUI가 대조)
         account: account.index, // 요청 시점 활성 계정 각인(승인 시 GUI가 대조)
-        from: account.address,
+        from: account.address.clone(),
         agent: agent.clone(),
         lease: true,
+        result_protocol: 2,
     };
     let json = serde_json::to_string_pretty(&req)
         .map_err(|e| tf!("직렬화 실패: {e}", "Couldn't serialize the request: {e}"))?;
 
-    // 원자적 single-flight 획득(이미 요청이 대기 중이면 실패).
-    claim_request_file(&request_path()?, json.as_bytes())?;
-
-    // 슬롯 획득 후 이전 요청의 잔여 결과 파일을 정리한다.
-    if let Ok(p) = result_path() {
-        let _ = fs::remove_file(p);
-    }
-    Ok((id, agent, chain.explorer_tx_prefix))
+    claim_request_file(&crate::wallet::jigap_dir()?, &id, json.as_bytes())?;
+    Ok(ClaimedRequest {
+        id,
+        agent,
+        root_owner,
+        explorer: chain.explorer_tx_prefix,
+    })
 }
 
-/// 임시 파일에 전체 내용을 쓰고 `sync_all`한 뒤 `hard_link`로 원자 등록해 single-flight를 획득한다.
-/// 중간 종료 시 반쪽 파일이 남지 않으며, 이미 요청이 있으면 `AlreadyExists`로 거절된다.
-pub(super) fn claim_request_file(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn claim_request_file(dir: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
-    let tmp = path.with_file_name(format!(
-        ".{}.{}.{}.tmp",
-        path.file_name()
-            .map(|f| f.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+    let tmp = dir.join(format!(
+        ".payment_request.{}.{}.tmp",
         std::process::id(),
         new_id()
     ));
@@ -140,10 +187,14 @@ pub(super) fn claim_request_file(path: &PathBuf, bytes: &[u8]) -> Result<(), Str
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let written = opts.open(&tmp).and_then(|mut f| {
-        f.write_all(bytes)?;
-        f.sync_all()
-    });
+    let mut file = opts.open(&tmp).map_err(|e| {
+        tf!(
+            "요청 파일 저장 실패: {e}",
+            "Couldn't write the request file: {e}"
+        )
+    })?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
     if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
         return Err(tf!(
@@ -151,16 +202,39 @@ pub(super) fn claim_request_file(path: &PathBuf, bytes: &[u8]) -> Result<(), Str
             "Couldn't write the request file: {e}"
         ));
     }
-    let linked = fs::hard_link(&tmp, path);
+    let linked = claim_prepared(dir, id, &tmp);
     let _ = fs::remove_file(&tmp);
     match linked {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(ts!("이미 승인 대기 중인 결제가 있어요. 먼저 처리한 뒤 다시 요청하세요.", "A payment is already waiting for approval. Let the user handle it, then ask again.").into())
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(ts!(
+            "이미 승인 대기 중인 결제가 있어요. 먼저 처리한 뒤 다시 요청하세요.",
+            "A payment is already waiting for approval. Let the user handle it, then ask again."
+        )
+        .into()),
         Err(e) => Err(tf!(
             "요청 파일 생성 실패: {e}",
             "Couldn't create the request file: {e}"
         )),
     }
+}
+
+fn claim_prepared(dir: &Path, id: &str, tmp: &Path) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    let attempt = policy::attempt_path(dir, id).ok_or(ErrorKind::InvalidInput)?;
+    let result = policy::result_file_path(dir, id).ok_or(ErrorKind::InvalidInput)?;
+    let slot = PaymentSlot::acquire_timeout(dir, std::time::Duration::from_millis(500))
+        .map_err(std::io::Error::other)?;
+    if slot.request_path().try_exists()? || attempt.try_exists()? || result.try_exists()? {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    match fs::read(dir.join("payment_result.json")) {
+        Ok(raw) => {
+            if serde_json::from_slice::<serde_json::Value>(&raw).is_ok_and(|v| v["id"] == id) {
+                return Err(ErrorKind::AlreadyExists.into());
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    slot.claim(tmp)
 }

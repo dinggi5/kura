@@ -77,6 +77,7 @@ fn payment_request_roundtrip() {
         from: "0xOne".into(),
         agent: None,
         lease: false,
+        result_protocol: 0,
     };
     let json = serde_json::to_string(&r).unwrap();
     let back: PaymentRequest = serde_json::from_str(&json).unwrap();
@@ -103,6 +104,7 @@ fn legacy_request_defaults_to_transfer() {
     let r: PaymentRequest = serde_json::from_str(json).unwrap();
     assert_eq!(r.kind, "transfer");
     assert_eq!(r.resource, "");
+    assert_eq!(r.result_protocol, 0);
     assert!(r.agent.is_none());
 }
 
@@ -123,6 +125,7 @@ fn agent_field_is_omitted_when_absent() {
         from: String::new(),
         agent: None,
         lease: false,
+        result_protocol: 0,
     };
     let json = serde_json::to_string(&r).unwrap();
     assert!(!json.contains("agent"), "{json}");
@@ -179,8 +182,11 @@ fn heartbeat_freshness() {
 }
 
 #[test]
-fn new_id_is_nonempty() {
-    assert!(!new_id().is_empty());
+fn new_id_is_128_bit_lowercase_hex() {
+    let id = new_id();
+    assert_eq!(id.len(), 32);
+    assert!(id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+    assert_ne!(id, new_id());
 }
 
 /// `claim_request_file`의 single-flight 보장과 임시 파일 미잔류를 검증한다.
@@ -191,19 +197,20 @@ fn claim_request_is_single_flight() {
     let path = dir.join("payment_request.json");
     let _ = fs::remove_file(&path);
 
-    assert!(claim_request_file(&path, b"first").is_ok());
-    assert!(claim_request_file(&path, b"second").is_err());
+    assert!(claim_request_file(&dir, "first", b"first").is_ok());
+    assert!(claim_request_file(&dir, "second", b"second").is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "first");
 
     let _ = fs::remove_file(&path);
-    assert!(claim_request_file(&path, b"third").is_ok());
-    assert!(claim_request_file(&path, b"fourth").is_err());
+    assert!(claim_request_file(&dir, "third", b"third").is_ok());
+    assert!(claim_request_file(&dir, "fourth", b"fourth").is_err());
     let left: Vec<_> = fs::read_dir(&dir)
         .unwrap()
         .flatten()
         .map(|e| e.file_name())
         .collect();
-    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.contains(&"payment_request.lock".into()));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -226,6 +233,7 @@ fn write_req_kind(path: &Path, id: &str, kind: &str) {
         from: String::new(),
         agent: None,
         lease: false,
+        result_protocol: 0,
     };
     fs::write(path, serde_json::to_string(&r).unwrap()).unwrap();
 }
@@ -568,7 +576,7 @@ async fn late_signature_wins_over_unconfirmed_cancel_only_for_its_request() {
                 serde_json::to_value(result.x402.unwrap()).unwrap(),
                 approval["x402"]
             );
-            assert!(!res.exists());
+            assert!(res.exists());
         }
     }
     fs::remove_dir_all(dir).unwrap();
@@ -610,4 +618,256 @@ async fn late_signed_attempt_survives_missing_result_and_repeated_recovery() {
     let prior = policy::read_attempt_at(&dir, "A").unwrap();
     assert!(!policy::attempt_allows_retry(prior.as_ref()));
     fs::remove_dir_all(dir).unwrap();
+}
+
+async fn normal_result(dir: &Path, id: &str) -> PaymentResult {
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        await_result_in(dir, id, APPROVAL_TIMEOUT, LATE_SEND_WAIT),
+    )
+    .await
+    .expect("정상 폴링이 결과를 놓쳤다")
+    .expect("결과를 미전송으로 처리했다")
+}
+
+#[tokio::test]
+async fn delayed_consumer_recovers_each_result_on_normal_poll() {
+    let dir = tmp_dir("consecutive");
+    let req = dir.join("payment_request.json");
+    let legacy = dir.join("payment_result.json");
+    fs::write(&legacy, signed_result("older").to_string()).unwrap();
+    for id in ["A", "B", "C"] {
+        let raw = serde_json::json!({"id":id, "result_protocol":2});
+        claim_request_file(&dir, id, raw.to_string().as_bytes()).unwrap();
+        write_attempt(&dir, id, "done", "approved", &format!("0x{id}"));
+        assert!(cancel_request_at(&req, id).confirmed_gone());
+    }
+    for id in ["B", "C", "A"] {
+        let r = normal_result(&dir, id).await;
+        assert_eq!(r.id, id);
+        assert_eq!(r.status, "approved");
+        assert_eq!(r.tx_hash, format!("0x{id}"));
+        assert!(r.detail.is_empty() && r.x402.is_none());
+    }
+    assert_eq!(
+        fs::read_to_string(legacy).unwrap(),
+        signed_result("older").to_string()
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn normal_poll_cleans_up_after_gui_exit_and_preserves_successor() {
+    let dir = tmp_dir("exit");
+    let req = dir.join("payment_request.json");
+    write_req(&req, "A");
+    let (result, ()) = tokio::join!(
+        biased;
+        normal_result(&dir, "A"),
+        async { write_attempt(&dir, "A", "done", "approved", "0xA") }
+    );
+    assert_eq!(result.tx_hash, "0xA");
+    assert!(!req.exists());
+    write_req(&req, "B");
+    assert_eq!(normal_result(&dir, "A").await.tx_hash, "0xA");
+    assert_eq!(
+        crate::policy::PaymentSlot::try_acquire(&dir)
+            .unwrap()
+            .pending_id()
+            .unwrap()
+            .as_deref(),
+        Some("B")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn delivery_distinguishes_terminal_retryable_and_broken_attempts() {
+    use super::delivery::{poll_delivery, Delivery};
+    let dir = tmp_dir("classify");
+    let path = crate::policy::attempt_path(&dir, "A").unwrap();
+    for (state, status) in [
+        ("done", "approved"),
+        ("done", "rejected"),
+        ("done", "failed"),
+        ("unknown", "unknown"),
+    ] {
+        write_attempt(&dir, "A", state, status, "hash");
+        let Delivery::Ready(r) = poll_delivery(&dir, "A") else {
+            panic!("{state}/{status}")
+        };
+        assert_eq!((r.status.as_str(), r.tx_hash.as_str()), (status, "hash"));
+    }
+    for state in ["sending", "failed", "handed"] {
+        write_attempt(&dir, "A", state, "failed", "");
+        assert!(matches!(poll_delivery(&dir, "A"), Delivery::Pending));
+    }
+    write_attempt(&dir, "A", "done", "approved", "hash");
+    let original: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for (field, value) in [
+        ("v", serde_json::json!(2)),
+        ("id", "B".into()),
+        ("state", "future".into()),
+        ("status", "future".into()),
+        ("kind", "x402".into()),
+        ("x402", serde_json::json!({"signature":42})),
+    ] {
+        let mut rec = original.clone();
+        rec[field] = value;
+        fs::write(&path, rec.to_string()).unwrap();
+        assert!(
+            matches!(poll_delivery(&dir, "A"), Delivery::Indeterminate),
+            "{field}"
+        );
+        let r = await_result_in(&dir, "A", Duration::ZERO, Duration::ZERO)
+            .await
+            .unwrap();
+        assert_eq!(r.status, "unknown");
+    }
+    fs::write(&path, "{").unwrap();
+    assert!(matches!(poll_delivery(&dir, "A"), Delivery::Indeterminate));
+    let result = await_result_with(&dir, "A", Duration::ZERO, Duration::ZERO, |_, _| {
+        fs::remove_file(&path).unwrap();
+        crate::policy::RemoveOutcome::Absent
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.status, "unknown");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn fallback_is_consumed_only_for_its_request_in_normal_and_late_wait() {
+    use super::delivery::{poll_delivery, Delivery};
+    let dir = tmp_dir("fallback");
+    let path = crate::policy::result_file_path(&dir, "A").unwrap();
+    io::write_atomic(&path, signed_result("B").to_string().as_bytes()).unwrap();
+    assert!(matches!(poll_delivery(&dir, "A"), Delivery::Indeterminate));
+    assert!(path.exists());
+    let signed = signed_result("A");
+    io::write_atomic(&path, signed.to_string().as_bytes()).unwrap();
+    for id in ["B", "C"] {
+        let request = serde_json::json!({"id":id, "result_protocol":2});
+        claim_request_file(&dir, id, request.to_string().as_bytes()).unwrap();
+        write_attempt(&dir, id, "done", "rejected", "");
+        assert_eq!(normal_result(&dir, id).await.status, "rejected");
+    }
+    let res = normal_result(&dir, "A").await;
+    assert_eq!(
+        serde_json::to_value(res.x402.unwrap()).unwrap(),
+        signed["x402"]
+    );
+    assert!(!path.exists());
+    write_attempt(&dir, "A", "sending", "", "");
+    let late = await_result_with(&dir, "A", Duration::ZERO, Duration::ZERO, |_, _| {
+        io::write_atomic(&path, signed.to_string().as_bytes()).unwrap();
+        crate::policy::RemoveOutcome::Absent
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(late.x402.unwrap()).unwrap(),
+        signed["x402"]
+    );
+    assert!(!path.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn claim_checks_existing_attempt_fallback_and_legacy_result() {
+    let dir = tmp_dir("collision");
+    for path in [
+        crate::policy::attempt_path(&dir, "A").unwrap(),
+        crate::policy::result_file_path(&dir, "A").unwrap(),
+        dir.join("payment_result.json"),
+    ] {
+        io::write_atomic(&path, signed_result("A").to_string().as_bytes()).unwrap();
+        assert!(claim_request_file(&dir, "A", br#"{"id":"A"}"#).is_err());
+        assert!(!dir.join("payment_request.json").exists());
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cancellation_leaves_the_lease_when_the_slot_is_busy() {
+    let dir = tmp_dir("busy");
+    let path = dir.join("payment_request.json");
+    write_req(&path, "A");
+    let slot = crate::policy::PaymentSlot::try_acquire(&dir).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            drop(CancelOnDrop {
+                id: "A",
+                path: &path,
+                armed: true,
+            })
+        });
+    });
+    assert_eq!(slot.pending_id().unwrap().as_deref(), Some("A"));
+    drop(slot);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
+    use serde_json::json;
+    const MARKER: &str = "KURA_PAYMENT_TEST_HOME";
+    let Some(home) = std::env::var_os(MARKER) else {
+        let home = tmp_dir("owner");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env("HOME", &home)
+            .env(MARKER, &home)
+            .output()
+            .unwrap();
+        let ran = crate::policy::jigap_dir_in(&home).exists();
+        fs::remove_dir_all(home).unwrap();
+        assert!(
+            ran && out.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    };
+    let dir = crate::policy::jigap_dir_in(Path::new(&home));
+    assert_eq!(jigap_dir().unwrap(), dir);
+    fs::create_dir(&dir).unwrap();
+    let wallet = dir.join("wallet.enc");
+    fs::write(
+        &wallet,
+        json!({"address":"root", "active":2,
+        "accounts":[{"index":2,"address":"sub"}]})
+        .to_string(),
+    )
+    .unwrap();
+    let chain = crate::chain::active_chain().chain_id;
+    let claimed = write_x402_request_with_owner("payee", "1", "", "", None, chain).unwrap();
+    let req: PaymentRequest =
+        serde_json::from_slice(&fs::read(request_path().unwrap()).unwrap()).unwrap();
+    assert_eq!(req.id, claimed.id);
+    assert_eq!(req.result_protocol, 2);
+    assert_eq!((req.account, req.from.as_str()), (2, "sub"));
+    fs::write(wallet, json!({"address":"replacement"}).to_string()).unwrap();
+    record_settlement(chain, "old", "", false).unwrap();
+    record_settlement_with_owner(
+        chain,
+        "new",
+        "tx",
+        true,
+        Some("sub"),
+        claimed.root_owner.as_deref(),
+    )
+    .unwrap();
+    let entries: serde_json::Value =
+        serde_json::from_slice(&fs::read(settlements_path(chain).unwrap()).unwrap()).unwrap();
+    assert_eq!(
+        entries,
+        json!([
+            {"nonce":"old","tx":"","success":false},
+            {"nonce":"new","tx":"tx","success":true,"authorizer":"sub","root_owner":"root"}
+        ])
+    );
 }

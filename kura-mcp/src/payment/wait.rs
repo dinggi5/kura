@@ -1,18 +1,28 @@
 // 승인 결과 폴링, 요청 임대 갱신, 중도 취소 회수 및 타임아웃 경합 처리.
 // 대기 종료 시점에 GUI가 이미 전송 중이면 시도 기록을 추적해 이중 결제를 막는다.
 
-use std::fs;
+use super::delivery::{poll_delivery, Delivery};
+use crate::policy::{self, PaymentSlot, RemoveOutcome};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use crate::wallet::jigap_dir;
 
-use super::{PaymentRequest, PaymentResult, LATE_SEND_WAIT};
+use super::{PaymentResult, LATE_SEND_WAIT};
 
-/// `id`가 일치할 때만 요청 파일 삭제를 시도하고 결과를 반환한다(`policy::remove_request_if_mine`).
-/// 다른 요청을 원복하기 전에 새 요청이 등록되면 새 파일을 보존하며, 원복하지 못한 요청은 대기 측에서 시간 초과로 처리된다.
-pub(super) fn cancel_request_at(path: &Path, id: &str) -> crate::policy::RemoveOutcome {
-    crate::policy::remove_request_if_mine(path, id)
+fn acquire_slot(path: &Path) -> Option<PaymentSlot> {
+    let slot = PaymentSlot::acquire_timeout(path.parent()?, Duration::from_millis(500)).ok()?;
+    (slot.request_path() == path).then_some(slot)
+}
+
+pub(super) fn cancel_request_at(path: &Path, id: &str) -> RemoveOutcome {
+    acquire_slot(path).map_or(RemoveOutcome::IoError, |slot| slot.remove_if_mine(id))
+}
+
+pub(super) fn touch_if_mine(path: &Path, id: &str) {
+    if let Some(slot) = acquire_slot(path) {
+        let _ = slot.touch_if_mine(id);
+    }
 }
 
 /// 대기 future가 취소(프로세스 종료 등)되면 내 요청 파일을 회수하는 드롭 가드.
@@ -75,7 +85,6 @@ pub(super) async fn await_result_with(
     cancel_fn: impl FnOnce(&Path, &str) -> crate::policy::RemoveOutcome,
 ) -> Option<PaymentResult> {
     let req_path = dir.join("payment_request.json");
-    let res_path = dir.join("payment_result.json");
     let mut guard = CancelOnDrop {
         id,
         path: &req_path,
@@ -83,10 +92,17 @@ pub(super) async fn await_result_with(
     };
     let start = SystemTime::now();
     let mut last_touch = start;
+    let mut indeterminate = false;
     loop {
-        if let Some(r) = take_result(&res_path, id) {
-            guard.armed = false;
-            return Some(r);
+        match poll_delivery(dir, id) {
+            Delivery::Indeterminate => indeterminate = true,
+            Delivery::Pending => {}
+            Delivery::Ready(r) => {
+                // GUI가 결과를 저장한 직후 종료해도 다음 요청을 막지 않는다.
+                let _ = cancel_request_at(&req_path, id);
+                guard.armed = false;
+                return Some(r);
+            }
         }
         let elapsed = SystemTime::now().duration_since(start).unwrap_or(timeout);
         if elapsed >= timeout {
@@ -112,66 +128,30 @@ pub(super) async fn await_result_with(
     // 2) 회수 직전 도착한 결과 파일과 시도 기록을 함께 확인한다.
     let late_start = SystemTime::now();
     loop {
-        if let Some(r) = take_result(&res_path, id) {
-            eprintln!("[kura] 요청 {id}: 거두기 직전에 온 결과 파일로 끝남");
-            return Some(r);
+        match poll_delivery(dir, id) {
+            Delivery::Ready(r) => return Some(r),
+            Delivery::Indeterminate => indeterminate = true,
+            Delivery::Pending => {}
         }
-        // 시도 기록 읽기·파싱 실패는 미전송으로 단정하지 않고 처리 중으로 취급한다.
-        let (rec, verdict) = match crate::policy::read_attempt_at(dir, id) {
-            Ok(rec) => {
-                let v = crate::policy::after_timeout(rec.as_ref());
-                (rec, v)
+        let rec = policy::read_attempt_at(dir, id);
+        // 손상된 기록이 사라져도 미전송으로 단정하지 않는다.
+        if !indeterminate
+            && rec.as_ref().is_ok_and(|r| {
+                policy::after_timeout(r.as_ref()) == policy::AfterTimeout::NothingSent
+            })
+        {
+            return (!cancel_outcome.confirmed_gone())
+                .then(|| PaymentResult::cancel_unconfirmed(id));
+        }
+        let waited = SystemTime::now()
+            .duration_since(late_start)
+            .unwrap_or(late_wait);
+        if waited >= late_wait {
+            if let Delivery::Ready(r) = poll_delivery(dir, id) {
+                return Some(r);
             }
-            Err(_) => (None, crate::policy::AfterTimeout::StillSending),
-        };
-        match verdict {
-            crate::policy::AfterTimeout::NothingSent => {
-                if !cancel_outcome.confirmed_gone() {
-                    eprintln!(
-                        "[kura] 요청 {id}: 요청 파일 회수 미확정({cancel_outcome:?}) — 미전송으로 단정하지 않고 불명 반환"
-                    );
-                    return Some(PaymentResult::cancel_unconfirmed(id));
-                }
-                eprintln!("[kura] 요청 {id}: 아무것도 안 나감으로 끝남");
-                return None;
-            }
-            crate::policy::AfterTimeout::Finished => {
-                eprintln!("[kura] 요청 {id}: 결제 시도 기록에서 결말을 받음(늦은 전송 갈래)");
-                return rec.map(PaymentResult::from_record);
-            }
-            crate::policy::AfterTimeout::StillSending => {
-                let waited = SystemTime::now()
-                    .duration_since(late_start)
-                    .unwrap_or(late_wait);
-                if waited >= late_wait {
-                    eprintln!("[kura] 요청 {id}: 늦은 전송을 기다리다 끝남 — 불명");
-                    return Some(PaymentResult::still_sending(id, rec));
-                }
-            }
+            return Some(PaymentResult::still_sending(id, rec.ok().flatten()));
         }
         tokio::time::sleep(Duration::from_millis(700)).await;
     }
-}
-
-/// `id`가 일치하는 기존 요청 파일의 mtime만 갱신한다(이미 삭제된 요청을 재생성하지 않음).
-pub(super) fn touch_if_mine(path: &Path, id: &str) {
-    let mine = fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<PaymentRequest>(&s).ok())
-        .is_some_and(|r| r.id == id);
-    if mine {
-        if let Ok(f) = fs::OpenOptions::new().write(true).open(path) {
-            let _ = f.set_modified(SystemTime::now());
-        }
-    }
-}
-
-/// `id`가 일치하는 결과 파일을 읽고 삭제한다.
-fn take_result(path: &Path, id: &str) -> Option<PaymentResult> {
-    let r = fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<PaymentResult>(&s).ok())
-        .filter(|r| r.id == id)?;
-    let _ = fs::remove_file(path);
-    Some(r)
 }

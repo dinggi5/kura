@@ -15,6 +15,10 @@ struct Settlement {
     nonce: String,
     tx: String,
     success: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    authorizer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_owner: Option<String>,
 }
 
 /// 원자 쓰기용 고유 임시 파일 경로(PID + 프로세스 내 원자 순번).
@@ -32,6 +36,10 @@ fn unique_tmp(path: &Path) -> PathBuf {
 /// 임시 파일에 쓴 뒤 rename으로 원자 교체한다(별도 프로세스의 부분 읽기 방지).
 /// 디렉터리 0700 / 파일 0600 권한으로 GUI의 `store::write_atomic`과 일치시킨다.
 pub(super) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
+    replace_file(path, bytes, false)
+}
+
+fn replace_file(path: &PathBuf, bytes: &[u8], sync: bool) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)
             .map_err(|e| tf!("디렉터리 생성 실패: {e}", "Couldn't create the folder: {e}"))?;
@@ -42,36 +50,58 @@ pub(super) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
         }
     }
     let tmp = unique_tmp(path);
-    write_file_private(&tmp, bytes)?;
-    fs::rename(&tmp, path)
-        .map_err(|e| tf!("파일 교체 실패: {e}", "Couldn't replace the file: {e}"))
+    write_file_private(&tmp, bytes, sync)?;
+    fs::rename(&tmp, path).map_err(|e| tf!("파일 교체 실패: {e}", "Couldn't replace the file: {e}"))
 }
 
-/// 파일을 0600으로 생성해 기록한다(생성 후 chmod 사이의 권한 노출 창 제거).
-#[cfg(unix)]
-fn write_file_private(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
+fn write_file_private(path: &Path, bytes: &[u8], sync: bool) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}"))?;
-    let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
-    f.write_all(bytes)
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+        .and_then(|mut file| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            }
+            file.write_all(bytes)?;
+            if sync {
+                file.sync_all()?;
+            }
+            Ok(())
+        })
         .map_err(|e| tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}"))
 }
 
-#[cfg(not(unix))]
-fn write_file_private(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
-    fs::write(path, bytes).map_err(|e| tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}"))
+/// x402 정산 결과를 체인별 `x402_settlements` 파일에 추가한다(nonce로 GUI 내역과 매칭).
+pub fn record_settlement(
+    chain_id: u64,
+    nonce: &str,
+    tx: &str,
+    success: bool,
+    authorizer: Option<&str>,
+    root_owner: Option<&str>,
+) -> Result<(), String> {
+    let path = settlements_path(chain_id)?;
+    append_settlement(
+        &path,
+        Settlement {
+            nonce: nonce.into(),
+            tx: tx.into(),
+            success,
+            authorizer: authorizer.map(str::to_owned),
+            root_owner: root_owner.map(str::to_owned),
+        },
+    )
 }
 
-/// x402 정산 결과를 체인별 `x402_settlements` 파일에 추가한다(nonce로 GUI 내역과 매칭).
-pub fn record_settlement(chain_id: u64, nonce: &str, tx: &str, success: bool) -> Result<(), String> {
-    let path = settlements_path(chain_id)?;
+fn append_settlement(path: &PathBuf, entry: Settlement) -> Result<(), String> {
     // 다중 MCP 프로세스의 동시 정산 기록 유실을 막기 위해 OS 파일 잠금으로 읽기-수정-쓰기를 직렬화한다.
     let lock_path = path.with_extension("lock");
     let lock = fs::OpenOptions::new()
@@ -92,32 +122,28 @@ pub fn record_settlement(chain_id: u64, nonce: &str, tx: &str, success: bool) ->
         )
     })?;
     // 손상·읽기 실패 파일을 빈 목록으로 덮어쓰면 미수거 정산 기록이 유실되므로 별도 이름으로 옮긴 뒤 새로 쓴다.
-    let mut list: Vec<Settlement> = match fs::read_to_string(&path) {
+    let mut list: Vec<Settlement> = match fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str(&text) {
             Ok(v) => v,
             Err(_) => {
-                set_aside(&path)?;
+                set_aside(path)?;
                 Vec::new()
             }
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(_) => {
-            set_aside(&path)?;
+            set_aside(path)?;
             Vec::new()
         }
     };
-    list.push(Settlement {
-        nonce: nonce.to_string(),
-        tx: tx.to_string(),
-        success,
-    });
+    list.push(entry);
     let json = serde_json::to_string(&list).map_err(|e| {
         tf!(
             "정산 기록 직렬화 실패: {e}",
             "Couldn't serialize the settlement record: {e}"
         )
     })?;
-    write_atomic(&path, json.as_bytes())
+    replace_file(path, json.as_bytes(), true)
 }
 
 /// 읽지 못한 정산 파일을 `<이름>.broken.<초>.<pid>`로 격리한다.
@@ -126,7 +152,11 @@ fn set_aside(path: &Path) -> Result<(), String> {
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let aside = path.with_file_name(format!("{name}.broken.{}.{}", now_secs(), std::process::id()));
+    let aside = path.with_file_name(format!(
+        "{name}.broken.{}.{}",
+        now_secs(),
+        std::process::id()
+    ));
     fs::rename(path, aside).map_err(|e| {
         tf!(
             "정산 기록을 읽지 못했고 옆으로 치우지도 못했어요: {e}",

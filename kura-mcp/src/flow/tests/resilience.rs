@@ -115,7 +115,7 @@ async fn run_approved(
     .await
     .expect("승인 또는 결제 요청이 끝나지 않았다");
     assert!(!dir.join("payment_request.json").exists());
-    assert!(!dir.join("payment_result.json").exists());
+    assert!(dir.join("payment_result.json").exists());
     result
 }
 
@@ -203,7 +203,8 @@ async fn base_approval_reaches_seller_and_records_the_signed_nonce() {
                 format!("{}{tx}", chain.explorer_tx_prefix)
             );
             expected.push(
-                json!({"nonce": case.payload["authorization"]["nonce"], "tx": tx, "success": true}),
+                json!({"nonce": case.payload["authorization"]["nonce"], "tx": tx, "success": true,
+                       "authorizer": case.payload["authorization"]["from"], "root_owner": case.signer.to_string()}),
             );
             assert_eq!(read_entries(&settlements(&dir, chain)), expected);
         }
