@@ -153,10 +153,10 @@ TAURI_SIGNING_PRIVATE_KEY_PASSWORD="위에서 정한 암호"
 
 스크립트가 하는 일:
 
-1. **사전 점검** — 인증서·자격증명·버전 일치(`tauri.conf.json`/`package.json`/두 `Cargo.toml`/`mcpb/manifest.json`)·커밋 안 된 변경 확인
+1. **사전 점검** — 인증서·자격증명·버전 일치(`tauri.conf.json`/`package.json`/세 `Cargo.toml`/`mcpb/manifest.json`)·커밋 안 된 변경 확인
 2. **시험 서명** — 작은 파일을 실제로 한 번 서명해서 **보안 타임스탬프**가 붙는지 확인.
    이게 없으면 애플이 공증을 거부하는데, 빌드가 다 끝난 뒤에 알면 시간이 아깝다
-3. **테스트** — `src-tauri` + `kura-mcp` 의 러스트 테스트와 타입 검사. `cargo test --quiet` 라
+3. **테스트** — `packages/kura-shared` + `src-tauri` + `kura-mcp` 의 러스트 테스트와 타입 검사. `cargo test --quiet` 라
    **몇 분간 아무 출력이 없다** — 멈춘 게 아니다(실측). 다음 줄이 찍힐 때까지 기다린다
 4. **빌드·서명** — 사이드카(kura-mcp·kura-cli)를 자격증명 없이 먼저 만들고, Tauri 가 하드닝 런타임으로 앱(사이드카 포함)을 서명하고, 애플에 올려 공증받고, 티켓을 앱에 박는다(staple). 앱 안의 사이드카는 서명·아키텍처·버전에 더해 **실제 MCP 핸드셰이크**까지 확인한다
 5. **업데이트 산출물 검증** — `Kura.app.tar.gz` 의 서명 키 ID 가 앱에 박은 공개키와
@@ -250,9 +250,10 @@ staple 부터 의심하되 단정하지는 말 것 — 스테이플이 없어도
 새 버전을 낼 때:
 
 ```bash
-# 1. 버전을 여섯 곳에서 올린다 (release.sh 사전 점검이 불일치를 잡는다)
+# 1. 버전을 일곱 곳에서 올린다 (release.sh 사전 점검이 불일치를 잡는다)
 #    tauri.conf.json / package.json / src-tauri/Cargo.toml / kura-mcp/Cargo.toml
-#    / mcpb/manifest.json / package-lock.json (lockfile 은 npm install --package-lock-only 로)
+#    / packages/kura-shared/Cargo.toml / mcpb/manifest.json / package-lock.json
+#    (lockfile 은 npm install --package-lock-only 로)
 # 2. 릴리스 노트를 쓴다 — docs/release-notes/v<버전>.md (아래 "릴리스 노트 파일")
 # 3. 커밋 (작업 트리가 깨끗해야 사전 점검을 통과한다)
 #    ⚠️ 새 릴리스 노트는 추적 안 되는 파일이라 -am 으로는 안 들어간다. add 를 먼저.

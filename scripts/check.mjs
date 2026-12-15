@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 저장소 전체 검사 — `npm run check` (`--lint` / `--test` 모드 지원)
-// 핵심 문서 → 프런트 빌드 → kura-mcp(clippy/test) → 사이드카·mcpb → src-tauri(clippy/test)
+// 핵심 문서 → 프런트 빌드 → kura-shared·kura-mcp(clippy/test) → 사이드카·mcpb → src-tauri(clippy/test)
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -142,6 +142,7 @@ function checkDocs() {
   }
 }
 
+const sharedDir = path.join(root, "packages", "kura-shared");
 const mcpDir = path.join(root, "kura-mcp");
 const tauriDir = path.join(root, "src-tauri");
 
@@ -151,11 +152,17 @@ if (!testOnly) {
   step("프런트엔드 타입 검사 및 빌드 (tsc · vite build)");
   run("npm", ["run", "build"]);
 
+  step("kura-shared: clippy (--locked)");
+  run("cargo", ["clippy", "--locked", "--all-targets", "--quiet", "--", "-D", "warnings"], { cwd: sharedDir });
+
   step("kura-mcp: clippy (--locked)");
   run("cargo", ["clippy", "--locked", "--all-targets", "--quiet", "--", "-D", "warnings"], { cwd: mcpDir });
 }
 
 if (!lintOnly) {
+  step("kura-shared: test (--locked)");
+  run("cargo", ["test", "--locked", "--quiet"], { cwd: sharedDir });
+
   step("kura-mcp: test (--locked)");
   run("cargo", ["test", "--locked", "--quiet"], { cwd: mcpDir });
 }

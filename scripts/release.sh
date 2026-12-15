@@ -320,7 +320,7 @@ fi
 [[ -n "$CRED_UPDATER_PASS" ]] || warn \
   "TAURI_SIGNING_PRIVATE_KEY_PASSWORD 가 비어 있다. 키에 암호가 걸려 있으면 빌드가 입력을 기다리며 멈춘다"
 
-# 여섯 개 메타데이터 파일의 버전 일치 검증.
+# 일곱 개 메타데이터 파일의 버전 일치 검증.
 crate_version() {
   awk '/^\[package\]/{p=1;next}/^\[/{p=0}p&&/^version *=/{gsub(/[" ]/,"");sub(/^version=/,"");print;exit}' "$1"
 }
@@ -328,14 +328,15 @@ VERSION_CONF="$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.co
 VERSION_PKG="$(python3 -c 'import json;print(json.load(open("package.json"))["version"])')"
 VERSION_CARGO="$(crate_version src-tauri/Cargo.toml)"
 VERSION_MCP="$(crate_version kura-mcp/Cargo.toml)"
+VERSION_SHARED="$(crate_version packages/kura-shared/Cargo.toml)"
 VERSION_MCPB="$(python3 -c 'import json;print(json.load(open("mcpb/manifest.json"))["version"])')"
 VERSION_LOCK="$(python3 -c 'import json
 d=json.load(open("package-lock.json"))
 v1=d["version"]; v2=d.get("packages",{}).get("",{}).get("version",v1)
 print(v1 if v1==v2 else f"{v1}!={v2}")')"
-[[ "$VERSION_CONF" == "$VERSION_PKG" && "$VERSION_CONF" == "$VERSION_CARGO" && "$VERSION_CONF" == "$VERSION_MCP" && "$VERSION_CONF" == "$VERSION_MCPB" && "$VERSION_CONF" == "$VERSION_LOCK" ]] || die \
-  "버전 불일치 — tauri.conf.json=$VERSION_CONF / package.json=$VERSION_PKG / src-tauri/Cargo.toml=$VERSION_CARGO / kura-mcp/Cargo.toml=$VERSION_MCP / mcpb/manifest.json=$VERSION_MCPB / package-lock.json=$VERSION_LOCK"
-info "버전 $VERSION_CONF (여섯 파일 일치)"
+[[ "$VERSION_CONF" == "$VERSION_PKG" && "$VERSION_CONF" == "$VERSION_CARGO" && "$VERSION_CONF" == "$VERSION_MCP" && "$VERSION_CONF" == "$VERSION_SHARED" && "$VERSION_CONF" == "$VERSION_MCPB" && "$VERSION_CONF" == "$VERSION_LOCK" ]] || die \
+  "버전 불일치 — tauri.conf.json=$VERSION_CONF / package.json=$VERSION_PKG / src-tauri/Cargo.toml=$VERSION_CARGO / kura-mcp/Cargo.toml=$VERSION_MCP / packages/kura-shared/Cargo.toml=$VERSION_SHARED / mcpb/manifest.json=$VERSION_MCPB / package-lock.json=$VERSION_LOCK"
+info "버전 $VERSION_CONF (일곱 파일 일치)"
 
 IS_DIRTY=0
 if [[ -n "$(git status --porcelain)" ]]; then
@@ -427,8 +428,9 @@ if [[ $RUN_TESTS -eq 1 ]]; then
     ./scripts/build-sidecars.sh || die "사이드카 빌드 실패"
   fi
   ./scripts/build-mcpb.sh || die "확장(.mcpb) 빌드 실패"
-  (cd src-tauri && cargo test --quiet)
-  (cd kura-mcp && cargo test --quiet)
+  (cd packages/kura-shared && cargo test --locked --quiet)
+  (cd src-tauri && cargo test --locked --quiet)
+  (cd kura-mcp && cargo test --locked --quiet)
   npx tsc --noEmit
   info "통과"
 else
