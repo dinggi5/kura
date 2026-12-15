@@ -269,7 +269,14 @@ async fn cmd_status(cli: &Cli) -> Result<(), String> {
             )
         );
     }
-    println!("{}", tf!("네트워크  {}", "Network   {}", network_label()));
+    println!(
+        "{}",
+        tf!(
+            "네트워크  {}",
+            "Network   {}",
+            network_label_for(s.chain_id)
+        )
+    );
     Ok(())
 }
 
@@ -299,7 +306,14 @@ async fn cmd_balance(cli: &Cli) -> Result<(), String> {
         "{}",
         tf!("ETH   {}  (가스용)", "ETH   {}  (for gas)", trim_zeros(&b.eth))
     );
-    println!("{}", tf!("네트워크  {}", "Network   {}", network_label()));
+    println!(
+        "{}",
+        tf!(
+            "네트워크  {}",
+            "Network   {}",
+            network_label_for(s.chain_id)
+        )
+    );
     Ok(())
 }
 
@@ -725,8 +739,8 @@ fn now_secs() -> u64 {
 }
 
 /// 활성 체인의 사람용 라벨. 메인넷은 실제 자금임을 강조한다.
-fn network_label() -> String {
-    match active_chain().chain_id {
+fn network_label_for(chain_id: u64) -> String {
+    match chain_id {
         84_532 => ts!("Base Sepolia (테스트넷)", "Base Sepolia (testnet)").into(),
         8453 => ts!("Base 메인넷 · 실제 자금 ⚠️", "Base mainnet · real funds ⚠️").into(),
         id => tf!("체인 {id}", "chain {id}"),

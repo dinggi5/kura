@@ -17,7 +17,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { useChain } from "@/lib/chain";
+import { isLegacyArcChain, useChain } from "@/lib/chain";
 import { accountName, fmtAmount, fmtCountdown, fmtExact, secsLeft, shortenAddress } from "@/lib/format";
 import type { Account, AgentTrust, Balances, PaymentRequest } from "@/lib/types";
 import { modalCard, modalOverlay, primaryBtn, secondaryBtn, PwInput } from "@/components/ui";
@@ -93,6 +93,9 @@ export function PaymentApprovalModal({
 
   const isX402 = request.kind === "x402";
   const kindOk = !request.kind || request.kind === "transfer" || request.kind === "x402";
+  const reqChainId = request.chain_id && request.chain_id !== 0 ? request.chain_id : null;
+  const chainMismatch = reqChainId !== null && reqChainId !== chain.id;
+  const legacyArcReq = isLegacyArcChain(reqChainId ?? undefined);
   // x402는 USDC 결제만, transfer는 USDC/ETH 송금.
   const tokenOk =
     kindOk && (isX402 ? request.token === "USDC" : request.token === "USDC" || request.token === "ETH");
@@ -106,7 +109,9 @@ export function PaymentApprovalModal({
   const decimals = request.token === "ETH" ? 18 : 6;
   const needUnits = toBaseUnits(request.amount, decimals);
   const haveUnits = haveStr != null ? toBaseUnits(haveStr, decimals) : null;
-  const insufficient = needUnits != null && haveUnits != null && needUnits > haveUnits;
+  const insufficient =
+    kindOk && !chainMismatch && needUnits != null && haveUnits != null && needUnits > haveUnits;
+  const canApprove = Boolean(pw) && !busy && tokenOk && !chainMismatch && !locked && !insufficient;
 
   async function approve() {
     setBusy(true);
@@ -164,16 +169,28 @@ export function PaymentApprovalModal({
           <span className="num text-[11px] text-[var(--color-ink-300)]">{fmtCountdown(remaining)}</span>
         </div>
 
-        {/* 어느 네트워크에서 나가는 결제인지 — 메인넷이면 실제 자금이라 강조 */}
+        {/* 어느 네트워크에서 나가는 결제인지 — 체인 불일치면 현재 체인으로 오인하지 않게 표시 */}
         <div
           className={cn(
             "mt-2 inline-flex items-center gap-1 text-[11px]",
-            chain.testnet ? "text-[var(--color-ink-300)]" : "text-amber-600 dark:text-amber-500",
+            chainMismatch
+              ? "text-red-600 dark:text-red-500"
+              : chain.testnet
+                ? "text-[var(--color-ink-300)]"
+                : "text-amber-600 dark:text-amber-500",
           )}
         >
           <Globe size={11} />
-          {chain.name}
-          {!chain.testnet && t(" · 실제 자금", " · real funds")}
+          {chainMismatch
+            ? legacyArcReq
+              ? t(`Arc (지원 종료 · 체인 ${reqChainId})`, `Arc (unsupported · chain ${reqChainId})`)
+              : t(`다른 네트워크 (체인 ${reqChainId})`, `Other network (chain ${reqChainId})`)
+            : (
+              <>
+                {chain.name}
+                {!chain.testnet && t(" · 실제 자금", " · real funds")}
+              </>
+            )}
         </div>
         {/* 어느 계정에서 나가는지 — 계정이 둘 이상일 때만 말한다(하나면 말할 게 없다).
             각인된 주소가 이 지갑 계정이 아니면 주소를 그대로 보인다 — 승인은 어차피 백엔드가 막는다. */}
@@ -260,6 +277,19 @@ export function PaymentApprovalModal({
             )}
           </p>
         )}
+        {chainMismatch && (
+          <p className="mt-1 text-[11px] leading-snug text-red-500">
+            {legacyArcReq
+              ? t(
+                  "지원이 종료된 Arc 네트워크 요청이에요. AI 앱(MCP)을 다시 시작하고, 설정에서 Base 네트워크를 골라 저장하세요.",
+                  "This request targets Arc, which is no longer supported. Restart your AI app (MCP) and save a Base network in Settings.",
+                )
+              : t(
+                  `현재 네트워크(${chain.name})와 다른 체인(${reqChainId})의 요청이에요. 거부한 뒤 다시 시도하세요.`,
+                  `This request is for another chain (${reqChainId}), not ${chain.name}. Reject it and try again.`,
+                )}
+          </p>
+        )}
         {!kindOk && (
           <p className="mt-1 text-[11px] text-red-500">
             {t(`지원하지 않는 결제 방식: ${request.kind}`, `Unsupported payment kind: ${request.kind}`)}
@@ -291,7 +321,7 @@ export function PaymentApprovalModal({
                 : t("비밀번호로 승인", "Password to approve")
             }
             autoFocus
-            onEnter={() => pw && !busy && tokenOk && !locked && !insufficient && approve()}
+            onEnter={() => canApprove && approve()}
           />
         </div>
 
@@ -304,7 +334,7 @@ export function PaymentApprovalModal({
           <button
             type="button"
             onClick={approve}
-            disabled={!pw || busy || !tokenOk || locked || insufficient}
+            disabled={!canApprove}
             className={primaryBtn}
           >
             {busy ? (

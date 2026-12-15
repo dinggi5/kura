@@ -27,7 +27,7 @@ import { cn } from "@/lib/cn";
 import { CHAINS, chainFromId, isLegacyArcChain, isSupportedChainId, type ChainConfig } from "@/lib/chain";
 import { fmtAmount, fmtExact, shortenAddress } from "@/lib/format";
 import { GITHUB_URL } from "@/lib/helpContent";
-import type { Settings, SpendView } from "@/lib/types";
+import type { Settings, SpendView, TrustedAddrs } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
 import { cardBase, enter, inputBase, modalCard, modalOverlay, primaryBtn, shell, Switch } from "@/components/ui";
 import { chooseLang, holdLangReload, lang, t, type Lang } from "@/lib/i18n";
@@ -97,7 +97,9 @@ export function SettingsScreen({
     return !rpcPresets(c).some((p) => p.url === presetUrl(current?.rpc_url, c));
   });
   // 화이트리스트 주소 목록 — null=로딩 중. 철회는 즉시 반영(저장 버튼과 무관).
-  const [trusted, setTrusted] = useState<string[] | null>(null);
+  // 목록이 어느 체인의 것인지(chain_id) 함께 들고 있어 다른 창 전환 뒤 옛 목록 오철회를 막는다.
+  const [trusted, setTrusted] = useState<TrustedAddrs | null>(null);
+  const [trustedError, setTrustedError] = useState<string | null>(null);
   const [showTrusted, setShowTrusted] = useState(false);
   // 로그인 시 자동 시작 — OS 로그인 아이템 상태가 진실 원천이라 즉시 적용(저장 버튼과 무관).
   const [autostart, setAutostart] = useState<boolean | null>(null);
@@ -107,13 +109,28 @@ export function SettingsScreen({
   const closed = useRef(false);
 
   useEffect(() => {
-    invoke<string[]>("get_trusted_addrs")
-      .then(setTrusted)
-      .catch(() => setTrusted([]));
     invoke<boolean>("get_autostart")
       .then(setAutostart)
       .catch(() => setAutostart(false));
   }, []);
+
+  // 신뢰 주소는 체인별 파일이므로 다른 창에서 네트워크가 바뀌면 즉시 다시 불러온다.
+  const currentChainId = current?.chain_id;
+  useEffect(() => {
+    let active = true;
+    invoke<TrustedAddrs>("get_trusted_addrs")
+      .then((res) => {
+        if (!active) return;
+        setTrusted(res);
+      })
+      .catch(() => {
+        if (!active) return;
+        setTrusted({ chain_id: chainFromId(currentChainId).id, addrs: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentChainId]);
 
   // 언마운트 시 닫힘 표시 + 자동 닫기 타이머 정리(이중 onClose·늦은 setState 방지).
   useEffect(
@@ -136,11 +153,23 @@ export function SettingsScreen({
   }
 
   async function revokeTrusted(addr: string) {
+    if (!trusted) return;
+    setTrustedError(null);
     try {
-      await invoke("remove_trusted_addr", { to: addr });
-      setTrusted((prev) => (prev ? prev.filter((a) => a !== addr) : prev));
-    } catch {
-      /* 철회 실패는 목록 유지 — 다음 시도에서 다시 */
+      const updated = await invoke<TrustedAddrs>("remove_trusted_addr", {
+        to: addr,
+        chainId: trusted.chain_id,
+      });
+      if (!closed.current) setTrusted(updated);
+    } catch (e) {
+      if (closed.current) return;
+      setTrustedError(String(e));
+      // 네트워크가 바뀐 뒤 거절됐으면 새 활성 체인의 실제 목록으로 갱신한다.
+      invoke<TrustedAddrs>("get_trusted_addrs")
+        .then((fresh) => {
+          if (!closed.current) setTrusted(fresh);
+        })
+        .catch(() => {});
     }
   }
 
@@ -414,18 +443,21 @@ export function SettingsScreen({
                     <p className="mt-0.5 text-[11px] leading-snug text-[var(--color-ink-300)]">
                       {trusted === null
                         ? t("불러오는 중…", "Loading…")
-                        : trusted.length === 0
+                        : trusted.addrs.length === 0
                           ? t(
                               "아직 없어요 — 비번으로 승인하면 자동으로 학습돼요.",
                               "None yet — approving with your password adds one.",
                             )
-                          : t(`${trusted.length}개 학습됨`, `${trusted.length} learned`)}
+                          : t(`${trusted.addrs.length}개 학습됨`, `${trusted.addrs.length} learned`)}
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setShowTrusted(true)}
-                    disabled={!trusted || trusted.length === 0}
+                    onClick={() => {
+                      setTrustedError(null);
+                      setShowTrusted(true);
+                    }}
+                    disabled={!trusted || trusted.addrs.length === 0}
                     className="shrink-0 text-[12px] text-[var(--color-accent)] disabled:text-[var(--color-ink-300)] hover:underline transition-colors"
                   >
                     {t("주소 보기", "View")}
@@ -450,8 +482,8 @@ export function SettingsScreen({
                 <div className="mt-3 rounded-[var(--radius-card)] border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5">
                   <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
                     {t(
-                      "기존 설정이 지원 종료된 Arc 네트워크로 되어 있어 안전을 위해 Base Sepolia(테스트넷)로 동작 중이에요. 아래에서 Base 네트워크를 골라 저장하세요. Arc에 남겨 둔 자산이 있다면 12단어 복구 구문으로 표준 EVM 지갑에서 언제든 접근할 수 있어요.",
-                      "Your saved settings still point to Arc, which is no longer supported, so Kura fell back safely to Base Sepolia (testnet). Pick a Base network below and save. Any funds left on Arc remain accessible with your 12 recovery words in any standard EVM wallet.",
+                      "기존 설정이 지원 종료된 Arc 네트워크로 되어 있어 안전을 위해 Base Sepolia(테스트넷)로 동작 중이에요. 아래에서 Base 네트워크를 골라 저장하세요. Arc에 남아 있는 자산은 기존 복구 문구로 Arc를 지원하는 신뢰할 수 있는 지갑에서 확인할 수 있으며, 여러 계정을 썼다면 기존 계정 주소가 일치하는지 확인하세요. 복구 문구를 웹사이트나 AI 대화창에 입력하지 마세요.",
+                      "Your saved settings still point to Arc, which is no longer supported, so Kura fell back safely to Base Sepolia (testnet). Pick a Base network below and save. Any funds left on Arc can be accessed with your existing recovery phrase in a trusted wallet that supports Arc — if you used multiple accounts, verify the derived account address matches. Never enter your recovery phrase on a website or in an AI chat.",
                     )}
                   </p>
                 </div>
@@ -606,9 +638,14 @@ export function SettingsScreen({
       <AnimatePresence>
         {showTrusted && trusted && (
           <TrustedAddrsModal
-            addrs={trusted}
+            chainName={chainFromId(trusted.chain_id).name}
+            addrs={trusted.addrs}
+            error={trustedError}
             onRevoke={revokeTrusted}
-            onClose={() => setShowTrusted(false)}
+            onClose={() => {
+              setTrustedError(null);
+              setShowTrusted(false);
+            }}
           />
         )}
       </AnimatePresence>
@@ -739,16 +776,23 @@ function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCheck: bo
 
 /** 화이트리스트 주소 목록 모달 — 주소가 많아져도 설정 화면이 안 길어지게 분리. */
 function TrustedAddrsModal({
+  chainName,
   addrs,
+  error,
   onRevoke,
   onClose,
 }: {
+  chainName: string;
   addrs: string[];
+  error: string | null;
   onRevoke: (addr: string) => Promise<void>;
   onClose: () => void;
 }) {
   // 철회는 실수 방지로 행별 2단계 확인 (휴지통 → "철회할까요?" → 철회).
   const [confirming, setConfirming] = useState<string | null>(null);
+  useEffect(() => {
+    setConfirming(null);
+  }, [chainName]);
 
   return (
     <motion.div
@@ -770,7 +814,7 @@ function TrustedAddrsModal({
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-[11px] tracking-[0.04em] text-[var(--color-accent)]">
             <ShieldCheck size={13} />
-            {t("신뢰 주소", "Trusted addresses")}
+            {t(`신뢰 주소 · ${chainName}`, `Trusted addresses · ${chainName}`)}
           </span>
           <button
             type="button"
@@ -787,12 +831,13 @@ function TrustedAddrsModal({
             "Approving with your password adds an address here. Remove one and the next payment to it asks again.",
           )}
         </p>
+        {error && <p className="mt-2.5 text-[11px] leading-snug text-red-500">{error}</p>}
 
         {addrs.length === 0 ? (
           <p className="mt-5 mb-1 text-[12px] text-[var(--color-ink-300)]">
             {t(
-              "모두 철회했어요. 비번으로 승인하면 다시 학습돼요.",
-              "All removed. Approving with your password adds them back.",
+              "학습된 신뢰 주소가 없어요. 비번으로 승인하면 자동으로 추가돼요.",
+              "No trusted addresses on this network. Approving with your password adds them.",
             )}
           </p>
         ) : (

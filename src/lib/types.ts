@@ -72,6 +72,9 @@ export type SessionStatus = {
 
 export type SpendView = { usdc: string; eth: string };
 
+/** 신뢰 주소 스냅샷 — 목록이 어느 체인의 것인지 함께 각인해 다른 창 전환 뒤 오철회를 막는다. */
+export type TrustedAddrs = { chain_id: number; addrs: string[] };
+
 export type HistoryEntry = {
   ts: number;
   token: string;

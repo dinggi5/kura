@@ -116,19 +116,10 @@ struct Heartbeat {
     /// 없으면 true (이 필드가 없던 옛 앱과의 호환 — 예전과 똑같이 동작).
     #[serde(default = "ui_ok_default")]
     ui_ok: bool,
-    /// **앱이 처리할 수 있는 결제 방식**. 새 방식을 옛 앱에 보내지 않으려고 본다 —
-    /// 옛 앱은 모르는 kind 를 **평범한 송금으로 처리**했다(돈은 나가고 결제는 성립하지 않는다).
-    /// 필드가 없으면 그 시절 앱이므로 송금·x402 서명 둘만 할 수 있는 것으로 본다.
-    #[serde(default = "kinds_default")]
-    kinds: Vec<String>,
 }
 
 fn ui_ok_default() -> bool {
     true
-}
-
-fn kinds_default() -> Vec<String> {
-    crate::policy::kinds_legacy()
 }
 
 fn request_path() -> Result<PathBuf, String> {
@@ -328,13 +319,6 @@ fn read_heartbeat() -> Option<Heartbeat> {
         .and_then(|p| fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())?;
     is_fresh(now_secs(), h.ts).then_some(h)
-}
-
-/// **지금 켜져 있는 앱이 이 결제 방식을 아는가**. 모르면 요청을 아예 쓰지 않는다 —
-/// 옛 앱이 모르는 kind 를 엉뚱하게 처리하는 조합을 막는다. 하트비트가 없으면(앱 꺼짐) false —
-/// 그 경우는 호출자가 이미 `app_alive()` 로 갈라 안내한다.
-pub fn app_supports(kind: &str) -> bool {
-    read_heartbeat().is_some_and(|h| h.kinds.iter().any(|k| k == kind))
 }
 
 /// 앱은 떠 있는데 **화면(WebView)이 죽어** 승인 창을 못 띄우는 상태인가.
@@ -799,20 +783,6 @@ mod tests {
         )
         .expect_err("체인이 다르면 거절");
         assert!(err.contains("네트워크") || err.contains("network"), "{err}");
-    }
-
-    /// 🔴 **옛 앱의 하트비트엔 `kinds` 가 없다.** 그때 기본값은 송금·x402 서명 둘뿐이어야 한다.
-    #[test]
-    fn heartbeat_kinds_default_is_the_old_apps_abilities() {
-        let old: Heartbeat = serde_json::from_str(r#"{"ts":1}"#).unwrap();
-        assert_eq!(old.kinds, vec!["transfer".to_string(), "x402".to_string()]);
-        assert!(!old.kinds.iter().any(|k| k == "future-kind"));
-        // 앱이 적어 주면 그대로 읽는다.
-        let new: Heartbeat = serde_json::from_str(
-            r#"{"ts":1,"ui_ok":true,"kinds":["transfer","x402","future-kind"]}"#,
-        )
-        .unwrap();
-        assert!(new.kinds.iter().any(|k| k == "future-kind"));
     }
 
     /// 결제 요청 JSON 왕복 — src-tauri가 읽는 형식과 호환돼야 한다.
