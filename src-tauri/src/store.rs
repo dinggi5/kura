@@ -20,60 +20,17 @@ pub(crate) fn jigap_dir() -> Result<PathBuf, String> {
     Ok(policy::jigap_dir_in(&home))
 }
 
-/// 데이터 폴더당 단일 프로세스 실행을 보장하는 OS 파일 잠금(flock).
-/// 내부 Mutex는 프로세스 경계를 넘지 못하므로 중복 인스턴스의 장부·승인 경합을 막는다.
-static APP_LOCK: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+pub(crate) use crate::app_lock::{acquire_app_lock, app_lock_held, AppLockOutcome};
 
-#[derive(Debug, PartialEq)]
-pub(crate) enum AppLock {
-    /// 잠금 획득 성공.
-    Held,
-    /// 다른 프로세스가 보유 중.
-    Busy,
-    /// 잠금 파일 생성·획득 불가(결제는 차단하되 조회용 기동은 허용).
-    Unavailable,
-}
+// 기존 시작 코드에서 지정한 대기 시간도 그대로 적용한다.
+pub(crate) use AppLockOutcome as AppLock;
 
-/// 이 프로세스가 데이터 폴더 잠금을 보유 중인지 반환한다.
-pub(crate) fn app_lock_held() -> bool {
-    APP_LOCK.get().is_some()
-}
-
-/// 데이터 폴더 잠금을 획득한다. 업데이트 재시작 시 구 프로세스 종료를 기다리기 위해 `wait` 동안 재시도한다.
-pub(crate) fn hold_app_lock(wait: std::time::Duration) -> AppLock {
-    let Ok(dir) = jigap_dir() else {
-        return AppLock::Unavailable;
-    };
-    if std::fs::create_dir_all(&dir).is_err() {
-        return AppLock::Unavailable;
-    }
-    let (verdict, file) = lock_at(&dir.join("app.lock"), wait);
-    if let Some(f) = file {
-        let _ = APP_LOCK.set(f);
-    }
-    verdict
-}
-
-/// 지정 경로에 OS 파일 잠금을 시도한다.
-fn lock_at(path: &std::path::Path, wait: std::time::Duration) -> (AppLock, Option<std::fs::File>) {
-    let Ok(file) = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-    else {
-        return (AppLock::Unavailable, None);
-    };
-    let until = std::time::Instant::now() + wait;
-    loop {
-        match file.try_lock() {
-            Ok(()) => return (AppLock::Held, Some(file)),
-            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            Err(std::fs::TryLockError::WouldBlock) => return (AppLock::Busy, None),
-            Err(std::fs::TryLockError::Error(_)) => return (AppLock::Unavailable, None),
-        }
+pub(crate) fn hold_app_lock(wait: std::time::Duration) -> AppLockOutcome {
+    let policy = crate::app_lock::LockPolicy::default();
+    if wait == policy.wait {
+        acquire_app_lock()
+    } else {
+        crate::app_lock::acquire_with_policy(crate::app_lock::LockPolicy { wait, ..policy }).outcome
     }
 }
 
@@ -304,22 +261,6 @@ pub(crate) fn write_json<T: Serialize>(path: PathBuf, value: &T) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // 잠금 보유 중에는 두 번째 시도가 Busy를 반환하고, 해제 후 다시 획득된다.
-    #[test]
-    fn second_app_lock_is_busy_until_the_first_lets_go() {
-        let dir = std::env::temp_dir().join(format!("kura-applock-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("app.lock");
-        let (a, held) = lock_at(&path, std::time::Duration::ZERO);
-        assert_eq!(a, AppLock::Held);
-        let (b, _) = lock_at(&path, std::time::Duration::from_millis(300));
-        assert_eq!(b, AppLock::Busy);
-        drop(held);
-        let (c, _) = lock_at(&path, std::time::Duration::ZERO);
-        assert_eq!(c, AppLock::Held);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     // 동시 원자적 쓰기에서도 파일 내용이 섞이지 않아야 한다.
     #[test]

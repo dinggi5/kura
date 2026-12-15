@@ -1,0 +1,280 @@
+use super::*;
+use std::panic::catch_unwind;
+use std::sync::{mpsc, Barrier};
+use std::thread;
+use std::time::Duration;
+
+const OPS: [FinanceOp; 5] = [
+    ManualSend,
+    ManualApproval,
+    AutoApproval,
+    WalletMutation,
+    Install,
+];
+
+#[test]
+fn permit_is_send() {
+    fn assert_send<T: Send>() {}
+    assert_send::<FinancePermit<'static>>();
+}
+
+fn race(ops: &[FinanceOp]) {
+    let gate = FinanceGate::new();
+    let start = Barrier::new(ops.len());
+    let results = thread::scope(|scope| {
+        let workers: Vec<_> = ops
+            .iter()
+            .map(|&op| {
+                let (gate, start) = (&gate, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    gate.try_enter(op)
+                })
+            })
+            .collect();
+        // 모든 진입 시도가 끝날 때까지 성공한 작업의 허가증을 보관한다.
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let mut winners = results.iter().flatten();
+    let winner = winners.next().unwrap();
+    assert!(winners.next().is_none());
+    assert!(gate.is_busy());
+    assert_eq!(gate.is_manual_send_active(), winner.op() == ManualSend);
+    assert_eq!(gate.is_installing_or_restarting(), winner.op() == Install);
+    for error in results.iter().filter_map(|result| result.as_ref().err()) {
+        assert_eq!(*error, GateError::Busy(winner.op()));
+    }
+    drop(results);
+    assert_eq!(gate.phase(), Ok(Ready));
+}
+
+#[test]
+fn simultaneous_manual_sends_have_one_winner() {
+    race(&[ManualSend, ManualSend]);
+}
+
+#[test]
+fn all_operations_compete_for_the_same_gate() {
+    race(&OPS);
+}
+
+#[test]
+fn error_and_panic_release_the_permit() {
+    fn fail(gate: &FinanceGate) -> Result<(), GateError> {
+        let _permit = gate.try_enter(ManualApproval)?;
+        Err(GateError::SessionInvalidated)
+    }
+    let gate = FinanceGate::new();
+    assert_eq!(fail(&gate), Err(GateError::SessionInvalidated));
+    assert_eq!(gate.phase(), Ok(Ready));
+    assert!(catch_unwind(|| {
+        let _permit = gate.try_enter(ManualSend).unwrap();
+        panic!("작업 중단");
+    })
+    .is_err());
+    assert_eq!(gate.phase(), Ok(Ready));
+    assert!(!gate.is_busy());
+}
+
+#[test]
+fn poisoned_state_fails_closed_even_after_drop() {
+    let gate = FinanceGate::new();
+    let permit = gate.try_enter(Install).unwrap();
+    assert!(catch_unwind(|| {
+        let _guard = gate.state.lock().unwrap();
+        panic!("상태 변경 중단");
+    })
+    .is_err());
+    assert_eq!(
+        gate.validate_before_commit(&permit, false),
+        Err(GateError::Poisoned)
+    );
+    assert_eq!(
+        gate.validate_session(permit.session_epoch()),
+        Err(GateError::Poisoned)
+    );
+    assert_eq!(gate.commit_restart(permit), Err(GateError::Poisoned));
+    assert_eq!(gate.phase(), Err(GateError::Poisoned));
+    assert!(gate.is_busy());
+    assert!(gate.is_emergency_locked());
+    assert_eq!(gate.try_enter(ManualSend).err(), Some(GateError::Poisoned));
+    assert_eq!(gate.try_begin_exit(), Err(GateError::Poisoned));
+}
+
+#[test]
+fn only_install_can_seal_the_gate_for_restart() {
+    let gate = FinanceGate::new();
+    for op in OPS.into_iter().filter(|&op| op != Install) {
+        let permit = gate.try_enter(op).unwrap();
+        assert!(gate.commit_restart(permit).is_err());
+        assert_eq!(gate.phase(), Ok(Ready));
+    }
+    let permit = gate.try_enter(Install).unwrap();
+    assert!(gate.is_installing_or_restarting());
+    assert!(!gate.is_restarting());
+    gate.commit_restart(permit).unwrap();
+    assert!(gate.is_restarting());
+    assert!(gate.is_installing_or_restarting());
+    assert!(gate.is_busy());
+    assert_eq!(gate.try_begin_exit(), Err(GateError::Restarting));
+    for op in OPS {
+        assert_eq!(gate.try_enter(op).err(), Some(GateError::Restarting));
+    }
+    assert_eq!(gate.phase(), Ok(Restarting));
+}
+
+#[test]
+fn equal_ids_from_different_gates_are_not_interchangeable() {
+    let gate = FinanceGate::new();
+    let other = FinanceGate::new();
+    let local = gate.try_enter(Install).unwrap();
+    let foreign = other.try_enter(Install).unwrap();
+    assert_eq!(local.id, foreign.id);
+    assert!(gate.validate_before_commit(&foreign, false).is_err());
+    assert!(gate.commit_restart(foreign).is_err());
+    assert_eq!(other.phase(), Ok(Ready));
+    assert_eq!(gate.validate_before_commit(&local, false), Ok(()));
+    gate.commit_restart(local).unwrap();
+}
+
+#[test]
+fn stale_drop_cannot_clear_newer_or_terminal_state() {
+    for phase in [
+        Running {
+            op: Install,
+            id: 99,
+        },
+        Restarting,
+        Exiting,
+    ] {
+        let gate = FinanceGate::new();
+        let stale = gate.try_enter(Install).unwrap();
+        gate.state.lock().unwrap().phase = phase;
+        assert!(gate.commit_restart(stale).is_err());
+        assert_eq!(gate.phase(), Ok(phase));
+    }
+}
+
+#[test]
+fn exit_waits_for_no_work_and_is_permanent() {
+    let gate = FinanceGate::new();
+    for op in OPS {
+        let permit = gate.try_enter(op).unwrap();
+        assert_eq!(gate.try_begin_exit(), Err(GateError::Busy(op)));
+        assert_eq!(gate.validate_before_commit(&permit, false), Ok(()));
+    }
+    gate.try_begin_exit().unwrap();
+    gate.try_begin_exit().unwrap();
+    assert_eq!(gate.phase(), Ok(Exiting));
+    assert!(gate.is_busy());
+    assert!(!gate.is_restarting());
+    for op in OPS {
+        assert_eq!(gate.try_enter(op).err(), Some(GateError::Exiting));
+    }
+}
+
+#[test]
+fn invalidation_does_not_wait_for_the_running_permit() {
+    for emergency in [true, false] {
+        let gate = FinanceGate::new();
+        let start = Barrier::new(2);
+        let (tx, rx) = mpsc::channel();
+        thread::scope(|scope| {
+            let permit = gate.try_enter(AutoApproval).unwrap();
+            let session = permit.session_epoch();
+            assert_eq!(gate.validate_session(session), Ok(()));
+            assert_eq!(gate.validate_before_commit(&permit, true), Ok(()));
+            scope.spawn(|| {
+                start.wait();
+                let epoch = if emergency {
+                    gate.set_emergency_locked(true)
+                } else {
+                    gate.bump_session_epoch()
+                };
+                tx.send(epoch).unwrap();
+            });
+            start.wait();
+            let epoch = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(epoch, session + 1);
+            assert_eq!(gate.session_epoch(), epoch);
+            assert!(gate.is_busy());
+            if emergency {
+                assert!(gate.is_emergency_locked());
+                assert_eq!(
+                    gate.validate_session(epoch),
+                    Err(GateError::EmergencyLocked)
+                );
+                for required in [true, false] {
+                    assert_eq!(
+                        gate.validate_before_commit(&permit, required),
+                        Err(GateError::EmergencyLocked)
+                    );
+                }
+                assert_eq!(gate.set_emergency_locked(false), epoch);
+            }
+            assert_eq!(
+                gate.validate_session(session),
+                Err(GateError::SessionInvalidated)
+            );
+            assert_eq!(gate.validate_session(epoch), Ok(()));
+            assert_eq!(
+                gate.validate_before_commit(&permit, true),
+                Err(GateError::SessionInvalidated)
+            );
+            assert_eq!(gate.validate_before_commit(&permit, false), Ok(()));
+        });
+    }
+}
+
+#[test]
+fn emergency_lock_blocks_only_payments_and_invalidates_each_time() {
+    let gate = FinanceGate::new();
+    let epoch = gate.set_emergency_locked(true);
+    assert_eq!(gate.set_emergency_locked(true), epoch + 1);
+    for op in [ManualSend, ManualApproval, AutoApproval] {
+        assert_eq!(gate.try_enter(op).err(), Some(GateError::EmergencyLocked));
+    }
+    for op in [WalletMutation, Install] {
+        let permit = gate.try_enter(op).unwrap();
+        assert_eq!(gate.validate_before_commit(&permit, false), Ok(()));
+    }
+}
+
+#[test]
+fn wallet_change_invalidates_both_epochs_and_next_permit_sees_them() {
+    let gate = FinanceGate::new();
+    let permit = gate.try_enter(WalletMutation).unwrap();
+    let wallet = gate.bump_wallet_epoch(&permit);
+    assert_eq!(wallet, permit.wallet_epoch() + 1);
+    assert_eq!(wallet, gate.wallet_epoch());
+    assert_eq!(gate.session_epoch(), permit.session_epoch() + 1);
+    assert_eq!(
+        gate.validate_session(permit.session_epoch()),
+        Err(GateError::SessionInvalidated)
+    );
+    for required in [false, true] {
+        assert_eq!(
+            gate.validate_before_commit(&permit, required),
+            Err(GateError::WalletChanged)
+        );
+    }
+    drop(permit);
+    let next = gate.try_enter(ManualSend).unwrap();
+    assert_eq!(next.wallet_epoch(), wallet);
+    assert_eq!(next.session_epoch(), gate.session_epoch());
+    assert_eq!(gate.validate_before_commit(&next, true), Ok(()));
+}
+
+#[test]
+fn missing_app_lock_blocks_every_operation() {
+    assert!(FINANCE_GATE.app_lock_ok);
+    let gate = FinanceGate::new_for_test(false);
+    for op in OPS {
+        assert_eq!(gate.try_enter(op).err(), Some(GateError::AppLockMissing));
+    }
+    assert_eq!(gate.phase(), Ok(Ready));
+    assert!(!GateError::AppLockMissing.user_message().is_empty());
+}

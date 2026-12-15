@@ -1,0 +1,253 @@
+use super::*;
+use serde_json::json;
+
+const A: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const B: &str = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const TODAY: u64 = 20_000;
+
+fn owners() -> (WalletOwner, WalletOwner) {
+    (
+        WalletOwner::parse(A).unwrap(),
+        WalletOwner::parse(B).unwrap(),
+    )
+}
+
+fn empty() -> SpendFileV2 {
+    parse_spend_file(r#"{"v":2,"by_owner":{}}"#, TODAY).unwrap()
+}
+
+fn legacy(day: u64, usdc: &str, eth: &str) -> String {
+    json!({"day":day, "usdc":usdc, "eth":eth}).to_string()
+}
+
+fn totals(file: &SpendFileV2, owner: &WalletOwner, day: u64, usdc: u64, eth: u64) {
+    assert_eq!(
+        effective_today_totals(file, owner, day).unwrap(),
+        (U256::from(usdc), U256::from(eth))
+    );
+}
+
+#[test]
+fn legacy_expired_and_zero_spend_start_empty() {
+    for raw in [legacy(TODAY - 1, "7", "8"), legacy(TODAY, "00", "0")] {
+        let file = parse_spend_file(&raw, TODAY).unwrap();
+        assert_eq!(
+            serde_json::to_value(file).unwrap(),
+            json!({"v":2,"by_owner":{}})
+        );
+    }
+}
+
+#[test]
+fn legacy_today_applies_to_every_owner_until_midnight() {
+    let (a, b) = owners();
+    for (usdc, eth) in [(7, 0), (0, 8), (7, 8)] {
+        let raw = json!({
+            "day":TODAY, "usdc":format!("00{usdc}"), "eth":eth.to_string(), "refunded":["old"]
+        });
+        let file = parse_spend_file(&raw.to_string(), TODAY).unwrap();
+        assert!(file.by_owner.is_empty());
+        let floor = file.legacy_floor.as_ref().unwrap();
+        assert_eq!(floor.usdc, usdc.to_string());
+        assert_eq!(floor.eth, eth.to_string());
+        totals(&file, &a, TODAY, usdc, eth);
+        totals(&file, &b, TODAY, usdc, eth);
+        totals(&file, &a, TODAY + 1, 0, 0);
+        let saved = serde_json::to_string(&file).unwrap();
+        assert_eq!(parse_spend_file(&saved, TODAY).unwrap(), file);
+        assert_eq!(parse_spend_file(&saved, TODAY + 1).unwrap(), empty());
+    }
+}
+
+#[test]
+fn rejects_unknown_mixed_and_incomplete_schemas() {
+    for raw in [
+        "{",
+        "null",
+        "[]",
+        "{}",
+        "42",
+        r#"{"day":1,"usdc":"0"}"#,
+        r#"{"day":"1","usdc":"0","eth":"0"}"#,
+        r#"{"day":1,"usdc":"0","eth":"0","by_owner":{}}"#,
+        r#"{"v":1,"day":1,"usdc":"0","eth":"0"}"#,
+        r#"{"v":2,"day":1,"usdc":"0","eth":"0","by_owner":{}}"#,
+        r#"{"v":2}"#,
+        r#"{"v":2,"by_owner":null}"#,
+        r#"{"v":2,"by_owner":[]}"#,
+        r#"{"v":3,"by_owner":{}}"#,
+        r#"{"v":"2","by_owner":{}}"#,
+        r#"{"v":2,"by_owner":{},"legacy_floor":null}"#,
+        r#"{"v":2,"by_owner":{},"legacy_floor":{}}"#,
+        r#"{"v":2,"by_owner":{},"v":2}"#,
+    ] {
+        assert!(parse_spend_file(raw, TODAY).is_err(), "{raw}");
+    }
+    for entry in [
+        json!([1, "0", "0"]),
+        json!({"day":1,"usdc":"0","eth":"1","refunded":[3]}),
+    ] {
+        let raw = json!({"v":2, "by_owner":{(A): entry}});
+        assert!(parse_spend_file(&raw.to_string(), TODAY).is_err());
+    }
+}
+
+#[test]
+fn rejects_corrupt_numbers_even_before_expiration() {
+    for bad in [
+        "",
+        " ",
+        " 0",
+        "0x10",
+        "1_0",
+        "+1",
+        "-1",
+        "1.5",
+        "1e4",
+        "xyz",
+        &format!("{}0", U256::MAX),
+    ] {
+        for (u, e) in [(bad, "0"), ("0", bad)] {
+            let entry = json!({"day":TODAY - 1, "usdc":u, "eth":e});
+            for raw in [
+                entry.clone(),
+                json!({"v":2,"by_owner":{(A):entry}}),
+                json!({"v":2,"by_owner":{},"legacy_floor":entry}),
+            ] {
+                assert!(parse_spend_file(&raw.to_string(), TODAY).is_err(), "{raw}");
+            }
+        }
+    }
+    let raw = json!({"day":TODAY, "usdc":0, "eth":"0"});
+    assert!(parse_spend_file(&raw.to_string(), TODAY).is_err());
+}
+
+#[test]
+fn rejects_future_days_in_any_owner_or_floor() {
+    let (a, b) = owners();
+    let future = json!({"day":TODAY+1, "usdc":"0", "eth":"0"});
+    for raw in [
+        future.clone(),
+        json!({"v":2, "by_owner":{(A):future}}),
+        json!({"v":2, "by_owner":{}, "legacy_floor":future}),
+    ] {
+        assert!(parse_spend_file(&raw.to_string(), TODAY).is_err());
+    }
+    let mut file = empty();
+    apply_reserve(&mut file, &a, TODAY, false, U256::ONE).unwrap();
+    let floor = parse_spend_file(&legacy(TODAY, "1", "0"), TODAY).unwrap();
+    for mut ledger in [file, floor] {
+        let before = ledger.clone();
+        assert!(effective_today_totals(&ledger, &b, TODAY - 1).is_err());
+        assert!(apply_reserve(&mut ledger, &a, TODAY - 1, true, U256::ONE).is_err());
+        assert_eq!(ledger, before);
+    }
+}
+
+#[test]
+fn owner_keys_are_validated_canonical_and_unique() {
+    let entry = legacy(TODAY, "3", "0");
+    let upper = A.to_ascii_uppercase();
+    let raw = |key: &str| format!(r#"{{"v":2,"by_owner":{{"{key}":{entry}}}}}"#);
+    for key in ["", "0xab", "0x0000000000000000000000000000000000000000"] {
+        assert!(parse_spend_file(&raw(key), TODAY).is_err());
+    }
+    let file = parse_spend_file(&raw(&upper), TODAY).unwrap();
+    assert_eq!(file.by_owner[A].usdc, "3");
+    for alias in [A, &upper] {
+        let duplicate = format!(r#"{{"v":2,"by_owner":{{"{A}":{entry},"{alias}":{entry}}}}}"#);
+        assert!(parse_spend_file(&duplicate, TODAY).is_err());
+    }
+}
+
+#[test]
+fn switching_seeds_preserves_independent_reservations() {
+    let (a, b) = owners();
+    let mut file = parse_spend_file(&legacy(TODAY, "1", "2"), TODAY).unwrap();
+    {
+        let reservation = Reservation {
+            owner: a.clone(),
+            chain_id: 8453,
+            day: TODAY,
+            is_usdc: true,
+            amount: U256::from(5),
+        };
+        apply_reserve(
+            &mut file,
+            &reservation.owner,
+            reservation.day,
+            reservation.is_usdc,
+            reservation.amount,
+        )
+        .unwrap();
+    }
+    totals(&file, &b, TODAY, 1, 2);
+    apply_reserve(&mut file, &b, TODAY, false, U256::from(9)).unwrap();
+    let saved = serde_json::to_string(&file).unwrap();
+    assert!(!saved.contains("refunded"));
+    let mut file = parse_spend_file(&saved, TODAY).unwrap();
+    totals(&file, &a, TODAY, 6, 2);
+    apply_reserve(&mut file, &a, TODAY, false, U256::from(3)).unwrap();
+    totals(&file, &a, TODAY, 6, 5);
+    totals(&file, &b, TODAY, 1, 11);
+}
+
+#[test]
+fn refunds_cannot_consume_another_owner_or_legacy_floor() {
+    let (a, b) = owners();
+    let mut file = parse_spend_file(&legacy(TODAY, "3", "4"), TODAY).unwrap();
+    apply_reserve(&mut file, &a, TODAY, true, U256::from(8)).unwrap();
+    assert!(!apply_refund(&mut file, &b, TODAY, true, U256::ONE).unwrap());
+    assert!(!apply_refund_once(&mut file, &b, TODAY, "k", true, U256::ONE).unwrap());
+    apply_reserve(&mut file, &b, TODAY, false, U256::from(5)).unwrap();
+    assert!(!apply_refund(&mut file, &a, TODAY - 1, true, U256::ONE).unwrap());
+    assert!(!apply_refund(&mut file, &a, TODAY, true, U256::ZERO).unwrap());
+    totals(&file, &a, TODAY, 11, 4);
+    assert!(apply_refund(&mut file, &a, TODAY, true, U256::MAX).unwrap());
+    assert!(!apply_refund(&mut file, &a, TODAY, true, U256::ONE).unwrap());
+    totals(&file, &a, TODAY, 3, 4);
+    totals(&file, &b, TODAY, 3, 9);
+}
+
+#[test]
+fn refund_keys_are_scoped_to_owner_and_day_across_reloads() {
+    let (a, b) = owners();
+    let mut file = parse_spend_file(&legacy(TODAY, "1", "0"), TODAY).unwrap();
+    for owner in [&a, &b] {
+        apply_reserve(&mut file, owner, TODAY, false, U256::from(6)).unwrap();
+        assert!(!apply_refund_once(&mut file, owner, TODAY - 1, "k", false, U256::ONE).unwrap());
+        assert!(!apply_refund_once(&mut file, owner, TODAY, "", false, U256::ONE).unwrap());
+        assert!(apply_refund_once(&mut file, owner, TODAY, "k", false, U256::ONE).unwrap());
+    }
+    let mut file = parse_spend_file(&serde_json::to_string(&file).unwrap(), TODAY).unwrap();
+    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", false, U256::ONE).unwrap());
+    totals(&file, &a, TODAY, 1, 5);
+    totals(&file, &b, TODAY, 1, 5);
+    let other = file.by_owner[B].clone();
+    apply_reserve(&mut file, &a, TODAY + 1, true, U256::from(4)).unwrap();
+    assert!(file.legacy_floor.is_none());
+    assert!(file.by_owner[A].refunded.is_empty());
+    assert!(apply_refund_once(&mut file, &a, TODAY + 1, "k", true, U256::ONE).unwrap());
+    totals(&file, &a, TODAY + 1, 3, 0);
+    totals(&file, &b, TODAY + 1, 0, 0);
+    assert_eq!(file.by_owner[B], other);
+}
+
+#[test]
+fn totals_and_reservations_reject_overflow_without_mutation() {
+    let (a, _) = owners();
+    for usdc in [true, false] {
+        let mut file = empty();
+        apply_reserve(&mut file, &a, TODAY, usdc, U256::MAX).unwrap();
+        let before = file.clone();
+        assert!(apply_reserve(&mut file, &a, TODAY, usdc, U256::ONE).is_err());
+        assert_eq!(file, before);
+        file.legacy_floor = parse_spend_file(&legacy(TODAY, "1", "1"), TODAY)
+            .unwrap()
+            .legacy_floor;
+        assert!(effective_today_totals(&file, &a, TODAY).is_err());
+        let mut file = parse_spend_file(&legacy(TODAY, "1", "1"), TODAY).unwrap();
+        assert!(apply_reserve(&mut file, &a, TODAY, usdc, U256::MAX).is_err());
+        assert!(file.by_owner.is_empty());
+    }
+}

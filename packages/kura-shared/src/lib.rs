@@ -4,6 +4,7 @@
 
 mod approval;
 mod history;
+pub mod owner;
 mod settings;
 
 pub use approval::{
@@ -18,6 +19,7 @@ pub use history::{
     read_deposit_log, read_history_archive, read_sent_history, redact_urls, Deposit, DepositLog,
     HistoryEntry, HISTORY_HOT_CAP,
 };
+pub use owner::WalletOwner;
 pub use settings::{
     account_file_name, agent_lookup_for, agent_lookup_in, chain_file_name, chain_id_for,
     chain_id_in, is_legacy_arc_chain, jigap_dir_in, normalize_accounts, pick_active, pick_rpc,

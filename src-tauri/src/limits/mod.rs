@@ -1,4 +1,5 @@
 // 거래 한도 — 단일·일일 한도 검사 및 일일 사용액 장부(~/.jigap/spend.json).
+pub(crate) mod ledger;
 
 use crate::i18n::{tf, ts};
 use alloy::primitives::{
