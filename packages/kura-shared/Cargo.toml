@@ -1,6 +1,6 @@
 [package]
 name = "kura-shared"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2021"
 description = "Kura 공유 정책 크레이트 — ~/.jigap 파일 해석과 GUI·MCP·CLI 공용 규칙"
 

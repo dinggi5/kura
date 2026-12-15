@@ -12,7 +12,7 @@ English below: [English](#english)
 git clone https://github.com/dinggi5/kura.git
 cd kura
 # 배포본 소스를 그대로 재현할 때만 릴리스 태그로 이동하세요 (PR·개발 작업은 최신 main 사용)
-git checkout v0.5.2   # Releases 의 최신 버전으로 바꾸세요
+git checkout v0.6.0   # Releases 의 최신 버전으로 바꾸세요
 npm ci
 ```
 
@@ -62,7 +62,7 @@ PR 전에 아래 한 줄 검사를 통과시켜 주세요. PR에서도 같은 �
 npm run check
 ```
 
-핵심 문서 링크·앵커·마크다운, 프런트엔드 빌드(`tsc` · `vite build`), 사이드카·`.mcpb` 패키징, `kura-shared`·`kura-mcp`·`src-tauri`의 `clippy --locked -D warnings` 및 전체 단위 테스트를 한 번에 확인합니다. 결제 코어(서명·한도·송금·정산)를 고쳤다면 PR 설명 첫 줄에 **«결제 코어 변경»** 이라고 적어 주세요. 시드·비밀번호·키 파일은 절대 커밋하지 마세요.
+핵심 문서 링크·앵커·마크다운, 디자인 규칙, 프런트엔드 빌드(`tsc` · `vite build`), 사이드카·`.mcpb` 패키징, `kura-shared`·`kura-mcp`·`src-tauri`의 `clippy --locked -D warnings` 및 전체 단위 테스트를 한 번에 확인합니다. 결제 코어(서명·한도·송금·정산)를 고쳤다면 PR 설명 첫 줄에 **«결제 코어 변경»** 이라고 적어 주세요. 시드·비밀번호·키 파일은 절대 커밋하지 마세요.
 
 개별 실행이 필요하면(신규 체크아웃에서는 `src-tauri` 테스트 전 `npm run sidecars`가 먼저 필요합니다):
 
@@ -108,7 +108,7 @@ You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20.19+ or 2
 git clone https://github.com/dinggi5/kura.git
 cd kura
 # Only check out a release tag to reproduce a published build; use `main` for PRs and `npm run check`
-git checkout v0.5.2   # replace with the latest version on Releases
+git checkout v0.6.0   # replace with the latest version on Releases
 npm ci
 ```
 
@@ -146,7 +146,7 @@ Run the full repository check before opening a PR (the same command runs in CI):
 npm run check
 ```
 
-This runs document link/anchor/Markdown checks, `npm run build` (`tsc` + `vite build`), sidecar and `.mcpb` packaging, and `cargo clippy --locked --all-targets -- -D warnings` plus all unit tests for `kura-shared`, `kura-mcp`, and `src-tauri`. If your PR modifies the payment core (signing, limits, transfers, or settlement), note **«결제 코어 변경»** (or **Payment core change**) on the first line of the PR description. Never commit seeds, passwords, or key files. For individual commands (run `npm run sidecars` first on a fresh checkout):
+This runs document link/anchor/Markdown checks, design-system lint, `npm run build` (`tsc` + `vite build`), sidecar and `.mcpb` packaging, and `cargo clippy --locked --all-targets -- -D warnings` plus all unit tests for `kura-shared`, `kura-mcp`, and `src-tauri`. If your PR modifies the payment core (signing, limits, transfers, or settlement), note **«결제 코어 변경»** (or **Payment core change**) on the first line of the PR description. Never commit seeds, passwords, or key files. For individual commands (run `npm run sidecars` first on a fresh checkout):
 
 ```bash
 npm run sidecars
