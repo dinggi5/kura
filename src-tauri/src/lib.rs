@@ -1,11 +1,13 @@
 // Kura 코어 — 로컬 전용 AI 에이전트 지갑의 앱 셸(창 제어 커맨드 및 Tauri 런타임 초기화).
 
+mod app_lock;
 mod appwin;
 mod autostart;
 mod chain;
 mod confirm;
 mod connect;
 mod deposits;
+mod finance;
 mod history;
 mod i18n;
 mod ipc;

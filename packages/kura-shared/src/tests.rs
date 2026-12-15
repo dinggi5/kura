@@ -557,3 +557,49 @@ fn attempt_paths_refuse_odd_ids() {
     assert!(!attempt_prunable(APPROVAL_KEEP_SECS));
     assert!(attempt_prunable(APPROVAL_KEEP_SECS + 1));
 }
+
+#[test]
+fn wallet_owner_canonicalizes_and_decodes_in_address_order() {
+    let raw = " \t0X00112233445566778899AaBbCcDdEeFf01234567\n";
+    let canonical = "0x00112233445566778899aabbccddeeff01234567";
+    let owner = WalletOwner::parse(raw).unwrap();
+    assert_eq!(owner.as_str(), canonical);
+    assert_eq!(owner.to_string(), canonical);
+    assert_eq!(owner, WalletOwner::parse(canonical).unwrap());
+    assert_eq!(
+        owner.as_bytes20(),
+        [
+            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+            0xee, 0xff, 0x01, 0x23, 0x45, 0x67,
+        ]
+    );
+    let json = serde_json::to_string(&owner).unwrap();
+    assert_eq!(json, format!(r#""{canonical}""#));
+    assert_eq!(serde_json::from_str::<WalletOwner>(&json).unwrap(), owner);
+    assert_eq!(
+        serde_json::from_value::<WalletOwner>(serde_json::json!(raw)).unwrap(),
+        owner
+    );
+}
+
+#[test]
+fn wallet_owner_rejects_invalid_input_including_json() {
+    for raw in [
+        "",
+        "   ",
+        "0x",
+        "00112233445566778899aabbccddeeff01234567",
+        "0y00112233445566778899aabbccddeeff01234567",
+        "0x00112233445566778899aabbccddeeff0123456",
+        "0x00112233445566778899aabbccddeeff012345678",
+        "0x00112233445566778899aabbccddeeff0123456g",
+        "0x00112233445566778899aabbccddeeff012345é",
+        " 0X0000000000000000000000000000000000000000 ",
+    ] {
+        assert!(WalletOwner::parse(raw).is_err(), "{raw:?}");
+        assert!(serde_json::from_value::<WalletOwner>(serde_json::json!(raw)).is_err());
+    }
+    for json in ["null", "0", "[]", "{}"] {
+        assert!(serde_json::from_str::<WalletOwner>(json).is_err());
+    }
+}

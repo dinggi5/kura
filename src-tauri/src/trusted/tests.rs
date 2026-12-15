@@ -1,0 +1,179 @@
+use super::*;
+use crate::store::test_dir;
+use serde_json::json;
+use store::{addrs_for, insert_for, is_trusted_for, parse_trusted_file, remove_for};
+
+const A: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const B: &str = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn owners() -> (WalletOwner, WalletOwner) {
+    (
+        WalletOwner::parse(A).unwrap(),
+        WalletOwner::parse(B).unwrap(),
+    )
+}
+
+#[test]
+fn trusted_list_normalizes_and_dedupes() {
+    let (a, _) = owners();
+    let mut file = TrustedFileV2::default();
+    assert!(!insert_for(&mut file, &a, "  "));
+    assert!(file.by_owner.is_empty());
+    assert!(insert_for(&mut file, &a, "0xAbCd1234"));
+    assert!(!insert_for(&mut file, &a, "0xabcd1234"));
+    assert!(!insert_for(&mut file, &a, "  0xABCD1234  "));
+    assert!(!insert_for(&mut file, &a, ""));
+    assert_eq!(addrs_for(&file, &a), ["0xabcd1234"]);
+    assert!(is_trusted_for(&file, &a, "0xAbCd1234"));
+}
+
+#[test]
+fn trusted_remove_normalizes() {
+    let (a, b) = owners();
+    let mut file = TrustedFileV2::default();
+    assert!(insert_for(&mut file, &a, "0xabcd1234"));
+    assert!(insert_for(&mut file, &a, "0xeeff5678"));
+    assert!(!remove_for(&mut file, &b, "0xabcd1234"));
+    assert!(remove_for(&mut file, &a, "  0xABCD1234  "));
+    assert!(!remove_for(&mut file, &a, "0x없는주소"));
+    assert!(!remove_for(&mut file, &a, ""));
+    assert_eq!(addrs_for(&file, &a), ["0xeeff5678"]);
+}
+
+#[test]
+fn trusted_revoke_rejects_chain_mismatch() {
+    assert!(verify_trusted_chain(8453, 8453).is_ok());
+    assert!(verify_trusted_chain(84_532, 8453).is_err());
+}
+
+#[test]
+fn legacy_arrays_never_grant_trust() {
+    let (a, b) = owners();
+    for raw in [r#" ["0xAbCd1234"]"#, "[]", "[null,1]"] {
+        let file = parse_trusted_file(raw).unwrap();
+        assert_eq!(file, TrustedFileV2::default());
+        assert!(!is_trusted_for(&file, &a, "0xabcd1234"));
+        assert!(!is_trusted_for(&file, &b, "0xabcd1234"));
+    }
+}
+
+#[test]
+fn parsed_and_inserted_addresses_serialize_deterministically() {
+    let (a, b) = owners();
+    let raw = json!({"v":2,"by_owner":{
+        (B):["Y"," x","y "], (A.to_ascii_uppercase()):[" 0xBb ","0xaa","0xBB","  "]
+    }});
+    let mut file = parse_trusted_file(&raw.to_string()).unwrap();
+    assert_eq!(addrs_for(&file, &a), ["0xaa", "0xbb"]);
+    assert_eq!(addrs_for(&file, &b), ["x", "y"]);
+    assert!(insert_for(&mut file, &a, "0xAB"));
+    assert!(insert_for(&mut file, &a, "0x00"));
+    let saved = serde_json::to_string(&file).unwrap();
+    assert_eq!(
+        saved,
+        format!(r#"{{"v":2,"by_owner":{{"{A}":["0x00","0xaa","0xab","0xbb"],"{B}":["x","y"]}}}}"#)
+    );
+    assert_eq!(parse_trusted_file(&saved).unwrap(), file);
+}
+
+#[test]
+fn rejects_corrupt_files_unknown_versions_and_invalid_owner_keys() {
+    for raw in [
+        "[",
+        r#"["\q"]"#,
+        r#"["0xabc",]"#,
+        "{",
+        "true",
+        "null",
+        "42",
+        "{}",
+        r#"{"v":2}"#,
+        r#"{"by_owner":{}}"#,
+        r#"{"v":1,"by_owner":{}}"#,
+        r#"{"v":3,"by_owner":{}}"#,
+        r#"{"v":2,"by_owner":[]}"#,
+    ] {
+        assert!(parse_trusted_file(raw).is_err(), "{raw}");
+    }
+    for key in ["", "0x1234", "0x0000000000000000000000000000000000000000"] {
+        let raw = json!({"v":2,"by_owner":{(A):["0x1"], (key):[]}});
+        assert!(parse_trusted_file(&raw.to_string()).is_err());
+    }
+    for alias in [A, &A.to_ascii_uppercase()] {
+        let raw = format!(r#"{{"v":2,"by_owner":{{"{A}":[],"{alias}":["x"]}}}}"#);
+        assert!(parse_trusted_file(&raw).is_err());
+    }
+    for list in [json!(42), json!("0x1"), json!([null])] {
+        let raw = json!({"v":2,"by_owner":{(A):list}});
+        assert!(parse_trusted_file(&raw.to_string()).is_err());
+    }
+}
+
+#[test]
+fn revoke_is_scoped_to_owner_and_chain() {
+    let _dir = test_dir::use_temp("trusted-revoke");
+    let (a, b) = owners();
+    trust_addr_for_owner(&a, "0xABC").unwrap();
+    assert!(!is_trusted_for_owner(&b, "0xabc"));
+    trust_addr_for_owner(&b, "0xabc").unwrap();
+    let chain = get_trusted_addrs_for_owner(&a).chain_id;
+    assert!(revoke_trusted_for_owner(&a, "0xabc", chain + 1).is_err());
+    assert!(is_trusted_for_owner(&a, "0xabc"));
+    let list = revoke_trusted_for_owner(&a, "0xabc", chain).unwrap();
+    assert!(list.addrs.is_empty());
+    assert!(!is_trusted_for_owner(&a, "0xabc"));
+    assert!(is_trusted_for_owner(&b, " 0xABC "));
+}
+
+#[test]
+fn switching_wallets_restores_only_that_seeds_approvals() {
+    let dir = test_dir::use_temp("trusted-wallets");
+    let switch = |address: &str| {
+        let wallet = json!({
+            "version":3,"address":address,"salt":"","nonce":"","ciphertext":"",
+            "active":1,"accounts":[{"index":1,"address":B}]
+        });
+        fs::write(dir.0.join("wallet.enc"), wallet.to_string()).unwrap();
+    };
+    switch(A);
+    let chain = active_chain().chain_id;
+    let path = trusted_path_for(chain).unwrap();
+    fs::write(&path, r#"["0xold"]"#).unwrap();
+    assert!(!is_trusted("0xold"));
+    record_trusted("0xAa");
+    assert!(is_trusted_addr("0xAA".into()));
+    switch(B);
+    assert!(get_trusted_addrs().addrs.is_empty());
+    assert!(!is_trusted("0xAa"));
+    record_trusted("0xBb");
+    switch(A);
+    assert_eq!(get_trusted_addrs().addrs, ["0xaa"]);
+    assert!(remove_trusted_addr("0xaa".into(), chain)
+        .unwrap()
+        .addrs
+        .is_empty());
+    switch(B);
+    assert_eq!(get_trusted_addrs().addrs, ["0xbb"]);
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("0xold"));
+    fs::remove_file(dir.0.join("wallet.enc")).unwrap();
+    assert!(!is_trusted("0xbb"));
+    assert!(get_trusted_addrs().addrs.is_empty());
+    record_trusted("0xcc");
+    assert!(remove_trusted_addr("0xbb".into(), chain).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+}
+
+#[test]
+fn unreadable_trust_data_denies_queries_and_survives_updates() {
+    let _dir = test_dir::use_temp("trusted-corrupt");
+    let (a, _) = owners();
+    let chain = active_chain().chain_id;
+    let path = trusted_path_for(chain).unwrap();
+    fs::write(&path, "{").unwrap();
+    assert!(!is_trusted_for_owner(&a, "0x1"));
+    assert!(get_trusted_addrs_for_owner(&a).addrs.is_empty());
+    assert!(trust_addr_for_owner(&a, "0x1").is_err());
+    assert!(revoke_trusted_for_owner(&a, "0x1", chain).is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), "{");
+}
