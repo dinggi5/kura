@@ -1,162 +1,96 @@
-# Kura
+<p align="center">
+  <img src="src-tauri/icons/128x128@2x.png" width="96" alt="Kura icon" />
+</p>
 
-A crypto wallet on your Mac for AI agents. When an AI like Claude pays for an API over x402, Kura handles the payment, and a person approves it with a password before any money leaves.
+<h1 align="center">Kura</h1>
 
-The key stays on your Mac. There's no server and no account to sign up for. You choose between Base and Arc, and payments on both are in USDC.
+<p align="center">A local Base wallet for AI agents — payments stay under human approval</p>
 
-한국어: [README.md](README.md)
+<p align="center">
+  <a href="https://github.com/dinggi5/kura/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/dinggi5/kura/check.yml?branch=main&label=CI%20check&logo=github&labelColor=4E5968&color=1A1A19" alt="CI check" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki"><img src="https://img.shields.io/static/v1?label=Wiki&message=Docs&color=1A1A19&labelColor=4E5968" alt="Official Wiki" /></a>&nbsp;
+  <a href="LICENSE"><img src="https://img.shields.io/static/v1?label=License&message=MIT&color=1A1A19&labelColor=4E5968" alt="MIT License" /></a>
+</p>
 
-## How it works
+<p align="center">
+  <a href="https://github.com/dinggi5/kura/releases/latest"><img src=".github/readme/btn-macos-en.svg" height="44" alt="Download for macOS" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki"><img src=".github/readme/btn-wiki-en.svg" height="44" alt="Official Wiki" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki/Roadmap"><img src=".github/readme/btn-roadmap-en.svg" height="44" alt="View Roadmap" /></a>
+</p>
 
-The AI asks for a payment over MCP. Kura opens a window showing how much is going where. You type your password, Kura signs and sends it, and the result goes back to the AI. If nobody approves within five minutes, the request is rejected.
+<p align="center">
+  <sub>한국어: <a href="README.md">README.md</a></sub>
+</p>
 
-You type the password only in the Kura window. It never goes into a chat or a config file.
+<br />
 
-## Install
+### Overview
 
-Kura runs on Apple Silicon Macs with macOS 11 or later.
+Kura is a non-custodial macOS desktop wallet that lets **AI agents pay for APIs over `x402` while keeping keys, limits, and final approval in human hands**. By default, when an AI agent hits a paid endpoint, Kura opens a menu-bar approval prompt on your Mac and signs only after you enter your password (if you explicitly enable autopay, payments within your configured limits can auto-approve). Keys never leave your Mac, with no server or account to sign up for.
+
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="180" nowrap>Area</th>
+      <th align="left">Details</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td nowrap><strong>Platform</strong></td>
+      <td>Apple Silicon Mac (macOS 11+ · Developer ID signed &amp; Apple notarized · Homebrew Cask / DMG)</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>Network</strong></td>
+      <td><strong>Base</strong> USDC (<code>x402</code> · EIP-3009 signatures · gasless facilitator settlement) — legacy Arc support is scheduled for removal in the next minor release to focus exclusively on Base</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>Trust Boundary</strong></td>
+      <td><code>kura-mcp</code> handles AI stdio and seller HTTP without key access; <code>Kura.app</code> solely holds encrypted keys, enforces limits, and signs</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>AI &amp; CLI</strong></td>
+      <td>One-click Claude desktop (<code>.mcpb</code>) &amp; Claude Code setup · bundled <code>kura</code> terminal CLI</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>Documentation</strong></td>
+      <td><a href="https://github.com/dinggi5/kura/wiki/Architecture">Architecture</a> · <a href="https://github.com/dinggi5/kura/wiki/x402-Payment-and-Settlement">x402 Settlement</a> · <a href="https://github.com/dinggi5/kura/wiki/Security-Model">Security Model</a> · <a href="https://github.com/dinggi5/kura/wiki/Roadmap">Roadmap</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<br />
+
+### How it works
+
+1. An AI agent calls a paid API through `x402_fetch` and receives `402 Payment Required` with payment terms.
+2. `kura-mcp` writes the request to `~/.jigap/` and `Kura.app` checks limits and lock state before opening the approval prompt.
+3. You inspect the amount and recipient and enter your password in `Kura.app` to sign an EIP-3009 authorization (requests expire after 5 minutes).
+4. `kura-mcp` retries the original request with the payment signature, the facilitator settles USDC on Base, and the response is returned to the AI.
+
+Signing happens exclusively inside `Kura.app`. Neither the AI agent nor `kura-mcp` ever sees your private key or password.
+
+<p align="center">
+  <img src=".github/readme/architecture-en.svg" width="100%" alt="Kura System Architecture" />
+</p>
+
+> Architecture & settlement details: [**Architecture (Wiki)**](https://github.com/dinggi5/kura/wiki/Architecture) · [**x402 Payment & Settlement (Wiki)**](https://github.com/dinggi5/kura/wiki/x402-Payment-and-Settlement)
+
+<br />
+
+### Install
 
 ```bash
 brew install --cask dinggi5/tap/kura
 ```
 
-Without Homebrew, download `Kura_<version>_aarch64.dmg` from [Releases](https://github.com/dinggi5/kura/releases/latest) and drag Kura into Applications. [SECURITY.md](SECURITY.md#verify-a-build) has the commands to check that the app you downloaded is genuine.
+Or download `Kura_<version>_aarch64.dmg` from [Releases](https://github.com/dinggi5/kura/releases/latest) and drag Kura into Applications. See [SECURITY.md](SECURITY.md#verify-a-build) to verify the code signature and Apple notarization.
 
-To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
+1. **Password & 12-word backup**: Set a password (8+ characters) and write down your 12 BIP-39 recovery words. The key stays encrypted in `~/.jigap/wallet.enc`.
+2. **Connect your AI**: Connect Claude desktop and Claude Code in one click during onboarding or from the status badge.
+3. **Fund with USDC on Base**: Send only what you want your AI to spend to your Base address. `x402` payments on Base require no ETH for gas; a small amount of ETH is only needed for manual transfers. Switch to Base Sepolia in Settings to test first.
 
-## First run
-
-Kura lives in the menu bar. Click the keyhole icon and the window drops down; click anywhere else and it closes. The app keeps running with the window closed, so it can still receive payment requests. To quit, right-click the icon and choose Quit. For a bigger view of your history, choose Open in Window from the same menu. Approvals still come to the menu-bar window.
-
-On the first run the window opens by itself and walks you through three steps.
-
-1. Choose a password of at least 8 characters. You'll type it to approve each payment, and the key is stored in `~/.jigap/wallet.enc`, encrypted with it.
-2. Write down your 12 recovery words. They bring the wallet back if you forget the password, and they work in any other BIP-39 wallet too.
-3. Partway through a short tour, Kura asks whether to connect Claude. Pressing Connect hooks up Claude desktop and Claude Code on this Mac and starts Kura when you log in.
-
-The ⓘ button in the header shows the tour again.
-
-If you forget your password, quit the app, make sure you have your 12 words, delete `~/.jigap/wallet.enc`, and open Kura again. Enter the words under Import on the first screen. If you delete that file without the words, the money in that wallet can't be recovered.
-
-## Adding money
-
-Press Receive in the app to see your address and a QR code. When you send USDC from an exchange or another wallet, pick the network shown on the Receive screen (Base or Arc). Sending on a different network loses the money.
-
-Kura starts on mainnet, so this is real money. It's early software, so keep only what the AI needs and what you could afford to lose. To practice first, switch to testnet in Settings and get free test coins from the Faucet buttons on the Receive screen.
-
-On Base, x402 payments work with no ETH at all, because the facilitator pays the fee. You only need a little ETH for gas, around a cent, when you send money yourself from the Send screen.
-
-On Arc, gas is paid in USDC too, so USDC is all you need, and fees come out of the same balance as the payment. On Arc, Kura puts x402 payments on-chain itself, with no facilitator.
-
-## Connecting Claude
-
-Once connected, Claude starts Kura whenever you open Claude, so it doesn't matter whether Kura is already running. The MCP server ships inside the app, so there's nothing else to install.
-
-The badge at the top of the main screen shows where things stand. Tap it only when it says Connect an AI. Ready or Claude in use means there's nothing to do.
-
-- Claude desktop: press Connect and Claude opens its extension installer. Press Install and you're done.
-- Claude Code: one button registers it. The app runs `claude mcp add` for you.
-
-If you move or update the app and the path registered in Claude Code goes stale, Kura fixes it when it starts. It never creates a registration that isn't there.
-
-### Connecting by hand
-
-For Claude desktop, double-click `kura-<version>.mcpb` from [Releases](https://github.com/dinggi5/kura/releases/latest) and Claude asks whether to install it. The extension contains no executable. It checks that the MCP server inside the installed Kura.app is still signed and runs it, so Kura itself has to be installed first.
-
-For Claude Code:
-
-```bash
-claude mcp add --scope user kura -- /Applications/Kura.app/Contents/MacOS/kura-mcp
-```
-
-Leave out `--scope user` to use it only in the current folder.
-
-Other MCP apps take a config like this:
-
-```json
-{
-  "mcpServers": {
-    "kura": {
-      "command": "/Applications/Kura.app/Contents/MacOS/kura-mcp"
-    }
-  }
-}
-```
-
-Restart the AI app after registering so it picks up Kura.
-
-## Tools
-
-The AI gets seven tools. The read-only ones never move money and need no approval.
-
-| Tool | What it does |
-|---|---|
-| `get_wallet_status` | Reads the wallet's state and address |
-| `get_balances` | Reads the USDC and gas balances |
-| `get_history` | Reads the transaction history |
-| `request_payment` | Asks to send money to an address. A person approves it in the app |
-| `x402_fetch` | Calls a URL or API and asks for payment if it answers 402. Supports GET, or POST and others with a JSON body. Files such as images are saved |
-| `x402_resubmit` | Re-sends the proof of a payment the wallet already put on-chain to get the result. No new payment |
-| `lookup_agent` | Reads an ERC-8004 agent record on-chain |
-
-## What it's for
-
-Any service that charges over x402 lets the AI pay per request and bring back the result, often with no sign-up or API key. The services below are examples. Prices, networks and addresses vary by service and can change, so check each one's docs. Many take USDC on Base mainnet.
-
-- Finding sources: [Exa](https://exa.ai/docs/reference/x402-guide). The AI sends `{"query": "…"}` to `POST https://api.exa.ai/search`. When the 402 comes back, you approve the price of one search and the same request goes out again.
-- Making images: [AiSpace](https://x402.aispace.bot/). Images are saved to `~/Downloads/Kura/`. PNG, JPEG, GIF and WebP files up to 3 MB are also shown to the AI as images.
-
-You can just ask Claude:
-
-```text
-Find 5 recent sources on x402 with Exa
-Make a picture of a cat at the beach with AiSpace
-```
-
-If Kura can't confirm right away that a payment reached the chain, the history marks it as unconfirmed. The app checks the chain again and changes it to sent or reverted. A reverted payment moves no money, only the fee. The AI is told not to retry these on its own and to let you know instead.
-
-## Safeguards
-
-- By default every payment needs your password. The key is encrypted with Argon2id and AES-256-GCM, decrypted only to sign, and wiped right after.
-- You can set limits per payment and per day. The defaults are 5 and 20 USDC.
-- The shield button in the header blocks all payments at once.
-- With autopay on, a payment can go out without a password, but only when the session is unlocked, the amount is under the small limit, and the address is trusted. While the session is open, the key stays in memory. The same amount to the same address again within 10 minutes goes to a person even with autopay on.
-- One set of 12 words can hold several accounts. The AI uses only the one you picked, and only you can switch accounts, in the app.
-- Every payment received or sent, every blocked attempt, and every signature goes into the history. Kura finds incoming payments straight from the RPC, going back 90 days the first time. Money that never left because a payment reverted or expired goes back into that day's limit.
-- The paid retry of an x402 request goes out with the same method, headers and body as the first request. A request carrying a payment, or one where the method, headers or body were set explicitly, doesn't follow redirects; Kura reports the new address instead.
-
-The app connects to the internet in three places: the RPC server it uses to read balances, find incoming payments and send money; the x402 addresses the AI asks for; and the update check on GitHub, which sees your IP and current version. There are no analytics and no usage data is sent anywhere. The typeface ships with the app, so the interface works offline.
-
-[SECURITY.md](SECURITY.md) lists what Kura can't protect you from.
-
-## Updates
-
-Kura tells you when a new version is out. Open Settings → About, read what changed, and press Install now and restart. Only the check is automatic; installing always takes your press. A download installs only if its signature checks out, and that check can't be turned off. If you'd rather not have the check either, turn off Check at startup in Settings → About. [SECURITY.md](SECURITY.md#updates) has the details.
-
-## Uninstalling
-
-Deleting the app leaves the wallet in place. Your key, settings and history live in `~/.jigap`, outside the app, so removing the app by mistake can't lose your money. `brew uninstall --zap` leaves that folder alone too.
-
-```bash
-brew uninstall --cask dinggi5/tap/kura
-```
-
-If you installed from the DMG, drag Kura from Applications to the Trash. Reinstall later and you pick up where you left off.
-
-To remove the wallet as well, go in this order.
-
-1. Make sure you have your 12 words. The key button in the header shows them.
-2. Move any remaining money to another wallet.
-3. Quit Kura. While it runs it writes to `~/.jigap` every few seconds, so a deleted folder comes right back.
-4. Quit any AI app you connected Kura to.
-5. If you turned on start at login, turn it off or delete `~/Library/LaunchAgents/Kura.plist`. Dragging the app to the Trash leaves this file behind; `brew uninstall --cask` removes it.
-6. `rm -rf ~/.jigap`
-
-Do the last step without your 12 words and nobody can recover the money in that wallet.
-
-## Using it from the terminal
-
-The `kura` command works with the same wallet. It's already inside the app, so you only need a link.
+You can also link the bundled CLI for terminal use (`kura status`, `kura balance`, `kura history`, `kura pay`, `kura fetch`):
 
 ```bash
 sudo mkdir -p /usr/local/bin
@@ -164,18 +98,106 @@ sudo ln -sf /Applications/Kura.app/Contents/MacOS/kura-cli /usr/local/bin/kura
 kura status
 ```
 
-There's also `kura balance`, `kura history --limit 10`, `kura pay <address> <amount> --token usdc` and `kura fetch <URL>`. `pay` and `fetch` never ask for your password in the terminal. The Kura app has to be running, and you approve in its window.
+#### Uninstalling & Removing Data
 
-## Languages
+Removing the app (`brew uninstall --cask dinggi5/tap/kura` or dragging Kura to the Trash) leaves `~/.jigap` intact so you cannot lose funds by accident. To wipe wallet data completely, **verify you have your 12 recovery words**, transfer remaining funds out, quit Kura and any connected AI apps, remove login autostart (`~/Library/LaunchAgents/Kura.plist`), and then run `rm -rf ~/.jigap`. Deleting `~/.jigap` without your 12 words makes the wallet unrecoverable.
 
-The app and the `kura` command speak Korean and English. Choose in Settings → App → Language; otherwise they follow your macOS language. To get English for a single command, put `KURA_LANG=en` in front of it.
+<br />
 
-The MCP tool descriptions are in English only, since a model reads them. Claude still answers you in your language.
+### Connecting AI Clients
 
-## License
+- **Claude desktop**: Double-click `kura-<version>.mcpb` from [Releases](https://github.com/dinggi5/kura/releases/latest) and confirm the install prompt in Claude. The bundle contains no Mach-O executable — only a shell launcher that verifies the Apple Developer ID signature of your installed `Kura.app` and launches its embedded `kura-mcp`.
+- **Claude Code**:
+  ```bash
+  claude mcp add --scope user kura -- /Applications/Kura.app/Contents/MacOS/kura-mcp
+  ```
+- **Other MCP clients**:
+  ```json
+  {
+    "mcpServers": {
+      "kura": {
+        "command": "/Applications/Kura.app/Contents/MacOS/kura-mcp"
+      }
+    }
+  }
+  ```
 
-[MIT](LICENSE). It's code that handles keys and money, so anyone should be able to read it, check it and change it.
+<br />
 
-If you find a vulnerability, please use the private route in [SECURITY.md](SECURITY.md) instead of opening an issue.
+## Tools
 
-The bundled [Pretendard](https://github.com/orioncactus/pretendard) typeface is under the SIL Open Font License 1.1. [Full text](public/fonts/LICENSE-Pretendard.txt)
+The AI gets seven MCP tools. Read-only tools never move money and need no approval.
+
+| Tool | What it does |
+| :--- | :--- |
+| `get_wallet_status` | Reads wallet lock state, active network, and address |
+| `get_balances` | Reads USDC and gas balances for the active account |
+| `get_history` | Reads payment, transfer, and blocked attempt history |
+| `request_payment` | Requests a transfer to an address (requires app approval) |
+| `x402_fetch` | Calls a URL or API and requests payment on HTTP 402 (supports GET, POST JSON, and saving binary files such as images) |
+| `x402_resubmit` | Re-sends proof of an `x402` payment the wallet submitted directly on-chain without paying again (currently Arc direct-submission only · proof kept 7 days) |
+| `lookup_agent` | Reads an on-chain ERC-8004 agent record |
+
+Works out of the box with Base `x402` services such as [Exa](https://exa.ai/docs/reference/x402-guide) search and [AiSpace](https://x402.aispace.bot/) image generation (saved to `~/Downloads/Kura/`).
+
+<br />
+
+### Security Summary
+
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="180" nowrap>Defense Layer</th>
+      <th align="left">Controls</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td nowrap><strong>Process Isolation</strong></td>
+      <td><code>kura-mcp</code> and <code>kura-cli</code> never see keys or passwords; keys are encrypted with Argon2id + AES-256-GCM, wiped right after signing by default, and kept in app memory only while an unlocked autopay session is active</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>Limits &amp; Lock</strong></td>
+      <td>Per-payment (default 5 USDC) and daily (default 20 USDC) caps, instant emergency shield lock, automatic daily limit refund on reverted or expired settlements</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>Autopay &amp; Redirect Guard</strong></td>
+      <td>Every payment requires your password by default. With autopay enabled and the session unlocked, payments within your small limit auto-approve (trusted-address restriction is on by default and can be toggled in Settings). Duplicate amounts to the same recipient within 10 minutes always re-prompt, and paid retries never follow redirects</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>Signed Releases</strong></td>
+      <td>Apple Developer ID signed &amp; notarized builds; mandatory minisign signature check on in-app updates (no silent install, blocked while an approval is pending)</td>
+    </tr>
+  </tbody>
+</table>
+
+> Threat model & known limitations: [**SECURITY.md**](SECURITY.md) · [**Security Model (Wiki)**](https://github.com/dinggi5/kura/wiki/Security-Model)
+
+<br />
+
+### Development & Verification
+
+```bash
+npm ci
+npm run sidecars
+npm run tauri dev
+
+# Full check (docs · tsc · Rust clippy -D warnings · all unit tests)
+npm run check
+```
+
+> Source build, signing, and roadmap: [**CONTRIBUTING.md**](CONTRIBUTING.md) · [**Build & Release (Wiki)**](https://github.com/dinggi5/kura/wiki/Build-and-Release) · [**Roadmap (Wiki)**](https://github.com/dinggi5/kura/wiki/Roadmap)
+
+<br />
+
+### License & Policies
+
+[MIT](LICENSE) · [Security Policy](SECURITY.md) · [Privacy Policy](https://dinggi5.github.io/kura/privacy/) · [Pretendard OFL 1.1](public/fonts/LICENSE-Pretendard.txt)
+
+<br />
+
+<p align="center">
+  <a href="https://github.com/dinggi5/kura/releases/latest"><img src=".github/readme/btn-macos-en.svg" height="44" alt="Download for macOS" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki"><img src=".github/readme/btn-wiki-en.svg" height="44" alt="Official Wiki" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki/Roadmap"><img src=".github/readme/btn-roadmap-en.svg" height="44" alt="View Roadmap" /></a>
+</p>

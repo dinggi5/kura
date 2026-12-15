@@ -1,162 +1,96 @@
-# Kura
+<p align="center">
+  <img src="src-tauri/icons/128x128@2x.png" width="96" alt="Kura 아이콘" />
+</p>
 
-Mac에서 AI 에이전트가 쓰는 코인 지갑이에요. Claude 같은 AI가 x402로 유료 API를 쓸 때 Kura가 결제를 맡고, 돈이 나가기 전에 사람이 비밀번호로 승인해요.
+<h1 align="center">Kura</h1>
 
-키는 이 맥 안에만 있어요. 따로 가입할 서버나 계정은 없어요. 체인은 Base와 Arc 중에서 고르고, 결제는 둘 다 USDC로 해요.
+<p align="center">AI 에이전트가 쓰는 로컬 Base 지갑 — 결제는 사람이 승인합니다</p>
 
-In English: [README.en.md](README.en.md)
+<p align="center">
+  <a href="https://github.com/dinggi5/kura/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/dinggi5/kura/check.yml?branch=main&label=CI%20check&logo=github&labelColor=4E5968&color=1A1A19" alt="CI check" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki"><img src="https://img.shields.io/static/v1?label=Wiki&message=%EA%B3%B5%EC%8B%9D%20%EB%AC%B8%EC%84%9C&color=1A1A19&labelColor=4E5968" alt="Wiki 공식 문서" /></a>&nbsp;
+  <a href="LICENSE"><img src="https://img.shields.io/static/v1?label=License&message=MIT&color=1A1A19&labelColor=4E5968" alt="MIT License" /></a>
+</p>
 
-## 어떻게 돌아가나요
+<p align="center">
+  <a href="https://github.com/dinggi5/kura/releases/latest"><img src=".github/readme/btn-macos.svg" height="44" alt="macOS 받기" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki"><img src=".github/readme/btn-wiki.svg" height="44" alt="공식 위키" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki/Roadmap"><img src=".github/readme/btn-roadmap.svg" height="44" alt="로드맵 보기" /></a>
+</p>
 
-AI가 MCP로 결제를 요청하면 Kura 창이 떠서 얼마를 어디로 보내는지 보여 줘요. 비밀번호를 넣으면 Kura가 서명해서 보내고, 결과를 AI에게 돌려줘요. 5분 안에 승인하지 않으면 거절돼요.
+<p align="center">
+  <sub>In English: <a href="README.en.md">README.en.md</a></sub>
+</p>
 
-비밀번호는 Kura 창에서만 입력해요. 채팅이나 설정 파일에 적을 일은 없어요.
+<br />
 
-## 설치
+### 한눈에 보기
 
-Apple Silicon Mac, macOS 11 이상에서 돌아가요.
+Kura는 macOS에서 **AI 에이전트에게 유료 API 호출을 맡기면서도 지출과 개인키를 사람이 직접 통제**하는 비수탁 로컬 지갑입니다. AI가 `x402` 표준으로 유료 데이터를 요청하면 기본값으로 Kura가 결제 조건을 띄우고, 돈이 나가기 전에 사용자가 앱 창에서 비밀번호로 승인합니다(자율 결제를 직접 켠 경우 설정한 조건 안에서 자동 승인). 개인키는 사용자 Mac 밖으로 나가지 않으며, 가입할 서버나 계정도 없습니다.
+
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="190" nowrap>항목</th>
+      <th align="left">설명</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td nowrap><strong>지원 플랫폼</strong></td>
+      <td>Apple Silicon Mac (macOS 11 이상 · Developer ID 서명 및 Apple 공증 · Homebrew Cask / DMG)</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>결제 네트워크</strong></td>
+      <td><strong>Base</strong> USDC (<code>x402</code> · EIP-3009 서명 · 페이실리테이터 가스 대납) — 기존 Arc 지원은 다음 마이너 버전에서 종료하고 Base에 집중할 예정입니다</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>프로세스 분리</strong></td>
+      <td>외부 HTTP와 AI 통신은 <code>kura-mcp</code>(키 없음)가 맡고, 키 보관·한도 검사·승인·서명은 <code>Kura.app</code>에서만 수행합니다</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>자동화 · CLI</strong></td>
+      <td>Claude 데스크톱(<code>.mcpb</code>) · Claude Code 원클릭 연결 · 터미널 <code>kura</code> CLI 동봉</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>공식 문서 · 위키</strong></td>
+      <td><a href="https://github.com/dinggi5/kura/wiki/Architecture">아키텍처</a> · <a href="https://github.com/dinggi5/kura/wiki/x402-Payment-and-Settlement">x402 결제 · 정산</a> · <a href="https://github.com/dinggi5/kura/wiki/Security-Model">보안 모델</a> · <a href="https://github.com/dinggi5/kura/wiki/Roadmap">로드맵</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<br />
+
+### 작동 방식
+
+1. AI 에이전트가 MCP 도구(`x402_fetch`)로 유료 API를 호출하면 판매 서버가 `402 Payment Required`로 결제 조건을 응답합니다.
+2. 중계 프로세스(`kura-mcp`)가 결제 조건을 지갑에 전달하면 `Kura.app`이 한도와 잠금 상태를 확인한 뒤 메뉴바 승인 창을 띄웁니다.
+3. 사용자가 금액과 받는 주소를 확인하고 비밀번호를 입력하면 `Kura.app`이 EIP-3009 결제 서명을 생성합니다(5분 안에 승인하지 않으면 자동 거절).
+4. `kura-mcp`가 결제 서명을 실어 원래 요청을 다시 보내고, 페이실리테이터가 Base에 정산하면 결과 데이터를 AI에게 돌려줍니다.
+
+서명은 사용자 Mac 안 `Kura.app`에서만 일어나며, AI 에이전트와 `kura-mcp`는 개인키와 비밀번호를 보지 못합니다.
+
+<p align="center">
+  <img src=".github/readme/architecture.svg" width="100%" alt="Kura 시스템 아키텍처" />
+</p>
+
+> 구조와 정산 규칙 상세: [**시스템 아키텍처 (Wiki)**](https://github.com/dinggi5/kura/wiki/Architecture) · [**x402 결제 · 정산 (Wiki)**](https://github.com/dinggi5/kura/wiki/x402-Payment-and-Settlement)
+
+<br />
+
+### 설치
 
 ```bash
 brew install --cask dinggi5/tap/kura
 ```
 
-Homebrew를 쓰지 않는다면 [Releases](https://github.com/dinggi5/kura/releases/latest)에서 `Kura_<버전>_aarch64.dmg`를 받아 Kura를 응용 프로그램 폴더로 옮기면 돼요. 받은 앱이 진짜인지 확인하는 명령은 [SECURITY.md](SECURITY.md#배포본이-진짜인지-확인)에 있어요.
+Homebrew를 쓰지 않는다면 [Releases](https://github.com/dinggi5/kura/releases/latest)에서 `Kura_<버전>_aarch64.dmg`를 받아 연 뒤 Kura 앱을 응용 프로그램 폴더로 옮기면 됩니다. 배포본 서명·공증 확인 명령은 [SECURITY.md](SECURITY.md#배포본이-진짜인지-확인)에 있습니다.
 
-소스에서 빌드하는 방법은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있어요.
+1. **비밀번호와 12단어 백업**: 처음 실행 시 8자 이상 비밀번호를 정하고 BIP-39 복구 단어 12개를 보관합니다. 키는 암호화되어 `~/.jigap/wallet.enc`에만 저장됩니다.
+2. **AI 연결**: 둘러보기에서 Claude 데스크톱과 Claude Code를 한 번에 연결할 수 있습니다.
+3. **자금 채우기**: 받기 화면의 Base 주소로 필요한 만큼만 USDC를 입금합니다. Base의 `x402` 결제는 ETH 가스비 없이 동작하며, 직접 송금할 때만 소량의 ETH가 필요합니다. 먼저 연습하려면 설정에서 테스트넷(Base Sepolia)으로 전환하세요.
 
-## 처음 켜면
-
-Kura는 메뉴바에 있어요. 열쇠구멍 아이콘을 누르면 창이 내려오고, 다른 곳을 누르면 닫혀요. 창이 닫혀도 앱은 켜져 있어서 AI의 결제 요청을 받을 수 있어요. 끌 때는 아이콘을 우클릭해서 '종료'를 고르세요. 내역을 넓게 보고 싶으면 같은 메뉴의 '창으로 열기'를 쓰면 돼요. 결제 승인은 그때도 메뉴바 창으로 와요.
-
-처음 켜면 창이 저절로 열리고 세 단계를 안내해요.
-
-1. 비밀번호를 정해요. 8자 이상이고, 결제를 승인할 때마다 넣는 비밀번호예요. 키는 이 비밀번호로 암호화해서 `~/.jigap/wallet.enc`에 저장해요.
-2. 복구 단어 12개를 적어 둬요. 비밀번호를 잊어도 이 단어만 있으면 지갑을 되찾을 수 있고, 다른 BIP-39 지갑에 넣어도 돼요.
-3. 둘러보기 중간에 Claude와 연결할지 물어요. '연결하기'를 누르면 이 맥에 있는 Claude 데스크톱과 Claude Code에 한 번에 연결되고, 로그인할 때 Kura도 같이 켜져요.
-
-둘러보기는 헤더의 ⓘ 버튼으로 다시 볼 수 있어요.
-
-비밀번호를 잊었다면 앱을 끄고, 12단어가 손에 있는지 먼저 확인한 다음 `~/.jigap/wallet.enc`를 지우고 다시 켜세요. 첫 화면의 '가져오기'에 12단어를 넣으면 돼요. 12단어 없이 이 파일을 지우면 그 지갑의 돈은 되찾을 수 없어요.
-
-## 돈 채우기
-
-앱에서 '받기'를 누르면 주소와 QR 코드가 나와요. 거래소나 다른 지갑에서 USDC를 보낼 때는 받기 화면에 적힌 네트워크(Base 또는 Arc)를 골라야 해요. 다른 네트워크로 보내면 돈을 잃어요.
-
-기본은 메인넷이라 실제 돈이 오가요. 아직 초기 버전이니 AI가 쓸 만큼만, 잃어도 괜찮은 만큼만 넣어 두세요. 먼저 연습해 보고 싶다면 설정에서 테스트넷으로 바꾸고 받기 화면의 Faucet 버튼으로 테스트용 코인을 받으면 돼요.
-
-Base에서는 ETH가 없어도 x402 결제가 돼요. 수수료를 페이실리테이터가 내기 때문이에요. 앱의 '보내기'로 직접 송금할 때만 가스비로 ETH가 조금 들어요. 1센트 안팎이에요.
-
-Arc는 가스비도 USDC로 내요. 그래서 USDC 하나만 있으면 되고, 수수료는 결제한 돈과 같은 잔액에서 나가요. Arc에서는 페이실리테이터 없이 Kura가 x402 결제를 직접 체인에 올려요.
-
-## Claude에 연결하기
-
-한 번 연결해 두면 Claude를 켤 때마다 Claude가 Kura를 불러와요. Kura가 꺼져 있어도 괜찮아요. MCP 서버가 앱 안에 들어 있어서 따로 설치할 것도 없어요.
-
-메인 화면 위쪽 배지를 보면 지금 상태를 알 수 있어요. 'AI 연결 필요'가 보일 때만 눌러서 연결하면 되고, '준비됨'이나 'Claude 쓰는 중'이면 할 일이 없어요.
-
-- Claude 데스크톱: '연결'을 누르면 Claude가 확장 설치 창을 띄워요. '설치'를 누르면 끝이에요.
-- Claude Code: 버튼 하나로 등록돼요. 앱이 `claude mcp add`를 대신 실행해요.
-
-앱을 옮기거나 업데이트해서 Claude Code에 등록된 경로가 낡으면, Kura가 켜질 때 지금 경로로 고쳐 놔요. 등록이 아예 없을 때는 새로 만들지 않아요.
-
-### 직접 연결하기
-
-Claude 데스크톱은 [Releases](https://github.com/dinggi5/kura/releases/latest)의 `kura-<버전>.mcpb`를 더블클릭하면 설치할지 물어봐요. 이 확장에는 실행 파일이 없어요. 설치된 Kura.app 안의 MCP 서버가 서명된 그대로인지 확인하고 실행만 하기 때문에, Kura 앱을 먼저 설치해 둬야 해요.
-
-Claude Code는 이렇게 등록해요.
-
-```bash
-claude mcp add --scope user kura -- /Applications/Kura.app/Contents/MacOS/kura-mcp
-```
-
-`--scope user`를 빼면 지금 폴더에서만 쓸 수 있어요.
-
-다른 MCP 앱은 설정 파일에 이렇게 적어요.
-
-```json
-{
-  "mcpServers": {
-    "kura": {
-      "command": "/Applications/Kura.app/Contents/MacOS/kura-mcp"
-    }
-  }
-}
-```
-
-등록한 뒤에는 AI 앱을 새로 켜야 Kura가 보여요.
-
-## Tools
-
-AI가 쓸 수 있는 도구는 일곱 개예요. 읽기만 하는 도구는 돈을 움직이지 않아서 승인도 필요 없어요.
-
-| 도구 | 하는 일 |
-|---|---|
-| `get_wallet_status` | 지갑 상태와 주소를 읽어요 |
-| `get_balances` | USDC와 가스 잔액을 읽어요 |
-| `get_history` | 거래 내역을 읽어요 |
-| `request_payment` | 주소로 송금을 요청해요. 사람이 앱에서 승인해야 나가요 |
-| `x402_fetch` | URL이나 API를 불러요. 402가 오면 결제를 요청해요. GET이나 JSON body를 실은 POST 등을 쓸 수 있고, 이미지 같은 파일은 저장해요 |
-| `x402_resubmit` | 지갑이 이미 체인에 올린 결제의 증명을 다시 보내서 결과를 받아요. 새로 결제하지 않아요 |
-| `lookup_agent` | ERC-8004 에이전트 등록 정보를 체인에서 읽어요 |
-
-## 이런 데 써요
-
-x402로 값을 받는 서비스라면 가입이나 API 키 없이 AI가 요청할 때마다 결제하고 결과를 받아와요. 아래 서비스는 예시예요. 가격과 네트워크, 주소는 서비스마다 다르고 바뀔 수 있으니 각 서비스 문서를 확인하세요. Base 메인넷 USDC를 받는 곳이 많아요.
-
-- 자료 찾기: [Exa](https://exa.ai/docs/reference/x402-guide). AI가 `POST https://api.exa.ai/search`에 `{"query": "…"}`를 보내고, 402가 오면 검색 한 번 값을 승인받아 같은 요청을 다시 보내요.
-- 이미지 만들기: [AiSpace](https://x402.aispace.bot/). 만든 이미지는 `~/Downloads/Kura/`에 저장돼요. 3MB 이하인 PNG, JPEG, GIF, WebP는 AI에게 이미지로도 바로 보여요.
-
-Claude에게는 이렇게 말하면 돼요.
-
-```text
-Exa로 x402 최신 자료 5개 찾아줘
-AiSpace로 바닷가 고양이 그림 만들어줘
-```
-
-체인에 올라갔는지 바로 확인되지 않은 결제는 내역에 '확인 필요'로 남아요. 앱이 체인에서 다시 확인해서 '보냄'이나 '되돌려짐'으로 바꿔요. 되돌려진 결제는 돈이 나가지 않고 수수료만 나가요. AI에게도 이런 결제는 다시 하지 말고 사람에게 알리라고 일러 둬요.
-
-## 안전장치
-
-- 기본은 결제마다 비밀번호예요. 키는 Argon2id와 AES-256-GCM으로 암호화해 두고, 서명할 때만 풀었다가 바로 지워요.
-- 한 번에, 하루에 보낼 수 있는 한도를 정할 수 있어요. 기본은 5 USDC와 20 USDC예요.
-- 헤더의 방패 버튼을 켜면 모든 송금이 바로 막혀요.
-- 자율 결제를 켜면 비밀번호 없이도 나갈 수 있어요. 세션이 잠금 해제돼 있고, 소액 한도 안이고, 신뢰 주소로 가는 결제일 때만이에요. 세션이 열려 있는 동안에는 키가 메모리에 남아요. 같은 곳에 같은 금액을 10분 안에 또 보내려 하면 자율 결제여도 사람에게 물어요.
-- 12단어 하나로 계정을 여러 개 둘 수 있어요. AI는 지금 고른 계정만 쓰고, 계정을 바꾸는 건 사람이 앱에서 해요.
-- 받은 돈, 보낸 돈, 막힌 시도, 서명을 모두 내역에 남겨요. 받은 돈은 앱이 RPC에서 직접 찾고, 처음에는 90일 전까지 거슬러 올라가요. 되돌려지거나 만료돼서 나가지 않은 돈은 같은 날이면 한도로 돌아와요.
-- x402 결제를 실은 재요청은 처음 요청과 같은 method, 헤더, body로 나가요. 결제를 실은 요청이나 method, 헤더, body를 직접 정한 요청은 리다이렉트를 따라가지 않고, 옮겨 간 주소만 알려 줘요.
-
-앱이 스스로 인터넷에 연결하는 곳은 세 군데예요. 잔액을 읽고 입금을 찾고 송금하는 데 쓰는 RPC 서버, AI가 요청한 x402 주소, 그리고 GitHub 업데이트 확인이에요. 업데이트를 확인할 때 GitHub에는 접속 IP와 지금 버전이 남아요. 분석 도구는 없고 사용 기록도 보내지 않아요. 글꼴도 앱에 들어 있어서 인터넷이 없어도 화면은 그대로 떠요.
-
-Kura가 막지 못하는 것은 [SECURITY.md](SECURITY.md)에 적어 뒀어요.
-
-## 업데이트
-
-새 버전이 나오면 앱이 알려 줘요. 설정 → 정보에서 바뀐 내용을 보고 '지금 설치하고 다시 시작'을 누르면 설치돼요. 확인만 자동이고 설치는 늘 직접 눌러야 해요. 받은 파일은 서명이 맞아야만 설치되고, 이 검사는 끌 수 없어요. 확인하는 통신도 원하지 않으면 설정 → 정보 → '시작할 때 확인'을 끄세요. 자세한 내용은 [SECURITY.md](SECURITY.md#업데이트)에 있어요.
-
-## 지우기
-
-앱을 지워도 지갑은 남아요. 키와 설정, 내역은 앱 바깥의 `~/.jigap` 폴더에 있어서, 실수로 앱을 지워도 돈을 잃지 않아요. `brew uninstall --zap`도 이 폴더는 건드리지 않아요.
-
-```bash
-brew uninstall --cask dinggi5/tap/kura
-```
-
-DMG로 설치했다면 응용 프로그램 폴더의 Kura를 휴지통에 버리면 돼요. 나중에 다시 설치하면 이어서 쓸 수 있어요.
-
-지갑까지 지우려면 이 순서대로 하세요.
-
-1. 12단어가 손에 있는지 확인해요. 헤더의 열쇠 버튼에서 다시 볼 수 있어요.
-2. 남은 돈은 다른 지갑으로 옮겨요.
-3. Kura를 종료해요. 켜져 있으면 몇 초마다 `~/.jigap`에 상태를 기록해서 지운 폴더가 다시 생겨요.
-4. Kura를 연결해 둔 AI 앱도 종료해요.
-5. 로그인 시 자동 시작을 켰다면 끄거나, `rm ~/Library/LaunchAgents/Kura.plist`로 지워요. 앱을 휴지통에 버리면 이 파일은 남고, `brew uninstall --cask`로 지우면 같이 지워져요.
-6. `rm -rf ~/.jigap`
-
-12단어 없이 마지막 단계를 하면 그 지갑의 돈은 누구도 되찾을 수 없어요.
-
-## 터미널에서 쓰기
-
-같은 지갑을 `kura` 명령으로도 쓸 수 있어요. 앱 안에 들어 있으니 링크만 걸면 돼요.
+터미널에서도 앱에 동봉된 `kura` CLI를 심링크해 같은 지갑을 조회·요청할 수 있습니다(`kura status`, `kura balance`, `kura history`, `kura pay`, `kura fetch`).
 
 ```bash
 sudo mkdir -p /usr/local/bin
@@ -164,18 +98,108 @@ sudo ln -sf /Applications/Kura.app/Contents/MacOS/kura-cli /usr/local/bin/kura
 kura status
 ```
 
-`kura balance`, `kura history --limit 10`, `kura pay <주소> <금액> --token usdc`, `kura fetch <URL>`도 있어요. `pay`와 `fetch`는 터미널에서 비밀번호를 받지 않아요. Kura 앱이 켜져 있어야 하고, 승인은 앱 창에서 해요.
+#### 삭제 · 데이터 지우기
 
-## 언어
+앱만 삭제(`brew uninstall --cask dinggi5/tap/kura` 또는 응용 프로그램 폴더에서 휴지통으로 이동)해도 `~/.jigap` 지갑 데이터는 안전하게 남습니다. 지갑 데이터까지 완전히 삭제하려면 **12단어 복구 문구가 손에 있는지 확인**하고 남은 자금을 옮긴 뒤, Kura와 연결된 AI 앱을 종료하고 자동 시작(`~/Library/LaunchAgents/Kura.plist`)을 해제한 다음 `rm -rf ~/.jigap`을 실행하세요. 12단어 없이 `~/.jigap`을 지우면 자금을 되찾을 수 없습니다.
 
-앱과 `kura` 명령은 한국어와 영어로 쓸 수 있어요. 설정 → 앱 → 언어에서 고르고, 고르지 않으면 macOS 언어를 따라가요. 명령 한 번만 영어로 보려면 앞에 `KURA_LANG=en`을 붙이세요.
+<br />
 
-MCP 도구 설명은 모델이 읽는 글이라 영어로만 써 뒀어요. Claude는 그래도 사용자의 언어로 답해요.
+### AI 에이전트 연결
 
-## 라이선스
+앱 상단 배지 또는 설정에서 원클릭으로 연결할 수 있으며, 수동 등록도 지원합니다.
 
-[MIT](LICENSE)예요. 키와 돈을 다루는 코드라 누구나 읽고 확인하고 고쳐 쓸 수 있게 열어 뒀어요.
+- **Claude 데스크톱**: [Releases](https://github.com/dinggi5/kura/releases/latest)의 `kura-<버전>.mcpb`를 더블클릭하면 Claude가 확장 설치 확인 창을 띄우며, 승인하면 설치됩니다. 이 확장에는 별도의 Mach-O 바이너리가 없으며, 설치된 `Kura.app`의 Developer ID 서명을 검증한 뒤 내부 `kura-mcp`를 실행하는 셸 런처만 담겨 있습니다.
+- **Claude Code**:
+  ```bash
+  claude mcp add --scope user kura -- /Applications/Kura.app/Contents/MacOS/kura-mcp
+  ```
+- **기타 MCP 앱**:
+  ```json
+  {
+    "mcpServers": {
+      "kura": {
+        "command": "/Applications/Kura.app/Contents/MacOS/kura-mcp"
+      }
+    }
+  }
+  ```
 
-취약점을 찾았다면 이슈 대신 [SECURITY.md](SECURITY.md)의 비공개 경로로 알려 주세요.
+<br />
 
-앱에 들어 있는 [Pretendard](https://github.com/orioncactus/pretendard) 글꼴은 SIL Open Font License 1.1을 따라요. [전문](public/fonts/LICENSE-Pretendard.txt)
+### Tools
+
+AI 에이전트가 호출할 수 있는 MCP 도구 7종입니다. 읽기 전용 도구는 자금을 움직이지 않으며 별도 승인 없이 동작합니다.
+
+| 도구 | 하는 일 |
+| :--- | :--- |
+| `get_wallet_status` | 지갑 잠금 상태, 활성 네트워크 및 주소를 조회합니다 |
+| `get_balances` | 현재 계정의 USDC 및 가스 잔액을 조회합니다 |
+| `get_history` | 결제·송금·차단 내역을 조회합니다 |
+| `request_payment` | 지정 주소로 송금을 요청합니다(앱 승인 필요) |
+| `x402_fetch` | 유료 URL·API를 호출하고 402 응답 시 결제를 요청합니다(GET·POST JSON 및 이미지 등 파일 저장 지원) |
+| `x402_resubmit` | 지갑이 직접 체인에 제출한 `x402` 결제의 증명을 재전송해 결과를 받습니다(현재 Arc 직접 제출 경로 전용 · 중복 결제 없음 · 증명 7일 보관) |
+| `lookup_agent` | 온체인 ERC-8004 에이전트 등록 정보를 조회합니다 |
+
+예시로 [Exa](https://exa.ai/docs/reference/x402-guide) 검색이나 [AiSpace](https://x402.aispace.bot/) 이미지 생성 같은 Base `x402` 서비스를 가입·API 키 없이 건당 결제해 쓸 수 있습니다(이미지 결과는 `~/Downloads/Kura/`에 저장).
+
+<br />
+
+### 핵심 보안 요약
+
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="190" nowrap>방어 계층</th>
+      <th align="left">핵심 장치</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td nowrap><strong>프로세스 · 키 분리</strong></td>
+      <td><code>kura-mcp</code> · <code>kura-cli</code>는 키와 비밀번호에 접근하지 못하며, 개인키는 Argon2id + AES-256-GCM으로 암호화합니다. 기본 모드에서는 서명 시점에만 복호화 후 즉시 지우고, 자율 결제 세션이 열려 있는 동안에는 복호화한 복구 문구를 앱 메모리에 보관합니다</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>한도 · 긴급 잠금</strong></td>
+      <td>결제당(기본 5 USDC)·일일(기본 20 USDC) 한도 강제, 헤더 방패 버튼 즉시 송금 차단, 되돌려지거나 만료된 거래의 당일 한도 자동 복원</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>자율 결제 · 재요청 가드</strong></td>
+      <td>기본값은 결제마다 비밀번호 승인입니다. 자율 결제를 켜고 세션을 잠금 해제하면 설정한 소액 한도 안에서 자동 승인하며, 신뢰 주소 제한은 기본으로 켜져 있고 설정에서 끌 수 있습니다. 10분 내 동일 대상·동일 금액 반복은 사람에게 재확인하고, 결제 헤더가 실린 재요청은 리다이렉트를 전면 차단합니다</td>
+    </tr>
+    <tr>
+      <td nowrap><strong>배포 · 업데이트 무결성</strong></td>
+      <td>Apple Developer ID 서명·공증 배포, 내장 minisign 공개키 서명 검증을 끌 수 없는 인앱 업데이트(자동 설치 금지 · 승인 대기 중 설치 차단)</td>
+    </tr>
+  </tbody>
+</table>
+
+> 위협 모델과 남아 있는 한계: [**SECURITY.md**](SECURITY.md) · [**보안 모델 (Wiki)**](https://github.com/dinggi5/kura/wiki/Security-Model)
+
+<br />
+
+### 개발 및 검증
+
+```bash
+npm ci
+npm run sidecars
+npm run tauri dev
+
+# 저장소 전체 검사 (문서 · tsc · Rust clippy -D warnings · 전체 단위 테스트)
+npm run check
+```
+
+> 소스 빌드 · 배포 · 향후 계획: [**CONTRIBUTING.md**](CONTRIBUTING.md) · [**개발 · CI · 배포 (Wiki)**](https://github.com/dinggi5/kura/wiki/Build-and-Release) · [**로드맵 (Wiki)**](https://github.com/dinggi5/kura/wiki/Roadmap)
+
+<br />
+
+### 라이선스 및 정책
+
+[MIT](LICENSE) · [보안 정책](SECURITY.md) · [개인정보 처리방침](https://dinggi5.github.io/kura/privacy/) · [Pretendard OFL 1.1](public/fonts/LICENSE-Pretendard.txt)
+
+<br />
+
+<p align="center">
+  <a href="https://github.com/dinggi5/kura/releases/latest"><img src=".github/readme/btn-macos.svg" height="44" alt="macOS 받기" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki"><img src=".github/readme/btn-wiki.svg" height="44" alt="공식 위키" /></a>&nbsp;
+  <a href="https://github.com/dinggi5/kura/wiki/Roadmap"><img src=".github/readme/btn-roadmap.svg" height="44" alt="로드맵 보기" /></a>
+</p>

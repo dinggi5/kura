@@ -12,7 +12,10 @@
     "preview": "vite preview",
     "sidecars": "bash scripts/build-sidecars.sh",
     "mcpb": "bash scripts/build-mcpb.sh",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "lint": "node scripts/check.mjs --lint",
+    "test": "node scripts/check.mjs --test",
+    "check": "node scripts/check.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

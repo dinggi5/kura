@@ -11,11 +11,12 @@ English below: [English](#english)
 ```bash
 git clone https://github.com/dinggi5/kura.git
 cd kura
+# 배포본 소스를 그대로 재현할 때만 릴리스 태그로 이동하세요 (PR·개발 작업은 최신 main 사용)
 git checkout v0.5.2   # Releases 의 최신 버전으로 바꾸세요
 npm ci
 ```
 
-버전은 [Releases](https://github.com/dinggi5/kura/releases/latest)에 나온 최신 버전을 넣으세요. 릴리스 태그는 배포한 앱을 빌드한 커밋에 찍혀 있어서, 배포된 앱과 같은 소스를 받을 수 있어요. 개발 중인 최신 코드를 보려면 이 줄을 빼세요. `npm ci`는 `package-lock.json`에 적힌 버전 그대로 설치해요.
+배포된 앱과 같은 소스를 재현할 때는 [Releases](https://github.com/dinggi5/kura/releases/latest)에 나온 최신 버전을 넣으세요. 릴리스 태그는 배포한 앱을 빌드한 커밋에 찍혀 있습니다. **PR이나 기능 개발을 할 때는 태그 checkout 없이 최신 `main` 브랜치를 사용하세요**(최신 검사 스크립트 `npm run check`는 `main`에 있습니다). `npm ci`는 `package-lock.json`에 적힌 버전 그대로 설치해요.
 
 개발 모드로 실행하려면:
 
@@ -33,9 +34,9 @@ open /Applications/Kura.app
 
 ## MCP를 붙여서 개발하기
 
-저장소 루트의 [`.mcp.json`](.mcp.json)이 [`mcpb/server/kura-mcp`](mcpb/server/kura-mcp)를 가리켜요. 이 폴더에서 `claude`를 실행하면 처음에 이 서버를 쓸지 묻는데, 승인하면 붙어요. 이 파일은 설치된 Kura.app의 서명을 확인하고 그 안의 MCP 서버를 실행하는 런처라서, 앱만 설치돼 있으면 빌드 없이 바로 쓸 수 있어요. 배포되는 확장도 같은 파일을 써요.
+저장소 루트의 [`.mcp.json`](.mcp.json)이 [`mcpb/server/kura-mcp`](mcpb/server/kura-mcp)를 가리켜요. 이 폴더에서 `claude`를 실행하면 처음에 이 서버를 쓸지 묻는데, 승인하면 붙어요. 이 파일은 설치된 `Kura.app`의 Apple Developer ID 서명을 확인하고 그 안의 MCP 서버를 실행하는 런처라서, **공식 서명된 배포본 `Kura.app`** 이 설치돼 있을 때만 빌드 없이 바로 쓸 수 있어요. 위에서 `--no-sign`으로 직접 빌드한 앱은 Developer ID 서명이 없어 이 런처를 통과하지 못해요.
 
-`kura-mcp` 소스를 고치는 중이라면 설치된 앱에는 그 변경이 없어요. 그동안은 `.mcp.json`을 이렇게 바꿔 쓰세요.
+`--no-sign` 빌드 앱과 함께 개발하거나 `kura-mcp` 소스를 고치는 중이라면 `.mcp.json`을 아래처럼 바꿔 쓰세요.
 
 ```json
 { "mcpServers": { "kura": { "command": "cargo", "args": ["run", "--quiet", "--manifest-path", "./kura-mcp/Cargo.toml"] } } }
@@ -53,15 +54,26 @@ cargo run --manifest-path ./kura-mcp/Cargo.toml --bin kura -- pay <주소> <금�
 cargo run --manifest-path ./kura-mcp/Cargo.toml --bin kura -- fetch <URL>
 ```
 
-## 테스트
+## 테스트 및 전체 검사
+
+PR 전에 아래 한 줄 검사를 통과시켜 주세요. PR에서도 같은 검사가 자동으로 실행됩니다.
 
 ```bash
-(cd src-tauri && cargo test)
-(cd kura-mcp && cargo test)
+npm run check
+```
+
+핵심 문서 링크·앵커·마크다운, 프런트엔드 빌드(`tsc` · `vite build`), 사이드카·`.mcpb` 패키징, `kura-mcp`와 `src-tauri`의 `clippy --locked -D warnings` 및 전체 단위 테스트를 한 번에 확인합니다. 결제 코어(서명·한도·송금·정산)를 고쳤다면 PR 설명 첫 줄에 **«결제 코어 변경»** 이라고 적어 주세요. 시드·비밀번호·키 파일은 절대 커밋하지 마세요.
+
+개별 실행이 필요하면(신규 체크아웃에서는 `src-tauri` 테스트 전 `npm run sidecars`가 먼저 필요합니다):
+
+```bash
+npm run sidecars
+(cd src-tauri && cargo test --locked)
+(cd kura-mcp && cargo test --locked)
 npx tsc --noEmit && npx vite build
 ```
 
-순서대로 지갑 코어(암호화, 한도, 송금), MCP와 CLI, 화면이에요.
+순서대로 지갑 코어(암호화, 한도, 송금), MCP와 CLI, 화면이에요. 상세 구조는 [공식 위키](https://github.com/dinggi5/kura/wiki/Architecture)를 참고해 주세요.
 
 ## 구조
 
@@ -94,11 +106,12 @@ You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20.19+ or 2
 ```bash
 git clone https://github.com/dinggi5/kura.git
 cd kura
+# Only check out a release tag to reproduce a published build; use `main` for PRs and `npm run check`
 git checkout v0.5.2   # replace with the latest version on Releases
 npm ci
 ```
 
-Use the latest version shown on [Releases](https://github.com/dinggi5/kura/releases/latest). Release tags sit on the commit each release was built from, so you get the same source as the released app. Leave the line out for the latest development code. `npm ci` installs exactly the versions in `package-lock.json`.
+Use the latest version shown on [Releases](https://github.com/dinggi5/kura/releases/latest) to reproduce a published build. Release tags sit on the commit each release was built from, so you get the same source as the released app. For development or PRs, stay on `main` (which includes `npm run check`). `npm ci` installs exactly the versions in `package-lock.json`.
 
 Run in development mode with `npm run tauri dev`, or build and install the app:
 
@@ -110,9 +123,9 @@ open /Applications/Kura.app
 
 ### Working with MCP
 
-The repo's [`.mcp.json`](.mcp.json) points at [`mcpb/server/kura-mcp`](mcpb/server/kura-mcp). Run `claude` in this folder and approve the server when asked. That file is a launcher that checks the installed Kura.app's signature and runs the MCP server inside it, so with the app installed it works without a build. The released extension uses the same file.
+The repo's [`.mcp.json`](.mcp.json) points at [`mcpb/server/kura-mcp`](mcpb/server/kura-mcp). Run `claude` in this folder and approve the server when asked. That launcher verifies the Apple Developer ID signature of the installed `Kura.app` before running the embedded MCP server, so it only works with an **officially signed release of `Kura.app`** — an unsigned `--no-sign` local build will not pass its signature check.
 
-If you're changing `kura-mcp` itself, the installed app doesn't have your changes. Use this `.mcp.json` while you work:
+When developing against a `--no-sign` build or editing `kura-mcp` itself, point `.mcp.json` at Cargo instead:
 
 ```json
 { "mcpServers": { "kura": { "command": "cargo", "args": ["run", "--quiet", "--manifest-path", "./kura-mcp/Cargo.toml"] } } }
@@ -124,15 +137,24 @@ With an empty `target/`, the first build can take over 30 seconds and the AI app
 
 Same commands as above: `cargo run --manifest-path ./kura-mcp/Cargo.toml --bin kura -- <status|balance|history|pay|fetch>`.
 
-### Tests
+### Tests & Checks
+
+Run the full repository check before opening a PR (the same command runs in CI):
 
 ```bash
-(cd src-tauri && cargo test)
-(cd kura-mcp && cargo test)
+npm run check
+```
+
+This runs document link/anchor/Markdown checks, `npm run build` (`tsc` + `vite build`), sidecar and `.mcpb` packaging, and `cargo clippy --locked --all-targets -- -D warnings` plus all unit tests for `kura-mcp` and `src-tauri`. If your PR modifies the payment core (signing, limits, transfers, or settlement), note **«결제 코어 변경»** (or **Payment core change**) on the first line of the PR description. Never commit seeds, passwords, or key files. For individual commands (run `npm run sidecars` first on a fresh checkout):
+
+```bash
+npm run sidecars
+(cd src-tauri && cargo test --locked)
+(cd kura-mcp && cargo test --locked)
 npx tsc --noEmit && npx vite build
 ```
 
-These cover the wallet core (encryption, limits, transfers), the MCP and CLI adapters, and the frontend.
+These cover the wallet core (encryption, limits, transfers), the MCP and CLI adapters, and the frontend. See the [Official Wiki](https://github.com/dinggi5/kura/wiki/Architecture) for detailed architecture docs.
 
 ### Structure
 
