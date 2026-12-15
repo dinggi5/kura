@@ -78,12 +78,6 @@ pub(super) fn challenge(required: &Value) -> String {
 
 impl Contract {
     pub fn new(chain: ChainConfig, version: u8, url: &str) -> Self {
-        let required = requirement(chain, version, url);
-        let (header, response) = match version {
-            1 => ("X-PAYMENT", "X-PAYMENT-RESPONSE"),
-            2 => ("PAYMENT-SIGNATURE", "PAYMENT-RESPONSE"),
-            _ => unreachable!(),
-        };
         let signer = PrivateKeySigner::random();
         let signed_at = crate::payment::now_secs();
         let order = TransferWithAuthorization {
@@ -109,12 +103,28 @@ impl Contract {
                 "nonce": order.nonce.to_string()
             }
         });
+        Self::from_payload(chain, version, url, payload, signer.address(), signed_at)
+    }
+
+    fn from_payload(
+        chain: ChainConfig,
+        version: u8,
+        url: &str,
+        payload: Value,
+        signer: Address,
+        signed_at: u64,
+    ) -> Self {
+        let (header, response) = match version {
+            1 => ("X-PAYMENT", "X-PAYMENT-RESPONSE"),
+            2 => ("PAYMENT-SIGNATURE", "PAYMENT-RESPONSE"),
+            _ => unreachable!(),
+        };
         Self {
-            required,
+            required: requirement(chain, version, url),
             payload,
             header,
             response,
-            signer: signer.address(),
+            signer,
             chain_id: chain.chain_id,
             signed_at,
         }
@@ -176,6 +186,36 @@ impl Contract {
             sig.recover_address_from_prehash(&hash).unwrap(),
             self.signer
         );
+    }
+}
+
+#[test]
+fn shared_gui_payments_match_both_wire_formats() {
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../packages/kura-shared/fixtures/x402_contract.json"
+    ))
+    .unwrap();
+    let signer = address!("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266");
+    let signed_at = contract["signedAt"].as_u64().unwrap();
+    for chain in [BASE_SEPOLIA, BASE_MAINNET] {
+        let payload = &contract["payments"][chain.chain_id.to_string()];
+        let payment: x402::X402Payment = serde_json::from_value(payload.clone()).unwrap();
+        for version in [1, 2] {
+            let case = Contract::from_payload(
+                chain,
+                version,
+                "https://example.com",
+                payload.clone(),
+                signer,
+                signed_at,
+            );
+            let required = parse(&case.required);
+            let req = x402::pick_requirement_for(&required, &chain).unwrap();
+            let sub = required.build_submission(&req, &payment).unwrap();
+            assert_eq!(sub.header_name, case.header);
+            assert_eq!(sub.response_header, case.response);
+            case.verify(&sub.value);
+        }
     }
 }
 

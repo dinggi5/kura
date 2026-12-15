@@ -60,7 +60,7 @@ async fn sign_authorization(
     signer: &PrivateKeySigner,
     to: Address,
     value: U256,
-    valid_secs: u64,
+    signed_at: u64,
     nonce: B256,
 ) -> Result<X402Payment, String> {
     use alloy::signers::Signer;
@@ -75,7 +75,7 @@ async fn sign_authorization(
     };
 
     let valid_after = U256::ZERO;
-    let valid_before = U256::from(now_secs().saturating_add(valid_secs));
+    let valid_before = U256::from(signed_at.saturating_add(DEFAULT_VALID_SECS));
 
     let auth = TransferWithAuthorization {
         from: signer.address(),
@@ -201,8 +201,8 @@ pub(crate) async fn do_sign_x402(
         log_attempt("USDC", to, amt, "blocked", &e);
         return Err(e);
     }
-    let valid = DEFAULT_VALID_SECS;
-    let payment = match sign_authorization(signer, to_addr, value, valid, random_nonce()).await {
+    let payment = match sign_authorization(signer, to_addr, value, now_secs(), random_nonce()).await
+    {
         Ok(p) => p,
         Err(e) => {
             refund_reservation(&reservation).await;
@@ -244,6 +244,39 @@ mod tests {
     use alloy::primitives::address;
     use alloy::providers::ProviderBuilder;
 
+    fn test_signer() -> PrivateKeySigner {
+        "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+            .parse()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn gui_payments_match_shared_x402_contract() {
+        use crate::chain::{with_pinned_chain, BASE_MAINNET, BASE_SEPOLIA};
+        use serde_json::json;
+
+        let signer = test_signer();
+        let to = address!("0x209693Bc6afc0C5328bA36FaF03C514EF312287C");
+        let signed_at = 1_700_000_000;
+        let nonce = B256::repeat_byte(0x42);
+        let mut contract = json!({"signedAt": signed_at, "payments": {}});
+        for chain in [BASE_SEPOLIA, BASE_MAINNET] {
+            let payment = with_pinned_chain(
+                chain.chain_id,
+                sign_authorization(&signer, to, U256::from(1_234_567), signed_at, nonce),
+            )
+            .await
+            .unwrap();
+            contract["payments"][chain.chain_id.to_string()] =
+                serde_json::to_value(payment).unwrap();
+        }
+        let expected: serde_json::Value = serde_json::from_str(include_str!(
+            "../../packages/kura-shared/fixtures/x402_contract.json"
+        ))
+        .unwrap();
+        assert_eq!(contract, expected);
+    }
+
     // TransferWithAuthorization의 EIP-712 타입해시가 EIP-3009 표준과 일치하는지 검증한다.
     #[test]
     fn x402_eip3009_type_hash_matches_standard() {
@@ -259,13 +292,10 @@ mod tests {
     async fn x402_signature_recovers_to_signer() {
         use alloy::sol_types::{eip712_domain, SolStruct};
 
-        let signer: PrivateKeySigner =
-            "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
-                .parse()
-                .unwrap();
+        let signer = test_signer();
         let to = address!("0x209693Bc6afc0C5328bA36FaF03C514EF312287C");
         let value = U256::from(10_000u64);
-        let payment = sign_authorization(&signer, to, value, 600, random_nonce())
+        let payment = sign_authorization(&signer, to, value, now_secs(), random_nonce())
             .await
             .unwrap();
 
