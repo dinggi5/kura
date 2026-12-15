@@ -37,6 +37,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
+            packages/kura-shared
             kura-mcp
             src-tauri
 

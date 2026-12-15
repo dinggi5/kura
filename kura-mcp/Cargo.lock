@@ -2352,12 +2352,21 @@ dependencies = [
  "anyhow",
  "base64",
  "dirs",
+ "kura-shared",
  "reqwest 0.12.28",
  "rmcp",
  "schemars 1.2.1",
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "kura-shared"
+version = "0.5.2"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

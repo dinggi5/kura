@@ -1,5 +1,5 @@
 // MCP 측 EVM 체인 설정(잔액 조회·x402 검증·익스플로러 링크).
-// 활성 체인 판정과 파일 이름 규칙은 GUI와 `shared/policy.rs`를 공유한다.
+// 활성 체인 판정과 파일 이름 규칙은 GUI와 `kura-shared` 크레이트를 공유한다.
 
 use alloy::primitives::{address, Address};
 

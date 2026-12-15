@@ -1,0 +1,215 @@
+// 거래 내역·입금 기록 데이터 형식 및 에러 문자열 URL 마스킹 규칙.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+// --- 거래 내역 ---
+
+/// 송금 시도 1건의 감사 로그(GUI가 기록, MCP·CLI가 읽기). 하위 호환을 위해 신규 필드는 `#[serde(default)]`를 붙인다.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct HistoryEntry {
+    /// 유닉스 초.
+    pub ts: u64,
+    /// "ETH" | "USDC".
+    pub token: String,
+    /// 받는 주소(입금 항목에서는 보낸 주소).
+    pub to: String,
+    /// 십진수 금액 문자열.
+    pub amount: String,
+    /// 상태 값:
+    /// - `"sent"` | `"settled"` | `"received"`: 온체인 반영 완료
+    /// - `"signed"`: x402 서명 완료, 정산 대기
+    /// - `"blocked"` | `"failed"` | `"settle_failed"`: 차단·실패
+    /// - `"unknown"`: 제출·정산 결과 미확인(한도 미환불)
+    /// - `"reverted"` | `"expired"`: 온체인 미반영 확정(한도 환불 검토 대상)
+    pub status: String,
+    /// 상태별 부가 값: `sent`·`unknown`·`reverted`·`received`=tx 해시, `blocked`·`failed`=사유, `signed`·`settled`·`expired`=인가 nonce.
+    pub detail: String,
+    /// x402 정산 tx 해시(정산 전에는 빈 문자열).
+    #[serde(default)]
+    pub settle_tx: String,
+    /// 항목 고유 ID. 같은 초·금액·사유인 두 기록이 아카이브 중복 검사에서 합쳐지지 않게 구분한다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    /// 보낸 계정 주소(소유자 식별). 시드 교체 후 다른 지갑 기록이 섞이지 않도록 항목마다 기록한다.
+    /// 구버전 기록(빈 값)은 소유자 필터를 통과한다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
+    /// 온체인 영수증 또는 `authorizationState`로 최종 상태가 확정되었는지 여부.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checked: bool,
+    /// 한도를 예약한 UTC 일 번호. 온체인 미반영 확정 시 이 날의 사용액만 환불한다.
+    /// 0(구버전·예약 없음)이면 기록 시각 기준으로 추정한다.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub reserved_day: u64,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+/// 항목이 `owner` 소유인지 판별한다(항목의 `from` 또는 `owner`가 비어 있으면 참).
+pub fn history_owned_by(e: &HistoryEntry, owner: &str) -> bool {
+    e.from.is_empty() || owner.is_empty() || e.from.eq_ignore_ascii_case(owner)
+}
+
+/// 본 내역 파일이 유지하는 최신 기록 상한. 초과분은 보관 파일로 이동한다.
+pub const HISTORY_HOT_CAP: usize = 200;
+
+/// 보관 파일 경로(`history*.json` → `history*.archive.jsonl`, 오래된 순 1줄 1건 추가).
+pub fn history_archive_path(hot: &Path) -> PathBuf {
+    hot.with_extension("archive.jsonl")
+}
+
+/// 보관 파일의 기록을 최신순으로 읽는다. 없거나 손상된 줄은 건너뛴다.
+/// 쓰기 중단으로 멀티바이트 UTF-8이 잘린 줄이 있어도 나머지 기록이 읽히도록 바이트 단위로 읽어 손실 디코드한다.
+pub fn read_history_archive(path: &Path) -> Vec<HistoryEntry> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let raw = String::from_utf8_lossy(&bytes);
+    let mut list: Vec<HistoryEntry> = raw
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    list.reverse();
+    list
+}
+
+/// 보낸 기록 중 최신 `want`건을 최신순으로 읽는다(본 파일이 부족할 때만 보관 파일을 연다).
+/// `owner`가 비어 있지 않으면 다른 소유자 기록을 제외한다.
+pub fn read_sent_history(hot: &Path, want: usize, owner: &str) -> Vec<HistoryEntry> {
+    let mut list: Vec<HistoryEntry> = std::fs::read_to_string(hot)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<HistoryEntry>>(&s).ok())
+        .unwrap_or_default();
+    list.retain(|e| history_owned_by(e, owner));
+    if list.len() < want {
+        list.extend(
+            read_history_archive(&history_archive_path(hot))
+                .into_iter()
+                .filter(|e| history_owned_by(e, owner)),
+        );
+    }
+    list.truncate(want);
+    list
+}
+
+// --- 입금 기록 ---
+
+/// 온체인에서 탐지한 입금 1건(GUI가 기록, GUI·MCP·CLI가 읽기).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Deposit {
+    /// 블록 시각(유닉스 초).
+    pub ts: u64,
+    /// "USDC" | "ETH".
+    pub token: String,
+    /// 보낸 주소(컨트랙트 내부 전송 등 불명 시 빈 문자열).
+    pub from: String,
+    /// 십진수 금액(끝의 0 제거).
+    pub amount: String,
+    /// 트랜잭션 해시(내부 전송 등 불명 시 빈 문자열).
+    pub tx: String,
+    pub block: u64,
+    /// 중복 방지 키(`tx:로그번호`, `eth:tx`, `eth-int:블록`).
+    pub key: String,
+}
+
+/// 입금 기록 파일. 시드 교체 후 다른 지갑의 입금이 섞이지 않도록 소유자 주소를 함께 저장한다.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DepositLog {
+    pub address: String,
+    /// 최신순.
+    pub items: Vec<Deposit>,
+}
+
+/// 입금 기록 파일을 읽는다. 파일 없음은 `Ok(None)`, 읽기·파싱 실패는 `Err`로 구분한다.
+/// 손상된 파일을 빈 목록으로 덮어쓰면 이미 스캔 커서가 지난 과거 입금이 영구 유실되기 때문이다.
+pub fn read_deposit_log(path: &Path) -> Result<Option<DepositLog>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(s) => serde_json::from_str(&s)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// 지정 주소의 입금 목록을 최신순으로 읽는다. 소유자가 다르거나 못 읽으면 빈 목록.
+pub fn deposits_of(path: &Path, address: &str) -> Vec<Deposit> {
+    match read_deposit_log(path) {
+        Ok(Some(log)) if log.address.eq_ignore_ascii_case(address) => log.items,
+        _ => Vec::new(),
+    }
+}
+
+/// 입금 1건을 `status = "received"` 내역 항목으로 변환한다(history 파일에는 쓰지 않는다).
+pub fn deposit_as_history(d: &Deposit) -> HistoryEntry {
+    HistoryEntry {
+        ts: d.ts,
+        token: d.token.clone(),
+        to: d.from.clone(),
+        amount: d.amount.clone(),
+        status: "received".into(),
+        detail: d.tx.clone(),
+        ..Default::default()
+    }
+}
+
+/// 보낸 기록과 입금을 시각 최신순으로 안정 정렬해 합친다.
+pub fn merge_received(mut list: Vec<HistoryEntry>, deposits: &[Deposit]) -> Vec<HistoryEntry> {
+    list.extend(deposits.iter().map(deposit_as_history));
+    list.sort_by_key(|e| std::cmp::Reverse(e.ts));
+    list
+}
+
+// --- URL 마스킹 ---
+
+/// 에러·로그 문자열의 URL을 `[RPC]`로 치환해 경로·쿼리의 RPC API 키 노출을 막는다.
+/// 설정과 무관하게 문자열 내 모든 URL 스킴을 가려 설정 변경·대소문자·ws/wss 변형에도 누수를 방지한다.
+pub fn redact_urls(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+    while let Some(rel) = input[cursor..].find("://") {
+        let sep = cursor + rel;
+        if let Some(start) = scheme_start(input, cursor, sep) {
+            out.push_str(&input[cursor..start]);
+            // 공백·제어문자·구분자(", <, >, `)에서 URL 토큰을 끝낸다.
+            // `)`, `,`, `'`는 URL sub-delim이므로 키 누수 방지를 위해 종료자로 쓰지 않는다.
+            let token = &input[start..];
+            let end = token
+                .find(|c: char| {
+                    c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '`')
+                })
+                .unwrap_or(token.len());
+            out.push_str("[RPC]");
+            cursor = start + end;
+        } else {
+            // 유효 scheme이 없으면 그대로 두고 뒤를 이어 스캔한다.
+            out.push_str(&input[cursor..sep + 3]);
+            cursor = sep + 3;
+        }
+    }
+    out.push_str(&input[cursor..]);
+    out
+}
+
+/// `sep`(:// 위치) 앞에서 RFC 3986 scheme 시작 인덱스를 찾는다(`min` 미만 침범 방지).
+fn scheme_start(s: &str, min: usize, sep: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut start = sep;
+    while start > min {
+        let c = bytes[start - 1];
+        if c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.') {
+            start -= 1;
+        } else {
+            break;
+        }
+    }
+    // 최소 1글자이며 첫 글자는 영문자여야 한다.
+    if start < sep && bytes[start].is_ascii_alphabetic() {
+        Some(start)
+    } else {
+        None
+    }
+}

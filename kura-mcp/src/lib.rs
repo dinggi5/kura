@@ -7,8 +7,7 @@ pub mod fetch;
 pub mod flow;
 pub mod i18n;
 pub mod payment;
-/// ~/.jigap 파일 해석과 공용 규칙의 정본(GUI와 같은 소스 파일을 `#[path]`로 공유한다).
-#[path = "../../shared/policy.rs"]
-pub mod policy;
+/// ~/.jigap 파일 해석과 공용 규칙의 정본(공유 크레이트 `kura-shared`).
+pub use kura_shared as policy;
 pub mod wallet;
 pub mod x402;

@@ -532,7 +532,7 @@ impl Drop for CancelOnDrop<'_> {
 
 /// 결제 결과를 `timeout`까지 폴링한다. 결과 수신 시 `Some`, 시도 기록상 미진행 타임아웃 시 `None`.
 ///
-/// 타임아웃 시 경합 규약(`shared/policy.rs`):
+/// 타임아웃 시 경합 규약(`kura-shared`):
 /// 1) 요청 파일 회수를 먼저 시도하고,
 /// 2) GUI의 시도 기록을 확인해 진행 중(`sending`)이면 `LATE_SEND_WAIT`까지 추가 대기 후
 ///    완료 결과 또는 `status = "unknown"`을 반환한다.

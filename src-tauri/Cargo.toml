@@ -24,6 +24,7 @@ tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-ap
 tauri-plugin-opener = "2"
 # 로그인 시 자동 시작 (상시 구동)
 tauri-plugin-autostart = "2"
+kura-shared = { path = "../packages/kura-shared" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 alloy = { version = "2.0.5", features = [

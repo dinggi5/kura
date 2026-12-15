@@ -3651,6 +3651,7 @@ dependencies = [
  "argon2",
  "base64 0.22.1",
  "dirs 6.0.0",
+ "kura-shared",
  "libc",
  "rand 0.8.6",
  "serde",
@@ -3662,6 +3663,14 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "kura-shared"
+version = "0.5.2"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

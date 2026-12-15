@@ -12,9 +12,8 @@ mod ipc;
 mod limits;
 mod lock;
 mod notify;
-/// ~/.jigap 파일 해석 규칙 정본(MCP 사이드카와 동일 소스를 공유한다).
-#[path = "../../shared/policy.rs"]
-mod policy;
+/// ~/.jigap 파일 해석 규칙 정본(공유 크레이트 `kura-shared`).
+pub(crate) use kura_shared as policy;
 mod session;
 mod settings;
 mod store;

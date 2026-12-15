@@ -57,7 +57,7 @@ pub(crate) struct WalletInfo {
     address: String,
 }
 
-/// HD 파생 계정 정보(MCP 와 동일한 `shared/policy.rs` 타입).
+/// HD 파생 계정 정보(MCP와 동일한 `kura-shared` 타입).
 pub(crate) use crate::policy::Account;
 
 /// 지갑 파일 상태("encrypted" | "legacy" | "none").

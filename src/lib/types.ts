@@ -63,7 +63,7 @@ export type SpendView = { usdc: string; eth: string };
 /** 체인 ID를 함께 각인한 신뢰 주소 스냅샷(다른 창 네트워크 전환 뒤 오철회 방지). */
 export type TrustedAddrs = { chain_id: number; addrs: string[] };
 
-/** 거래 내역 항목(상태·`detail` 계약의 정본은 `shared/policy.rs`의 `HistoryEntry` 참조). */
+/** 거래 내역 항목(상태·`detail` 계약의 정본은 `packages/kura-shared`의 `HistoryEntry` 참조). */
 export type HistoryEntry = {
   ts: number;
   token: string;
