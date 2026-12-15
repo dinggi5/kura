@@ -1,6 +1,6 @@
 use super::{sample_request, x402, FetchRequest};
 use crate::chain::{ChainConfig, BASE_MAINNET, BASE_SEPOLIA};
-use alloy::primitives::{Address, Signature, B256, U256};
+use alloy::primitives::{address, Address, Signature, U256};
 use alloy::signers::{local::PrivateKeySigner, SignerSync};
 use alloy::sol;
 use alloy::sol_types::{eip712_domain, SolStruct};
@@ -26,7 +26,8 @@ pub(super) struct Contract {
     pub header: &'static str,
     pub response: &'static str,
     pub signer: Address,
-    hash: B256,
+    chain_id: u64,
+    signed_at: u64,
 }
 
 pub(super) fn requirement(chain: ChainConfig, version: u8, url: &str) -> Value {
@@ -38,7 +39,7 @@ pub(super) fn requirement(chain: ChainConfig, version: u8, url: &str) -> Value {
     let mut offer = json!({
         "scheme": "exact", "payTo": PAY_TO, "asset": chain.usdc_address,
         "maxTimeoutSeconds": 60,
-        "extra": {"name": chain.usdc_eip712_name, "version": "2", "tag": "seller"}
+        "extra": {"name": chain.usdc_eip712_name, "version": chain.usdc_eip712_version, "tag": "seller"}
     });
     if version == 1 {
         offer["network"] = json!(v1);
@@ -84,17 +85,18 @@ impl Contract {
             _ => unreachable!(),
         };
         let signer = PrivateKeySigner::random();
+        let signed_at = crate::payment::now_secs();
         let order = TransferWithAuthorization {
             from: signer.address(),
             to: PAY_TO.parse().unwrap(),
             value: U256::from(1_234_567),
-            validAfter: U256::from(1_700_000_000),
-            validBefore: U256::from(1_700_000_060),
+            validAfter: U256::ZERO,
+            validBefore: U256::from(signed_at.saturating_add(600)),
             nonce: alloy::primitives::keccak256(signer.address()),
         };
         let domain = eip712_domain! {
             name: chain.usdc_eip712_name,
-            version: "2",
+            version: chain.usdc_eip712_version,
             chain_id: chain.chain_id,
             verifying_contract: chain.usdc_address,
         };
@@ -102,8 +104,9 @@ impl Contract {
         let payload = json!({
             "signature": signer.sign_hash_sync(&hash).unwrap().to_string(),
             "authorization": {
-                "from": signer.address().to_string(), "to": PAY_TO, "value": "1234567",
-                "validAfter": "1700000000", "validBefore": "1700000060", "nonce": order.nonce
+                "from": order.from.to_string(), "to": order.to.to_string(), "value": order.value.to_string(),
+                "validAfter": order.validAfter.to_string(), "validBefore": order.validBefore.to_string(),
+                "nonce": order.nonce.to_string()
             }
         });
         Self {
@@ -112,7 +115,8 @@ impl Contract {
             header,
             response,
             signer: signer.address(),
-            hash,
+            chain_id: chain.chain_id,
+            signed_at,
         }
     }
 
@@ -125,13 +129,51 @@ impl Contract {
         };
         assert_eq!(header, B64.encode(expected.to_string()));
         let actual: Value = serde_json::from_slice(&B64.decode(header).unwrap()).unwrap();
-        let sig: Signature = actual["payload"]["signature"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        assert_eq!(actual, expected);
+        let payment: x402::X402Payment = serde_json::from_value(actual["payload"].clone()).unwrap();
+        let auth = payment.authorization;
+        assert_eq!(auth.from, self.signer.to_string());
+        assert_eq!(auth.to, PAY_TO);
+        assert_eq!(auth.value, "1234567");
+        assert_eq!(auth.valid_after, "0");
+        assert_eq!(auth.valid_before, (self.signed_at + 600).to_string());
+
+        // MCP 설정이 GUI와 달라지면 검증에 실패하도록 도메인을 독립적으로 고정한다.
+        let (name, asset) = match self.chain_id {
+            84532 => (
+                "USDC",
+                address!("0x036CbD53842c5426634e7929541eC2318f3dCF7e"),
+            ),
+            8453 => (
+                "USD Coin",
+                address!("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"),
+            ),
+            _ => unreachable!(),
+        };
+        assert_eq!(offer["asset"], json!(asset));
+        assert_eq!(offer["extra"]["name"], name);
+        assert_eq!(offer["extra"]["version"], "2");
+        let domain = eip712_domain! {
+            name: name,
+            version: "2",
+            chain_id: self.chain_id,
+            verifying_contract: asset,
+        };
+        let order = TransferWithAuthorization {
+            from: auth.from.parse().unwrap(),
+            to: auth.to.parse().unwrap(),
+            value: auth.value.parse().unwrap(),
+            validAfter: auth.valid_after.parse().unwrap(),
+            validBefore: auth.valid_before.parse().unwrap(),
+            nonce: auth.nonce.parse().unwrap(),
+        };
+        let hash = order.eip712_signing_hash(&domain);
+        let bytes = alloy::hex::decode(payment.signature.strip_prefix("0x").unwrap()).unwrap();
+        assert_eq!(bytes.len(), 65);
+        assert!(matches!(bytes[64], 27 | 28));
+        let sig = Signature::try_from(bytes.as_slice()).unwrap();
         assert_eq!(
-            sig.recover_address_from_prehash(&self.hash).unwrap(),
+            sig.recover_address_from_prehash(&hash).unwrap(),
             self.signer
         );
     }
@@ -141,7 +183,8 @@ impl Contract {
 fn signed_base_requests_match_both_wire_formats() {
     let url = "https://example.com/search?q=1";
     let client = reqwest::Client::new();
-    for chain in [BASE_SEPOLIA, BASE_MAINNET] {
+    for (chain, id) in [(BASE_SEPOLIA, 84532), (BASE_MAINNET, 8453)] {
+        assert_eq!(chain.chain_id, id);
         for version in [1, 2] {
             let case = Contract::new(chain, version, url);
             let required = parse(&case.required);

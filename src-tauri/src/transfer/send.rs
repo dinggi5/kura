@@ -123,7 +123,7 @@ pub(crate) async fn do_send_eth(
     let tx = TransactionRequest::default()
         .with_to(to_addr)
         .with_value(value);
-    let journal = Journal::new("ETH", to, amt, reservation.day);
+    let journal = Journal::new("ETH", to, amt, &reservation);
     let hash = settle_broadcast(
         Box::pin(broadcast(permit, require_session, signer, tx, &journal)).await,
         &journal,
@@ -240,7 +240,7 @@ pub(crate) async fn do_send_usdc(
             }
             .abi_encode(),
         );
-    let journal = Journal::new("USDC", to, amt, reservation.day);
+    let journal = Journal::new("USDC", to, amt, &reservation);
     settle_broadcast(
         Box::pin(broadcast(permit, require_session, signer, tx, &journal)).await,
         &journal,

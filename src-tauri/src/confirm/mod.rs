@@ -301,7 +301,14 @@ async fn refund_pass(
     let mut n = 0;
     for a in accounts {
         for e in crate::history::read_account_history(a.index) {
-            // 송신자를 모르는 구내역은 소유자별 예약에서 차감하지 않는다.
+            // 구버전 사용액은 당일 공통 한도에만 반영되어 소유자별 환불 대상이 아니다.
+            let owner = e
+                .spend_owner
+                .as_deref()
+                .and_then(|raw| crate::policy::WalletOwner::parse(raw).ok());
+            if owner.as_ref() != Some(root_owner) {
+                continue;
+            }
             if e.from.is_empty() || !e.from.eq_ignore_ascii_case(&a.address) {
                 continue;
             }

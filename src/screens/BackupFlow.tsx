@@ -10,7 +10,7 @@ import { SubPageShell } from "@/components/WindowShell";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 
-type BackupStep = "password" | "loading" | "intro" | "words" | "verify";
+type BackupStep = "password" | "loading" | "intro" | "words" | "verify" | "complete";
 type Challenge = { index: number; answer: string; options: string[] };
 
 function shuffle<T>(arr: T[]): T[] {
@@ -73,10 +73,16 @@ export function BackupFlow({
   }, [initialPassword, reveal]);
 
   async function finish() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
     try {
       await invoke("mark_backed_up");
-    } catch {
-      // 플래그 저장에 실패해도 백업 자체는 끝났으므로 완료 처리한다.
+    } catch (e) {
+      setError(String(e));
+      return;
+    } finally {
+      setBusy(false);
     }
     onComplete();
   }
@@ -216,7 +222,7 @@ export function BackupFlow({
             )}
           </p>
 
-          {mode === "onboard" ? (
+          {mode === "onboard" && (
             <button
               type="button"
               onClick={() => {
@@ -227,16 +233,26 @@ export function BackupFlow({
             >
               {t("적었어요, 확인하기", "I wrote them down — check me")}
             </button>
-          ) : (
-            <button type="button" onClick={finish} className={cn(primaryBtn, "mt-5")}>
-              <Check size={15} /> {t("확인했어요", "Done")}
-            </button>
           )}
         </>
       )}
 
       {step === "verify" && challenges && (
-        <BackupQuiz challenges={challenges} onPass={finish} onBack={() => setStep("words")} />
+        <BackupQuiz
+          challenges={challenges}
+          onPass={() => { setStep("complete"); void finish(); }}
+          onBack={() => setStep("words")}
+        />
+      )}
+
+      {(step === "complete" || (mode === "review" && step === "words")) && (
+        <>
+          {error && <p role="alert" className="mt-4 text-sm text-danger font-mono break-all">{error}</p>}
+          <button type="button" onClick={finish} disabled={busy} className={cn(primaryBtn, "mt-5")}>
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+            {busy ? t("저장 중…", "Saving…") : error ? t("다시 시도", "Retry") : t("확인했어요", "Done")}
+          </button>
+        </>
       )}
     </motion.section>
   );
@@ -247,6 +263,7 @@ export function BackupFlow({
         icon={<KeyRound size={isWindow ? 18 : 13} />}
         title={t("시드 백업", "Back up your words")}
         onClose={isWindow ? undefined : onExit}
+        closeDisabled={busy && step === "words"}
       >
         {body}
       </SubPageShell>
@@ -263,6 +280,7 @@ export function BackupFlow({
         <button
           type="button"
           onClick={onExit}
+          disabled={busy && step === "complete"}
           className="text-sm text-ink-500 hover:text-ink-900 transition-colors"
         >
           {t("나중에", "Later")}

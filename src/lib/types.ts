@@ -26,6 +26,7 @@ export type ChainLimits = {
 };
 
 export type Settings = {
+  readonly wallet_owner?: string;
   single_usdc: string;
   daily_usdc: string;
   single_eth: string;
