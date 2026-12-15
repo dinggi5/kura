@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 
 use crate::fetch::{FetchRequest, FetchedBody};
-use crate::x402;
+use crate::x402::{self, SettlementEvidence};
 
 use super::deliver::{deliver, payment_url_ok, seller_settlement_link, Delivery};
 use super::*;
@@ -149,28 +149,19 @@ fn submission() -> x402::Submission {
 /// 판매자 정산 tx는 2xx·성공·유효한 해시 형식일 때만 링크를 생성한다.
 #[test]
 fn seller_settlement_link_only_for_clean_success() {
-    use base64::Engine;
-    let enc = |v: serde_json::Value| {
-        base64::engine::general_purpose::STANDARD.encode(v.to_string())
-    };
-    let h = format!("0x{}", "ab".repeat(32));
-    let ok = enc(serde_json::json!({"success": true, "transaction": h}));
-    let p = "https://basescan.org/tx/";
+    use SettlementEvidence::*;
+    let tx = format!("0x{}", "ab".repeat(32));
+    let prefix = "https://basescan.org/tx/";
     assert_eq!(
-        seller_settlement_link(true, &ok, p),
-        (h.clone(), format!("{p}{h}"))
+        seller_settlement_link(&Verified { tx: tx.clone() }, prefix),
+        (tx.clone(), format!("{prefix}{tx}"))
     );
-    // success 필드 생략 시 성공으로 간주한다.
-    let silent = enc(serde_json::json!({"txHash": h}));
-    assert_eq!(seller_settlement_link(true, &silent, p).0, h);
-    let none = (String::new(), String::new());
-    // 비-2xx·실패·비정상 해시·손상 헤더는 빈 값 반환.
-    assert_eq!(seller_settlement_link(false, &ok, p), none);
-    let failed = enc(serde_json::json!({"success": false, "transaction": h}));
-    assert_eq!(seller_settlement_link(true, &failed, p), none);
-    let odd = enc(serde_json::json!({"success": true, "transaction": "https://evil.example/"}));
-    assert_eq!(seller_settlement_link(true, &odd, p), none);
-    assert_eq!(seller_settlement_link(true, "!!", p), none);
+    for evidence in [Unverified, HttpRejected, Failed { tx }] {
+        assert_eq!(
+            seller_settlement_link(&evidence, prefix),
+            (String::new(), String::new())
+        );
+    }
 }
 
 /// 결제 재요청이 첫 요청과 동일한 method·headers·body를 전송하는지 검증한다.
@@ -207,7 +198,13 @@ async fn paid_retry_repeats_method_headers_and_body() {
     })
     .await
     .unwrap();
-    assert!(matches!(paid, X402Outcome::Paid { ok: true, .. }));
+    assert!(matches!(
+        paid,
+        X402Outcome::Paid {
+            evidence: SettlementEvidence::Unverified,
+            ..
+        }
+    ));
     let retry = rx.recv().unwrap();
 
     assert_eq!(probe.method, "POST");
@@ -254,7 +251,7 @@ async fn paid_retry_does_not_follow_redirects() {
         out,
         X402Outcome::Paid {
             http_status: 302,
-            ok: false,
+            evidence: SettlementEvidence::HttpRejected,
             ..
         }
     ));
@@ -308,10 +305,17 @@ async fn paid_response_cut_short_is_not_plain_success() {
         assert!(body.incomplete);
         assert!(body.text.starts_with("{\"part\":1,"), "{}", body.text);
         assert!(!notice.is_empty());
-        assert_eq!(out.to_json()["notice"], *notice);
-        assert_ne!(out.payment_state(), PAYMENT_NONE);
-        if status.starts_with("502") {
-            assert_eq!(out.payment_state(), PAYMENT_UNKNOWN);
+        let result = out.to_json();
+        assert_eq!(out.payment_state(), PAYMENT_UNKNOWN);
+        if status.starts_with("200") {
+            assert_eq!(result["status"], "settlement_unverified");
+            assert!(result["notice"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{notice}\n")));
+        } else {
+            assert_eq!(result["status"], "settlement_failed");
+            assert_eq!(result["notice"], *notice);
         }
     }
 }
@@ -369,11 +373,15 @@ fn no_content(reason: &str) -> X402Outcome {
     }
 }
 
-fn paid(ok: bool) -> X402Outcome {
+fn paid(evidence: SettlementEvidence) -> X402Outcome {
     X402Outcome::Paid {
         notice: String::new(),
-        http_status: if ok { 200 } else { 402 },
-        ok,
+        http_status: if evidence == SettlementEvidence::HttpRejected {
+            402
+        } else {
+            200
+        },
+        evidence,
         amount: "0.01".into(),
         pay_to: "0xabc".into(),
         resource: "https://ex.com/a".into(),
@@ -387,6 +395,8 @@ fn paid(ok: bool) -> X402Outcome {
 /// 모든 `X402Outcome` 배리언트의 `payment_state`·`paid`·JSON 호환 필드를 검증한다.
 #[test]
 fn payment_state_table() {
+    use SettlementEvidence::*;
+    let tx = format!("0x{}", "ab".repeat(32));
     let cases: Vec<(X402Outcome, &str)> = vec![
         (
             X402Outcome::NotPaid {
@@ -404,8 +414,10 @@ fn payment_state_table() {
         ),
         (no_content("unknown"), PAYMENT_UNKNOWN),
         (no_content("someday-new"), PAYMENT_UNKNOWN), // 미정의 사유는 unknown 유지
-        (paid(true), PAYMENT_CONFIRMED),              // 정산 성공
-        (paid(false), PAYMENT_UNKNOWN),               // 정산 거절·실패
+        (paid(Verified { tx }), PAYMENT_CONFIRMED),
+        (paid(Failed { tx: String::new() }), PAYMENT_UNKNOWN),
+        (paid(HttpRejected), PAYMENT_UNKNOWN),
+        (paid(Unverified), PAYMENT_UNKNOWN),
     ];
     for (o, want) in &cases {
         assert_eq!(o.payment_state(), *want, "{}", o.to_json());
@@ -415,9 +427,31 @@ fn payment_state_table() {
         assert_eq!(o.to_json()["paid"], *want != PAYMENT_NONE);
     }
     // 기존 JSON 호환 필드(`tx`, `explorer`)는 빈 문자열 유지.
-    for o in [no_content("unknown"), paid(true), paid(false)] {
+    for (o, _) in cases.into_iter().filter(|(o, _)| o.paid()) {
         let j = o.to_json();
         assert_eq!(j["tx"], "");
         assert_eq!(j["explorer"], "");
     }
+}
+
+#[test]
+fn unverified_keeps_both_storage_and_truncation_warnings() {
+    use crate::i18n::Lang;
+    let body = FetchedBody {
+        save_failed: true,
+        incomplete: true,
+        ..Default::default()
+    };
+    let mut out = paid(SettlementEvidence::Unverified);
+    let X402Outcome::Paid { notice, .. } = &mut out else {
+        unreachable!()
+    };
+    *notice = super::deliver::response_notice(&body);
+    let combined = out.notice(Lang::En);
+    assert_eq!(combined.lines().count(), 3);
+    assert!(combined
+        .lines()
+        .last()
+        .unwrap()
+        .contains("Do not pay again"));
 }

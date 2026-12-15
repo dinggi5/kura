@@ -56,7 +56,16 @@ fn main() {
             Some(header) => match verify_payment(&header) {
                 Ok(signer) => {
                     println!("✅ 서명 검증 통과 — 서명자 {signer} → 200 콘텐츠 반환");
-                    write_response(&mut s, 200, "OK", PAID_BODY, "eyJzZXR0bGVkIjp0cnVlfQ==");
+                    let receipt = serde_json::json!({
+                        "success": true, "transaction": format!("0x{}", "ab".repeat(32))
+                    });
+                    write_response(
+                        &mut s,
+                        200,
+                        "OK",
+                        PAID_BODY,
+                        &B64.encode(receipt.to_string()),
+                    );
                 }
                 Err(e) => {
                     println!("❌ 서명 검증 실패: {e} → 402");

@@ -2,6 +2,7 @@
 // 실행 중인 dev 앱의 IPC(~/.jigap)로 서명 요청을 보내고 X-PAYMENT 재요청까지 확인한다.
 // 실행: cargo run --example live_settle --manifest-path kura-mcp/Cargo.toml -- <url>
 
+use kura_mcp::x402::SettlementEvidence;
 use kura_mcp::{payment, x402};
 
 #[tokio::main]
@@ -30,7 +31,8 @@ async fn main() {
         .map(String::from);
     let body402 = resp.text().await.unwrap_or_default();
     let required = x402::parse_required(pr_header.as_deref(), &body402).expect("402 파싱 실패");
-    let req = x402::pick_requirement(&required).expect("지원 결제 요구 선택 실패");
+    let chain = kura_mcp::chain::active_chain();
+    let req = x402::pick_requirement_for(&required, &chain).expect("지원 결제 요구 선택 실패");
     let amount = x402::base_units_to_usdc(&req.amount).expect("금액 변환 실패");
     // 승인 화면에 표시할 주소는 리다이렉트 이후의 최종 URL을 사용한다.
     let resource = final_url.to_string();
@@ -56,16 +58,15 @@ async fn main() {
             d
         }
     };
-    let (id, _agent) =
-        payment::write_x402_request(
-            req.pay_to.trim(),
-            &amount,
-            &memo,
-            &resource,
-            None,
-            kura_mcp::chain::active_chain().chain_id,
-        )
-            .expect("요청 작성 실패");
+    let (id, _agent) = payment::write_x402_request(
+        req.pay_to.trim(),
+        &amount,
+        &memo,
+        &resource,
+        None,
+        chain.chain_id,
+    )
+    .expect("요청 작성 실패");
     println!("→ 지갑 앱에 서명 요청 보냄. 팝업에서 비번으로 승인하세요(최대 5분)…\n");
 
     let result = match payment::await_result(&id, payment::APPROVAL_TIMEOUT).await {
@@ -99,8 +100,12 @@ async fn main() {
     if let Ok(d) = base64_decode(&sub.value) {
         println!("  보낸 {}(디코드): {d}\n", sub.header_name);
     }
-    let paid = client
-        .get(&url)
+    let paid = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
+        .expect("HTTP 클라이언트 생성 실패")
+        .get(final_url)
         .header(sub.header_name, &sub.value)
         .send()
         .await
@@ -121,17 +126,11 @@ async fn main() {
         .get("payment-required")
         .and_then(|v| v.to_str().ok())
         .map(String::from);
-    if !settlement.is_empty() {
-        println!("  X-PAYMENT-RESPONSE(정산 증빙): {settlement}");
-        if let Ok(decoded) = base64_decode(&settlement) {
-            println!("    └ 디코드: {decoded}");
-        }
-        // GUI가 내역 상태를 정산 완료로 갱신할 수 있도록 정산 tx를 기록한다.
-        if let Some((tx, success)) = x402::parse_settlement(&settlement) {
-            match payment::record_settlement(kura_mcp::chain::active_chain().chain_id, &signed.authorization.nonce, &tx, success) {
-                Ok(()) => println!("  정산 기록됨 → GUI 내역 갱신 대상: tx={tx} success={success}"),
-                Err(e) => println!("  ⚠ 정산 기록 실패: {e}"),
-            }
+    let evidence = x402::classify_settlement(paid.status().is_success(), &settlement);
+    if let Some((tx, success)) = evidence.record() {
+        match payment::record_settlement(chain.chain_id, &signed.authorization.nonce, tx, success) {
+            Ok(()) => println!("  정산 기록됨 → GUI 내역 갱신 대상: tx={tx} success={success}"),
+            Err(e) => println!("  ⚠ 정산 기록 실패: {e}"),
         }
     }
     if let Some(pr) = re_pr {
@@ -142,10 +141,13 @@ async fn main() {
     let body = paid.text().await.unwrap_or_default();
     println!("  본문:\n{body}");
 
-    if (200..300).contains(&paid_status) {
-        println!("\n🎉 라이브 정산 성공 — 실 엔드포인트가 결제를 받고 콘텐츠를 줬습니다.");
-    } else {
-        println!("\n⚠ 정산 실패(HTTP {paid_status}). 위 본문에서 사유 확인 → send 포맷 점검 필요.");
+    match evidence {
+        SettlementEvidence::Verified { tx } => println!("판매자가 정산 성공을 보고했습니다. tx={tx}"),
+        SettlementEvidence::Unverified => eprintln!("응답을 받았지만 정산 증빙을 확인하지 못했습니다. 다시 결제하지 말고 지갑 내역을 확인하세요."),
+        SettlementEvidence::Failed { .. } | SettlementEvidence::HttpRejected => {
+            eprintln!("정산 여부를 확인하지 못했습니다(HTTP {paid_status}). 다시 결제하지 말고 지갑 내역을 확인하세요.");
+            std::process::exit(1);
+        }
     }
 }
 

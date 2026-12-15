@@ -39,7 +39,10 @@ enum Mode {
 }
 
 /// 로컬 목 x402 서버를 띄우고 `(URL, 서명자 복구 결과 채널)`을 반환한다.
-fn spawn_mock(mode: Mode) -> (String, std::sync::mpsc::Receiver<Result<Address, String>>) {
+fn spawn_mock(
+    mode: Mode,
+    receipt: String,
+) -> (String, std::sync::mpsc::Receiver<Result<Address, String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let url = format!("http://{addr}/data");
@@ -77,40 +80,30 @@ fn spawn_mock(mode: Mode) -> (String, std::sync::mpsc::Receiver<Result<Address, 
                     }
                 },
                 // 재요청: 결제 헤더 검증 후 200 또는 402 응답.
-                Some((header, is_v2)) => {
-                    match verify_payment(&header) {
-                        Ok(signer) => {
-                            let settle_hdr = if is_v2 {
-                                "PAYMENT-RESPONSE"
-                            } else {
-                                "X-PAYMENT-RESPONSE"
-                            };
-                            // base64({"settled":true})
-                            write_response(
-                                &mut s,
-                                200,
-                                "OK",
-                                PAID_BODY,
-                                settle_hdr,
-                                "eyJzZXR0bGVkIjp0cnVlfQ==",
-                            );
-                            let _ = tx.send(Ok(signer));
-                            break;
-                        }
-                        Err(e) => {
-                            write_response(
-                                &mut s,
-                                402,
-                                "Payment Required",
-                                "{\"error\":\"invalid\"}",
-                                "",
-                                "",
-                            );
-                            let _ = tx.send(Err(e));
-                            break;
-                        }
+                Some((header, is_v2)) => match verify_payment(&header) {
+                    Ok(signer) => {
+                        let settle_hdr = if is_v2 {
+                            "PAYMENT-RESPONSE"
+                        } else {
+                            "X-PAYMENT-RESPONSE"
+                        };
+                        write_response(&mut s, 200, "OK", PAID_BODY, settle_hdr, &receipt);
+                        let _ = tx.send(Ok(signer));
+                        break;
                     }
-                }
+                    Err(e) => {
+                        write_response(
+                            &mut s,
+                            402,
+                            "Payment Required",
+                            "{\"error\":\"invalid\"}",
+                            "",
+                            "",
+                        );
+                        let _ = tx.send(Err(e));
+                        break;
+                    }
+                },
             }
         }
     });
@@ -251,13 +244,10 @@ fn verify_payment(header: &str) -> Result<Address, String> {
 }
 
 /// 선택한 요구에 대해 EIP-3009 인가를 서명한다.
-fn sign_for(
-    signer: &PrivateKeySigner,
-    req: &kura_mcp::x402::Requirement,
-) -> kura_mcp::x402::X402Payment {
+fn sign_for(signer: &PrivateKeySigner, pay_to: &str, amount: &str) -> kura_mcp::x402::X402Payment {
     use alloy::signers::SignerSync;
-    let to = Address::from_str(&req.pay_to).unwrap();
-    let value = U256::from_str(&req.amount).unwrap();
+    let to = Address::from_str(pay_to).unwrap();
+    let value = U256::from_str(amount).unwrap();
     let valid_before = U256::from(2_000_000_000u64);
     let nonce = B256::from(U256::from(12345u64));
 
@@ -286,8 +276,8 @@ fn sign_for(
         signature: format!("0x{}", alloy::hex::encode(sig_bytes)),
         authorization: kura_mcp::x402::X402Authorization {
             from: signer.address().to_string(),
-            to: req.pay_to.clone(),
-            value: req.amount.clone(),
+            to: pay_to.into(),
+            value: amount.into(),
             valid_after: "0".to_string(),
             valid_before: valid_before.to_string(),
             nonce: nonce.to_string(),
@@ -300,7 +290,9 @@ async fn drive_loop(mode: Mode) -> Address {
     use kura_mcp::x402;
     // 로컬 settings.json과 무관하게 목 서버 기준 체인(Base Sepolia)으로 고정한다.
     std::env::set_var("KURA_CHAIN_ID", "84532");
-    let (url, rx) = spawn_mock(mode);
+    let tx = format!("0x{}", "ab".repeat(32));
+    let receipt = serde_json::json!({"success": true, "transaction": tx});
+    let (url, rx) = spawn_mock(mode, B64.encode(receipt.to_string()));
     let client = reqwest::Client::new();
 
     // 1) 첫 GET → 402 파싱.
@@ -323,7 +315,7 @@ async fn drive_loop(mode: Mode) -> Address {
         "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
             .parse()
             .unwrap();
-    let payment = sign_for(&signer, &req);
+    let payment = sign_for(&signer, &req.pay_to, &req.amount);
     let sub = required.build_submission(&req, &payment).unwrap();
 
     // 4) 결제 헤더 재요청 및 200 응답 확인.
@@ -334,10 +326,10 @@ async fn drive_loop(mode: Mode) -> Address {
         .await
         .unwrap();
     assert_eq!(paid.status().as_u16(), 200, "서명 검증 후 200이어야 한다");
-    assert!(
-        paid.headers().get(sub.response_header).is_some(),
-        "정산 증빙 헤더({})가 있어야 한다",
-        sub.response_header
+    let raw = paid.headers()[sub.response_header].to_str().unwrap();
+    assert_eq!(
+        x402::classify_settlement(paid.status().is_success(), raw),
+        x402::SettlementEvidence::Verified { tx }
     );
     let content = paid.text().await.unwrap();
     assert_eq!(content, PAID_BODY);
@@ -350,14 +342,97 @@ async fn drive_loop(mode: Mode) -> Address {
 
 /// V1(본문 기반, X-PAYMENT) 전체 루프를 검증한다.
 #[tokio::test]
-async fn x402_v1_loop_signs_and_settles() {
+async fn x402_loop_v1_signs_and_settles() {
     drive_loop(Mode::V1).await;
 }
 
 /// V2(`payment-required` 헤더, `PAYMENT-SIGNATURE`) 전체 루프를 검증한다.
 #[tokio::test]
-async fn x402_v2_loop_signs_and_settles() {
+async fn x402_loop_v2_signs_and_settles() {
     drive_loop(Mode::V2).await;
+}
+
+#[cfg(unix)]
+#[test]
+fn x402_loop_unverified_content_does_not_trigger_cli_retry() {
+    use kura_mcp::{payment, policy};
+    use serde_json::{json, Value};
+    use std::fs;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    for (mode, receipt) in [
+        (Mode::V1, String::new()),
+        (Mode::V2, B64.encode(r#"{"settled":true}"#)),
+    ] {
+        let (url, rx) = spawn_mock(mode, receipt.clone());
+        let signer = PrivateKeySigner::random();
+        let signed = sign_for(&signer, PAY_TO, MAX_AMOUNT);
+        // 실제 지갑과 분리한 홈에서 승인 결과를 모의한다.
+        let home = std::env::temp_dir().join(format!("kura-cli-{}", payment::new_id()));
+        let dir = policy::jigap_dir_in(&home);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("wallet.enc"),
+            json!({"address": signer.address().to_string()}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("app_alive.json"),
+            json!({"ts": payment::now_secs()}).to_string(),
+        )
+        .unwrap();
+        let mut cli = Command::new(env!("CARGO_BIN_EXE_kura"))
+            .args(["fetch", &url, "--json"])
+            .env("HOME", &home)
+            .env("KURA_CHAIN_ID", CHAIN_ID.to_string())
+            .env("KURA_LANG", "en")
+            .env("NO_PROXY", "127.0.0.1")
+            .env("no_proxy", "127.0.0.1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let path = dir.join("payment_request.json");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while cli.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                cli.kill().unwrap();
+                break;
+            }
+            if path.exists() {
+                let req: payment::PaymentRequest =
+                    serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                let result = json!({"id": req.id, "status": "approved", "tx_hash": "", "detail": "", "x402": signed});
+                fs::remove_file(&path).unwrap();
+                fs::write(dir.join("result.tmp"), result.to_string()).unwrap();
+                fs::rename(dir.join("result.tmp"), dir.join("payment_result.json")).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = cli.wait_with_output().unwrap();
+        let recorded = dir
+            .join(policy::chain_file_name(CHAIN_ID, "x402_settlements"))
+            .exists();
+        fs::remove_dir_all(home).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert!(stderr.contains("Do not pay again"), "{stderr}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["status"], "settlement_unverified");
+        assert_eq!(result["payment"], "unknown");
+        assert_eq!(result["paid"], true);
+        assert_eq!(result["body"], PAID_BODY);
+        assert_eq!(result["content_type"], "application/json");
+        assert_eq!(result["settlement"], receipt);
+        assert_eq!(result["settlement_tx"], "");
+        assert_eq!(result["settlement_explorer"], "");
+        assert!(!recorded);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap(),
+            signer.address()
+        );
+    }
 }
 
 /// 라이브 x402 V2 엔드포인트의 402 응답 파싱을 검증한다(네트워크 필요, 기본 ignored).
@@ -389,5 +464,8 @@ async fn live_real_endpoint_v2_parse() {
     let req = x402::pick_requirement(&required).expect("eip155:84532 USDC 요구 선택");
     assert_eq!(req.network, "eip155:84532");
     let amount = x402::base_units_to_usdc(&req.amount).unwrap();
-    println!("LIVE V2 ✓  amount={amount} USDC  payTo={}  resource={url}", req.pay_to);
+    println!(
+        "LIVE V2 ✓  amount={amount} USDC  payTo={}  resource={url}",
+        req.pay_to
+    );
 }

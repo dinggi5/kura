@@ -14,20 +14,28 @@ fn tx_hash_shape() {
     assert!(!is_tx_hash("https://evil.example/0x00"));
 }
 
-/// `settlement_says_failed`는 tx가 없어도 `success: false`를 감지한다.
 #[test]
-fn settlement_failure_is_read_without_tx() {
-    let enc = |j: &str| B64.encode(j);
-    assert!(settlement_says_failed(&enc(r#"{"success":false}"#)));
-    assert!(settlement_says_failed(&enc(
-        r#"{"success":false,"transaction":"0x1"}"#
-    )));
-    assert!(!settlement_says_failed(&enc(
-        r#"{"success":true,"transaction":"0x1"}"#
-    )));
-    assert!(!settlement_says_failed(&enc(r#"{"transaction":"0x1"}"#)));
-    assert!(!settlement_says_failed(""));
-    assert!(!settlement_says_failed("%%%"));
+fn settlement_requires_explicit_boolean_success() {
+    use SettlementEvidence::*;
+    let tx = format!("0x{}", "aB".repeat(32));
+    for raw in [
+        serde_json::json!({"transaction": tx}),
+        serde_json::json!({"txHash": tx, "success": null}),
+        serde_json::json!({"transaction": tx, "success": "true"}),
+        serde_json::json!({"transaction": tx, "success": "false"}),
+        serde_json::json!({"transaction": tx, "success": 1}),
+        serde_json::json!({"transaction": tx, "success": 0}),
+        serde_json::json!({"settled": true}),
+        serde_json::json!({"success": true}),
+        serde_json::json!({"success": true, "transaction": format!(" {tx}")}),
+        serde_json::json!({"success": true, "transaction": "0x1"}),
+    ] {
+        let header = B64.encode(raw.to_string());
+        assert_eq!(classify_settlement(true, &header), Unverified, "{raw}");
+    }
+    for header in ["", "%%%", &B64.encode("{"), &B64.encode("null")] {
+        assert_eq!(classify_settlement(true, header), Unverified);
+    }
 }
 
 /// V1 402 응답 본문 샘플.
@@ -223,32 +231,41 @@ fn reject_solana_only() {
     assert!(pick_requirement(&pr).is_err());
 }
 
-/// 정산 응답의 V1/V2 tx 키, 해시 형식 검증, `success` 기본값, 오류 처리를 검증한다.
 #[test]
-fn settlement_parse() {
-    let h1 = format!("0x{}", "a1".repeat(32));
-    let h2 = format!("0x{}", "b2".repeat(32));
-    let h3 = format!("0x{}", "c3".repeat(32));
-    let v2 = B64.encode(format!(
-        r#"{{"success":true,"transaction":"{h1}","network":"eip155:84532"}}"#
-    ));
-    assert_eq!(parse_settlement(&v2), Some((h1, true)));
-    let v1 = B64.encode(format!(r#"{{"success":false,"txHash":"{h2}"}}"#));
-    assert_eq!(parse_settlement(&v1), Some((h2, false)));
-    let no_succ = B64.encode(format!(r#"{{"transaction":"{h3}"}}"#));
-    assert_eq!(parse_settlement(&no_succ), Some((h3, true)));
-    // 성공 응답의 비정상 해시는 거부하고, 실패 보고는 유효하지 않은 해시를 비운 채 유지한다.
-    let non_hash = B64.encode(r#"{"success":true,"transaction":"가나다라마바사아자차카타파하"}"#);
-    assert_eq!(parse_settlement(&non_hash), None);
-    let short = B64.encode(r#"{"success":true,"transaction":"0xSETTLE"}"#);
-    assert_eq!(parse_settlement(&short), None);
-    let fail_bad_tx = B64.encode(r#"{"success":false,"transaction":"0x1"}"#);
-    assert_eq!(parse_settlement(&fail_bad_tx), Some((String::new(), false)));
-    let fail_no_tx = B64.encode(r#"{"success":false}"#);
-    assert_eq!(parse_settlement(&fail_no_tx), Some((String::new(), false)));
-    let no_tx = B64.encode(r#"{"success":true}"#);
-    assert_eq!(parse_settlement(&no_tx), None);
-    assert_eq!(parse_settlement("!!notb64!!"), None);
+fn settlement_reports_require_http_success() {
+    use SettlementEvidence::*;
+    let tx = format!("0x{}", "ab".repeat(32));
+    for key in ["transaction", "txHash"] {
+        for success in [true, false] {
+            let raw = serde_json::json!({"success": success, (key): tx});
+            let header = B64.encode(raw.to_string());
+            let evidence = classify_settlement(true, &header);
+            let expected = if success {
+                Verified { tx: tx.clone() }
+            } else {
+                Failed { tx: tx.clone() }
+            };
+            assert_eq!(evidence, expected);
+            assert_eq!(evidence.record(), Some((tx.as_str(), success)));
+            assert_eq!(classify_settlement(false, &header), HttpRejected);
+        }
+    }
+    assert_eq!(classify_settlement(false, ""), HttpRejected);
+    assert_eq!(HttpRejected.record(), None);
+    assert_eq!(Unverified.record(), None);
+}
+
+#[test]
+fn settlement_failure_keeps_only_valid_hashes() {
+    for raw in [
+        r#"{"success":false}"#,
+        r#"{"success":false,"transaction":"0x1"}"#,
+        r#"{"success":false,"txHash":42}"#,
+    ] {
+        let evidence = classify_settlement(true, &B64.encode(raw));
+        assert_eq!(evidence, SettlementEvidence::Failed { tx: String::new() });
+        assert_eq!(evidence.record(), Some(("", false)));
+    }
 }
 
 /// base unit에서 USDC 십진수 문자열 변환을 검증한다.

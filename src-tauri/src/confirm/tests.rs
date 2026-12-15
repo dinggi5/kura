@@ -331,3 +331,281 @@ async fn only_verified_reservations_refund_after_legacy_ledger_conversion() {
         assert_eq!(reload(), after);
     }
 }
+
+use crate::chain::IEIP3009;
+use alloy::rpc::types::Log;
+use alloy::sol_types::SolEvent;
+use alloy::transports::mock::Asserter;
+use authorization::{verify_auth_log, AuthEvidence};
+
+const USDC: Address = crate::chain::BASE_SEPOLIA.usdc_address;
+const OWNER: Address = Address::repeat_byte(7);
+const NONCE: B256 = B256::repeat_byte(0x11);
+const USED: B256 = IEIP3009::AuthorizationUsed::SIGNATURE_HASH;
+const CANCELED: B256 = IEIP3009::AuthorizationCanceled::SIGNATURE_HASH;
+
+fn auth_log(sig: B256, block: u64) -> Log {
+    Log {
+        inner: alloy::primitives::Log::new(
+            USDC,
+            vec![sig, OWNER.into_word(), NONCE],
+            Default::default(),
+        )
+        .unwrap(),
+        block_number: Some(block),
+        transaction_hash: Some(NONCE),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn authorization_log_checks_all_fields_and_inclusive_bounds() {
+    let check = |l: &Log| verify_auth_log(l, USDC, OWNER, NONCE, Some((10, 20)));
+    assert_eq!(check(&auth_log(USED, 10)), AuthEvidence::Used);
+    assert_eq!(check(&auth_log(CANCELED, 20)), AuthEvidence::Canceled);
+    let good = auth_log(CANCELED, 12);
+    let mut wrong = good.clone();
+    wrong.inner.address = OWNER;
+    assert_eq!(check(&wrong), AuthEvidence::Inconclusive);
+    for i in 0..3 {
+        let mut wrong = good.clone();
+        wrong.topics_mut()[i] = B256::repeat_byte(7);
+        assert_eq!(check(&wrong), AuthEvidence::Inconclusive);
+    }
+    for block_number in [None, Some(9), Some(21)] {
+        assert_eq!(
+            check(&Log {
+                block_number,
+                ..good.clone()
+            }),
+            AuthEvidence::Inconclusive
+        );
+    }
+    assert_eq!(
+        check(&Log {
+            removed: true,
+            ..good.clone()
+        }),
+        AuthEvidence::Inconclusive
+    );
+    for len in [0, 2, 4] {
+        let mut wrong = good.clone();
+        let mut topics = wrong.topics().to_vec();
+        topics.resize(len, NONCE);
+        wrong.inner.data = alloy::primitives::LogData::new(topics, Default::default()).unwrap();
+        assert_eq!(check(&wrong), AuthEvidence::Inconclusive);
+    }
+    let mut wrong = good;
+    wrong.inner.data.data = vec![1].into();
+    assert_eq!(check(&wrong), AuthEvidence::Inconclusive);
+}
+
+async fn resolve(
+    queue: &Asserter,
+    budget: &mut RpcBudget,
+    entry: &HistoryEntry,
+) -> Option<Verdict> {
+    let provider = ProviderBuilder::new().connect_mocked_client(queue.clone());
+    authorization::confirm(&provider, budget, USDC, OWNER, NONCE, (1999, 3000), entry).await
+}
+
+fn state(queue: &Asserter, used: bool) {
+    queue.push_success(&format!("0x{:064x}", u8::from(used)));
+}
+
+#[tokio::test]
+async fn receipt_needs_success_and_matching_events() {
+    let mut entry = rec(1000, "settled", HASH);
+    entry.settle_tx = HASH.into();
+    for (status, logs, expected) in [
+        ("0x1", vec![auth_log(USED, 500)], Some(Verdict::AuthUsed)),
+        (
+            "0x1",
+            vec![auth_log(CANCELED, 500)],
+            Some(Verdict::AuthCanceled),
+        ),
+        (
+            "0x1",
+            vec![auth_log(CANCELED, 500), auth_log(USED, 500)],
+            Some(Verdict::AuthUsed),
+        ),
+        ("0x0", vec![auth_log(CANCELED, 500)], None),
+        ("0x1", vec![auth_log(CANCELED, 501)], None),
+    ] {
+        let q = Asserter::new();
+        state(&q, true);
+        q.push_success(&serde_json::json!({
+            "transactionHash": HASH, "status":status, "logs":logs, "blockNumber":"0x1f4",
+            "type":"0x2", "from":OWNER, "gasUsed":"0x1", "cumulativeGasUsed":"0x1",
+            "logsBloom":format!("0x{}", "00".repeat(256))
+        }));
+        q.push_failure_msg("logs unavailable");
+        assert_eq!(resolve(&q, &mut RpcBudget::new(), &entry).await, expected);
+        assert_eq!(q.read_q().len(), usize::from(expected.is_some()));
+    }
+}
+
+#[tokio::test]
+async fn split_search_requires_complete_cancellation_evidence() {
+    let entry = rec(1000, "signed", HASH);
+    for (last, expected) in [
+        (Some(vec![]), Some(Verdict::AuthCanceled)),
+        (Some(vec![auth_log(USED, 1899)]), Some(Verdict::AuthUsed)),
+        (None, None),
+    ] {
+        let q = Asserter::new();
+        state(&q, true);
+        q.push_failure_msg("block range too large");
+        // 399..=1398을 반으로 나누고 같은 크기로 이어서 조회한다.
+        q.push_success(&[auth_log(CANCELED, 898)]);
+        q.push_success(&Vec::<Log>::new());
+        q.push_success(&Vec::<Log>::new());
+        if let Some(logs) = last {
+            q.push_success(&logs);
+        } else {
+            q.push_failure_msg("unavailable");
+        }
+        assert_eq!(resolve(&q, &mut RpcBudget::new(), &entry).await, expected);
+        assert!(q.read_q().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn historical_state_narrows_search_or_defers_without_refund() {
+    let entry = rec(1000, "signed", HASH);
+    for archive in [false, true] {
+        let q = Asserter::new();
+        state(&q, true);
+        q.push_success(&Vec::<Log>::new());
+        q.push_success(&Vec::<Log>::new());
+        if archive {
+            state(&q, false);
+            q.push_success(&[auth_log(CANCELED, 1950)]);
+        } else {
+            q.push_failure_msg("historical state unavailable");
+        }
+        assert_eq!(
+            resolve(&q, &mut RpcBudget::new(), &entry).await,
+            archive.then_some(Verdict::AuthCanceled)
+        );
+        assert!(q.read_q().is_empty());
+    }
+    for _ in 0..2 {
+        let q = Asserter::new();
+        state(&q, true);
+        q.push_success(&Vec::<Log>::new());
+        q.push_success(&Vec::<Log>::new());
+        state(&q, true);
+        q.push_success(&Vec::<Log>::new());
+        assert_eq!(resolve(&q, &mut RpcBudget::new(), &entry).await, None);
+        assert!(q.read_q().is_empty());
+        assert_eq!(refund_due(&entry, 3000), None);
+    }
+    assert_eq!(ask_for(&entry, 1001 + LOOKBACK_SECS), None);
+    assert_eq!(refund_due(&entry, 1001 + LOOKBACK_SECS), None);
+    let q = Asserter::new();
+    state(&q, false);
+    assert_eq!(
+        resolve(&q, &mut RpcBudget::new(), &entry).await,
+        Some(Verdict::AuthExpired)
+    );
+}
+
+#[tokio::test]
+async fn rate_limit_and_call_count_stop_extra_queries_across_jobs() {
+    let entry = rec(1000, "signed", HASH);
+    for limited in [true, false] {
+        let mut budget = RpcBudget::new();
+        if limited {
+            let q = Asserter::new();
+            state(&q, true);
+            q.push_failure_msg("429 rate limit, reduce query range");
+            q.push_success(&[auth_log(USED, 500)]);
+            assert_eq!(resolve(&q, &mut budget, &entry).await, None);
+            assert_eq!(q.read_q().len(), 1);
+        } else {
+            for _ in 0..20 {
+                let q = Asserter::new();
+                state(&q, true);
+                q.push_success(&[auth_log(USED, 500)]);
+                assert_eq!(
+                    resolve(&q, &mut budget, &entry).await,
+                    Some(Verdict::AuthUsed)
+                );
+            }
+        }
+        let q = Asserter::new();
+        state(&q, true);
+        q.push_success(&[auth_log(CANCELED, 500)]);
+        assert_eq!(resolve(&q, &mut budget, &entry).await, None);
+        assert_eq!(q.read_q().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn canceled_refunds_only_the_same_seed_and_day_once() {
+    use crate::finance::{FinanceOp, FINANCE_GATE, TEST_GATE};
+    use crate::limits::{ledger, reserve_spend};
+    use crate::wallet::identity::current_root_owner;
+    use alloy::primitives::U256;
+
+    let _serial = TEST_GATE.lock().await;
+    let dir = crate::store::test_dir::use_temp("canceled");
+    let wallet = crate::wallet::fixture_wallet();
+    let accounts = wallet.accounts();
+    let owner = current_root_owner().unwrap();
+    let other =
+        crate::policy::WalletOwner::parse("0x2222222222222222222222222222222222222222").unwrap();
+    let now = now_secs();
+    let day = now / 86_400;
+    let amount = U256::from(3_000_000);
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
+    let _reservation = reserve_spend(&permit, &owner, "USDC", amount, amount, amount, 6)
+        .await
+        .unwrap();
+    drop(permit);
+    let mut e = rec(now, "settled", HASH);
+    e.settle_tx = HASH.into();
+    e.id = "cancel".into();
+    e.from = accounts[0].address.clone();
+    e.reserved_day = day;
+    e.spend_owner = Some(owner.to_string());
+    assert_eq!(apply_verdict(&mut e, Verdict::AuthCanceled), (true, true));
+    assert!(e.checked && e.status == "canceled" && e.settle_tx.is_empty());
+    assert_eq!(apply_verdict(&mut e, Verdict::AuthCanceled), (false, false));
+    assert_eq!(refund_due(&e, now), Some(day));
+    assert_eq!(refund_due(&e, now + 86_400), None);
+    let legacy = HistoryEntry {
+        id: "legacy".into(),
+        spend_owner: None,
+        ..e.clone()
+    };
+    let foreign = HistoryEntry {
+        id: "foreign".into(),
+        spend_owner: Some(other.to_string()),
+        ..e.clone()
+    };
+    crate::store::write_json(
+        dir.0.join(crate::chain::chain_file("history")),
+        &[legacy, foreign, e],
+    )
+    .unwrap();
+    assert_eq!(refund_pass(&owner, &accounts, now).await, 1);
+    assert_eq!(refund_pass(&owner, &accounts, now).await, 0);
+    let raw = std::fs::read_to_string(dir.0.join(crate::chain::chain_file("spend"))).unwrap();
+    let ledger = ledger::parse_spend_file(&raw, day).unwrap();
+    assert_eq!(ledger.by_owner[owner.as_str()].refunded, ["cancel"]);
+    assert_eq!(ledger.by_owner[owner.as_str()].usdc, "2000000");
+}
+
+#[tokio::test]
+async fn elapsed_budget_leaves_receipt_unrequested() {
+    let mut entry = rec(1000, "signed", HASH);
+    entry.settle_tx = HASH.into();
+    let q = Asserter::new();
+    state(&q, true);
+    q.push_success(&serde_json::Value::Null);
+    let mut budget = RpcBudget::starting_at(tokio::time::Instant::now() - CALL_WAIT);
+    assert_eq!(resolve(&q, &mut budget, &entry).await, None);
+    assert_eq!(q.read_q().len(), 1);
+}

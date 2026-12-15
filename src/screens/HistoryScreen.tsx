@@ -189,6 +189,12 @@ const HISTORY_META: Record<
     label: t("되돌려짐", "Reverted"),
     labelColor: "text-ink-500",
   },
+  canceled: {
+    icon: <Ban size={15} />,
+    ring: "bg-surface-hover text-ink-500",
+    label: t("인가 취소 · 미지출", "Canceled · not spent"),
+    labelColor: "text-ink-500",
+  },
   expired: {
     icon: <Clock size={15} />,
     ring: "bg-surface-hover text-ink-500",
