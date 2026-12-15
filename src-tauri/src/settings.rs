@@ -531,6 +531,12 @@ fn merge_edit(
         }
     }
     let mut merged: Settings = serde_json::from_value(out).map_err(|_| bad())?;
+    // 네트워크가 실제로 바뀌면 RPC 도 체인과 한 쌍으로 새 폼 값을 따른다 — 다른 창이 먼저
+    // 다른 Base 체인의 RPC 를 저장해 둔 뒤 이 창이 공식 RPC("")로 체인만 바꿨을 때 옛 체인 RPC 가
+    // 새 체인에 섞이는 일을 막는다.
+    if changed_chain && cur.chain_id != form.chain_id {
+        merged.rpc_url = form.rpc_url.clone();
+    }
     // 기존 설정이 지원 종료된 체인(예: Arc)이면 안전하게 Base Sepolia 로 정규화하고,
     // 그 체인의 커스텀 RPC 가 Base 설정에 살아남지 않도록 새 RPC 를 명시적으로 적지 않은 한 비운다.
     if chain_by_id(cur.chain_id).is_none() {
@@ -640,6 +646,40 @@ mod tests {
             ..Default::default()
         };
         assert!(merge_edit(&moved, &form_limit, &["daily_usdc".into()], 5042).is_err());
+
+        // ⑥ 다른 창이 먼저 5042 → Base Sepolia + PublicNode 로 저장한 뒤, 이 창(base=5042)이
+        //    Base 메인넷 + 공식 RPC("")로 체인만 바꿔 저장 → Sepolia RPC 가 메인넷에 남으면 안 된다.
+        let moved_sepolia = Settings {
+            chain_id: BASE_SEPOLIA.chain_id,
+            rpc_url: "https://base-sepolia-rpc.publicnode.com".into(),
+            ..Default::default()
+        };
+        let out = merge_edit(&moved_sepolia, &form_mainnet, &["chain_id".into()], 5042).unwrap();
+        assert_eq!(out.chain_id, BASE_MAINNET.chain_id);
+        assert!(out.rpc_url.is_empty(), "다른 창의 Sepolia RPC 가 메인넷에 남으면 안 된다");
+
+        // ⑦ 다른 창이 Base 메인넷 + PublicNode 로 저장한 뒤, 이 창이 Base Sepolia + 공식 RPC("")로
+        //    체인만 바꿔 저장 → 메인넷 RPC 가 Sepolia 에 남으면 안 된다.
+        let moved_mainnet = Settings {
+            chain_id: BASE_MAINNET.chain_id,
+            rpc_url: "https://base-rpc.publicnode.com".into(),
+            ..Default::default()
+        };
+        let out = merge_edit(
+            &moved_mainnet,
+            &form_limit,
+            &["chain_id".into()],
+            BASE_MAINNET.chain_id,
+        )
+        .unwrap();
+        assert_eq!(out.chain_id, BASE_SEPOLIA.chain_id);
+        assert!(out.rpc_url.is_empty(), "다른 창의 메인넷 RPC 가 Sepolia 에 남으면 안 된다");
+
+        // ⑧ 다른 창이 먼저 Base Sepolia + PublicNode 로 저장했고 이 창도 같은 체인(Base Sepolia)만
+        //    선택해 저장(RPC 미편집) → 체인이 안 바뀌었으므로 다른 창의 같은 체인 RPC 는 유지한다.
+        let out = merge_edit(&moved_sepolia, &form_limit, &["chain_id".into()], 5042).unwrap();
+        assert_eq!(out.chain_id, BASE_SEPOLIA.chain_id);
+        assert_eq!(out.rpc_url, "https://base-sepolia-rpc.publicnode.com");
     }
 
     /// ERC-8004 조회는 신규·기존 파일 모두 켜짐이어야 한다.

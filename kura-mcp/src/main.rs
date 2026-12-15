@@ -202,10 +202,11 @@ impl WalletServer {
 
     #[tool(
         title = "Wallet status",
-        description = "Returns the wallet's state and address. state is encrypted (normal), legacy, or none. \
+        description = "Returns the wallet's state, active account, and active Base network. state is encrypted (normal), legacy, or none. \
         address is the ACTIVE account's address; accounts lists every account in the wallet (index, address, \
-        label) and account is the active index. Balances, history, and payment requests all use the active \
-        account, and only the user can switch accounts, in the wallet app. No password needed — read only.",
+        label) and account is the active index. chain_id and network identify the active Base network (8453/base or 84532/base-sepolia); \
+        legacy_arc_fallback is true when saved settings still reference retired Arc so Kura safely fell back to Base Sepolia. \
+        Balances, history, and payment requests all use the active account, and only the user can switch accounts or networks in the wallet app. No password needed — read only.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_wallet_status(&self) -> Result<CallToolResult, McpError> {

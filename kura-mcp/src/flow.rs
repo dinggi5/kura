@@ -321,9 +321,11 @@ impl X402Outcome {
                 "detail": detail,
             }),
             // 🔴 서명한 결제 인가를 보냈는데 응답을 못 받았다 — 정산 여부 불명.
+            // tx·explorer 는 기존 JSON 소비자 호환을 위해 빈 문자열로 유지한다.
             X402Outcome::PaidNoContent { reason, notice } => serde_json::json!({
                 "paid": paid, "payment": payment,
                 "status": reason,   // unknown
+                "tx": "", "explorer": "",
                 "notice": notice,
             }),
             X402Outcome::Paid {
@@ -345,6 +347,9 @@ impl X402Outcome {
                 "asset": "USDC",
                 "pay_to": pay_to,
                 "resource": resource,
+                // 기존 JSON 소비자 호환을 위해 빈 문자열로 유지한다(판매자 보고 tx 는 settlement_tx).
+                "tx": "",
+                "explorer": "",
                 "settlement": settlement,   // PAYMENT-RESPONSE / X-PAYMENT-RESPONSE (base64) — 정산 증빙
                 // 판매자가 증빙에 적은 정산 tx — 성공일 때만. 지갑이 확인한 값은 아니다.
                 "settlement_tx": settlement_tx,
@@ -1151,6 +1156,12 @@ mod tests {
             assert_eq!(o.paid(), *want != PAYMENT_NONE);
             assert_eq!(o.to_json()["payment"], *want);
             assert_eq!(o.to_json()["paid"], *want != PAYMENT_NONE);
+        }
+        // Base x402 응답의 기존 JSON 호환 필드(tx·explorer)는 빈 문자열로 남는다.
+        for o in [no_content("unknown"), paid(true), paid(false)] {
+            let j = o.to_json();
+            assert_eq!(j["tx"], "");
+            assert_eq!(j["explorer"], "");
         }
     }
 }
