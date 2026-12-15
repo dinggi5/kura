@@ -58,10 +58,8 @@ pub(crate) fn any_focused<R: Runtime>(app: &AppHandle<R>) -> bool {
         .any(|w| w.is_focused().unwrap_or(false))
 }
 
-/// 수동 송금이 진행 중인지 확인한다.
-/// 전송 결과를 보기 전에 창을 닫아 이중 송금하는 것을 막기 위해 송금 완료까지 닫기를 보류한다.
-pub(crate) fn busy_sending() -> bool {
-    crate::transfer::manual_send_in_flight()
+pub(crate) fn close_blocked() -> bool {
+    crate::finance::FINANCE_GATE.is_busy()
 }
 
 /// 별도 앱 창을 연다.

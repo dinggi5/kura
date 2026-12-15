@@ -3,13 +3,13 @@
 
 use super::humanize_chain_error;
 use crate::chain::active_chain;
+use crate::finance::{FinancePermit, FINANCE_GATE};
 use crate::history::log_attempt;
 use crate::i18n::{tf, ts};
-use crate::limits::refund_spend;
-use crate::lock::read_lock;
+use crate::limits::{ledger::Reservation, refund_reservation};
+use crate::lock::is_locked;
 use crate::settings::{effective_rpc, redact_urls};
 use alloy::network::{EthereumWallet, TransactionBuilder};
-use alloy::primitives::U256;
 use alloy::providers::{Provider, ProviderBuilder};
 use alloy::rpc::types::TransactionRequest;
 use alloy::signers::local::PrivateKeySigner;
@@ -95,8 +95,12 @@ pub(super) fn classify_send_error(e: &alloy::providers::transport::TransportErro
 
 /// "known transaction" 을 단어 경계로 매칭한다("unknown transaction" 오탐 방지).
 fn known_tx_word(m: &str) -> bool {
-    m.match_indices("known transaction")
-        .any(|(i, _)| !m[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric()))
+    m.match_indices("known transaction").any(|(i, _)| {
+        !m[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric())
+    })
 }
 
 /// 중계 타임아웃·내부 오류 등 전송 여부를 알 수 없는 에러 문구인지 검사한다.
@@ -117,13 +121,19 @@ fn ambiguous_error_text(m: &str) -> bool {
 /// 트랜잭션을 채워 서명하고 제출한다. 한도 환불과 내역 마무리는 호출자가 담당한다.
 /// alloy 채우기 future 타입 깊이를 줄이기 위해 호출자는 `Box::pin` 으로 감싼다.
 pub(crate) async fn broadcast(
+    permit: &FinancePermit<'_>,
+    require_session: bool,
     signer: &PrivateKeySigner,
     tx: TransactionRequest,
     journal: &Journal,
 ) -> Result<String, SendError> {
-    // 동시 송금이 같은 nonce 를 채워 덮어쓰거나 거절되는 경합을 막기 위해 앱 내 제출을 직렬화한다.
-    let _turn = SUBMIT.lock().await;
-    broadcast_via(&effective_rpc(), signer, tx, &journal.token, read_lock, |h| {
+    let blocked = || {
+        is_locked()
+            || FINANCE_GATE
+                .validate_before_commit(permit, require_session)
+                .is_err()
+    };
+    broadcast_via(&effective_rpc(), signer, tx, &journal.token, blocked, |h| {
         journal.signed(h)
     })
     .await
@@ -190,22 +200,24 @@ impl Journal {
         let id = self.id.lock().unwrap_or_else(|e| e.into_inner()).take();
         match id {
             Some(id) => crate::history::finish_pending(
-                &id, &self.token, &self.to, &self.amt, status, detail,
+                &id,
+                &self.token,
+                &self.to,
+                &self.amt,
+                status,
+                detail,
             ),
             None => log_attempt(&self.token, &self.to, &self.amt, status, detail),
         }
     }
 }
 
-/// 앱 내 트랜잭션 제출 직렬화 잠금.
-static SUBMIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 /// 제출 직전 긴급 잠금 감지 시 반환하는 오류.
 fn locked_before_submit() -> SendError {
     SendError::Failed(
         ts!(
-            "보내기 직전에 긴급 잠금이 켜져 멈췄어요. 아무것도 보내지 않았습니다.",
-            "Emergency lock turned on right before sending, so it stopped. Nothing was sent."
+            "잠금 또는 세션 변경으로 송금을 중단했어요. 아무것도 보내지 않았습니다.",
+            "The lock or session changed before submission. Nothing was sent."
         )
         .into(),
     )
@@ -218,7 +230,7 @@ pub(super) async fn broadcast_via(
     signer: &PrivateKeySigner,
     tx: TransactionRequest,
     token: &str,
-    locked: fn() -> bool,
+    locked: impl Fn() -> bool,
     on_signed: impl FnOnce(&str) -> bool,
 ) -> Result<String, SendError> {
     use alloy::network::eip2718::Encodable2718;
@@ -339,17 +351,15 @@ pub(crate) fn unknown_send_message(hash: &str, why: &str) -> String {
 pub(crate) async fn settle_broadcast(
     sent: Result<String, SendError>,
     journal: &Journal,
-    value: U256,
-    reserved_day: u64,
+    reservation: &Reservation,
 ) -> Result<String, SendError> {
-    let token = journal.token.as_str();
     match sent {
         Ok(hash) => {
             journal.finish("sent", &hash);
             Ok(hash)
         }
         Err(SendError::Failed(msg)) => {
-            refund_spend(token, value, reserved_day).await;
+            refund_reservation(reservation).await;
             journal.finish("failed", &msg);
             Err(SendError::Failed(msg))
         }

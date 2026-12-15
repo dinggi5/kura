@@ -9,9 +9,7 @@ mod commands;
 mod tests;
 mod watchdog;
 
-pub(crate) use approval::{
-    approval_in_flight, begin_approval, finish_approval, result_from_send,
-};
+pub(crate) use approval::{begin_approval, finish_approval, result_from_send};
 pub(crate) use commands::*;
 pub(crate) use watchdog::spawn_watchdog;
 

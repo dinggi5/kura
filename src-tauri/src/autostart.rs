@@ -28,6 +28,7 @@ pub(crate) fn get_autostart(app: AppHandle) -> Result<bool, String> {
 pub(crate) fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
     // 희망값을 OS 변경보다 먼저 기록한다. 순서가 반대면 OS 비활성화 후 저장 실패 시
     // 희망값이 true로 남아 다음 실행의 reconcile이 자동 시작을 되살릴 수 있다.
+    let _guard = crate::settings::settings_guard();
     let before = read_settings_for_update();
     if let Some(s) = &before {
         let mut next = s.clone();
@@ -64,6 +65,7 @@ pub(crate) fn reconcile(app: &AppHandle) {
     };
 
     // 설정 파일이 손상돼 파싱할 수 없으면 덮어쓰지 않고 종료해 기존 한도·RPC·chain_id 유실을 막는다.
+    let _guard = crate::settings::settings_guard();
     let Some(mut s) = read_settings_for_update() else {
         return;
     };

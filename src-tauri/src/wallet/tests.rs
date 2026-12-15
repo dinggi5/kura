@@ -2,7 +2,7 @@
 
 use super::accounts::{clean_label, LABEL_MAX_CHARS};
 use super::crypto::{
-    derive_key, encrypt_with, normalize_mnemonic, signer_from_phrase, KDF_M_V2, KDF_M_V3, KDF_P_V2,
+    signer_for_account, derive_key, encrypt_with, normalize_mnemonic, signer_from_phrase, KDF_M_V2, KDF_M_V3, KDF_P_V2,
     KDF_P_V3, KDF_T_V2, KDF_T_V3,
 };
 use super::storage::{carry_metadata, upgraded_wallet};
@@ -367,11 +367,11 @@ async fn account_flow_in_temp_home() {
 
     // 활성 계정 서명자와 고정 계정 서명자 검증.
     assert_eq!(
-        unlock_signer("pw").unwrap().address().to_string(),
+        unlock_signer("pw").unwrap().1.address().to_string(),
         "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
     );
     let pinned = with_pinned_account(1, async {
-        unlock_signer("pw").unwrap().address().to_string()
+        unlock_signer("pw").unwrap().1.address().to_string()
     })
     .await;
     assert_eq!(pinned, "0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
@@ -473,6 +473,7 @@ fn enc_bytes() -> Vec<u8> {
 // 재작성 실패(NotWritten) 시 기존 파일을 유지하고, 디렉터리 동기화 실패(NotDurable)는 성공 처리한다.
 #[test]
 fn wallet_enc_rewrite_failures() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
     let _d = crate::store::test_dir::use_temp("wallet-rewrite");
     import_wallet("pw".into(), HARDHAT.into()).unwrap();
     let before = enc_bytes();
@@ -491,6 +492,7 @@ fn wallet_enc_rewrite_failures() {
 // 새 지갑 생성은 기존 wallet.enc 를 덮어쓰지 않는다.
 #[test]
 fn new_wallet_never_overwrites_wallet_enc() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
     let _d = crate::store::test_dir::use_temp("wallet-create");
     crate::store::fault::next(crate::store::fault::Fail::NotDurable);
     import_wallet("pw".into(), HARDHAT.into()).expect("동기화만 실패 → 성공");
@@ -508,6 +510,7 @@ fn new_wallet_never_overwrites_wallet_enc() {
 // 평문 마이그레이션은 암호화본의 디스크 동기화와 복호화 검증이 완료된 뒤에만 원본을 삭제한다.
 #[test]
 fn migrate_keeps_plaintext_unless_encrypted_copy_is_durable() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
     let legacy = format!(
         r#"{{"mnemonic":"{HARDHAT}","address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}"#
     );
@@ -547,4 +550,11 @@ fn absurd_kdf_cost_is_refused_before_allocating() {
     assert!(derive_key("pw", &[0u8; 16], KDF_M_V3, u32::MAX, 1).is_err());
     assert!(derive_key("pw", &[0u8; 16], KDF_M_V3, 3, 64).is_err());
     assert!(derive_key("pw", &[0u8; 16], KDF_M_V2, KDF_T_V2, KDF_P_V2).is_ok());
+}
+
+pub(crate) fn fixture_wallet() -> EncryptedWallet {
+    let address = derive_address(HARDHAT).unwrap();
+    let w = encrypt_with(HARDHAT, &address, "pw", 3, 32, 1, 1).unwrap();
+    write_encrypted(&w).unwrap();
+    w
 }

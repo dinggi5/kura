@@ -48,9 +48,12 @@ fn trusted_guard() -> std::sync::MutexGuard<'static, ()> {
     TRUSTED_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub(crate) fn trust_addr_for_owner(owner: &WalletOwner, addr: &str) -> Result<(), String> {
+pub(crate) fn trust_addr_for_owner(
+    chain_id: u64,
+    owner: &WalletOwner,
+    addr: &str,
+) -> Result<(), String> {
     let _guard = trusted_guard();
-    let chain_id = active_chain().chain_id;
     let mut file = read_trusted_checked_for(chain_id)?;
     if store::insert_for(&mut file, owner, addr) {
         write_json(trusted_path_for(chain_id)?, &file)?;
@@ -58,15 +61,13 @@ pub(crate) fn trust_addr_for_owner(owner: &WalletOwner, addr: &str) -> Result<()
     Ok(())
 }
 
-pub(crate) fn is_trusted_for_owner(owner: &WalletOwner, addr: &str) -> bool {
+pub(crate) fn is_trusted_for_owner(chain_id: u64, owner: &WalletOwner, addr: &str) -> bool {
     let _guard = trusted_guard();
-    read_trusted_checked_for(active_chain().chain_id)
-        .is_ok_and(|file| store::is_trusted_for(&file, owner, addr))
+    read_trusted_checked_for(chain_id).is_ok_and(|file| store::is_trusted_for(&file, owner, addr))
 }
 
-pub(crate) fn get_trusted_addrs_for_owner(owner: &WalletOwner) -> TrustedAddrs {
+pub(crate) fn get_trusted_addrs_for_owner(chain_id: u64, owner: &WalletOwner) -> TrustedAddrs {
     let _guard = trusted_guard();
-    let chain_id = active_chain().chain_id;
     let addrs = read_trusted_checked_for(chain_id)
         .map(|file| store::addrs_for(&file, owner))
         .unwrap_or_default();
@@ -95,14 +96,9 @@ pub(crate) fn revoke_trusted_for_owner(
     })
 }
 
-pub(crate) fn record_trusted(addr: &str) {
-    if let Ok(owner) = current_root_owner() {
-        let _ = trust_addr_for_owner(&owner, addr);
-    }
-}
-
 pub(crate) fn is_trusted(addr: &str) -> bool {
-    current_root_owner().is_ok_and(|owner| is_trusted_for_owner(&owner, addr))
+    current_root_owner()
+        .is_ok_and(|owner| is_trusted_for_owner(active_chain().chain_id, &owner, addr))
 }
 
 #[tauri::command]
@@ -113,7 +109,7 @@ pub(crate) fn is_trusted_addr(to: String) -> bool {
 #[tauri::command]
 pub(crate) fn get_trusted_addrs() -> TrustedAddrs {
     match current_root_owner() {
-        Ok(owner) => get_trusted_addrs_for_owner(&owner),
+        Ok(owner) => get_trusted_addrs_for_owner(active_chain().chain_id, &owner),
         Err(_) => TrustedAddrs {
             chain_id: active_chain().chain_id,
             addrs: Vec::new(),
@@ -123,6 +119,7 @@ pub(crate) fn get_trusted_addrs() -> TrustedAddrs {
 
 #[tauri::command]
 pub(crate) fn remove_trusted_addr(to: String, chain_id: u64) -> Result<TrustedAddrs, String> {
+    let _permit = crate::finance::wallet_mutation()?;
     revoke_trusted_for_owner(&current_root_owner()?, &to, chain_id)
 }
 

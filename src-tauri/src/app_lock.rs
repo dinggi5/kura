@@ -29,7 +29,6 @@ impl Default for LockPolicy {
 }
 
 #[derive(Debug)]
-#[cfg_attr(not(test), allow(dead_code, reason = "시작 시 잠금 진단에 사용할 값"))]
 pub(crate) struct LockReport {
     pub(crate) outcome: AppLockOutcome,
     pub(crate) attempts: u32,
@@ -38,10 +37,6 @@ pub(crate) struct LockReport {
 
 pub(crate) fn app_lock_held() -> bool {
     APP_LOCK.get().is_some()
-}
-
-pub(crate) fn acquire_app_lock() -> AppLockOutcome {
-    acquire_app_lock_report().outcome
 }
 
 pub(crate) fn acquire_app_lock_report() -> LockReport {

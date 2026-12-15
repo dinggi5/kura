@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 // 전송 결과가 불명확하면 예약을 유지해야 하므로 자동으로 환불하지 않는다.
-#[cfg_attr(not(test), allow(dead_code))]
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reservation {
@@ -66,7 +65,6 @@ fn amounts(day: u64, usdc: &str, eth: &str, today: u64) -> Result<(U256, U256), 
     Ok((decimal(usdc)?, decimal(eth)?))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn parse_spend_file(raw: &str, today: u64) -> Result<SpendFileV2, String> {
     let value: serde_json::Value = serde_json::from_str(raw).map_err(|_| invalid())?;
     let obj = value.as_object().ok_or_else(invalid)?;
@@ -139,7 +137,6 @@ fn balance(entry: &mut OwnerSpend, is_usdc: bool) -> &mut String {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_reserve(
     file: &mut SpendFileV2,
     owner: &WalletOwner,
@@ -183,7 +180,6 @@ fn refund(entry: &mut OwnerSpend, is_usdc: bool, amount: U256) -> Result<bool, S
     Ok(true)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_refund(
     file: &mut SpendFileV2,
     owner: &WalletOwner,
@@ -201,7 +197,6 @@ pub(crate) fn apply_refund(
     refund(entry, is_usdc, amount)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_refund_once(
     file: &mut SpendFileV2,
     owner: &WalletOwner,

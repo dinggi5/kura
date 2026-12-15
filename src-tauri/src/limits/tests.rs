@@ -1,6 +1,8 @@
 // 거래 한도 파싱·선예약 영속화·1회 환불·장부 판정 단위 테스트.
 
+use super::storage::judge_spend;
 use super::*;
+use std::fs;
 
 // 오버플로를 유발하는 거대 금액을 거부하고 경계값(77자리) 이내만 허용한다.
 #[test]
@@ -10,15 +12,23 @@ fn huge_amounts_are_refused_not_wrapped() {
     assert!(parse_eth_nonneg(wrap).is_err());
     assert!(parse_usdc_nonneg(&format!("{wrap}.5"), 6).is_err());
     let edge = "9".repeat(71);
-    assert_eq!(parse_usdc_nonneg(&edge, 6).unwrap().to_string(), format!("{edge}000000"));
+    assert_eq!(
+        parse_usdc_nonneg(&edge, 6).unwrap().to_string(),
+        format!("{edge}000000")
+    );
     assert!(parse_usdc_nonneg(&format!("{edge}9"), 6).is_err());
-    assert_eq!(parse_usdc_nonneg(&format!("{}1.5", "0".repeat(90)), 6).unwrap(), U256::from(1_500_000u64));
+    assert_eq!(
+        parse_usdc_nonneg(&format!("{}1.5", "0".repeat(90)), 6).unwrap(),
+        U256::from(1_500_000u64)
+    );
 }
 
 // 숫자 없는 입력, 구분자, 지수·16진 표기를 거부한다.
 #[test]
 fn digitless_input_is_not_zero() {
-    for s in [".", "_", "-", "+", "", " . ", "1_000", "1e3", "1.2.3", "0x10"] {
+    for s in [
+        ".", "_", "-", "+", "", " . ", "1_000", "1e3", "1.2.3", "0x10",
+    ] {
         assert!(parse_usdc_nonneg(s, 6).is_err(), "usdc {s:?}");
         assert!(parse_eth_nonneg(s).is_err(), "eth {s:?}");
     }
@@ -30,7 +40,10 @@ fn digitless_input_is_not_zero() {
     assert!(parse_limit_eth("0", false).is_err());
     assert!(parse_limit_eth("0.0", false).is_err());
     assert_eq!(parse_usdc_nonneg(".5", 6).unwrap(), U256::from(500_000u64));
-    assert_eq!(parse_usdc_nonneg("1.", 6).unwrap(), U256::from(1_000_000u64));
+    assert_eq!(
+        parse_usdc_nonneg("1.", 6).unwrap(),
+        U256::from(1_000_000u64)
+    );
     assert_eq!(parse_usdc_nonneg("0", 6).unwrap(), U256::ZERO);
     assert!(parse_usdc_nonneg("-1", 6).is_err());
 }
@@ -56,23 +69,27 @@ fn reservation_commit_failures_leave_old_ledger() {
 // 동일 키·다른 날·빈 키에 대해 1회 환불 보장을 검증한다.
 #[test]
 fn refund_once_per_record() {
-    let mut s = Spend {
-        day: 7,
-        usdc: "5000000".into(),
-        eth: "0".into(),
-        ..Default::default()
-    };
+    let mut s = judge_spend(None, None, 7).unwrap();
+    let owner = WalletOwner::parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
     let one = U256::from(1_000_000u64);
-    assert!(apply_refund_once(&mut s, "USDC", one, 7, "id-a"));
-    assert!(!apply_refund_once(&mut s, "USDC", one, 7, "id-a"));
-    assert_eq!(s.usdc, "4000000");
-    assert!(!apply_refund_once(&mut s, "USDC", one, 6, "id-b"));
-    assert!(!apply_refund_once(&mut s, "USDC", one, 7, ""));
-    assert!(apply_refund_once(&mut s, "USDC", one, 7, "id-b"));
-    assert_eq!(s.usdc, "3000000");
-    let fresh = judge_spend(None, None, 8).unwrap();
-    assert!(fresh.refunded.is_empty());
-    assert!(!serde_json::to_string(&fresh).unwrap().contains("refunded"));
+    ledger::apply_reserve(&mut s, &owner, 7, true, one * U256::from(5)).unwrap();
+    let refund = |s: &mut SpendFileV2, day, key: &str| {
+        ledger::apply_refund_once(s, &owner, day, key, true, one).unwrap()
+    };
+    assert!(refund(&mut s, 7, "id-a"));
+    assert!(!refund(&mut s, 7, "id-a"));
+    assert_eq!(s.by_owner[owner.as_str()].usdc, "4000000");
+    assert!(!refund(&mut s, 6, "id-b"));
+    assert!(!refund(&mut s, 7, ""));
+    assert!(refund(&mut s, 7, "id-b"));
+    assert_eq!(s.by_owner[owner.as_str()].usdc, "3000000");
+    ledger::apply_reserve(&mut s, &owner, 8, true, one).unwrap();
+    assert!(s.by_owner[owner.as_str()].refunded.is_empty());
+    assert!(!serde_json::to_string(&s).unwrap().contains("refunded"));
+}
+
+fn legacy_total(file: SpendFileV2) -> String {
+    file.legacy_floor.map_or("0".into(), |f| f.usdc)
 }
 
 // 손상된 장부는 오늘 파일일 때만 차단하고 어제 이전 파일은 새 날로 초기화한다.
@@ -85,23 +102,19 @@ fn unreadable_ledger_blocks_only_today() {
         )))
     };
     assert_eq!(
-        judge_spend(ok(today), Some(today), today).unwrap().usdc,
+        legacy_total(judge_spend(ok(today), Some(today), today).unwrap()),
         "19000000"
     );
     assert_eq!(
-        judge_spend(ok(today - 1), Some(today - 1), today)
-            .unwrap()
-            .usdc,
+        legacy_total(judge_spend(ok(today - 1), Some(today - 1), today).unwrap()),
         "0"
     );
-    assert_eq!(judge_spend(None, None, today).unwrap().usdc, "0");
+    assert_eq!(legacy_total(judge_spend(None, None, today).unwrap()), "0");
     assert!(judge_spend(Some(Ok("{깨짐".into())), Some(today), today).is_none());
     assert!(judge_spend(Some(Err(())), Some(today), today).is_none());
     assert!(judge_spend(Some(Err(())), None, today).is_none());
     assert_eq!(
-        judge_spend(Some(Ok("{깨짐".into())), Some(today - 1), today)
-            .unwrap()
-            .usdc,
+        legacy_total(judge_spend(Some(Ok("{깨짐".into())), Some(today - 1), today).unwrap()),
         "0"
     );
 }
@@ -121,9 +134,7 @@ fn ledger_with_bad_amount_blocks() {
     assert!(judge_spend(with("", "0"), Some(today), today).is_none());
     assert!(judge_spend(with("0", ""), Some(today), today).is_none());
     assert_eq!(
-        judge_spend(with("abc", "0"), Some(today - 1), today)
-            .unwrap()
-            .usdc,
+        legacy_total(judge_spend(with("abc", "0"), Some(today - 1), today).unwrap()),
         "0"
     );
 }
@@ -196,8 +207,14 @@ fn excess_decimals_rejected_not_truncated() {
     assert!(parse_usdc_nonneg("0.0000001", 6).is_err());
     assert!(parse_usdc_nonneg("1.1234567", 6).is_err());
     assert!(parse_eth_nonneg("0.0000000000000000001").is_err());
-    assert_eq!(parse_usdc_nonneg("1.123456", 6).unwrap(), U256::from(1_123_456u64));
-    assert_eq!(parse_usdc_nonneg("1.1000000", 6).unwrap(), U256::from(1_100_000u64));
+    assert_eq!(
+        parse_usdc_nonneg("1.123456", 6).unwrap(),
+        U256::from(1_123_456u64)
+    );
+    assert_eq!(
+        parse_usdc_nonneg("1.1000000", 6).unwrap(),
+        U256::from(1_100_000u64)
+    );
     assert_eq!(parse_usdc_nonneg("5", 6).unwrap(), U256::from(5_000_000u64));
 }
 

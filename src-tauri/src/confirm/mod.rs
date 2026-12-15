@@ -76,7 +76,9 @@ fn ask_for(e: &HistoryEntry, now: u64) -> Option<Ask> {
             e.detail.parse().ok().map(Ask::Receipt)
         }
         // `settle_failed`·`settled`도 판매자 응답에만 의존하므로 만료 후 온체인 상태로 확정한다.
-        "signed" | "settle_failed" | "settled" if now - e.ts > SIGN_VALID_SECS + SIGN_EXPIRY_MARGIN_SECS => {
+        "signed" | "settle_failed" | "settled"
+            if now - e.ts > SIGN_VALID_SECS + SIGN_EXPIRY_MARGIN_SECS =>
+        {
             e.detail.parse().ok().map(Ask::AuthUsed)
         }
         _ => None,
@@ -169,7 +171,9 @@ struct Job {
 
 async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
     let now = now_secs();
-    let accounts = crate::wallet::read_encrypted()?.accounts();
+    let wallet = crate::wallet::read_encrypted()?;
+    let root_owner = crate::wallet::identity::root_owner_from_encrypted(&wallet)?;
+    let accounts = wallet.accounts();
     let mut jobs: Vec<Job> = Vec::new();
     for a in &accounts {
         let Ok(owner) = a.address.parse::<Address>() else {
@@ -192,7 +196,7 @@ async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
     // 전체 후보를 수집한 뒤 매 회차 시작 위치를 회전해 앞쪽 미확정 항목이 뒤쪽 확인을 막지 않게 한다.
     let jobs = rotate_take(jobs, next_offset(), MAX_PER_TICK);
     // RPC 없이 장부 기반으로 환불 가능한 확정 항목을 먼저 처리한다.
-    let refunded = refund_pass(&accounts, now).await;
+    let refunded = refund_pass(&root_owner, &accounts, now).await;
     if jobs.is_empty() {
         return Ok(refunded);
     }
@@ -261,7 +265,7 @@ async fn tick_with(chain_id: u64, url: String) -> Result<usize, String> {
         }
     }
     // 방금 확정한 항목의 환불을 즉시 반영한다.
-    Ok(refunded + fixed + refund_pass(&accounts, now).await)
+    Ok(refunded + fixed + refund_pass(&root_owner, &accounts, now).await)
 }
 
 /// 내역 항목의 환불 중복 방지 키(고유 ID, 구 내역은 시각·상세 조합).
@@ -289,17 +293,22 @@ fn refund_due(e: &HistoryEntry, now: u64) -> Option<u64> {
 
 /// 미지출이 확정된 내역의 한도를 기록 키당 1회만 환불한다(`limits::refund_once`).
 /// 내역 파일 쓰기와 분리해 부분 쓰기나 중단이 발생해도 누락·이중 환불을 방지한다.
-async fn refund_pass(accounts: &[crate::policy::Account], now: u64) -> usize {
+async fn refund_pass(
+    root_owner: &crate::policy::WalletOwner,
+    accounts: &[crate::policy::Account],
+    now: u64,
+) -> usize {
     let mut n = 0;
     for a in accounts {
         for e in crate::history::read_account_history(a.index) {
-            if !crate::policy::history_owned_by(&e, &a.address) {
+            // 송신자를 모르는 구내역은 소유자별 예약에서 차감하지 않는다.
+            if e.from.is_empty() || !e.from.eq_ignore_ascii_case(&a.address) {
                 continue;
             }
             let (Some(day), Some(value)) = (refund_due(&e, now), refund_value(&e)) else {
                 continue;
             };
-            if crate::limits::refund_once(&e.token, value, day, &refund_key(&e)).await {
+            if crate::limits::refund_once(root_owner, &e.token, value, day, &refund_key(&e)).await {
                 n += 1;
             }
         }

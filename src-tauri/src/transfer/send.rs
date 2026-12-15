@@ -1,19 +1,21 @@
 // ETH·USDC 온체인 송금 커맨드와 서명자 기반 송금 코어(잠금·한도·내역 일괄 적용).
 
 use super::{
-    broadcast, ensure_seen_target, parse_to_addr, settle_broadcast, Journal, ManualSend,
-    ManualSendError, SendError,
+    broadcast, ensure_seen_target, parse_to_addr, settle_broadcast, Journal, ManualSendError,
+    SendError,
 };
 use crate::chain::{active_chain, with_pinned_chain, IERC20};
+use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
 use crate::history::log_attempt;
 use crate::i18n::ts;
 use crate::limits::{
     parse_eth_nonneg, parse_limit_eth, parse_limit_usdc, parse_usdc_nonneg, reserve_spend,
 };
-use crate::lock::read_lock;
+use crate::lock::is_locked;
+use crate::policy::WalletOwner;
 use crate::settings::read_settings;
-use crate::trusted::record_trusted;
-use crate::wallet::{active_account_index, unlock_signer, with_pinned_account};
+use crate::trusted::trust_addr_for_owner;
+use crate::wallet::{unlock_signer, with_pinned_account};
 use alloy::network::TransactionBuilder;
 use alloy::primitives::U256;
 use alloy::rpc::types::TransactionRequest;
@@ -30,42 +32,31 @@ pub(crate) async fn send_eth(
     chain_id: u64,
     account: u32,
 ) -> Result<String, ManualSendError> {
-    let _sending = ManualSend::begin()?;
+    let permit = FINANCE_GATE
+        .try_enter(FinanceOp::ManualSend)
+        .map_err(|e| e.user_message())?;
     ensure_seen_target(chain_id, account)?;
-    let password = Zeroizing::new(password);
     // 검증한 체인·계정을 작업 단위로 고정해 복호화·RPC 대기 중 설정 변경의 영향을 차단한다.
     with_pinned_chain(
         chain_id,
-        with_pinned_account(account, send_eth_pinned(password, to, amount_eth)),
+        with_pinned_account(
+            account,
+            send_eth_approved(&permit, password, to, amount_eth),
+        ),
     )
     .await
     .map_err(ManualSendError::from)
 }
 
 /// 결제 승인(`approve_payment`)용 ETH 송금 래퍼(`SendError::Unknown` 구분 보존).
-pub(crate) async fn send_eth_checked(
+pub(crate) async fn send_eth_approved(
+    permit: &FinancePermit<'_>,
     password: String,
     to: String,
     amount_eth: String,
 ) -> Result<String, SendError> {
     let password = Zeroizing::new(password);
-    // 진입 시점의 체인·계정을 작업 단위로 고정한다.
-    with_pinned_chain(
-        active_chain().chain_id,
-        with_pinned_account(
-            active_account_index(),
-            send_eth_pinned(password, to, amount_eth),
-        ),
-    )
-    .await
-}
-
-async fn send_eth_pinned(
-    password: Zeroizing<String>,
-    to: String,
-    amount_eth: String,
-) -> Result<String, SendError> {
-    let signer = match unlock_signer(&password) {
+    let (owner, signer) = match unlock_signer(&password) {
         Ok(s) => s,
         Err(e) => {
             log_attempt("ETH", to.trim(), amount_eth.trim(), "failed", &e);
@@ -73,29 +64,16 @@ async fn send_eth_pinned(
         }
     };
     let to_addr = to.clone();
-    let hash = do_send_eth(&signer, to, amount_eth).await?;
-    record_trusted(&to_addr); // 비밀번호 승인 성공 시 신뢰 주소로 등록
+    let hash = do_send_eth(permit, &owner, false, &signer, to, amount_eth).await?;
+    let _ = trust_addr_for_owner(active_chain().chain_id, &owner, &to_addr); // 비밀번호 승인 성공 시 신뢰 주소로 등록
     Ok(hash)
 }
 
 /// ETH 송금 코어(수동 송금과 비밀번호로 승인한 AI 결제 요청 공용). 잠금·한도·내역을 모두 적용한다.
 pub(crate) async fn do_send_eth(
-    signer: &PrivateKeySigner,
-    to: String,
-    amount_eth: String,
-) -> Result<String, SendError> {
-    // 작업 진입 시 체인·계정을 고정해 한도·장부·RPC·내역의 기준을 통일한다.
-    with_pinned_chain(
-        active_chain().chain_id,
-        with_pinned_account(
-            active_account_index(),
-            do_send_eth_inner(signer, to, amount_eth),
-        ),
-    )
-    .await
-}
-
-async fn do_send_eth_inner(
+    permit: &FinancePermit<'_>,
+    owner: &WalletOwner,
+    require_session: bool,
     signer: &PrivateKeySigner,
     to: String,
     amount_eth: String,
@@ -113,7 +91,7 @@ async fn do_send_eth_inner(
     let to = to.trim();
 
     // 긴급 잠금 확인.
-    if read_lock() {
+    if is_locked() {
         log_attempt(
             "ETH",
             to,
@@ -133,7 +111,7 @@ async fn do_send_eth_inner(
     let limits = read_settings().limits_for(chain.chain_id);
     let single = parse_limit_eth(&limits.single_eth, chain.testnet)?;
     let daily = parse_limit_eth(&limits.daily_eth, chain.testnet)?;
-    let reserved_day = match reserve_spend("ETH", value, single, daily, 18).await {
+    let reservation = match reserve_spend(permit, owner, "ETH", value, single, daily, 18).await {
         Ok(d) => d,
         Err(e) => {
             log_attempt("ETH", to, amt, "blocked", &e);
@@ -145,12 +123,11 @@ async fn do_send_eth_inner(
     let tx = TransactionRequest::default()
         .with_to(to_addr)
         .with_value(value);
-    let journal = Journal::new("ETH", to, amt, reserved_day);
+    let journal = Journal::new("ETH", to, amt, reservation.day);
     let hash = settle_broadcast(
-        Box::pin(broadcast(signer, tx, &journal)).await,
+        Box::pin(broadcast(permit, require_session, signer, tx, &journal)).await,
         &journal,
-        value,
-        reserved_day,
+        &reservation,
     )
     .await?;
     Ok(hash)
@@ -165,42 +142,31 @@ pub(crate) async fn send_usdc(
     chain_id: u64,
     account: u32,
 ) -> Result<String, ManualSendError> {
-    let _sending = ManualSend::begin()?;
+    let permit = FINANCE_GATE
+        .try_enter(FinanceOp::ManualSend)
+        .map_err(|e| e.user_message())?;
     ensure_seen_target(chain_id, account)?;
-    let password = Zeroizing::new(password);
     // 검증한 체인·계정을 작업 단위로 고정한다.
     with_pinned_chain(
         chain_id,
-        with_pinned_account(account, send_usdc_pinned(password, to, amount_usdc)),
+        with_pinned_account(
+            account,
+            send_usdc_approved(&permit, password, to, amount_usdc),
+        ),
     )
     .await
     .map_err(ManualSendError::from)
 }
 
 /// 결제 승인(`approve_payment`)용 USDC 송금 래퍼(`SendError::Unknown` 구분 보존).
-pub(crate) async fn send_usdc_checked(
+pub(crate) async fn send_usdc_approved(
+    permit: &FinancePermit<'_>,
     password: String,
     to: String,
     amount_usdc: String,
 ) -> Result<String, SendError> {
     let password = Zeroizing::new(password);
-    // 진입 시점의 체인·계정을 작업 단위로 고정한다.
-    with_pinned_chain(
-        active_chain().chain_id,
-        with_pinned_account(
-            active_account_index(),
-            send_usdc_pinned(password, to, amount_usdc),
-        ),
-    )
-    .await
-}
-
-async fn send_usdc_pinned(
-    password: Zeroizing<String>,
-    to: String,
-    amount_usdc: String,
-) -> Result<String, SendError> {
-    let signer = match unlock_signer(&password) {
+    let (owner, signer) = match unlock_signer(&password) {
         Ok(s) => s,
         Err(e) => {
             log_attempt("USDC", to.trim(), amount_usdc.trim(), "failed", &e);
@@ -208,29 +174,16 @@ async fn send_usdc_pinned(
         }
     };
     let to_addr = to.clone();
-    let hash = do_send_usdc(&signer, to, amount_usdc).await?;
-    record_trusted(&to_addr); // 비밀번호 승인 성공 시 신뢰 주소로 등록
+    let hash = do_send_usdc(permit, &owner, false, &signer, to, amount_usdc).await?;
+    let _ = trust_addr_for_owner(active_chain().chain_id, &owner, &to_addr); // 비밀번호 승인 성공 시 신뢰 주소로 등록
     Ok(hash)
 }
 
 /// USDC 송금 코어(수동 송금과 자율 승인 공용). 잠금·한도·내역을 모두 적용한다.
 pub(crate) async fn do_send_usdc(
-    signer: &PrivateKeySigner,
-    to: String,
-    amount_usdc: String,
-) -> Result<String, SendError> {
-    // 작업 진입 시 체인·계정을 고정해 decimals·컨트랙트·RPC·한도·내역 기준을 통일한다.
-    with_pinned_chain(
-        active_chain().chain_id,
-        with_pinned_account(
-            active_account_index(),
-            do_send_usdc_inner(signer, to, amount_usdc),
-        ),
-    )
-    .await
-}
-
-async fn do_send_usdc_inner(
+    permit: &FinancePermit<'_>,
+    owner: &WalletOwner,
+    require_session: bool,
     signer: &PrivateKeySigner,
     to: String,
     amount_usdc: String,
@@ -249,7 +202,7 @@ async fn do_send_usdc_inner(
     let to = to.trim();
 
     // 긴급 잠금 확인.
-    if read_lock() {
+    if is_locked() {
         log_attempt(
             "USDC",
             to,
@@ -269,7 +222,7 @@ async fn do_send_usdc_inner(
     let limits = read_settings().limits_for(chain.chain_id);
     let single: U256 = parse_limit_usdc(&limits.single_usdc, dec, chain.testnet)?;
     let daily: U256 = parse_limit_usdc(&limits.daily_usdc, dec, chain.testnet)?;
-    let reserved_day = match reserve_spend("USDC", value, single, daily, dec).await {
+    let reservation = match reserve_spend(permit, owner, "USDC", value, single, daily, dec).await {
         Ok(d) => d,
         Err(e) => {
             log_attempt("USDC", to, amt, "blocked", &e);
@@ -287,12 +240,11 @@ async fn do_send_usdc_inner(
             }
             .abi_encode(),
         );
-    let journal = Journal::new("USDC", to, amt, reserved_day);
+    let journal = Journal::new("USDC", to, amt, reservation.day);
     settle_broadcast(
-        Box::pin(broadcast(signer, tx, &journal)).await,
+        Box::pin(broadcast(permit, require_session, signer, tx, &journal)).await,
         &journal,
-        value,
-        reserved_day,
+        &reservation,
     )
     .await
 }

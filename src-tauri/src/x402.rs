@@ -11,15 +11,17 @@ use alloy::signers::local::PrivateKeySigner;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::chain::{active_chain, with_pinned_chain, TransferWithAuthorization};
+use crate::chain::{active_chain, TransferWithAuthorization};
+use crate::finance::{FinancePermit, FINANCE_GATE};
 use crate::history::log_attempt;
-use crate::limits::{parse_limit_usdc, parse_usdc_nonneg, refund_spend, reserve_spend};
-use crate::lock::read_lock;
+use crate::limits::{parse_limit_usdc, parse_usdc_nonneg, refund_reservation, reserve_spend};
+use crate::lock::is_locked;
+use crate::policy::WalletOwner;
 use crate::settings::read_settings;
 use crate::store::now_secs;
 use crate::transfer::parse_to_addr;
-use crate::trusted::record_trusted;
-use crate::wallet::{active_account_index, unlock_signer, with_pinned_account};
+use crate::trusted::trust_addr_for_owner;
+use crate::wallet::unlock_signer;
 
 /// x402 결제 페이로드의 EIP-3009 인가 필드.
 #[derive(Serialize, Deserialize, Clone)]
@@ -112,29 +114,14 @@ async fn sign_authorization(
 /// 비밀번호로 서명자를 복호화해 x402 EIP-3009 인가에 서명한다.
 /// Tauri 커맨드로 노출하지 않고 승인 경로(`approve_payment`)만 거치며, 유효 시간은 항상 `DEFAULT_VALID_SECS`로 고정한다
 /// (임의의 긴 유효 시간이 섞이면 `confirm` 모듈이 미만료 인가를 만료로 오판해 환불할 수 있다).
-pub(crate) async fn sign_x402_payment(
+pub(crate) async fn sign_x402_approved(
+    permit: &FinancePermit<'_>,
     password: String,
     to: String,
     amount_usdc: String,
 ) -> Result<X402Payment, String> {
     let password = Zeroizing::new(password);
-    // 복호화 도중 설정이 바뀌어도 EIP-712 도메인·내역이 일치하도록 진입 시 체인·계정을 고정한다.
-    with_pinned_chain(
-        active_chain().chain_id,
-        with_pinned_account(
-            active_account_index(),
-            sign_x402_pinned(password, to, amount_usdc),
-        ),
-    )
-    .await
-}
-
-async fn sign_x402_pinned(
-    password: Zeroizing<String>,
-    to: String,
-    amount_usdc: String,
-) -> Result<X402Payment, String> {
-    let signer = match unlock_signer(&password) {
+    let (owner, signer) = match unlock_signer(&password) {
         Ok(s) => s,
         Err(e) => {
             log_attempt("USDC", to.trim(), amount_usdc.trim(), "failed", &e);
@@ -142,29 +129,28 @@ async fn sign_x402_pinned(
         }
     };
     let to_addr = to.clone();
-    let payment = do_sign_x402(&signer, to, amount_usdc).await?;
-    record_trusted(&to_addr); // 비밀번호 승인 성공 시 신뢰 주소로 학습
+    let payment = do_sign_x402(permit, &owner, false, &signer, to, amount_usdc).await?;
+    let _ = trust_addr_for_owner(active_chain().chain_id, &owner, &to_addr);
+    validate_release(permit, false)?;
     Ok(payment)
 }
 
-/// 서명자로 x402 EIP-3009 서명을 실행한다(수동·자율 승인 경로 공유).
-pub(crate) async fn do_sign_x402(
-    signer: &PrivateKeySigner,
-    to: String,
-    amount_usdc: String,
-) -> Result<X402Payment, String> {
-    // EIP-712 도메인·한도·장부·내역이 일관된 체인·계정을 보도록 고정한다.
-    with_pinned_chain(
-        active_chain().chain_id,
-        with_pinned_account(
-            active_account_index(),
-            do_sign_x402_inner(signer, to, amount_usdc),
-        ),
-    )
-    .await
+pub(crate) fn validate_release(
+    permit: &FinancePermit<'_>,
+    require_session: bool,
+) -> Result<(), String> {
+    if is_locked() {
+        return Err(crate::finance::GateError::EmergencyLocked.user_message());
+    }
+    FINANCE_GATE
+        .validate_before_commit(permit, require_session)
+        .map_err(|e| e.user_message())
 }
 
-async fn do_sign_x402_inner(
+pub(crate) async fn do_sign_x402(
+    permit: &FinancePermit<'_>,
+    owner: &WalletOwner,
+    require_session: bool,
     signer: &PrivateKeySigner,
     to: String,
     amount_usdc: String,
@@ -182,7 +168,7 @@ async fn do_sign_x402_inner(
     let to_addr = parse_to_addr(&to)?;
     let to = to.trim();
 
-    if read_lock() {
+    if is_locked() {
         log_attempt(
             "USDC",
             to,
@@ -202,7 +188,7 @@ async fn do_sign_x402_inner(
     let limits = read_settings().limits_for(chain.chain_id);
     let single: U256 = parse_limit_usdc(&limits.single_usdc, dec, chain.testnet)?;
     let daily: U256 = parse_limit_usdc(&limits.daily_usdc, dec, chain.testnet)?;
-    let reserved_day = match reserve_spend("USDC", value, single, daily, dec).await {
+    let reservation = match reserve_spend(permit, owner, "USDC", value, single, daily, dec).await {
         Ok(d) => d,
         Err(e) => {
             log_attempt("USDC", to, amt, "blocked", &e);
@@ -210,32 +196,26 @@ async fn do_sign_x402_inner(
         }
     };
 
-    // 한도 락 대기 중 긴급 잠금이 켜졌으면 예약분을 환불하고 차단한다.
-    if read_lock() {
-        refund_spend("USDC", value, reserved_day).await;
-        log_attempt(
-            "USDC",
-            to,
-            amt,
-            "blocked",
-            ts!("긴급 잠금 (x402 서명)", "Emergency lock (x402 signature)"),
-        );
-        return Err(ts!(
-            "긴급 잠금이 켜져 있어 결제가 차단됐어요. 해제 후 다시 시도하세요.",
-            "Emergency lock is on, so the payment was blocked. Turn it off and try again."
-        )
-        .into());
+    if let Err(e) = validate_release(permit, require_session) {
+        refund_reservation(&reservation).await;
+        log_attempt("USDC", to, amt, "blocked", &e);
+        return Err(e);
     }
     let valid = DEFAULT_VALID_SECS;
     let payment = match sign_authorization(signer, to_addr, value, valid, random_nonce()).await {
         Ok(p) => p,
         Err(e) => {
-            refund_spend("USDC", value, reserved_day).await;
+            refund_reservation(&reservation).await;
             log_attempt("USDC", to, amt, "failed", &e);
             return Err(e);
         }
     };
 
+    if let Err(e) = validate_release(permit, require_session) {
+        refund_reservation(&reservation).await;
+        log_attempt("USDC", to, amt, "blocked", &e);
+        return Err(e);
+    }
     // 서명 내역을 저장하지 못하면 서명을 반환하지 않는다(기록 없는 서명은 중복 결제 감지를 우회함).
     // Err(None)은 미기록이므로 즉시 환불하고, Err(Some)은 파일에 남아 있으므로 이중 환불을 피하기 위해
     // 만료 후 confirm.rs의 1회 환불(`refund_once`)에 맡긴다.
@@ -244,10 +224,10 @@ async fn do_sign_x402_inner(
         to,
         amt,
         &payment.authorization.nonce,
-        reserved_day,
+        reservation.day,
     ) {
         if row.is_none() {
-            refund_spend("USDC", value, reserved_day).await;
+            refund_reservation(&reservation).await;
         }
         return Err(ts!(
             "결제 기록을 저장하지 못해 서명을 보내지 않았어요. 아무것도 결제하지 않았습니다 — 디스크 공간을 확인하고 다시 시도하세요.",
@@ -256,6 +236,8 @@ async fn do_sign_x402_inner(
         .into());
     }
 
+    // 기록이 남은 뒤에는 만료 확인 경로에서만 환불한다.
+    validate_release(permit, require_session)?;
     Ok(payment)
 }
 

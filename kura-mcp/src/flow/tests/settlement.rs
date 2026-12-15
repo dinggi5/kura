@@ -1,0 +1,182 @@
+use super::{seller_settlement_link, x402};
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use serde_json::json;
+
+fn reports() -> Vec<(String, bool)> {
+    let mut cases = vec![
+        (String::new(), false),
+        ("%%%".into(), false),
+        (B64.encode("{"), false),
+        (B64.encode(r#"{"success":false}"#), true),
+    ];
+    // 66바이트라도 두 번째 바이트가 문자 경계가 아닐 수 있다.
+    for tx in [
+        format!("한{}", "a".repeat(63)),
+        format!("0x{}한", "a".repeat(61)),
+        format!("0x{}", "a".repeat(63)),
+        format!("0x{}", "a".repeat(65)),
+        format!("0x{}z", "a".repeat(63)),
+    ] {
+        for failed in [false, true] {
+            let raw = json!({"success": !failed, "transaction": tx});
+            cases.push((B64.encode(raw.to_string()), failed));
+        }
+    }
+    cases
+}
+
+#[test]
+fn unusable_hash_preserves_only_explicit_failure() {
+    for (report, failed) in reports() {
+        assert_eq!(x402::settlement_says_failed(&report), failed);
+        assert_eq!(
+            x402::parse_settlement(&report),
+            failed.then(|| (String::new(), false))
+        );
+        assert_eq!(
+            seller_settlement_link(true, &report, "https://basescan.org/tx/"),
+            (String::new(), String::new())
+        );
+    }
+}
+
+#[cfg(unix)]
+mod isolated {
+    use super::super::resilience::{isolated_home, read_entries, settlements};
+    use super::super::*;
+    use super::reports;
+    use crate::chain::{BASE_MAINNET, BASE_SEPOLIA};
+    use serde_json::json;
+    use std::fs;
+    use std::sync::Barrier;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn http_success_distinguishes_failed_missing_and_malformed_settlement() {
+        let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+            return;
+        };
+        let cases = reports();
+        let (base, rx) = spawn_mock(
+            cases
+                .iter()
+                .map(|(report, _)| {
+                    let header = if report.is_empty() {
+                        String::new()
+                    } else {
+                        format!("PAYMENT-RESPONSE: {report}\r\n")
+                    };
+                    http("200 OK", &header, "{}")
+                })
+                .collect(),
+        );
+        let path = settlements(&dir, BASE_SEPOLIA);
+        let mut expected = Vec::new();
+        for (i, (report, failed)) in cases.into_iter().enumerate() {
+            let nonce = format!("0x{i:064x}");
+            let out = deliver(Delivery {
+                sub: submission(),
+                url: &base,
+                request: &sample_request(),
+                payment_nonce: Some(nonce.clone()),
+                explorer_prefix: BASE_SEPOLIA.explorer_tx_prefix,
+                chain_id: BASE_SEPOLIA.chain_id,
+                amount: "0.01".into(),
+                pay_to: "0xabc".into(),
+                resource: base.clone(),
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(2))
+                    .unwrap()
+                    .header("payment-signature"),
+                Some("c2lnbmVk")
+            );
+            let result = out.to_json();
+            assert_eq!(result["http_status"], 200);
+            assert_eq!(result["settlement"], report);
+            assert_eq!(result["settlement_tx"], "");
+            assert_eq!(result["settlement_explorer"], "");
+            assert_eq!(result["tx"], "");
+            assert!(out.paid());
+            if failed {
+                assert_eq!(out.payment_state(), PAYMENT_UNKNOWN);
+                assert_eq!(result["status"], "settlement_failed");
+                expected.push(json!({"nonce": nonce, "tx": "", "success": false}));
+            } else {
+                assert_eq!(out.payment_state(), PAYMENT_CONFIRMED);
+                assert_eq!(result["status"], "ok");
+            }
+            if expected.is_empty() {
+                assert!(!path.exists());
+            } else {
+                assert_eq!(read_entries(&path), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn concurrent_writers_preserve_prior_entries_and_replays() {
+        let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+            return;
+        };
+        let chain = BASE_MAINNET.chain_id;
+        let path = settlements(&dir, BASE_MAINNET);
+        let prior = json!({"nonce": "prior", "tx": "", "success": false});
+        fs::write(&path, json!([prior]).to_string()).unwrap();
+        // 교체 전에 중단된 쓰기의 임시 파일은 복구 대상이 아니다.
+        fs::write(dir.join(".x402_settlements-8453.json.0.0.tmp"), b"[{").unwrap();
+        let barrier = Barrier::new(8);
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let start = &barrier;
+                scope.spawn(move || {
+                    let nonce = format!("0x{i:064x}");
+                    let tx = format!("0x{:064x}", i + 100);
+                    start.wait();
+                    for _ in 0..2 {
+                        payment::record_settlement(chain, &nonce, &tx, true).unwrap();
+                    }
+                });
+            }
+        });
+        let entries = read_entries(&path);
+        assert_eq!(entries[0], prior);
+        assert_eq!(entries.len(), 17);
+        for i in 0..8 {
+            let expected = json!({"nonce": format!("0x{i:064x}"), "tx": format!("0x{:064x}", i + 100), "success": true});
+            assert_eq!(entries.iter().filter(|e| **e == expected).count(), 2);
+        }
+        assert!(!settlements(&dir, BASE_SEPOLIA).exists());
+    }
+
+    #[test]
+    fn interrupted_settlement_file_is_quarantined_before_recovery() {
+        let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+            return;
+        };
+        let path = settlements(&dir, BASE_SEPOLIA);
+        let broken = br#"[{"nonce":"prior","tx":"","success":false},{"nonce":"cut"#;
+        fs::write(&path, broken).unwrap();
+        for nonce in ["next", "last"] {
+            payment::record_settlement(BASE_SEPOLIA.chain_id, nonce, "", false).unwrap();
+        }
+        let backups: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("x402_settlements.json.broken.")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read(&backups[0]).unwrap(), broken);
+        assert_eq!(
+            read_entries(&path),
+            ["next", "last"].map(|nonce| json!({"nonce": nonce, "tx": "", "success": false}))
+        );
+    }
+}

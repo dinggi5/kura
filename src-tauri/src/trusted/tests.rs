@@ -6,6 +6,12 @@ use store::{addrs_for, insert_for, is_trusted_for, parse_trusted_file, remove_fo
 const A: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+fn record_trusted(addr: &str) {
+    if let Ok(owner) = current_root_owner() {
+        let _ = trust_addr_for_owner(active_chain().chain_id, &owner, addr);
+    }
+}
+
 fn owners() -> (WalletOwner, WalletOwner) {
     (
         WalletOwner::parse(A).unwrap(),
@@ -113,20 +119,21 @@ fn rejects_corrupt_files_unknown_versions_and_invalid_owner_keys() {
 fn revoke_is_scoped_to_owner_and_chain() {
     let _dir = test_dir::use_temp("trusted-revoke");
     let (a, b) = owners();
-    trust_addr_for_owner(&a, "0xABC").unwrap();
-    assert!(!is_trusted_for_owner(&b, "0xabc"));
-    trust_addr_for_owner(&b, "0xabc").unwrap();
-    let chain = get_trusted_addrs_for_owner(&a).chain_id;
+    trust_addr_for_owner(active_chain().chain_id, &a, "0xABC").unwrap();
+    assert!(!is_trusted_for_owner(active_chain().chain_id, &b, "0xabc"));
+    trust_addr_for_owner(active_chain().chain_id, &b, "0xabc").unwrap();
+    let chain = get_trusted_addrs_for_owner(active_chain().chain_id, &a).chain_id;
     assert!(revoke_trusted_for_owner(&a, "0xabc", chain + 1).is_err());
-    assert!(is_trusted_for_owner(&a, "0xabc"));
+    assert!(is_trusted_for_owner(active_chain().chain_id, &a, "0xabc"));
     let list = revoke_trusted_for_owner(&a, "0xabc", chain).unwrap();
     assert!(list.addrs.is_empty());
-    assert!(!is_trusted_for_owner(&a, "0xabc"));
-    assert!(is_trusted_for_owner(&b, " 0xABC "));
+    assert!(!is_trusted_for_owner(active_chain().chain_id, &a, "0xabc"));
+    assert!(is_trusted_for_owner(active_chain().chain_id, &b, " 0xABC "));
 }
 
 #[test]
 fn switching_wallets_restores_only_that_seeds_approvals() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
     let dir = test_dir::use_temp("trusted-wallets");
     let switch = |address: &str| {
         let wallet = json!({
@@ -171,9 +178,11 @@ fn unreadable_trust_data_denies_queries_and_survives_updates() {
     let chain = active_chain().chain_id;
     let path = trusted_path_for(chain).unwrap();
     fs::write(&path, "{").unwrap();
-    assert!(!is_trusted_for_owner(&a, "0x1"));
-    assert!(get_trusted_addrs_for_owner(&a).addrs.is_empty());
-    assert!(trust_addr_for_owner(&a, "0x1").is_err());
+    assert!(!is_trusted_for_owner(active_chain().chain_id, &a, "0x1"));
+    assert!(get_trusted_addrs_for_owner(active_chain().chain_id, &a)
+        .addrs
+        .is_empty());
+    assert!(trust_addr_for_owner(active_chain().chain_id, &a, "0x1").is_err());
     assert!(revoke_trusted_for_owner(&a, "0x1", chain).is_err());
     assert_eq!(fs::read_to_string(path).unwrap(), "{");
 }

@@ -1,18 +1,19 @@
 // IPC Tauri 커맨드 — 대기 요청 폴링, 비밀번호 승인·거부 처리 및 AI 연결 상태 조회.
 
 use super::approval::{
-    approval_in_flight, begin_approval, finish_approval, record_terminal_attempt,
-    result_from_send, settled_attempt_result, APPROVAL_ARBITER,
+    approval_in_flight, begin_approval, finish_approval, record_terminal_attempt, result_from_send,
+    settled_attempt_result, APPROVAL_ARBITER,
 };
 use super::watchdog::record_front_poll;
 use super::{
     ensure_request_account, ensure_request_chain, live_request, read_request,
     request_account_index, resolve_request, PaymentRequest, PaymentResult,
 };
+use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
 use crate::i18n::{tf, ts};
 use crate::store::{jigap_dir, now_secs};
-use crate::transfer::{send_eth_checked, send_usdc_checked};
-use crate::x402::sign_x402_payment;
+use crate::transfer::{send_eth_approved, send_usdc_approved};
+use crate::x402::sign_x402_approved;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -39,6 +40,9 @@ pub(crate) fn get_pending_request(
 /// 비밀번호 오류·잠금·한도 초과 등 확실한 실패 시에는 요청 파일을 유지해 재시도·거부를 허용한다.
 #[tauri::command]
 pub(crate) async fn approve_payment(id: String, password: String) -> Result<PaymentResult, String> {
+    let permit = FINANCE_GATE
+        .try_enter(FinanceOp::ManualApproval)
+        .map_err(|e| e.user_message())?;
     let req = read_request().ok_or(ts!(
         "대기 중인 결제 요청이 없습니다",
         "There's no payment request waiting"
@@ -62,27 +66,33 @@ pub(crate) async fn approve_payment(id: String, password: String) -> Result<Paym
     let pinned = request_account_index(&req);
     crate::chain::with_pinned_chain(
         chain,
-        crate::wallet::with_pinned_account(pinned, approve_pinned(req, password)),
+        crate::wallet::with_pinned_account(pinned, approve_pinned(&permit, req, password)),
     )
     .await
 }
 
 /// 체인·계정이 고정된 상태에서 승인 처리 구간을 실행한다.
-async fn approve_pinned(req: PaymentRequest, password: String) -> Result<PaymentResult, String> {
-    let _in_flight = begin_approval(&req)?;
-    let outcome = approve_kind(&req, password).await;
-    finish_approval(&req, outcome)
+async fn approve_pinned(
+    permit: &FinancePermit<'_>,
+    req: PaymentRequest,
+    password: String,
+) -> Result<PaymentResult, String> {
+    let _in_flight = begin_approval(permit, &req)?;
+    let outcome = approve_kind(permit, &req, password).await;
+    finish_approval(permit, &req, outcome)
 }
 
 /// 결제 방식(`kind`)별 승인 실행. 알 수 없는 방식은 거절한다.
 pub(super) async fn approve_kind(
+    permit: &FinancePermit<'_>,
     req: &PaymentRequest,
     password: String,
 ) -> Result<PaymentResult, String> {
     use crate::policy::{KIND_TRANSFER, KIND_X402};
     match req.kind.as_str() {
         KIND_X402 => {
-            let payment = sign_x402_payment(password, req.to.clone(), req.amount.clone()).await?;
+            let payment =
+                sign_x402_approved(permit, password, req.to.clone(), req.amount.clone()).await?;
             Ok(PaymentResult {
                 id: req.id.clone(),
                 status: "approved".into(),
@@ -93,8 +103,12 @@ pub(super) async fn approve_kind(
         }
         KIND_TRANSFER => {
             let sent = match req.token.as_str() {
-                "USDC" => send_usdc_checked(password, req.to.clone(), req.amount.clone()).await,
-                "ETH" => send_eth_checked(password, req.to.clone(), req.amount.clone()).await,
+                "USDC" => {
+                    send_usdc_approved(permit, password, req.to.clone(), req.amount.clone()).await
+                }
+                "ETH" => {
+                    send_eth_approved(permit, password, req.to.clone(), req.amount.clone()).await
+                }
                 other => Err(crate::transfer::SendError::Failed(tf!(
                     "지원하지 않는 토큰: {other}",
                     "Unsupported token: {other}"

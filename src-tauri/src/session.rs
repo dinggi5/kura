@@ -15,26 +15,28 @@ use std::sync::Mutex;
 use zeroize::Zeroizing;
 
 use crate::chain::active_chain;
+use crate::finance::{FinanceOp, FinancePermit, GateError, FINANCE_GATE};
 use crate::ipc::{read_request, PaymentResult};
 use crate::limits::parse_usdc_nonneg;
 use crate::notify::{auto_pay_notice, show_notification};
+use crate::policy::WalletOwner;
 use crate::settings::{read_settings, Settings};
 use crate::store::now_secs;
 use crate::transfer::do_send_usdc;
-use crate::trusted::is_trusted;
-use crate::wallet::{
-    active_account_index, decrypt_wallet, read_encrypted, signer_for_account, with_pinned_account,
-};
+use crate::trusted::is_trusted_for_owner;
+use crate::wallet::identity::{current_root_owner, verify_encrypted_and_derive};
+use crate::wallet::{active_account_index, decrypt_wallet, read_encrypted, with_pinned_account};
 use crate::x402::do_sign_x402;
 
 /// 자율 승인 불가 신호(프론트엔드가 사람 승인 모달로 전환한다).
 pub(crate) const NEEDS_PASSWORD: &str = "NEEDS_PASSWORD";
 
-/// 잠금 해제된 세션 키를 메모리에만 보관한다.
-#[derive(Default)]
-pub(crate) struct SessionKey(pub(crate) Mutex<Option<SessionInner>>);
+static SESSION: Mutex<Option<SessionKey>> = Mutex::new(None);
 
-pub(crate) struct SessionInner {
+struct SessionKey {
+    root_owner: WalletOwner,
+    wallet_epoch: u64,
+    session_epoch: u64,
     /// 복호화된 니모닉(Drop 시 메모리 zeroize).
     mnemonic: Zeroizing<String>,
     /// 마지막 자율 결제 시각(유닉스 초, 유휴 타임아웃 계산용).
@@ -56,53 +58,94 @@ fn within_auto_limit(token: &str, amount: U256, auto_limit: U256) -> bool {
     token == "USDC" && !auto_limit.is_zero() && amount <= auto_limit
 }
 
-/// 세션에 보관된 니모닉으로 현재 활성 계정의 서명자를 생성한다(세션은 지갑의 모든 파생 계정에 공통 적용).
-/// 호출 시점에 유휴 타임아웃이 지났으면 세션을 제거하고 None을 반환하며, 유효하면 마지막 활동 시각을 갱신한다.
-fn session_signer(state: &SessionKey, idle_secs: u64) -> Option<PrivateKeySigner> {
+impl SessionKey {
+    fn valid(&self, owner: &WalletOwner, now: u64, idle: u64) -> bool {
+        self.root_owner == *owner
+            && self.wallet_epoch == FINANCE_GATE.wallet_epoch()
+            && FINANCE_GATE.validate_session(self.session_epoch).is_ok()
+            && (idle == 0 || now.saturating_sub(self.last_active) < idle)
+    }
+}
+
+fn session_signer(owner: &WalletOwner, idle: u64) -> Option<PrivateKeySigner> {
+    let w = read_encrypted().ok()?;
+    let current = crate::wallet::identity::root_owner_from_encrypted(&w).ok()?;
     let phrase = {
-        let mut g = state.0.lock().ok()?;
-        let expired = g
-            .as_ref()
-            .map(|inner| idle_secs > 0 && now_secs().saturating_sub(inner.last_active) > idle_secs)
-            .unwrap_or(true);
-        if expired {
+        let mut g = SESSION.lock().ok()?;
+        let inner = g.as_mut()?;
+        let now = now_secs();
+        if current != *owner || !inner.valid(&current, now, idle) {
+            FINANCE_GATE.bump_session_epoch();
             *g = None;
             return None;
         }
-        let inner = g.as_mut()?;
-        inner.last_active = now_secs();
+        inner.last_active = now;
         inner.mnemonic.clone()
     };
-    signer_for_account(&phrase, active_account_index()).ok()
+    verify_encrypted_and_derive(&phrase, &w, active_account_index())
+        .ok()
+        .map(|(_, signer)| signer)
 }
 
-/// 비밀번호를 검증해 세션을 잠금 해제하고 니모닉을 메모리에 보관한다.
-#[tauri::command]
-pub(crate) fn unlock_session(
-    password: String,
-    session: tauri::State<'_, SessionKey>,
+fn unlock_epochs() -> Result<(u64, u64), String> {
+    if crate::lock::is_locked() {
+        return Err(GateError::EmergencyLocked.user_message());
+    }
+    Ok((FINANCE_GATE.session_epoch(), FINANCE_GATE.wallet_epoch()))
+}
+
+fn unlock(
+    password: Zeroizing<String>,
+    (session_epoch, wallet_epoch): (u64, u64),
 ) -> Result<(), String> {
-    let password = Zeroizing::new(password);
     let w = read_encrypted()?;
     let phrase = decrypt_wallet(&w, &password)?;
-    crate::wallet::maybe_upgrade_kdf(&w, &phrase, &password); // 구 KDF(v2)면 v3로 업그레이드
-    let mut g = session
-        .0
-        .lock()
-        .map_err(|_| ts!("세션 상태 잠금 실패", "Couldn't read the session state").to_string())?;
-    *g = Some(SessionInner {
+    let (root_owner, _) = verify_encrypted_and_derive(&phrase, &w, w.active_account().index)?;
+    let _permit = crate::finance::wallet_mutation()?;
+    crate::wallet::maybe_upgrade_kdf(&w, &phrase, &password);
+    store_session(SessionKey {
+        root_owner,
+        wallet_epoch,
+        session_epoch,
         mnemonic: phrase,
         last_active: now_secs(),
-    });
+    })
+}
+
+fn store_session(key: SessionKey) -> Result<(), String> {
+    let mut g = SESSION
+        .lock()
+        .map_err(|_| ts!("세션 상태 잠금 실패", "Couldn't read the session state").to_string())?;
+    if FINANCE_GATE.wallet_epoch() != key.wallet_epoch || current_root_owner()? != key.root_owner {
+        return Err(GateError::WalletChanged.user_message());
+    }
+    if crate::lock::is_locked() {
+        return Err(GateError::EmergencyLocked.user_message());
+    }
+    FINANCE_GATE
+        .validate_session(key.session_epoch)
+        .map_err(|e| e.user_message())?;
+    *g = Some(key);
     Ok(())
 }
 
-/// 세션을 수동으로 잠그고 메모리의 키를 즉시 소멸시킨다.
 #[tauri::command]
-pub(crate) fn lock_session(session: tauri::State<'_, SessionKey>) {
-    if let Ok(mut g) = session.0.lock() {
-        *g = None;
-    }
+pub(crate) async fn unlock_session(password: String) -> Result<(), String> {
+    let password = Zeroizing::new(password);
+    let epochs = unlock_epochs()?;
+    tokio::task::spawn_blocking(move || unlock(password, epochs))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn clear() {
+    FINANCE_GATE.bump_session_epoch();
+    *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+#[tauri::command]
+pub(crate) fn lock_session() {
+    clear();
 }
 
 /// 프론트엔드용 자율 결제 세션 상태.
@@ -117,24 +160,26 @@ pub(crate) struct SessionStatus {
 
 /// 현재 세션 상태를 반환한다. 호출 시점에 유휴 타임아웃이 지났으면 세션을 제거하며, 단순 조회이므로 `last_active`는 갱신하지 않는다.
 #[tauri::command]
-pub(crate) fn session_status(session: tauri::State<'_, SessionKey>) -> SessionStatus {
+pub(crate) fn session_status() -> SessionStatus {
     let settings = read_settings();
     let idle = auto_lock_secs(&settings);
-    let (unlocked, remaining) = match session.0.lock() {
+    let now = now_secs();
+    let owner = current_root_owner().ok();
+    let (unlocked, remaining) = match SESSION.lock() {
         Ok(mut g) => match g.as_ref() {
-            Some(inner) => {
-                let elapsed = now_secs().saturating_sub(inner.last_active);
-                if idle > 0 && elapsed > idle {
-                    *g = None;
-                    (false, 0)
-                } else {
-                    let rem = if idle > 0 {
-                        idle.saturating_sub(elapsed)
-                    } else {
-                        0
-                    };
-                    (true, rem)
-                }
+            Some(inner)
+                if owner.as_ref().is_some_and(|o| inner.valid(o, now, idle))
+                    && !crate::lock::is_locked() =>
+            {
+                (
+                    true,
+                    idle.saturating_sub(now.saturating_sub(inner.last_active)),
+                )
+            }
+            Some(_) => {
+                FINANCE_GATE.bump_session_epoch();
+                *g = None;
+                (false, 0)
             }
             None => (false, 0),
         },
@@ -144,17 +189,24 @@ pub(crate) fn session_status(session: tauri::State<'_, SessionKey>) -> SessionSt
     SessionStatus {
         unlocked,
         remaining_secs: remaining,
-        auto_limit: limits.auto_approve_usdc,
+        auto_limit: if owner
+            .as_ref()
+            .is_some_and(|o| settings.wallet_owner_matches(o))
+        {
+            limits.auto_approve_usdc
+        } else {
+            "0".into()
+        },
     }
 }
 
 /// 대기 중인 AI 결제 요청을 자율 승인으로 처리한다.
 /// 조건을 충족하지 못하면 `NEEDS_PASSWORD`를 반환해 사람 승인 모달로 넘긴다.
 #[tauri::command]
-pub(crate) async fn auto_approve_payment(
-    id: String,
-    session: tauri::State<'_, SessionKey>,
-) -> Result<PaymentResult, String> {
+pub(crate) async fn auto_approve_payment(id: String) -> Result<PaymentResult, String> {
+    let permit = FINANCE_GATE
+        .try_enter(FinanceOp::AutoApproval)
+        .map_err(|e| e.user_message())?;
     let req = read_request().ok_or(ts!(
         "대기 중인 결제 요청이 없습니다",
         "There's no payment request waiting"
@@ -179,7 +231,7 @@ pub(crate) async fn auto_approve_payment(
     let account = crate::ipc::request_account_index(&req);
     crate::chain::with_pinned_chain(
         pinned,
-        with_pinned_account(account, auto_approve_pinned(req, session)),
+        with_pinned_account(account, auto_approve_pinned(req, permit)),
     )
     .await
 }
@@ -187,22 +239,25 @@ pub(crate) async fn auto_approve_payment(
 /// 체인·계정이 고정된 상태에서 자율 승인 조건을 검사하고 실행한다.
 async fn auto_approve_pinned(
     req: crate::ipc::PaymentRequest,
-    session: tauri::State<'_, SessionKey>,
+    permit: FinancePermit<'_>,
 ) -> Result<PaymentResult, String> {
     // USDC 자율 한도 검사(음수 한도는 비활성, 음수 금액은 오류 처리).
     let chain = active_chain();
     let dec = chain.usdc_decimals;
     let settings = read_settings();
     let limits = settings.limits_for(chain.chain_id);
-    let auto_limit: U256 =
-        parse_usdc_nonneg(&limits.auto_approve_usdc, dec).unwrap_or(U256::ZERO);
+    let auto_limit: U256 = parse_usdc_nonneg(&limits.auto_approve_usdc, dec).unwrap_or(U256::ZERO);
     let amount: U256 = parse_usdc_nonneg(&req.amount, dec)?;
     if !within_auto_limit(&req.token, amount, auto_limit) {
         return Err(NEEDS_PASSWORD.into());
     }
 
     // 신뢰 주소 전용 모드에서는 사람 승인 이력이 없는 주소로 자율 결제하지 않는다.
-    if settings.auto_trusted_only && !is_trusted(&req.to) {
+    let root_owner = current_root_owner().map_err(|_| NEEDS_PASSWORD)?;
+    if !settings.wallet_owner_matches(&root_owner)
+        || (settings.auto_trusted_only
+            && !is_trusted_for_owner(chain.chain_id, &root_owner, &req.to))
+    {
         return Err(NEEDS_PASSWORD.into());
     }
 
@@ -217,10 +272,12 @@ async fn auto_approve_pinned(
     }
 
     // 결제 실행 중 워치독이 타임아웃 처리하지 않도록 진행 중 상태를 등록한다.
-    let _in_flight = crate::ipc::begin_approval(&req)?;
+    let _in_flight = crate::ipc::begin_approval(&permit, &req)?;
     // 모든 실행 결과는 사람 승인과 동일하게 finish_approval로 기록한다.
-    let outcome = auto_work(&req, &session, &settings).await;
-    let result = crate::ipc::finish_approval(&req, outcome)?;
+    let outcome = auto_work(&permit, &root_owner, &req, &settings).await;
+    let result = crate::ipc::finish_approval(&permit, &req, outcome)?;
+    drop(_in_flight);
+    drop(permit);
 
     // 승인 완료 시 OS 사후 알림을 표시한다(unknown 상태는 전송 측이 별도 경고 알림을 띄우므로 제외).
     if settings.notify_auto && result.status == "approved" {
@@ -239,12 +296,13 @@ async fn auto_approve_pinned(
 
 /// 진행 중 잠금을 획득한 뒤 세션 키로 실제 서명·송금을 수행한다.
 async fn auto_work(
+    permit: &FinancePermit<'_>,
+    owner: &WalletOwner,
     req: &crate::ipc::PaymentRequest,
-    session: &tauri::State<'_, SessionKey>,
     settings: &Settings,
 ) -> Result<PaymentResult, String> {
     let idle = auto_lock_secs(settings);
-    let signer = session_signer(session, idle).ok_or_else(|| NEEDS_PASSWORD.to_string())?;
+    let signer = session_signer(owner, idle).ok_or_else(|| NEEDS_PASSWORD.to_string())?;
 
     // 요청이 취소되거나 교체되지 않았는지 재확인한다.
     if read_request().map(|r| r.id).as_deref() != Some(req.id.as_str()) {
@@ -259,7 +317,15 @@ async fn auto_work(
     use crate::policy::{KIND_TRANSFER, KIND_X402};
     match req.kind.as_str() {
         KIND_X402 => {
-            let payment = do_sign_x402(&signer, req.to.clone(), req.amount.clone()).await?;
+            let payment = do_sign_x402(
+                permit,
+                owner,
+                true,
+                &signer,
+                req.to.clone(),
+                req.amount.clone(),
+            )
+            .await?;
             Ok(PaymentResult {
                 id: req.id.clone(),
                 status: "approved".into(),
@@ -271,39 +337,20 @@ async fn auto_work(
         // 알 수 없는 kind는 송금으로 폴백하지 않고 사람 승인으로 넘긴다.
         KIND_TRANSFER => crate::ipc::result_from_send(
             &req.id,
-            do_send_usdc(&signer, req.to.clone(), req.amount.clone()).await,
+            do_send_usdc(
+                permit,
+                owner,
+                true,
+                &signer,
+                req.to.clone(),
+                req.amount.clone(),
+            )
+            .await,
         ),
         _ => Err(NEEDS_PASSWORD.into()),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // USDC 결제이고 한도(>0) 이하일 때만 자율 승인을 허용한다.
-    #[test]
-    fn within_auto_limit_gating() {
-        let one = U256::from(1_000_000u64);
-        let two = U256::from(2_000_000u64);
-        assert!(within_auto_limit("USDC", one, two));
-        assert!(within_auto_limit("USDC", two, two));
-        assert!(!within_auto_limit("USDC", two, one));
-        assert!(!within_auto_limit("USDC", one, U256::ZERO));
-        assert!(!within_auto_limit("ETH", one, two));
-    }
-
-    // 자동 잠금(분) 초 환산 및 파싱 실패 시 기본값(30분) 폴백을 검증한다.
-    #[test]
-    fn auto_lock_secs_converts_minutes() {
-        let mut s = Settings {
-            auto_lock_mins: "30".into(),
-            ..Default::default()
-        };
-        assert_eq!(auto_lock_secs(&s), 1800);
-        s.auto_lock_mins = "0".into();
-        assert_eq!(auto_lock_secs(&s), 0);
-        s.auto_lock_mins = "쓰레기".into();
-        assert_eq!(auto_lock_secs(&s), 1800);
-    }
-}
+#[path = "session_tests.rs"]
+mod tests;

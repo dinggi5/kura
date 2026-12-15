@@ -32,7 +32,6 @@ pub(crate) fn verify_mnemonic_root(mnemonic: &str, expected: &WalletOwner) -> Re
     Ok(())
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn verify_encrypted_and_derive(
     mnemonic: &str,
     w: &EncryptedWallet,
