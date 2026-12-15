@@ -45,7 +45,7 @@ export function SettingsScreen({
   update: UpdateHook;
   onBusyChange?: (busy: boolean) => void;
   onModalOpenChange?: (open: boolean) => void;
-  onSaved?: (fresh?: Settings | null) => void;
+  onSaved?: () => Promise<Settings | null>;
   onClose: () => void;
 }) {
   const [s, setS] = useState<Settings | null>(() => normalizeForm(current));
@@ -269,13 +269,12 @@ export function SettingsScreen({
       });
       if (closed.current) return;
       if (isWindow) {
-        const fresh = await invoke<Settings>("get_settings").catch(() => null);
+        const fresh = onSaved ? await onSaved() : null;
         if (closed.current) return;
         if (fresh) syncFrom(fresh);
         setSaved(true);
         setDirty(false);
         setBusy(false);
-        onSaved?.(fresh);
         if (closeTimer.current) clearTimeout(closeTimer.current);
         closeTimer.current = setTimeout(() => {
           if (!closed.current) setSaved(false);
