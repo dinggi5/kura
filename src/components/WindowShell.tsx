@@ -1,0 +1,267 @@
+// 큰 창(window) 전용 64px 아이콘 레일 셸 및 확장 가능한 그리드·하위 화면 래퍼.
+
+import {
+  HelpCircle,
+  History,
+  KeyRound,
+  Plug,
+  Settings as SettingsIcon,
+  ShieldAlert,
+  ShieldCheck,
+  Wallet,
+} from "lucide-react";
+import { cn } from "@/lib/cn";
+import { t } from "@/lib/i18n";
+import { isWindow } from "@/lib/win";
+import { shell } from "@/components/ui";
+
+export type AppTab = "home" | "history" | "connect" | "backup" | "help" | "settings";
+
+function RailButton({
+  icon,
+  label,
+  active,
+  disabled,
+  tone = "default",
+  dot,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  active?: boolean;
+  disabled?: boolean;
+  tone?: "default" | "danger";
+  dot?: "ok" | "danger";
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      aria-current={active ? "page" : undefined}
+      title={label}
+      className={cn(
+        "relative inline-flex items-center justify-center w-10 h-10 rounded-[var(--radius-control)]",
+        "transition-colors duration-[var(--duration-base)]",
+        "disabled:opacity-40 disabled:cursor-not-allowed",
+        tone === "danger"
+          ? "bg-danger-tint text-danger"
+          : active
+            ? "bg-ok-tint text-ok"
+            : "text-ink-500 hover:text-ink-900 hover:bg-surface-hover",
+      )}
+    >
+      {icon}
+      {dot && (
+        <span
+          aria-hidden
+          className={cn(
+            "absolute top-2 right-2 w-1.5 h-1.5 rounded-full",
+            dot === "danger" ? "bg-danger" : "bg-ok",
+          )}
+        />
+      )}
+    </button>
+  );
+}
+
+/** 큰 창 왼쪽 64px 아이콘 레일 + 우측 스크롤 콘텐츠 영역. */
+export function WindowShell({
+  activeTab,
+  locked,
+  backedUp,
+  agentConnected,
+  hasUpdate,
+  sending,
+  onSelectTab,
+  onToggleLock,
+  children,
+}: {
+  activeTab: AppTab;
+  locked: boolean;
+  backedUp: boolean;
+  agentConnected: boolean;
+  hasUpdate: boolean;
+  sending: boolean;
+  onSelectTab: (tab: AppTab) => void;
+  onToggleLock: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="h-screen w-full flex bg-bg text-ink-900 overflow-hidden">
+      {/* macOS 오버레이 신호등과 겹치지 않도록 상단 여백(pt-12)을 확보한다. */}
+      <nav
+        aria-label={t("주요 탐색", "Main navigation")}
+        className="w-16 shrink-0 h-screen bg-surface border-r border-line flex flex-col items-center justify-between pt-12 pb-5"
+      >
+        <div className="flex flex-col items-center gap-2">
+          <RailButton
+            icon={<Wallet size={18} />}
+            label={t("홈", "Home")}
+            active={activeTab === "home"}
+            disabled={sending}
+            onClick={() => onSelectTab("home")}
+          />
+          <RailButton
+            icon={<History size={18} />}
+            label={t("거래 내역", "History")}
+            active={activeTab === "history"}
+            disabled={sending}
+            onClick={() => onSelectTab("history")}
+          />
+          <RailButton
+            icon={<Plug size={18} />}
+            label={t("AI 연결", "Connect an AI")}
+            active={activeTab === "connect"}
+            disabled={sending}
+            dot={agentConnected ? "ok" : undefined}
+            onClick={() => onSelectTab("connect")}
+          />
+        </div>
+
+        <div className="flex flex-col items-center gap-2">
+          <RailButton
+            icon={locked ? <ShieldAlert size={18} /> : <ShieldCheck size={18} />}
+            label={
+              locked
+                ? t("긴급 잠금 해제", "Turn off emergency lock")
+                : t("긴급 잠금 (모든 송금 차단)", "Emergency lock (blocks every payment)")
+            }
+            tone={locked ? "danger" : "default"}
+            onClick={onToggleLock}
+          />
+          <RailButton
+            icon={<KeyRound size={18} />}
+            label={t("시드 백업", "Back up your words")}
+            active={activeTab === "backup"}
+            disabled={sending}
+            dot={!backedUp ? "danger" : undefined}
+            onClick={() => onSelectTab("backup")}
+          />
+          <RailButton
+            icon={<HelpCircle size={18} />}
+            label={t("도움말", "Help")}
+            active={activeTab === "help"}
+            disabled={sending}
+            onClick={() => onSelectTab("help")}
+          />
+          <RailButton
+            icon={<SettingsIcon size={18} />}
+            label={t("설정", "Settings")}
+            active={activeTab === "settings"}
+            disabled={sending}
+            dot={hasUpdate ? "ok" : undefined}
+            onClick={() => onSelectTab("settings")}
+          />
+        </div>
+      </nav>
+
+      <main className="flex-1 min-w-0 h-screen overflow-y-auto bg-bg">{children}</main>
+    </div>
+  );
+}
+
+/**
+ * 큰 창 홈 레이아웃 — 현재 중앙 단일 컬럼(max-w-[600px])으로 구성하며,
+ * 추후 우측 보조 패널(320px) 확장을 위해 외부 그리드와 선택적 sidePanel 슬롯을 유지한다.
+ */
+export function WindowHomeLayout({
+  children,
+  sidePanel,
+}: {
+  children: React.ReactNode;
+  sidePanel?: React.ReactNode;
+}) {
+  const hasSide = sidePanel != null;
+  return (
+    <div
+      className={cn(
+        "mx-auto w-full px-10 pt-12 pb-12",
+        hasSide
+          ? "max-w-[1000px] grid grid-cols-1 min-[960px]:grid-cols-[minmax(0,600px)_320px] gap-10 items-start justify-center"
+          : "max-w-[680px] grid grid-cols-1 justify-items-center",
+      )}
+    >
+      <div className="w-full max-w-[600px] min-w-0 flex flex-col gap-6">{children}</div>
+      {hasSide && <aside className="w-full min-w-0 min-[960px]:w-[320px]">{sidePanel}</aside>}
+    </div>
+  );
+}
+
+/**
+ * 하위 화면 공용 컨테이너.
+ * 팝오버에서는 기존 상단 닫기 헤더 + 세로 셸을 쓰고, 큰 창에서는 레일 우측 평평한 여백 위계를 적용한다.
+ */
+export function SubPageShell({
+  icon,
+  title,
+  onClose,
+  closeLabel,
+  closeDisabled,
+  wide,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  onClose?: () => void;
+  closeLabel?: string;
+  closeDisabled?: boolean;
+  /** 거래 내역 표 등 넓은 콘텐츠가 필요한 큰 창 하위 화면에 적용한다. */
+  wide?: boolean;
+  children: React.ReactNode;
+}) {
+  if (isWindow) {
+    return (
+      <div
+        className={cn(
+          "mx-auto w-full px-10 pt-12 pb-14",
+          wide ? "max-w-[860px]" : "max-w-[680px]",
+        )}
+      >
+        <div className={cn("mx-auto w-full", wide ? "max-w-[780px]" : "max-w-[600px]")}>
+          <header className="mb-8 flex items-center justify-between gap-4">
+            <h1 className="flex items-center gap-2.5 text-lg font-semibold tracking-tight text-ink-900">
+              <span className="text-ok">{icon}</span>
+              {title}
+            </h1>
+            {onClose && closeLabel && (
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={closeDisabled}
+                className="text-sm text-ink-500 hover:text-ink-900 transition-colors disabled:opacity-40 disabled:pointer-events-none"
+              >
+                {closeLabel}
+              </button>
+            )}
+          </header>
+          {children}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <main className={cn(shell, "justify-start gap-4")}>
+      <header className="w-full max-w-md flex items-center justify-between text-sm text-ink-500">
+        <span className="flex items-center gap-2 font-medium text-ink-900">
+          <span className="text-ok">{icon}</span>
+          {title}
+        </span>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={closeDisabled}
+            className="text-sm text-ink-500 hover:text-ink-900 transition-colors disabled:opacity-40 disabled:pointer-events-none"
+          >
+            {closeLabel ?? t("닫기", "Close")}
+          </button>
+        )}
+      </header>
+      <div className="w-full max-w-md flex flex-col gap-4 pb-4">{children}</div>
+    </main>
+  );
+}

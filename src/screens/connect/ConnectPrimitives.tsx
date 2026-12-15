@@ -1,15 +1,21 @@
-// AI 연결 화면 공용 UI 조각(코드 박스, 설치본 버전 불일치 경고, 상태 태그, 카드 틀).
+// AI 연결 화면 공용 UI 조각(코드 박스, 설치본 버전 불일치 경고, 상태 태그, 섹션 틀).
 
 import { Check } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { cardBase } from "@/components/ui";
 import { t } from "@/lib/i18n";
+import { isWindow } from "@/lib/win";
 
-export const connectEm = "text-[var(--color-ink-700)] dark:text-[#E8E5DD]";
+export const connectEm = "font-semibold text-ink-900";
 
 export function CodeBox({ text }: { text: string }) {
   return (
-    <div className="px-3 py-2 rounded-[10px] bg-[var(--color-ivory-100)] dark:bg-[var(--color-night-900)] border border-[var(--color-ivory-300)] dark:border-[var(--color-night-700)] font-mono text-[11px] leading-relaxed text-[var(--color-ink-900)] dark:text-[#E8E5DD] select-all break-all">
+    <div
+      className={cn(
+        "px-3.5 py-2.5 rounded-[var(--radius-control)] font-mono text-sm leading-relaxed text-ink-900 select-all break-all",
+        isWindow ? "bg-surface" : "bg-bg border border-line",
+      )}
+    >
       {text}
     </div>
   );
@@ -18,14 +24,8 @@ export function CodeBox({ text }: { text: string }) {
 /** 임시 위치 실행 중 설치본 버전이 다를 때 표시하는 전역 경고(모든 클라이언트 카드에 공통 영향). */
 export function StaleInstallNote({ installed, running }: { installed: string; running: string }) {
   return (
-    <div
-      className={cn(
-        "px-4 py-3 rounded-[var(--radius-card)]",
-        "bg-amber-50 dark:bg-amber-950/30",
-        "border border-amber-200 dark:border-amber-900/50",
-      )}
-    >
-      <p className="text-[12px] leading-relaxed text-amber-800 dark:text-amber-300">
+    <div className="px-4 py-3.5 rounded-[var(--radius-card)] bg-danger-tint">
+      <p className="text-sm leading-relaxed text-ink-900">
         {t(
           <>
             지금 이 앱은 <b>{running}</b> 버전인데, 이 맥에 설치된 Kura는 <b>{installed}</b> 버전이에요.
@@ -47,11 +47,11 @@ export function StateTag({ ok, label }: { ok?: boolean; label: string }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 text-[11px] tracking-tight",
-        ok ? "text-[var(--color-accent)]" : "text-[var(--color-ink-300)]",
+        "inline-flex items-center gap-1 text-sm tracking-tight",
+        ok ? "text-ok font-medium" : "text-ink-500",
       )}
     >
-      {ok && <Check size={11} />}
+      {ok && <Check size={12} />}
       {label}
     </span>
   );
@@ -69,15 +69,15 @@ export function ClientCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className={cn(cardBase, "px-5 py-4")}>
-      <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-[13px] tracking-tight text-[var(--color-ink-700)] dark:text-[#E8E5DD]">
-          <span className="text-[var(--color-ink-300)]">{icon}</span>
+    <section className={cn(!isWindow && cn(cardBase, "px-5 py-4"))}>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-md font-semibold tracking-tight text-ink-900">
+          <span className="text-ink-500">{icon}</span>
           {title}
         </h2>
         {tag}
       </div>
-      <div className="mt-3 text-[12px] leading-relaxed text-[var(--color-ink-500)]">{children}</div>
+      <div className="mt-2.5 text-sm leading-relaxed text-ink-500">{children}</div>
     </section>
   );
 }

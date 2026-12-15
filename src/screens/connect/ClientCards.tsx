@@ -1,4 +1,4 @@
-// AI 연결 화면의 클라이언트별 카드(Claude 데스크톱, Claude Code, 기타 MCP 앱).
+// AI 연결 화면의 클라이언트별 섹션(Claude 데스크톱, Claude Code, 기타 MCP 앱).
 
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Bot, Check, Copy, ExternalLink, Loader2, MessageSquare, Terminal } from "lucide-react";
@@ -8,7 +8,12 @@ import { useCopy } from "@/lib/useCopy";
 import type { ConnectError, ConnectStatus } from "@/lib/types";
 import { primaryBtn, secondaryBtn } from "@/components/ui";
 import { t } from "@/lib/i18n";
+import { isWindow } from "@/lib/win";
 import { ClientCard, CodeBox, StateTag, connectEm as em } from "./ConnectPrimitives";
+
+const nestedSecondaryBtn = isWindow
+  ? cn(secondaryBtn, "w-full")
+  : cn(secondaryBtn, "w-full bg-bg border border-line hover:not-disabled:bg-surface-hover");
 
 export function ClaudeDesktopCard({
   status,
@@ -23,7 +28,7 @@ export function ClaudeDesktopCard({
 }) {
   return (
     <ClientCard
-      icon={<MessageSquare size={14} />}
+      icon={<MessageSquare size={15} />}
       title={t("Claude 데스크톱", "Claude desktop")}
       tag={
         status &&
@@ -37,7 +42,7 @@ export function ClaudeDesktopCard({
       }
     >
       {status && !status.desktop_installed ? (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <p>
             {t(
               "Claude 데스크톱 앱이 이 맥에 없어요. 먼저 설치하고 다시 오세요.",
@@ -47,13 +52,13 @@ export function ClaudeDesktopCard({
           <button
             type="button"
             onClick={() => openUrl("https://claude.ai/download").catch(() => {})}
-            className={cn(secondaryBtn, "w-full")}
+            className={nestedSecondaryBtn}
           >
-            <ExternalLink size={13} /> {t("claude.ai/download 열기", "Open claude.ai/download")}
+            <ExternalLink size={14} /> {t("claude.ai/download 열기", "Open claude.ai/download")}
           </button>
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <p>
             {status?.desktop_ext_disabled
               ? t(
@@ -69,10 +74,10 @@ export function ClaudeDesktopCard({
             type="button"
             onClick={onConnect}
             disabled={busy || !status}
-            className={cn(status?.desktop_ext_installed ? secondaryBtn : primaryBtn, "w-full")}
+            className={status?.desktop_ext_installed ? nestedSecondaryBtn : cn(primaryBtn, "w-full")}
           >
             {busy ? (
-              <Loader2 size={14} className="animate-spin" />
+              <Loader2 size={15} className="animate-spin" />
             ) : status?.desktop_ext_installed ? (
               t("확장 다시 설치", "Reinstall the extension")
             ) : (
@@ -80,12 +85,7 @@ export function ClaudeDesktopCard({
             )}
           </button>
           {msg && (
-            <p
-              className={cn(
-                "text-[11px] leading-relaxed",
-                msg.ok ? "text-[var(--color-accent)]" : "text-red-500/90",
-              )}
-            >
+            <p className={cn("text-sm leading-relaxed", msg.ok ? "text-ok" : "text-danger")}>
               {msg.text}
             </p>
           )}
@@ -118,7 +118,7 @@ export function ClaudeCodeCard({
 
   return (
     <ClientCard
-      icon={<Terminal size={14} />}
+      icon={<Terminal size={15} />}
       title="Claude Code"
       tag={
         status &&
@@ -157,7 +157,7 @@ export function ClaudeCodeCard({
           )}
         </p>
       ) : status?.cli_path ? (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <p>
             {status.cli_registered_other
               ? t(
@@ -171,7 +171,7 @@ export function ClaudeCodeCard({
           </p>
           <button type="button" onClick={onConnect} disabled={busy} className={cn(primaryBtn, "w-full")}>
             {busy ? (
-              <Loader2 size={14} className="animate-spin" />
+              <Loader2 size={15} className="animate-spin" />
             ) : status.cli_registered_other ? (
               t("이 앱으로 다시 등록", "Point it at this app")
             ) : (
@@ -179,19 +179,19 @@ export function ClaudeCodeCard({
             )}
           </button>
           {cliError && (
-            <div className="space-y-2">
-              <p className="text-[11px] leading-relaxed text-red-500/90">{cliError.message}</p>
+            <div className="space-y-2.5">
+              <p className="text-sm leading-relaxed text-danger">{cliError.message}</p>
               <CodeBox text={reRegisterCommand} />
               <button
                 type="button"
                 onClick={() => copy(reRegisterCommand)}
-                className={cn(secondaryBtn, "w-full")}
+                className={nestedSecondaryBtn}
               >
-                {copied ? <Check size={13} /> : <Copy size={13} />} {t("명령 복사", "Copy command")}
+                {copied ? <Check size={14} /> : <Copy size={14} />} {t("명령 복사", "Copy command")}
               </button>
               {restoreCmd && (
-                <div className="space-y-2 pt-1">
-                  <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
+                <div className="space-y-2.5 pt-1">
+                  <p className="text-sm leading-relaxed text-danger">
                     {t(
                       <>
                         위 명령의 <b>remove</b>는 되돌려 둔 기존 kura 등록도 지워요. 뒤의 add가 또
@@ -207,9 +207,9 @@ export function ClaudeCodeCard({
                   <button
                     type="button"
                     onClick={() => copyRestore(restoreCmd)}
-                    className={cn(secondaryBtn, "w-full")}
+                    className={nestedSecondaryBtn}
                   >
-                    {restoreCopied ? <Check size={13} /> : <Copy size={13} />}{" "}
+                    {restoreCopied ? <Check size={14} /> : <Copy size={14} />}{" "}
                     {t("되돌리기 명령 복사", "Copy restore command")}
                   </button>
                 </div>
@@ -218,7 +218,7 @@ export function ClaudeCodeCard({
           )}
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <p>
             {t(
               "claude 명령을 찾지 못했어요. Claude Code를 쓰고 있다면 터미널에서 직접 등록하세요:",
@@ -226,12 +226,8 @@ export function ClaudeCodeCard({
             )}
           </p>
           <CodeBox text={cliCommand} />
-          <button
-            type="button"
-            onClick={() => copy(cliCommand)}
-            className={cn(secondaryBtn, "w-full")}
-          >
-            {copied ? <Check size={13} /> : <Copy size={13} />} {t("명령 복사", "Copy command")}
+          <button type="button" onClick={() => copy(cliCommand)} className={nestedSecondaryBtn}>
+            {copied ? <Check size={14} /> : <Copy size={14} />} {t("명령 복사", "Copy command")}
           </button>
         </div>
       )}
@@ -249,7 +245,10 @@ export function OtherClientsCard({
   const [pathCopied, copyPath] = useCopy();
 
   return (
-    <ClientCard icon={<Bot size={14} />} title={t("다른 AI 앱 (Cursor 등)", "Other AI apps (Cursor and friends)")}>
+    <ClientCard
+      icon={<Bot size={15} />}
+      title={t("다른 AI 앱 (Cursor 등)", "Other AI apps (Cursor and friends)")}
+    >
       {tempNoPath ? (
         <p>
           {t(
@@ -265,7 +264,7 @@ export function OtherClientsCard({
           )}
         </p>
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <p>
             {t(
               "MCP를 지원하는 앱이면 어디든 붙어요. 서버로 이 경로를 등록하면 돼요:",
@@ -277,16 +276,16 @@ export function OtherClientsCard({
             <button
               type="button"
               onClick={() => copyPath(mcpPath)}
-              className="inline-flex items-center gap-1 text-[11px] text-[var(--color-ink-500)] hover:text-[var(--color-accent)] transition-colors"
+              className="inline-flex items-center gap-1.5 text-sm text-ink-500 hover:text-ok transition-colors"
             >
-              {pathCopied ? <Check size={11} /> : <Copy size={11} />} {t("경로 복사", "Copy path")}
+              {pathCopied ? <Check size={12} /> : <Copy size={12} />} {t("경로 복사", "Copy path")}
             </button>
             <button
               type="button"
               onClick={() => openUrl(`${GITHUB_URL}#readme`).catch(() => {})}
-              className="inline-flex items-center gap-1 text-[11px] text-[var(--color-ink-500)] hover:text-[var(--color-accent)] transition-colors"
+              className="inline-flex items-center gap-1.5 text-sm text-ink-500 hover:text-ok transition-colors"
             >
-              <ExternalLink size={11} /> {t("GitHub 문서", "GitHub docs")}
+              <ExternalLink size={12} /> {t("GitHub 문서", "GitHub docs")}
             </button>
           </div>
         </div>

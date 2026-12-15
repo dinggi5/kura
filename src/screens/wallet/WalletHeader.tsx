@@ -1,4 +1,5 @@
 // 지갑 메인 화면 상단 헤더·AI 연결 배지·상태 배너 모음.
+// 팝오버에서는 상단에 기능 아이콘을 배치하고, 큰 창에서는 왼쪽 64px 아이콘 레일에 위임한다.
 
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -76,82 +77,101 @@ export function WalletHeader({
   onLockSession: () => void;
 }) {
   return (
-    <div className="w-full max-w-md flex flex-col gap-4">
-      <header className="flex items-center justify-between text-[12px]">
+    <div className={cn("w-full flex flex-col gap-3.5", !isWindow && "max-w-md")}>
+      <header className="flex items-center justify-between gap-3 text-sm">
         <button
           type="button"
           onClick={onOpenAccounts}
           aria-label={t("계정 바꾸기", "Switch account")}
           className={cn(
-            // 긴 계정 이름이 헤더 우측 아이콘을 밀어내지 않도록 min-w-0 으로 말줄임을 허용한다.
-            "group flex min-w-0 items-center gap-2 -ml-1.5 pl-1.5 pr-2 py-1 rounded-full",
-            "text-[var(--color-ink-900)] dark:text-[#E8E5DD] font-medium tracking-tight",
-            "hover:bg-[var(--color-ivory-300)] dark:hover:bg-white/5",
-            "transition-colors duration-[var(--duration-base)]",
+            // 긴 계정 이름이 헤더 우측 요소를 밀어내지 않도록 min-w-0 으로 말줄임을 허용한다.
+            "group flex min-w-0 items-center gap-2 -ml-2 px-2 py-1 rounded-[var(--radius-pill)]",
+            "text-ink-900 font-medium tracking-tight",
+            "hover:bg-surface transition-colors duration-[var(--duration-base)]",
           )}
         >
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--color-accent)]" aria-hidden />
+          <span className="inline-block w-1.5 h-1.5 shrink-0 rounded-full bg-ok" aria-hidden />
           <span className="truncate">{accountName(account)}</span>
           <ChevronDown
-            size={12}
-            className="shrink-0 text-[var(--color-ink-300)] group-hover:text-[var(--color-ink-700)] transition-colors"
+            size={13}
+            className="shrink-0 text-ink-300 group-hover:text-ink-700 transition-colors"
           />
         </button>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span
-            className={cn(
-              "mr-1 tracking-tight",
-              chain.testnet ? "text-[var(--color-ink-500)]" : "text-[var(--color-accent)] font-medium",
-            )}
-          >
-            {chain.name}
-          </span>
-          <HeaderIconButton onClick={unlessSending(onOpenHelp)} label={t("도움말", "Help")}>
-            <HelpCircle size={14} />
-          </HeaderIconButton>
-          <HeaderIconButton
-            onClick={onToggleLock}
-            label={
-              locked
-                ? t("긴급 잠금 해제", "Turn off emergency lock")
-                : t("긴급 잠금 (모든 송금 차단)", "Emergency lock (blocks every payment)")
-            }
-            tone={locked ? "danger" : "default"}
-          >
-            {locked ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}
-          </HeaderIconButton>
-          <HeaderIconButton onClick={unlessSending(onOpenHistory)} label={t("거래 내역", "History")}>
-            <History size={14} />
-          </HeaderIconButton>
-          <HeaderIconButton
-            onClick={unlessSending(onOpenBackup)}
-            label={t("시드 백업", "Back up your words")}
-            tone={backedUp ? "default" : "warn"}
-          >
-            <KeyRound size={14} />
-          </HeaderIconButton>
-          <HeaderIconButton onClick={unlessSending(onOpenSettings)} label={t("설정", "Settings")}>
-            <SettingsIcon size={14} />
-          </HeaderIconButton>
-          {!isWindow && (
+
+        {isWindow ? (
+          <div className="flex shrink-0 items-center gap-3">
+            <span
+              className={cn(
+                "text-sm tracking-tight",
+                chain.testnet ? "text-ink-500" : "text-ok font-medium",
+              )}
+            >
+              {chain.name}
+            </span>
+            <AgentBadge
+              connected={agent.connected}
+              ready={ready}
+              client={agent.client}
+              onClick={unlessSending(onOpenConnect)}
+            />
+          </div>
+        ) : (
+          <div className="flex shrink-0 items-center gap-1">
+            <span
+              className={cn(
+                "mr-1 tracking-tight",
+                chain.testnet ? "text-ink-500" : "text-ok font-medium",
+              )}
+            >
+              {chain.name}
+            </span>
+            <HeaderIconButton onClick={unlessSending(onOpenHelp)} label={t("도움말", "Help")}>
+              <HelpCircle size={14} />
+            </HeaderIconButton>
+            <HeaderIconButton
+              onClick={onToggleLock}
+              label={
+                locked
+                  ? t("긴급 잠금 해제", "Turn off emergency lock")
+                  : t("긴급 잠금 (모든 송금 차단)", "Emergency lock (blocks every payment)")
+              }
+              tone={locked ? "danger" : "default"}
+            >
+              {locked ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}
+            </HeaderIconButton>
+            <HeaderIconButton onClick={unlessSending(onOpenHistory)} label={t("거래 내역", "History")}>
+              <History size={14} />
+            </HeaderIconButton>
+            <HeaderIconButton
+              onClick={unlessSending(onOpenBackup)}
+              label={t("시드 백업", "Back up your words")}
+              tone={backedUp ? "default" : "danger"}
+            >
+              <KeyRound size={14} />
+            </HeaderIconButton>
+            <HeaderIconButton onClick={unlessSending(onOpenSettings)} label={t("설정", "Settings")}>
+              <SettingsIcon size={14} />
+            </HeaderIconButton>
             <HeaderIconButton
               onClick={() => invoke("open_app_window").catch(() => {})}
               label={t("창으로 열기", "Open in window")}
             >
               <Maximize2 size={13} />
             </HeaderIconButton>
-          )}
-        </div>
+          </div>
+        )}
       </header>
 
-      <div className="flex">
-        <AgentBadge
-          connected={agent.connected}
-          ready={ready}
-          client={agent.client}
-          onClick={unlessSending(onOpenConnect)}
-        />
-      </div>
+      {!isWindow && (
+        <div className="flex">
+          <AgentBadge
+            connected={agent.connected}
+            ready={ready}
+            client={agent.client}
+            onClick={unlessSending(onOpenConnect)}
+          />
+        </div>
+      )}
 
       {isWindow && pending && <ApprovalElsewhereBanner />}
       {locked && <LockBanner onUnlock={onToggleLock} />}

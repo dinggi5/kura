@@ -6,8 +6,10 @@ import { motion } from "framer-motion";
 import { Plug } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { AgentStatus, ConnectError, ConnectStatus } from "@/lib/types";
-import { cardBase, enter, shell } from "@/components/ui";
+import { enter } from "@/components/ui";
+import { SubPageShell } from "@/components/WindowShell";
 import { t } from "@/lib/i18n";
+import { isWindow } from "@/lib/win";
 import { ClaudeCodeCard, ClaudeDesktopCard, OtherClientsCard } from "@/screens/connect/ClientCards";
 import { connectEm as em, StaleInstallNote } from "@/screens/connect/ConnectPrimitives";
 
@@ -88,30 +90,25 @@ export function ConnectScreen({
     (!!status?.desktop_ext_installed && !status.desktop_ext_disabled);
 
   return (
-    <main className={shell}>
-      <header className="w-full max-w-md flex items-center justify-between text-[12px] text-[var(--color-ink-500)]">
-        <span className="flex items-center gap-2">
-          <Plug size={12} className="text-[var(--color-accent)]" />
-          {t("AI 연결", "Connect an AI")}
-        </span>
-        <button
-          type="button"
-          onClick={onClose}
-          className="hover:text-[var(--color-ink-900)] dark:hover:text-[#E8E5DD] transition-colors"
+    <SubPageShell
+      icon={<Plug size={isWindow ? 18 : 13} />}
+      title={t("AI 연결", "Connect an AI")}
+      onClose={isWindow ? undefined : onClose}
+    >
+      <motion.div {...enter} className={cn("w-full flex flex-col", isWindow ? "gap-9" : "gap-3.5")}>
+        <section
+          className={cn(
+            "px-5 py-4 rounded-[var(--radius-card)]",
+            agent.connected ? "bg-ok-tint" : "bg-surface",
+          )}
         >
-          {t("닫기", "Close")}
-        </button>
-      </header>
-
-      <motion.div {...enter} className="w-full max-w-md flex flex-col gap-3">
-        <section className={cn(cardBase, "px-5 py-4")}>
           {agent.connected ? (
             <div className="flex items-center gap-2.5">
               <span className="relative flex w-2 h-2 shrink-0" aria-hidden>
-                <span className="absolute inline-flex w-full h-full rounded-full bg-[var(--color-accent)] opacity-60 animate-ping" />
-                <span className="relative inline-flex w-2 h-2 rounded-full bg-[var(--color-accent)]" />
+                <span className="absolute inline-flex w-full h-full rounded-full bg-ok opacity-60 animate-ping" />
+                <span className="relative inline-flex w-2 h-2 rounded-full bg-ok" />
               </span>
-              <p className="text-[13px] text-[var(--color-ink-700)] dark:text-[#E8E5DD]">
+              <p className="text-md text-ink-900">
                 {t(
                   <>
                     <b className={em}>연결돼 있어요.</b> AI가 결제를 요청하면 승인 팝업이 떠요.
@@ -126,10 +123,10 @@ export function ConnectScreen({
           ) : isReady ? (
             <div className="flex items-start gap-2.5">
               <span
-                className="mt-[7px] inline-flex w-2 h-2 shrink-0 rounded-full bg-[var(--color-accent)] opacity-70"
+                className="mt-1.5 inline-flex w-2 h-2 shrink-0 rounded-full bg-ok opacity-75"
                 aria-hidden
               />
-              <p className="text-[12px] leading-relaxed text-[var(--color-ink-500)]">
+              <p className="text-sm leading-relaxed text-ink-700">
                 {t(
                   <>
                     <b className={em}>준비돼 있어요.</b> 다시 누를 건 없어요 — Claude를 켜면 알아서
@@ -143,7 +140,7 @@ export function ConnectScreen({
               </p>
             </div>
           ) : (
-            <p className="text-[12px] leading-relaxed text-[var(--color-ink-500)]">
+            <p className="text-sm leading-relaxed text-ink-700">
               {t(
                 <>
                   <b className={em}>아직 연결된 AI가 없어요.</b> 아래에서 쓰는 앱을 골라 연결하면,
@@ -183,8 +180,6 @@ export function ConnectScreen({
 
         <OtherClientsCard tempNoPath={tempNoPath} mcpPath={mcpPath} />
       </motion.div>
-
-      <div />
-    </main>
+    </SubPageShell>
   );
 }
