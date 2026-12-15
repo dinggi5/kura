@@ -191,7 +191,7 @@ export function BackupFlow({
                     flatWindowReview ? "bg-surface" : "bg-bg border border-line",
                   )}
                 >
-                  <span className="w-4 text-right num text-sm text-ink-300">{i + 1}</span>
+                  <span className="w-4 text-right num text-sm text-ink-500">{i + 1}</span>
                   <span className="font-mono text-md text-ink-900">{w}</span>
                 </div>
               ))}
@@ -303,7 +303,7 @@ function BackupQuiz({
         <button
           type="button"
           onClick={onBack}
-          className="text-ink-300 hover:text-ink-900 transition-colors"
+          className="text-ink-500 hover:text-ink-900 transition-colors"
           aria-label={t("뒤로", "Back")}
         >
           <ArrowLeft size={16} />

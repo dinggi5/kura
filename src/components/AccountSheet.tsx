@@ -8,7 +8,16 @@ import { Check, Loader2, Pencil, Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { accountName, shortenAddress } from "@/lib/format";
 import type { Account, WalletStatus } from "@/lib/types";
-import { inputBase, modalCard, modalOverlay, primaryBtn, secondaryBtn, CloseButton, PwInput } from "@/components/ui";
+import {
+  inputBase,
+  modalCard,
+  modalOverlay,
+  primaryBtn,
+  secondaryBtn,
+  useDialogFocus,
+  CloseButton,
+  PwInput,
+} from "@/components/ui";
 import { t } from "@/lib/i18n";
 
 export function AccountSheet({
@@ -28,6 +37,10 @@ export function AccountSheet({
   const [pw, setPw] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
+  const dialogRef = useDialogFocus(() => {
+    if (busy || editing !== null) return;
+    onClose();
+  });
 
   async function run(cmd: string, args: Record<string, unknown>, close = false) {
     if (busy) return;
@@ -79,13 +92,16 @@ export function AccountSheet({
       onClick={onClose}
     >
       <motion.section
+        ref={dialogRef}
+        tabIndex={-1}
         initial={{ scale: 0.96, opacity: 0, y: 10 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
         exit={{ scale: 0.97, opacity: 0 }}
         transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
-        className={cn(modalCard, "px-6 py-6")}
+        className={cn(modalCard, "px-6 py-6 outline-none")}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
+        aria-modal="true"
         aria-label={t("계정", "Accounts")}
       >
         <CloseButton onClose={onClose} />
@@ -156,7 +172,7 @@ export function AccountSheet({
                     aria-label={t("이름 바꾸기", "Rename")}
                     className={cn(
                       "shrink-0 w-7 h-7 inline-flex items-center justify-center rounded-full",
-                      "text-ink-300 hover:text-ink-900 hover:bg-surface-hover",
+                      "text-ink-500 hover:text-ink-900 hover:bg-surface-hover",
                       "transition-colors duration-[var(--duration-base)] disabled:opacity-40",
                     )}
                   >

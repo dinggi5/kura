@@ -160,7 +160,7 @@ export function SendCard({
               setError(null);
               setPw("");
             }}
-            className="text-ink-300 hover:text-ink-900 transition-colors"
+            className="text-ink-500 hover:text-ink-900 transition-colors"
             aria-label={t("뒤로", "Back")}
           >
             <ArrowLeft size={16} />

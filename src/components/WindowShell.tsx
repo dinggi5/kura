@@ -1,5 +1,6 @@
 // 큰 창(window) 전용 64px 아이콘 레일 셸 및 확장 가능한 그리드·하위 화면 래퍼.
 
+import { useEffect, useRef } from "react";
 import {
   HelpCircle,
   History,
@@ -75,6 +76,7 @@ export function WindowShell({
   agentConnected,
   hasUpdate,
   sending,
+  railInert,
   onSelectTab,
   onToggleLock,
   children,
@@ -85,15 +87,22 @@ export function WindowShell({
   agentConnected: boolean;
   hasUpdate: boolean;
   sending: boolean;
+  railInert?: boolean;
   onSelectTab: (tab: AppTab) => void;
   onToggleLock: () => void;
   children: React.ReactNode;
 }) {
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [activeTab]);
+
   return (
     <div className="h-screen w-full flex bg-bg text-ink-900 overflow-hidden">
       {/* macOS 오버레이 신호등과 겹치지 않도록 상단 여백(pt-12)을 확보한다. */}
       <nav
         aria-label={t("주요 탐색", "Main navigation")}
+        inert={railInert ? true : undefined}
         className="w-16 shrink-0 h-screen bg-surface border-r border-line flex flex-col items-center justify-between pt-12 pb-5"
       >
         <div className="flex flex-col items-center gap-2">
@@ -158,7 +167,9 @@ export function WindowShell({
         </div>
       </nav>
 
-      <main className="flex-1 min-w-0 h-screen overflow-y-auto bg-bg">{children}</main>
+      <main ref={mainRef} className="flex-1 min-w-0 h-screen overflow-y-auto bg-bg">
+        {children}
+      </main>
     </div>
   );
 }
@@ -178,7 +189,7 @@ export function WindowHomeLayout({
   return (
     <div
       className={cn(
-        "mx-auto w-full px-10 pt-12 pb-12",
+        "mx-auto w-full px-5 min-[640px]:px-10 pt-12 pb-12",
         hasSide
           ? "max-w-[1000px] grid grid-cols-1 min-[960px]:grid-cols-[minmax(0,600px)_320px] gap-10 items-start justify-center"
           : "max-w-[680px] grid grid-cols-1 justify-items-center",
@@ -216,7 +227,7 @@ export function SubPageShell({
     return (
       <div
         className={cn(
-          "mx-auto w-full px-10 pt-12 pb-14",
+          "mx-auto w-full px-5 min-[640px]:px-10 pt-12 pb-14",
           wide ? "max-w-[860px]" : "max-w-[680px]",
         )}
       >

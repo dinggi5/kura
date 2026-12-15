@@ -218,7 +218,7 @@ export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCh
         <span className="text-sm text-ink-500">{t("MIT 라이선스", "MIT license")}</span>
       </div>
       {/* Pretendard OFL 1.1 라이선스 고지(전문은 fonts/LICENSE-Pretendard.txt 동봉) */}
-      <p className="mt-3 text-sm text-ink-300">
+      <p className="mt-3 text-sm text-ink-500">
         {t("글꼴 Pretendard — SIL Open Font License 1.1", "Pretendard typeface — SIL Open Font License 1.1")}
       </p>
     </Section>

@@ -99,22 +99,14 @@ export function WalletHeader({
         </button>
 
         {isWindow ? (
-          <div className="flex shrink-0 items-center gap-3">
-            <span
-              className={cn(
-                "text-sm tracking-tight",
-                chain.testnet ? "text-ink-500" : "text-ok font-medium",
-              )}
-            >
-              {chain.name}
-            </span>
-            <AgentBadge
-              connected={agent.connected}
-              ready={ready}
-              client={agent.client}
-              onClick={unlessSending(onOpenConnect)}
-            />
-          </div>
+          <span
+            className={cn(
+              "shrink-0 text-sm tracking-tight",
+              chain.testnet ? "text-ink-500" : "text-ok font-medium",
+            )}
+          >
+            {chain.name}
+          </span>
         ) : (
           <div className="flex shrink-0 items-center gap-1">
             <span
@@ -162,16 +154,14 @@ export function WalletHeader({
         )}
       </header>
 
-      {!isWindow && (
-        <div className="flex">
-          <AgentBadge
-            connected={agent.connected}
-            ready={ready}
-            client={agent.client}
-            onClick={unlessSending(onOpenConnect)}
-          />
-        </div>
-      )}
+      <div className="flex min-w-0">
+        <AgentBadge
+          connected={agent.connected}
+          ready={ready}
+          client={agent.client}
+          onClick={unlessSending(onOpenConnect)}
+        />
+      </div>
 
       {isWindow && pending && <ApprovalElsewhereBanner />}
       {locked && <LockBanner onUnlock={onToggleLock} />}

@@ -249,7 +249,7 @@ export function UnitInput({
         />
         <span
           aria-hidden
-          className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-300"
+          className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-500"
         >
           {unit}
         </span>

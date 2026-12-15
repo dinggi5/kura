@@ -25,8 +25,16 @@ export function BalanceCard({
   refreshing: boolean;
   onRefresh: () => void;
 }) {
+  const formatted = balanceError ? "—" : fmtAmount(balances?.usdc, 2, 2);
+  const amountSize =
+    formatted.length > 12
+      ? "text-lg break-all"
+      : formatted.length > 9
+        ? "text-lg min-[640px]:text-hero break-all"
+        : "text-hero";
+
   return (
-    <motion.section {...enter} className={cn(cardBase, "px-7 py-8 win:px-9 win:py-10")}>
+    <motion.section {...enter} className={cn(cardBase, "px-7 py-8 win:px-8 win:py-10")}>
       <div className="flex items-center justify-between">
         <span aria-hidden />
         <button
@@ -45,11 +53,9 @@ export function BalanceCard({
         </button>
       </div>
 
-      <div className="mt-5 flex items-baseline gap-2.5">
-        <span className="balance text-hero leading-none num text-ink-900">
-          {balanceError ? "—" : fmtAmount(balances?.usdc, 2, 2)}
-        </span>
-        <span className="text-md font-medium text-ink-500 tracking-tight">USDC</span>
+      <div className="mt-5 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 min-w-0">
+        <span className={cn("balance leading-none num text-ink-900", amountSize)}>{formatted}</span>
+        <span className="shrink-0 text-md font-medium text-ink-500 tracking-tight">USDC</span>
       </div>
 
       <p className="mt-3 flex items-center gap-1.5 text-sm text-ink-500 num">

@@ -5,7 +5,7 @@ import { motion } from "framer-motion";
 import { ShieldCheck, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { shortenAddress } from "@/lib/format";
-import { modalCard, modalOverlay } from "@/components/ui";
+import { modalCard, modalOverlay, useDialogFocus } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
 export function TrustedAddrsModal({
@@ -22,6 +22,7 @@ export function TrustedAddrsModal({
   onClose: () => void;
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
+  const dialogRef = useDialogFocus(onClose);
   useEffect(() => {
     setConfirming(null);
   }, [chainName]);
@@ -36,12 +37,17 @@ export function TrustedAddrsModal({
       className={modalOverlay}
     >
       <motion.section
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t(`신뢰 주소 · ${chainName}`, `Trusted addresses · ${chainName}`)}
         initial={{ scale: 0.96, opacity: 0, y: 10 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
         exit={{ scale: 0.97, opacity: 0 }}
         transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className={cn(modalCard, "px-7 py-6")}
+        className={cn(modalCard, "px-7 py-6 outline-none")}
       >
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-sm font-medium text-ok">
@@ -52,7 +58,7 @@ export function TrustedAddrsModal({
             type="button"
             onClick={onClose}
             aria-label={t("닫기", "Close")}
-            className="p-1.5 rounded-full text-ink-300 hover:text-ink-900 hover:bg-surface transition-colors"
+            className="p-1.5 rounded-full text-ink-500 hover:text-ink-900 hover:bg-surface transition-colors"
           >
             <X size={14} />
           </button>
@@ -109,7 +115,7 @@ export function TrustedAddrsModal({
                     onClick={() => setConfirming(addr)}
                     aria-label={t(`${shortenAddress(addr)} 철회`, `Remove ${shortenAddress(addr)}`)}
                     title={t("신뢰 주소에서 철회", "Remove from trusted addresses")}
-                    className="shrink-0 p-1.5 rounded-[var(--radius-control)] text-ink-300 hover:text-danger transition-colors"
+                    className="shrink-0 p-1.5 rounded-[var(--radius-control)] text-ink-500 hover:text-danger transition-colors"
                   >
                     <Trash2 size={14} />
                   </button>

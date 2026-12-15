@@ -6,7 +6,7 @@ import { Clock, Loader2, Unlock, Zap } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmtCountdown, fmtExact } from "@/lib/format";
 import type { SessionStatus } from "@/lib/types";
-import { enter, modalCard, modalOverlay, primaryBtn, secondaryBtn, PwInput } from "@/components/ui";
+import { enter, modalCard, modalOverlay, primaryBtn, secondaryBtn, useDialogFocus, PwInput } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
 /** 자율 결제 한도가 설정돼 있을 때 표시하는 상태 바와 잠금 해제 제어. */
@@ -115,6 +115,9 @@ export function UnlockSessionModal({
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useDialogFocus(() => {
+    if (!busy) onClose();
+  });
 
   async function submit() {
     if (!pw || busy) return;
@@ -139,11 +142,16 @@ export function UnlockSessionModal({
       className={modalOverlay}
     >
       <motion.section
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("자율 결제 잠금 해제", "Unlock autopay")}
         initial={{ scale: 0.96, opacity: 0, y: 10 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
         exit={{ scale: 0.97, opacity: 0 }}
         transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
-        className={cn(modalCard, "px-7 py-7")}
+        className={cn(modalCard, "px-7 py-7 outline-none")}
       >
         <span className="flex items-center gap-1.5 text-sm font-medium text-ok">
           <Zap size={14} />

@@ -4,6 +4,7 @@
 import { ArrowDownLeft, Bot, Compass, KeyRound, Plug, ShieldCheck, Stamp } from "lucide-react";
 
 import { t } from "./i18n";
+import { isWindow } from "./win";
 
 export const GITHUB_URL = "https://github.com/dinggi5/kura";
 
@@ -133,7 +134,7 @@ export const HELP_SECTIONS: HelpSection[] = [
           <b className={em}>"Claude 쓰는 중"</b>), Kura가 꺼져 있어도 결제를 요청할 때 Claude가
           깨워요. 앱을 옮기거나 업데이트해도 Kura가 등록을 스스로 바로잡아요.
         </p>
-        <p className="text-ink-300">
+        <p className="text-ink-500">
           Cursor 같은 다른 앱도 연결 화면의 서버 경로로 붙일 수 있어요. 자세한 건 GitHub 문서에.
         </p>
       </div>,
@@ -165,7 +166,7 @@ export const HELP_SECTIONS: HelpSection[] = [
           Claude needs to pay, Claude wakes it. Move or update the app and Kura fixes the entry
           itself.
         </p>
-        <p className="text-ink-300">
+        <p className="text-ink-500">
           Other apps like Cursor can use the server path shown on the connect screen. The GitHub
           docs have the details.
         </p>
@@ -191,10 +192,10 @@ export const HELP_SECTIONS: HelpSection[] = [
         <li>
           <b className={em}>④</b> 결제가 실행되고, 결과가 AI에게 돌아가요.
         </li>
-        <li className="pt-1 text-ink-300">
+        <li className="pt-1 text-ink-500">
           5분 안에 승인하지 않으면 자동으로 거부돼요.
         </li>
-        <li className="text-ink-300">
+        <li className="text-ink-500">
           나갔는지 바로 확인이 안 되면 내역에 확인 필요로 남고, 앱이 체인에서 다시 확인해 바로잡아요.
         </li>
       </ol>,
@@ -212,10 +213,10 @@ export const HELP_SECTIONS: HelpSection[] = [
         <li>
           <b className={em}>④</b> The payment goes out, and the result goes back to the AI.
         </li>
-        <li className="pt-1 text-ink-300">
+        <li className="pt-1 text-ink-500">
           If you don't approve within five minutes, it's rejected automatically.
         </li>
-        <li className="text-ink-300">
+        <li className="text-ink-500">
           If it can't be confirmed right away, the history marks it unconfirmed, and the app
           rechecks it on-chain and sets it right.
         </li>
@@ -243,7 +244,7 @@ export const HELP_SECTIONS: HelpSection[] = [
             크기가 작으면 AI도 바로 볼 수 있어요.
           </li>
         </ul>
-        <p className="text-ink-300">
+        <p className="text-ink-500">
           서비스 이름은 예시예요. 값·네트워크는 서비스마다 다르고 바뀔 수 있어요 — 승인 창에 뜬
           금액과 주소를 보고 정하면 돼요. Base 메인넷 USDC로 받는 곳이 많아요.
         </p>
@@ -264,7 +265,7 @@ export const HELP_SECTIONS: HelpSection[] = [
             folder inside Downloads, and if it's small the AI can look at it right away.
           </li>
         </ul>
-        <p className="text-ink-300">
+        <p className="text-ink-500">
           These names are only examples. Prices and networks differ by service and can change —
           decide from the amount and address in the approval window. Many take USDC on Base
           mainnet.
@@ -287,7 +288,8 @@ export const HELP_SECTIONS: HelpSection[] = [
           막혀요.
         </li>
         <li>
-          <b className={em}>긴급 잠금</b> — 헤더의 방패 버튼을 켜면 모든 송금이 즉시 막혀요.
+          <b className={em}>긴급 잠금</b> —{" "}
+          {isWindow ? "왼쪽 메뉴의 방패 버튼" : "헤더의 방패 버튼"}을 켜면 모든 송금이 즉시 막혀요.
         </li>
         <li>
           <b className={em}>신뢰 주소 · 자율 결제</b> — 비번 없이 자동 승인하려면 기본 설정에선
@@ -305,8 +307,8 @@ export const HELP_SECTIONS: HelpSection[] = [
           Anything over that is blocked.
         </li>
         <li>
-          <b className={em}>Emergency lock</b> — the shield button in the header blocks every
-          payment at once.
+          <b className={em}>Emergency lock</b> — the shield button in the{" "}
+          {isWindow ? "left rail" : "header"} blocks every payment at once.
         </li>
         <li>
           <b className={em}>Trusted addresses · autopay</b> — for a payment to go through without
@@ -337,8 +339,10 @@ export const HELP_SECTIONS: HelpSection[] = [
           <b className={em}>12단어 없이 지갑 파일을 지우면 자산을 영영 잃어요.</b> 종이에
           적어 안전한 곳에 보관하세요.
         </p>
-        <p className="text-ink-300">
-          헤더의 열쇠 버튼에서 언제든 다시 볼 수 있어요.
+        <p className="text-ink-500">
+          {isWindow
+            ? "왼쪽 메뉴의 열쇠 버튼에서 언제든 다시 볼 수 있어요."
+            : "헤더의 열쇠 버튼에서 언제든 다시 볼 수 있어요."}
         </p>
       </div>,
       <div className="space-y-2.5">
@@ -356,8 +360,10 @@ export const HELP_SECTIONS: HelpSection[] = [
           <b className={em}>Delete the wallet file without those words and the funds are gone for
           good.</b> Write them on paper and keep it somewhere safe.
         </p>
-        <p className="text-ink-300">
-          The key button in the header shows them again any time.
+        <p className="text-ink-500">
+          {isWindow
+            ? "The key button in the left rail shows them again any time."
+            : "The key button in the header shows them again any time."}
         </p>
       </div>,
     ),

@@ -19,7 +19,7 @@ import { cn } from "@/lib/cn";
 import { isLegacyArcChain, useChain } from "@/lib/chain";
 import { accountName, fmtCountdown, fmtExact, parseBaseUnits, secsLeft, shortenAddress } from "@/lib/format";
 import type { Account, Balances, PaymentRequest } from "@/lib/types";
-import { modalCard, modalOverlay, primaryBtn, secondaryBtn, PwInput } from "@/components/ui";
+import { modalCard, modalOverlay, primaryBtn, secondaryBtn, useDialogFocus, PwInput } from "@/components/ui";
 import { AgentTrustLines } from "@/components/approval/AgentTrustLines";
 import { t } from "@/lib/i18n";
 
@@ -46,6 +46,7 @@ export function PaymentApprovalModal({
   const [error, setError] = useState<string | null>(null);
   const [remaining, setRemaining] = useState(() => secsLeft(request.created));
   const [trusted, setTrusted] = useState<boolean | null>(null);
+  const dialogRef = useDialogFocus();
 
   const isX402 = request.kind === "x402";
   const kindOk = !request.kind || request.kind === "transfer" || request.kind === "x402";
@@ -150,11 +151,16 @@ export function PaymentApprovalModal({
       className={modalOverlay}
     >
       <motion.section
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("AI 결제 요청 승인", "Approve AI payment request")}
         initial={{ scale: 0.96, opacity: 0, y: 10 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
         exit={{ scale: 0.97, opacity: 0 }}
         transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
-        className={cn(modalCard, "px-7 py-7")}
+        className={cn(modalCard, "px-7 py-7 outline-none")}
       >
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-sm font-medium text-ok">
@@ -202,7 +208,7 @@ export function PaymentApprovalModal({
         {request.memo ? (
           <p className="mt-4 text-md leading-relaxed text-ink-700">{request.memo}</p>
         ) : (
-          <p className="mt-4 text-md text-ink-300">
+          <p className="mt-4 text-md text-ink-500">
             {t("결제 사유가 제공되지 않았어요.", "No reason was given for this payment.")}
           </p>
         )}

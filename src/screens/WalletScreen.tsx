@@ -50,6 +50,7 @@ export function WalletScreen({
   const [showAccounts, setShowAccounts] = useState(false);
   const [showUnlock, setShowUnlock] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   // 환영 투어를 메인 화면 위 오버레이로 띄워 투어 중에도 결제 폴링·하트비트·승인 모달을 유지한다.
   const [showTour, setShowTour] = useState(() => isWelcomePending(address));
   const [copied, copy] = useCopy();
@@ -79,6 +80,8 @@ export function WalletScreen({
   const navigate = useCallback(
     (next: AppTab) => {
       if (sendBusy.current || settingsBusy) return;
+      setShowAccounts(false);
+      setShowUnlock(false);
       if (tab === "settings" && next !== "settings") {
         state.loadLimits();
         notifySync();
@@ -100,11 +103,35 @@ export function WalletScreen({
   const account: Account =
     accounts.find((a) => a.index === active) ?? { index: active, address, label: "" };
 
-  // 모든 하위 화면 위로 승인 모달과 환영 투어 오버레이를 공통 배치한다.
+  const anyModalOpen =
+    showTour || showAccounts || showUnlock || Boolean(state.pending && !isWindow);
+
+  // 모든 하위 화면 위로 모달·투어 오버레이를 공통 배치하고, 열려 있는 동안 배경 포커스를 차단한다.
   const withModal = (node: React.ReactNode) => (
     <ChainProvider value={state.chain}>
-      {/* 투어 오버레이 중 배경 키보드 포커스 차단 */}
-      <div inert={showTour ? true : undefined}>{node}</div>
+      <div inert={anyModalOpen ? true : undefined}>{node}</div>
+      <AnimatePresence>
+        {showUnlock && (
+          <UnlockSessionModal
+            autoLimit={state.session.auto_limit}
+            onUnlock={state.unlockSession}
+            onClose={() => setShowUnlock(false)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {showAccounts && (
+          <AccountSheet
+            accounts={accounts}
+            active={active}
+            onChange={(st) => {
+              onAccountsChange(st);
+              notifySync();
+            }}
+            onClose={() => setShowAccounts(false)}
+          />
+        )}
+      </AnimatePresence>
       <AnimatePresence>
         {showTour && (
           <WelcomeTour
@@ -160,7 +187,9 @@ export function WalletScreen({
           spend={state.spend}
           update={state.update}
           onBusyChange={setSettingsBusy}
-          onSaved={() => {
+          onModalOpenChange={setSettingsModalOpen}
+          onSaved={(fresh) => {
+            if (fresh) state.applySettings(fresh);
             state.loadLimits();
             notifySync();
           }}
@@ -288,58 +317,28 @@ export function WalletScreen({
     </div>
   );
 
-  const homeModals = (
-    <>
-      <AnimatePresence>
-        {showUnlock && (
-          <UnlockSessionModal
-            autoLimit={state.session.auto_limit}
-            onUnlock={state.unlockSession}
-            onClose={() => setShowUnlock(false)}
-          />
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {showAccounts && (
-          <AccountSheet
-            accounts={accounts}
-            active={active}
-            onChange={(st) => {
-              onAccountsChange(st);
-              notifySync();
-            }}
-            onClose={() => setShowAccounts(false)}
-          />
-        )}
-      </AnimatePresence>
-    </>
-  );
-
   if (isWindow) {
     const subContent = renderTabContent();
     return withModal(
-      <>
-        <WindowShell
-          activeTab={tab}
-          locked={state.locked}
-          backedUp={state.backedUp}
-          agentConnected={state.agent.connected}
-          hasUpdate={Boolean(state.update.info && !state.update.bannerHidden)}
-          sending={sending || settingsBusy}
-          onSelectTab={navigate}
-          onToggleLock={state.toggleLock}
-        >
-          {subContent ?? (
-            <WindowHomeLayout sidePanel={sidePanel}>
-              {homeHeader}
-              {homeMain}
-              {homeActions}
-            </WindowHomeLayout>
-          )}
-        </WindowShell>
-        {homeModals}
-      </>,
+      <WindowShell
+        activeTab={tab}
+        locked={state.locked}
+        backedUp={state.backedUp}
+        agentConnected={state.agent.connected}
+        hasUpdate={Boolean(state.update.info && !state.update.bannerHidden)}
+        sending={sending || settingsBusy}
+        railInert={settingsModalOpen}
+        onSelectTab={navigate}
+        onToggleLock={state.toggleLock}
+      >
+        {subContent ?? (
+          <WindowHomeLayout sidePanel={sidePanel}>
+            {homeHeader}
+            {homeMain}
+            {homeActions}
+          </WindowHomeLayout>
+        )}
+      </WindowShell>,
     );
   }
 
@@ -353,7 +352,6 @@ export function WalletScreen({
       {homeHeader}
       {homeMain}
       {homeActions}
-      {homeModals}
     </main>,
   );
 }
