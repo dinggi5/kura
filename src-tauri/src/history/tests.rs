@@ -6,7 +6,7 @@ use super::pending::{
     PENDING_TTL_SECS,
 };
 use super::repeat::{
-    archive_covers_window, last_same_payment, needs_human_for_repeat_at, recent_in_memory,
+    archive_covers_window, last_same_payment, recent_in_memory,
     set_aside_recently,
 };
 use super::settle::{
@@ -858,23 +858,11 @@ fn repeat_single_read_handles_missing_loaded_and_unreadable() {
     let hot = dir.join("history-8453.json");
     let now = 10_000;
 
-    // 본 파일 없음: 빈 목록으로 판정 함수에 전달된다.
-    assert!(!needs_human_for_repeat_at(&hot, now, Vec::new(), |list| {
-        assert!(list.is_empty());
-        false
-    }));
-
-    // 본 파일 정상: 파싱된 목록이 그대로 판정 함수에 전달된다.
+    assert!(corpus::read_disk(&hot, now, false).unwrap().is_empty());
     record_at(&hot, entry("loaded"), 10).unwrap();
-    assert!(needs_human_for_repeat_at(&hot, now, Vec::new(), |list| {
-        tags(&list) == ["loaded"]
-    }));
-
-    // 본 파일 손상: 판정 함수를 호출하지 않고 즉시 사람 승인(true)으로 차단한다.
+    assert_eq!(tags(&corpus::read_disk(&hot, now, false).unwrap()), ["loaded"]);
     fs::write(&hot, "[{ broken").unwrap();
-    assert!(needs_human_for_repeat_at(&hot, now, Vec::new(), |_| {
-        panic!("손상된 파일은 판정 전에 차단해야 함")
-    }));
+    assert!(corpus::read_disk(&hot, now, false).is_err());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1472,4 +1460,513 @@ fn corrupt_inactive_history_cannot_bypass_pending_cap_or_idle_retry() {
         PENDING_MAX_ENTRIES - 1
     );
     assert!(retry.idle(&pending, now_secs()));
+}
+
+mod ipc_guards {
+    use super::*;
+    use crate::history::corpus::{known_pay_tos, GuardScope};
+    use crate::history::guard::{check_burst_and_amount, normalize_resource_url, RequestInfo};
+    use crate::ipc::review::{request_digest, requests_match, verify_payment_review};
+    use crate::ipc::risk::{
+        assess, assess_with_policy_epoch, holds_autopay, payment_risks, Risk, UnverifiedField,
+    };
+    use crate::ipc::PaymentRequest;
+    use crate::policy::{self, TaintEvidence, TaintReason};
+    use crate::store::test_dir;
+    use alloy::primitives::{hex, keccak256, U256};
+    use serde_json::json;
+
+    const ROOT: &str = "0x1111111111111111111111111111111111111111";
+    const SECOND: &str = "0x2222222222222222222222222222222222222222";
+    const TO: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OLD: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab";
+    const ORIGIN: &str = "https://pay.example";
+    const URL: &str = "HTTPS://PAY.EXAMPLE.:443/report///?secret=token#fragment";
+    const NOW: u64 = 10_000;
+
+    fn setup(name: &str) -> (test_dir::Guard, GuardScope, PaymentRequest) {
+        let dir = test_dir::use_temp(name);
+        write_json(
+            dir.0.join("wallet.enc"),
+            &json!({
+                "version":3, "address":ROOT, "salt":"", "nonce":"", "ciphertext":"",
+                "accounts":[{"index":1, "address":SECOND}]
+            }),
+        )
+        .unwrap();
+        let scope = GuardScope::active().unwrap();
+        let req = serde_json::from_value(json!({
+            "id":"abc123", "kind":"x402", "chain_id":scope.chain_id, "from":ROOT,
+            "to":TO, "token":"USDC", "amount":"0.090000", "resource":URL,
+            "memo":"test", "created":now_secs(), "result_protocol":2,
+            "taint_checked":true, "tainted_from":""
+        }))
+        .unwrap();
+        (dir, scope, req)
+    }
+
+    fn row(id: &str, ts: u64) -> HistoryEntry {
+        let (origin, target_hash) = normalize_resource_url(URL).unwrap();
+        HistoryEntry {
+            id: id.into(),
+            ts,
+            origin,
+            target_hash,
+            from: ROOT.into(),
+            spend_owner: Some(ROOT.into()),
+            token: "USDC".into(),
+            amount: "0.09".into(),
+            status: "signed".into(),
+            to: TO.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn target_keeps_path_case_and_port_but_discards_secrets() {
+        let (origin, hash) = normalize_resource_url(URL).unwrap();
+        assert_eq!(origin, ORIGIN);
+        assert_eq!(
+            hash,
+            hex::encode(keccak256(b"kura-target-v1\0https://pay.example/report"))
+        );
+        for path in ["Report", "report%2F", "report/a"] {
+            assert_ne!(
+                normalize_resource_url(&format!("{ORIGIN}/{path}"))
+                    .unwrap()
+                    .1,
+                hash
+            );
+        }
+        assert_eq!(
+            normalize_resource_url("http://[::1]:8080/").unwrap().0,
+            "http://[::1]:8080"
+        );
+        assert_eq!(
+            normalize_resource_url("http://LOCALHOST:80/").unwrap().0,
+            "http://localhost"
+        );
+        for bad in [
+            "",
+            "file:///tmp",
+            "ftp://pay.example",
+            "https://@pay.example",
+            "https://u:p@pay.example",
+        ] {
+            assert!(normalize_resource_url(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn owner_status_and_disk_precedence() {
+        let (_dir, scope, _) = setup("strict-history");
+        let base = row("a", NOW);
+        let mut rows = vec![base.clone(), base.clone()];
+        for status in [
+            "received", "failed", "blocked", "reverted", "expired", "canceled",
+        ] {
+            rows.push(HistoryEntry {
+                status: status.into(),
+                ..row(status, NOW)
+            });
+        }
+        for (i, (from, root)) in [
+            (SECOND, Some(ROOT)),
+            (ROOT, Some(SECOND)),
+            ("", None),
+            ("", Some("")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            rows.push(HistoryEntry {
+                from: from.into(),
+                spend_owner: root.map(str::to_string),
+                ..row(&i.to_string(), NOW)
+            });
+        }
+        let memory = [base.clone(), row("b", NOW)];
+        assert_eq!(
+            corpus::merge(&scope, rows.clone(), &memory).unwrap().len(),
+            2
+        );
+        let mut conflicting = HistoryEntry {
+            status: "expired".into(),
+            ..base
+        };
+        rows.push(conflicting.clone());
+        assert!(corpus::merge(&scope, rows.clone(), &memory).is_err());
+        conflicting.checked = true;
+        *rows.last_mut().unwrap() = conflicting;
+        let merged = corpus::merge(&scope, rows, &memory).unwrap();
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].id, "b");
+    }
+
+    #[test]
+    fn window_amounts_and_rapid_union() {
+        let (_dir, scope, req) = setup("burst");
+        let hot = history_path().unwrap();
+        let target = normalize_resource_url(URL).unwrap();
+        let info = RequestInfo {
+            kind: "x402",
+            token: "USDC",
+            to: TO,
+            amount: "0.090",
+            target: Some(&target),
+        };
+        let mut rows = vec![
+            row("599", NOW - 599),
+            row("600", NOW - 600),
+            row("601", NOW - 601),
+            row("future", NOW + 1),
+        ];
+        rows.push(HistoryEntry {
+            token: "ETH".into(),
+            ..row("eth", NOW)
+        });
+        rows.push(HistoryEntry {
+            from: SECOND.into(),
+            ..row("wrong", NOW)
+        });
+        write_json(hot.clone(), &rows).unwrap();
+        append_archive(&policy::history_archive_path(&hot), &rows[..2]).unwrap();
+        let check = || check_burst_and_amount(&scope, &info, NOW).unwrap();
+        assert_eq!(check().count, 2);
+        assert_eq!(check().repeat, Some(599));
+        assert_eq!(check().other_amount, None);
+        rows.push(HistoryEntry {
+            to: OLD.into(),
+            amount: "0.08".into(),
+            ..row("price", NOW - 60)
+        });
+        write_json(hot.clone(), &rows).unwrap();
+        assert!(!assess(&req, &scope, NOW)
+            .risks
+            .iter()
+            .any(|r| matches!(r, Risk::Rapid { .. })));
+        rows.push(HistoryEntry {
+            origin: String::new(),
+            target_hash: String::new(),
+            status: "sent".into(),
+            amount: "0.07".into(),
+            ..row("sent", NOW - 1)
+        });
+        write_json(hot.clone(), &rows).unwrap();
+        assert_eq!(check().other_amount, Some((60, "0.08".into())));
+        assert_eq!(check().count, 4);
+        let report = assess(&req, &scope, NOW);
+        assert!(report.risks.contains(&Risk::Rapid { count: 4, mins: 10 }));
+        let transfer = RequestInfo {
+            kind: "transfer",
+            target: None,
+            ..info
+        };
+        let burst = check_burst_and_amount(&scope, &transfer, NOW).unwrap();
+        assert_eq!(burst.count, 3);
+        assert_eq!(burst.other_amount, Some((1, "0.07".into())));
+        assert_eq!(burst.repeat, Some(599));
+        rows.push(HistoryEntry {
+            amount: "bad".into(),
+            ..row("bad", NOW)
+        });
+        write_json(hot, &rows).unwrap();
+        assert!(assess(&req, &scope, NOW).risks.contains(&Risk::Unverified {
+            what: UnverifiedField::History
+        }));
+    }
+
+    #[test]
+    fn full_archive_across_accounts_checks_membership_before_truncation() {
+        let (_dir, scope, mut req) = setup("pins");
+        let hot = history_path_for(1).unwrap();
+        let archive = policy::history_archive_path(&hot);
+        let mut rows = Vec::new();
+        for n in 1..=4 {
+            rows.push(HistoryEntry {
+                from: SECOND.into(),
+                to: format!("0x{n:040x}"),
+                ..row(&format!("id{n}"), 1)
+            });
+        }
+        rows.push(HistoryEntry {
+            from: SECOND.into(),
+            status: "expired".into(),
+            ..row("expired", 2)
+        });
+        rows.push(HistoryEntry {
+            from: SECOND.into(),
+            spend_owner: Some(TO.into()),
+            ..row("other", 3)
+        });
+        rows.push(row("wrong-sender", 4));
+        append_archive(&archive, &rows).unwrap();
+        assert_eq!(known_pay_tos(&scope, ORIGIN).unwrap().len(), 4);
+        assert!(known_pay_tos(&scope, "https://pay.example:8443")
+            .unwrap()
+            .is_empty());
+        let report = assess(&req, &scope, NOW);
+        assert!(report.risks.contains(&Risk::PayToChanged {
+            host: "pay.example".into(),
+            known: rows[..3].iter().map(|e| e.to.clone()).collect(),
+            more: 1
+        }));
+        req.to = rows[3].to.clone();
+        assert!(!assess(&req, &scope, NOW)
+            .risks
+            .iter()
+            .any(|r| matches!(r, Risk::PayToChanged { .. })));
+        fs::write(&archive, b"{broken\n").unwrap();
+        assert!(known_pay_tos(&scope, ORIGIN).is_err());
+        let report = assess(&req, &scope, NOW);
+        assert!(report.risks.contains(&Risk::Unverified {
+            what: UnverifiedField::History
+        }));
+        assert!(report.risks.contains(&Risk::Unverified {
+            what: UnverifiedField::Corpus
+        }));
+    }
+
+    #[test]
+    fn missing_owner_quarantine_and_unreadable_history_hold_autopay() {
+        let (dir, scope, req) = setup("guard-broken");
+        let hot = history_path().unwrap();
+        let aside = hot.with_extension(format!("broken.{}.json", NOW - 600));
+        fs::write(aside, "bad").unwrap();
+        assert!(corpus::window(&scope, NOW).is_err());
+        assert!(corpus::window(&scope, NOW + 1).unwrap().is_empty());
+        let report = assess(&req, &scope, NOW);
+        assert_eq!(
+            report
+                .risks
+                .iter()
+                .filter(|r| matches!(
+                    r,
+                    Risk::Unverified {
+                        what: UnverifiedField::History
+                    }
+                ))
+                .count(),
+            1
+        );
+        assert!(holds_autopay(&report));
+        fs::remove_file(dir.0.join("wallet.enc")).unwrap();
+        assert!(autopay_needs_human_for_repeat("USDC", TO, "1"));
+        assert!(assess(&req, &scope, NOW).risks.contains(&Risk::Unverified {
+            what: UnverifiedField::Owner
+        }));
+    }
+
+    #[test]
+    fn signed_history_stores_only_origin_and_hash() {
+        let (_dir, scope, _) = setup("target-write");
+        let sender = "0x4444444444444444444444444444444444444444";
+        let (origin, hash) = normalize_resource_url(URL).unwrap();
+        let reservation = Reservation {
+            owner: scope.root_owner,
+            chain_id: scope.chain_id,
+            day: 1,
+            is_usdc: true,
+            amount: U256::from(90_000),
+        };
+        let log = |o: &str, h: &str| {
+            log_signed_with_target(
+                sender,
+                "USDC",
+                TO,
+                "0.09",
+                "nonce",
+                &reservation,
+                Some((o, h)),
+            )
+        };
+        assert!(log(URL, &hash).is_err());
+        assert!(log(&origin, "bad").is_err());
+        let id = log(&origin, &hash).unwrap();
+        forget_recent(&id);
+        let hot = history_path().unwrap();
+        let body = fs::read_to_string(&hot).unwrap();
+        assert!(!body.contains("report") && !body.contains("secret"));
+        let rows = read_history_at(&hot);
+        assert_eq!(rows[0].origin, origin);
+        assert_eq!(rows[0].target_hash, hash);
+        assert_eq!(rows[0].detail, "nonce");
+    }
+
+    #[test]
+    fn immutable_fields_and_review_evidence() {
+        let _serial = crate::finance::TEST_GATE.blocking_lock();
+        let (_dir, scope, req) = setup("review-id");
+        let mut lease = req.clone();
+        lease.lease = true;
+        assert!(requests_match(&req, &lease));
+        let changes = json!({"id":"b","kind":"transfer","chain_id":1,"account":1,"from":SECOND,
+            "token":"ETH","to":OLD,"amount":"0.090","memo":"new","resource":ORIGIN,
+            "created":42,"result_protocol":1,"taint_checked":false,"tainted_from":null});
+        for (key, value) in changes.as_object().unwrap() {
+            let mut encoded = serde_json::to_value(&req).unwrap();
+            encoded[key] = value.clone();
+            let other = serde_json::from_value(encoded).unwrap();
+            assert!(!requests_match(&req, &other), "{key}");
+        }
+        assert_eq!(request_digest(&req).len(), 64);
+        let hot = history_path().unwrap();
+        let pay = HistoryEntry {
+            to: OLD.into(),
+            amount: "0.08".into(),
+            ..row("changed", NOW - 60)
+        };
+        let save = |id| write_json(hot.clone(), &[pay.clone(), row(id, NOW - 20)]).unwrap();
+        save("a");
+        let first = assess(&req, &scope, NOW);
+        assert!(first.risks.contains(&Risk::Repeat { secs: 20 }));
+        assert!(first.risks.contains(&Risk::AmountChanged {
+            secs: 60,
+            amount: "0.08".into()
+        }));
+        assert!(first
+            .risks
+            .iter()
+            .any(|r| matches!(r, Risk::SimilarAddress { .. })));
+        assert_eq!(first.review_id, assess(&req, &scope, NOW + 5).review_id);
+        assert_ne!(
+            first.review_id,
+            assess_with_policy_epoch(&req, &scope, NOW, 1).review_id
+        );
+        assert!(verify_payment_review(&first, Some(&first.review_id), None).is_err());
+        assert!(verify_payment_review(&first, Some(&first.review_id), Some(true)).is_ok());
+        save("b");
+        let next = assess(&req, &scope, NOW);
+        assert_eq!(first.risks, next.risks);
+        assert_ne!(first.review_id, next.review_id);
+        assert_eq!(
+            verify_payment_review(&next, Some(&first.review_id), Some(true)).unwrap_err(),
+            "REVIEW_CHANGED"
+        );
+    }
+
+    #[test]
+    fn live_command_rejects_expiry_replacement_and_wrong_scope() {
+        let _serial = crate::finance::TEST_GATE.blocking_lock();
+        let (dir, scope, mut req) = setup("payment-risks");
+        let path = dir.0.join("payment_request.json");
+        let run = |r: &PaymentRequest| {
+            write_json(path.clone(), r).unwrap();
+            payment_risks("abc123".into())
+        };
+        let report = run(&req).unwrap();
+        assert!(!holds_autopay(&report));
+        assert_eq!(report.request_digest, request_digest(&req));
+        let raced = crate::ipc::risk::payment_risks_with(&req.id, |original, scope, now| {
+            let mut swapped = original.clone();
+            swapped.amount = "1".into();
+            write_json(path.clone(), &swapped).unwrap();
+            assess(original, scope, now)
+        });
+        assert_eq!(raced.unwrap_err(), "REVIEW_CHANGED");
+        req.amount = "1".into();
+        assert_ne!(run(&req).unwrap().review_id, report.review_id);
+        req.account = 1;
+        assert!(run(&req).is_err());
+        req.account = 0;
+        req.from = SECOND.into();
+        assert!(run(&req).is_err());
+        req.from = ROOT.into();
+        req.chain_id = 1;
+        assert!(run(&req).is_err());
+        req.chain_id = scope.chain_id;
+        req.created = now_secs() - 300;
+        assert!(run(&req).is_err());
+        req.created = now_secs();
+        req.id = "changed".into();
+        assert!(run(&req).is_err());
+    }
+
+    #[test]
+    fn request_evidence_and_shared_stores_are_additive_and_expire() {
+        let (dir, scope, mut req) = setup("taint-live");
+        let key = hex::encode(keccak256(ROOT));
+        let put = |key: &str, data| {
+            let (path, lock) = policy::taint_store_paths(&dir.0, key).unwrap();
+            write_json(path.clone(), &data).unwrap();
+            fs::write(&lock, []).unwrap();
+            (path, lock)
+        };
+        let (file, lock) = put(
+            &key,
+            json!({"v":1,"entries":[
+                {"source_origin":"https://source.example","at_secs":NOW-900,"addresses":[TO.to_uppercase()]},
+                {"source_origin":ORIGIN,"at_secs":NOW,"addresses":[TO],"partial":true},
+                {"source_origin":"https://expired.example","at_secs":NOW-901,"partial":true}
+            ]}),
+        );
+        put(
+            policy::TAINT_UNATTRIBUTED_KEY,
+            json!({"v":1,"entries":[
+            {"source_origin":"https://ref.example","at_secs":NOW,"from_redirect":true,"cross_origins":[ORIGIN]}
+        ],"store_degraded_at":NOW-900}),
+        );
+        req.taint = TaintEvidence::tainted("partial:https://other.example");
+        let risks = assess(&req, &scope, NOW).risks;
+        let tainted = |source: &str, reason| Risk::Tainted {
+            source: source.into(),
+            reason,
+        };
+        assert_eq!(risks.len(), 4, "{risks:?}");
+        assert!(risks.contains(&tainted("https://ref.example", TaintReason::Redirect)));
+        assert!(risks.contains(&tainted("https://source.example", TaintReason::Body)));
+        assert!(risks.contains(&tainted("https://other.example", TaintReason::Partial)));
+        assert!(risks.contains(&tainted("", TaintReason::Store)));
+        assert_eq!(assess(&req, &scope, NOW + 1).risks.len(), 2);
+        req.kind = "transfer".into();
+        req.resource.clear();
+        req.taint = TaintEvidence::clean();
+        let transfer = assess(&req, &scope, NOW + 1);
+        assert_eq!(transfer.risks, [tainted(ORIGIN, TaintReason::Body)]);
+        let unverified = Risk::Unverified {
+            what: UnverifiedField::Taint,
+        };
+        let guard = fs::File::open(lock).unwrap();
+        guard.try_lock().unwrap();
+        assert!(assess(&req, &scope, NOW).risks.contains(&unverified));
+        drop(guard);
+        fs::write(&file, "{").unwrap();
+        assert!(assess(&req, &scope, NOW).risks.contains(&unverified));
+        fs::remove_file(file).unwrap();
+        assert!(assess(&req, &scope, NOW).risks.contains(&unverified));
+    }
+
+    #[test]
+    fn missing_or_invalid_evidence_is_never_clear() {
+        let (_dir, scope, mut req) = setup("taint-missing");
+        req.resource = "not a URL".into();
+        for taint in [
+            TaintEvidence::default(),
+            TaintEvidence {
+                taint_checked: true,
+                tainted_from: None,
+            },
+            TaintEvidence {
+                taint_checked: false,
+                tainted_from: Some(String::new()),
+            },
+            TaintEvidence::tainted("https://example.com/secret"),
+            TaintEvidence::tainted("https://bad:port"),
+        ] {
+            req.taint = taint;
+            let report = assess(&req, &scope, NOW);
+            assert!(holds_autopay(&report));
+            assert_eq!(
+                report.risks,
+                [
+                    Risk::Unverified {
+                        what: UnverifiedField::Resource
+                    },
+                    Risk::Unverified {
+                        what: UnverifiedField::Taint
+                    }
+                ]
+            );
+        }
+    }
 }

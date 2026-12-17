@@ -1,6 +1,7 @@
-// 암호화 지갑 파일(~/.jigap/wallet.enc) 직렬화 저장·읽기, v2→v3 KDF 업그레이드 및 서명자 잠금 해제.
+// 암호화 지갑 파일(~/.jigap/wallet.enc) 직렬화 저장·읽기, v4 보호 업그레이드 및 서명자 잠금 해제.
 
-use super::crypto::{decrypt_wallet, encrypt_wallet};
+use super::crypto::decrypt_protected;
+use super::protection::{VerifiedSigners, WalletProtection};
 use super::{pinned_account_index, EncryptedWallet};
 use crate::i18n::tf;
 use crate::store::jigap_dir;
@@ -17,7 +18,7 @@ pub(super) fn legacy_path() -> Result<PathBuf, String> {
 }
 
 /// wallet.enc 의 읽기-수정-쓰기를 직렬화하는 프로세스 내 잠금(MCP 는 읽기 전용).
-/// 잠금 보유 중 `unlock_signer` 를 호출하면 KDF 업그레이드와 교착되므로 금지한다.
+/// Argon2 연산은 이 잠금을 얻기 전에 마친다.
 static WALLET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(super) fn wallet_guard() -> std::sync::MutexGuard<'static, ()> {
@@ -56,10 +57,13 @@ pub(super) fn create_encrypted_strict(
     write_wallet_file(w, false)
 }
 
-/// 새 지갑 파일을 생성한다(`NotDurable` 은 파일이 제자리에 있으므로 성공 처리).
+/// 새 파일은 디렉터리 동기화를 한 번 더 시도한다.
 pub(super) fn create_encrypted(w: &EncryptedWallet) -> Result<(), String> {
     match create_encrypted_strict(w) {
-        Ok(()) | Err(crate::store::DurableError::NotDurable(_)) => Ok(()),
+        Ok(()) => Ok(()),
+        Err(crate::store::DurableError::NotDurable(e)) => fs::File::open(jigap_dir()?)
+            .and_then(|f| f.sync_all())
+            .map_err(|_| e),
         Err(crate::store::DurableError::NotWritten(e)) => Err(e),
     }
 }
@@ -86,52 +90,40 @@ pub(crate) fn read_encrypted() -> Result<EncryptedWallet, String> {
             "Couldn't read the wallet file: {e}"
         )
     })?;
-    serde_json::from_str(&data).map_err(|e| {
+    let w: EncryptedWallet = serde_json::from_str(&data).map_err(|e| {
         tf!(
             "지갑 파일 파싱 실패: {e}",
             "Couldn't parse the wallet file: {e}"
         )
-    })
+    })?;
+    w.protection()?;
+    Ok(w)
 }
 
-/// v2 지갑을 v3 KDF 파라미터로 재암호화한 사본을 만든다(이미 v3 이면 None, 메타데이터 보존).
-pub(super) fn upgraded_wallet(
-    w: &EncryptedWallet,
+/// 재암호화는 잠금 밖에서 끝낸다. 쓰기 직전에는 같은 암호문의 최신 메타데이터를 병합한다.
+pub(crate) fn upgrade_to_v4_strict(
+    started: &EncryptedWallet,
+    prepared: EncryptedWallet,
     phrase: &str,
-    password: &str,
-) -> Option<EncryptedWallet> {
-    if w.version >= 3 {
-        return None;
-    }
-    let mut nw = encrypt_wallet(phrase, &w.address, password).ok()?;
-    nw.backed_up = w.backed_up;
-    nw.accounts = w.accounts.clone();
-    nw.active = w.active;
-    Some(nw)
-}
-
-/// 잠금 해제 성공 시 v2 지갑을 v3 로 지연 업그레이드한다(부가 작업이므로 실패는 무시).
-/// KDF 연산은 잠금 밖에서 수행하고, 쓰기 직전 잠금 안에서 최신 파일을 다시 읽어 메타데이터 경합을 막는다.
-pub(crate) fn maybe_upgrade_kdf(w: &EncryptedWallet, phrase: &str, password: &str) {
-    let Some(nw) = upgraded_wallet(w, phrase, password) else {
-        return;
-    };
+) -> Result<EncryptedWallet, String> {
     let _g = wallet_guard();
-    let Ok(latest) = read_encrypted() else {
-        return;
-    };
-    if let Some(nw) = carry_metadata(nw, w, &latest) {
-        let _ = write_encrypted(&nw);
+    let latest = read_encrypted()?;
+    super::identity::verify_encrypted_and_derive(phrase, &latest, 0)?;
+    let new = carry_metadata(prepared, started, &latest).ok_or(crate::seal::STALE)?;
+    new.protection()?.id()?;
+    crate::seal::durable(write_encrypted_strict(&new))?;
+    if read_encrypted()?.fingerprint() != new.fingerprint() {
+        return Err(crate::seal::STALE.into());
     }
+    Ok(new)
 }
 
-/// 업그레이드 시작 시점과 동일한 v2 암호문일 때만 최신 메타데이터를 병합한다.
 pub(super) fn carry_metadata(
     mut nw: EncryptedWallet,
     started: &EncryptedWallet,
     latest: &EncryptedWallet,
 ) -> Option<EncryptedWallet> {
-    if latest.version >= 3 || latest.ciphertext != started.ciphertext {
+    if latest.fingerprint() != started.fingerprint() || nw.address != started.address {
         return None;
     }
     nw.backed_up = latest.backed_up;
@@ -140,14 +132,34 @@ pub(super) fn carry_metadata(
     Some(nw)
 }
 
-/// 비밀번호로 복호화해 활성 계정(고정값 우선)의 서명자를 반환한다. 성공 시 v2 파일은 v3 로 업그레이드한다.
+/// 기존 세션 진입점은 반환값을 받지 않으므로 실패 시 epoch를 바꿔 키 보관을 막는다.
+/// 검토 전 구형 정책을 자동으로 서명하지 않는다.
+pub(crate) fn maybe_upgrade_kdf(w: &EncryptedWallet, phrase: &str, password: &str) {
+    let result = (|| {
+        let keys = w.signers(phrase, w.active_account().index)?;
+        if keys.protection == WalletProtection::Legacy {
+            let prepared = super::crypto::encrypt_wallet(phrase, &w.address, password)?;
+            let _guard = crate::seal::write_guard();
+            upgrade_to_v4_strict(w, prepared, phrase)?;
+            return Err(super::protection::damaged());
+        }
+        crate::seal::gate::VerifiedPolicy::verify(&keys).map(|_| ())
+    })();
+    if result.is_err() {
+        crate::session::clear();
+    }
+}
+
+pub(crate) fn unlock_verified(password: &str) -> Result<VerifiedSigners, String> {
+    let w = read_encrypted()?;
+    let decrypted = decrypt_protected(&w, password)?;
+    let index = pinned_account_index().unwrap_or_else(|| w.active_account().index);
+    w.signers(&decrypted.phrase, index)
+}
+
 pub(crate) fn unlock_signer(
     password: &str,
 ) -> Result<(crate::policy::WalletOwner, PrivateKeySigner), String> {
-    let w = read_encrypted()?;
-    let phrase = decrypt_wallet(&w, password)?;
-    let index = pinned_account_index().unwrap_or_else(|| w.active_account().index);
-    let verified = super::identity::verify_encrypted_and_derive(&phrase, &w, index)?;
-    maybe_upgrade_kdf(&w, &phrase, password);
-    Ok(verified)
+    let keys = unlock_verified(password)?;
+    Ok((keys.owner, keys.payment))
 }

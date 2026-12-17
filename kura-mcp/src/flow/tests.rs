@@ -182,6 +182,10 @@ fn seller_settlement_link_tracks_verified_and_pending_only() {
 /// 결제 재요청이 첫 요청과 동일한 method·headers·body를 전송하는지 검증한다.
 #[tokio::test]
 async fn paid_retry_repeats_method_headers_and_body() {
+    #[cfg(unix)]
+    if resilience::isolated_home(&[crate::chain::BASE_SEPOLIA]).is_none() {
+        return;
+    }
     let (base, rx) = spawn_mock(vec![
         // 첫 요청은 200으로 받아 GUI 승인 단계 없이 송신 바이트만 검증한다.
         http("200 OK", "", r#"{"free":true}"#),
@@ -243,6 +247,10 @@ async fn paid_retry_repeats_method_headers_and_body() {
 /// 결제 재요청은 리다이렉트를 따라가지 않아 결제 헤더가 타 호스트로 유출되지 않는다.
 #[tokio::test]
 async fn paid_retry_does_not_follow_redirects() {
+    #[cfg(unix)]
+    if resilience::isolated_home(&[crate::chain::BASE_SEPOLIA]).is_none() {
+        return;
+    }
     let (elsewhere, other_rx) = spawn_mock(vec![http("200 OK", "", "{}")]);
     let (base, rx) = spawn_mock(vec![http(
         "302 Found",
@@ -287,6 +295,10 @@ async fn paid_retry_does_not_follow_redirects() {
 /// 결제 후 응답 본문이 중간에 끊기면 부분 본문을 보존하고 재결제 경고 `notice`를 포함한다.
 #[tokio::test]
 async fn paid_response_cut_short_is_not_plain_success() {
+    #[cfg(unix)]
+    if resilience::isolated_home(&[crate::chain::BASE_SEPOLIA]).is_none() {
+        return;
+    }
     for status in ["200 OK", "502 Bad Gateway"] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/gen", listener.local_addr().unwrap());
@@ -341,6 +353,10 @@ async fn paid_response_cut_short_is_not_plain_success() {
 /// 상대 경로 Location을 절대 URL로 안내하고 304는 리다이렉트로 차단하지 않는다.
 #[tokio::test]
 async fn probe_redirect_location_is_resolved() {
+    #[cfg(unix)]
+    if resilience::isolated_home(&[crate::chain::BASE_SEPOLIA]).is_none() {
+        return;
+    }
     let (base, _rx) = spawn_mock(vec![http(
         "308 Permanent Redirect",
         "Location: /v2/search\r\n",
@@ -368,6 +384,10 @@ async fn probe_redirect_location_is_resolved() {
 /// method·headers·body가 있는 첫 요청은 리다이렉트에서 중단하고 결제하지 않는다.
 #[tokio::test]
 async fn probe_with_body_stops_at_redirect() {
+    #[cfg(unix)]
+    if resilience::isolated_home(&[crate::chain::BASE_SEPOLIA]).is_none() {
+        return;
+    }
     let (elsewhere, other_rx) = spawn_mock(vec![http("200 OK", "", "{}")]);
     let (base, _rx) = spawn_mock(vec![http(
         "301 Moved Permanently",
@@ -527,4 +547,54 @@ fn pending_preserves_response_and_warns_in_both_languages() {
             );
         }
     }
+}
+
+#[test]
+fn public_redirect_cannot_target_local_or_mapped_addresses() {
+    for ip in [
+        "127.0.0.1",
+        "10.0.0.1",
+        "172.20.0.1",
+        "192.168.0.1",
+        "169.254.169.254",
+        "100.64.1.1",
+        "::1",
+        "::",
+        "::ffff:127.0.0.1",
+        "fe80::1",
+        "fd00::1",
+    ] {
+        assert!(super::probe::local(ip.parse().unwrap()), "{ip}");
+    }
+    assert!(!super::probe::local("8.8.8.8".parse().unwrap()));
+}
+
+#[test]
+fn manual_redirect_policy_uses_current_url_and_a_single_hop_limit() {
+    let a = reqwest::Url::parse("https://a.example/x/step").unwrap();
+    let get = FetchRequest::get();
+    let follow = |target, count| super::probe::next_hop(&a, Some(target), &get, 302, count, true);
+    for code in [301, 302, 303, 307, 308] {
+        assert!(crate::fetch::redirect_status(code));
+    }
+    for code in [200, 300, 304, 305, 402] {
+        assert!(!crate::fetch::redirect_status(code));
+    }
+    assert_eq!(follow("../y", 10).unwrap().as_str(), "https://a.example/y");
+    assert!(follow("/y", 11).is_err());
+    assert_eq!(
+        follow("//b.example/pay", 1).unwrap().as_str(),
+        "https://b.example/pay"
+    );
+    for dest in [
+        "http://localhost/",
+        "http://10.0.0.2",
+        "http://[::ffff:127.0.0.1]/",
+        "http://2130706433",
+        "file:///private",
+        "https://user@do.not.use/",
+    ] {
+        assert!(follow(dest, 1).is_err(), "{dest}");
+    }
+    assert!(super::probe::next_hop(&a, Some("/x"), &sample_request(), 307, 1, true).is_err());
 }

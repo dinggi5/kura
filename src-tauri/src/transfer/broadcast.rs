@@ -1,7 +1,10 @@
 // 트랜잭션 서명·제출·멱등 재제출 및 오류 분류(확실한 실패와 불명 상태 분리).
 // 채우기·서명과 제출을 분리해 제출 응답 유실 시 한도 오환불과 이중 송금을 막는다.
 
-use super::humanize_chain_error;
+use super::{
+    humanize_chain_error,
+    prepare::{self, Intent},
+};
 use crate::chain::active_chain;
 use crate::finance::{FinancePermit, FINANCE_GATE};
 use crate::history::log_attempt;
@@ -9,13 +12,12 @@ use crate::i18n::{tf, ts};
 use crate::limits::{ledger::Reservation, refund_reservation};
 use crate::lock::is_locked;
 use crate::settings::{effective_rpc, redact_urls};
-use alloy::network::{EthereumWallet, TransactionBuilder};
-use alloy::providers::{Provider, ProviderBuilder};
+use crate::simulate::{transfer::checked_transfer, SimError};
+#[cfg(not(test))]
+use alloy::providers::Provider;
 use alloy::rpc::types::TransactionRequest;
 use alloy::signers::local::PrivateKeySigner;
 
-/// 채우기·서명 단계 타임아웃(초과 시 미전송 = 확실한 실패).
-const FILL_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// raw tx 제출 단계 타임아웃(초과 시 전송 여부 불명).
 const SEND_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// 불명 시 tx 해시 조회 타임아웃.
@@ -28,6 +30,12 @@ pub(crate) enum SendError {
     Failed(String),
     /// 제출 후 결과 미확인 — 한도를 환불하지 않으며 재전송 시 이중 송금 위험이 있다.
     Unknown { hash: String, msg: String },
+}
+
+impl From<SimError> for SendError {
+    fn from(e: SimError) -> Self {
+        Self::Failed(e.to_string())
+    }
 }
 
 impl From<String> for SendError {
@@ -119,7 +127,6 @@ fn ambiguous_error_text(m: &str) -> bool {
 }
 
 /// 트랜잭션을 채워 서명하고 제출한다. 한도 환불과 내역 마무리는 호출자가 담당한다.
-/// alloy 채우기 future 타입 깊이를 줄이기 위해 호출자는 `Box::pin` 으로 감싼다.
 pub(crate) async fn broadcast(
     permit: &FinancePermit<'_>,
     require_session: bool,
@@ -127,6 +134,19 @@ pub(crate) async fn broadcast(
     tx: TransactionRequest,
     journal: &Journal<'_>,
 ) -> Result<String, SendError> {
+    if journal.reservation.is_some() {
+        let chain = active_chain();
+        let approved = Intent::parse(
+            chain,
+            signer.address(),
+            &journal.token,
+            &journal.to,
+            &journal.amt,
+        )?;
+        if Intent::read(chain, signer.address(), &journal.token, tx.clone())? != approved {
+            return Err(SimError::INVALID_TX.into());
+        }
+    }
     let blocked = || {
         is_locked()
             || FINANCE_GATE
@@ -233,56 +253,16 @@ pub(super) async fn broadcast_via(
     locked: impl Fn() -> bool,
     on_signed: impl FnOnce(&str) -> bool,
 ) -> Result<String, SendError> {
-    use alloy::network::eip2718::Encodable2718;
-
-    // `fill()` 호출을 위해 구체 Provider 타입이 필요하므로 여기서 직접 생성한다.
-    let provider = ProviderBuilder::new()
-        .wallet(EthereumWallet::from(signer.clone()))
-        .connect(rpc)
-        .await
-        .map_err(|e| {
-            SendError::Failed(tf!(
-                "RPC 연결 실패: {}",
-                "Couldn't reach the RPC server: {}",
-                redact_urls(&e.to_string())
-            ))
-        })?;
-    let humanize =
-        |e: &dyn std::fmt::Display| humanize_chain_error(&redact_urls(&e.to_string()), token);
-
-    // EIP-155 체인 ID 를 선택된 체인으로 명시해 RPC 오설정으로 인한 타 체인 서명을 차단한다.
-    let mut tx = tx;
-    if tx.chain_id.is_none() {
-        tx.set_chain_id(active_chain().chain_id);
-    }
-    // 1. 채우기·서명(이 단계의 오류는 미전송 확정).
-    let filled = match tokio::time::timeout(FILL_WAIT, provider.fill(tx)).await {
-        Ok(Ok(f)) => f,
-        Ok(Err(e)) => return Err(SendError::Failed(humanize(&e))),
-        Err(_) => {
-            return Err(SendError::Failed(
-                ts!(
-                "RPC 가 응답하지 않아 전송을 준비하지 못했어요. 아무것도 보내지 않았습니다.",
-                "The RPC server didn't answer, so the transfer wasn't prepared. Nothing was sent."
-            )
-                .into(),
-            ))
-        }
-    };
-    let envelope = filled.try_into_envelope().map_err(|_| {
-        SendError::Failed(
-            ts!(
-                "트랜잭션에 서명하지 못했어요. 아무것도 보내지 않았습니다.",
-                "Couldn't sign the transaction. Nothing was sent."
-            )
-            .into(),
-        )
-    })?;
-    let hash = envelope.tx_hash().to_string();
-    let raw = envelope.encoded_2718();
+    let chain = active_chain();
+    let intent = Intent::read(chain, signer.address(), token, tx)?;
+    let checked = Box::pin(checked_transfer(rpc, chain, intent, None)).await?;
     if locked() {
         return Err(locked_before_submit());
     }
+    let (provider, envelope, raw) = prepare::sign(signer, checked).await?;
+    let hash = envelope.tx_hash().to_string();
+    let humanize =
+        |e: &dyn std::fmt::Display| humanize_chain_error(&redact_urls(&e.to_string()), token);
     // 제출 직전 tx 해시를 내역에 선기록한다. 기록 실패 시 크래시 유실 방지를 위해 제출하지 않는다.
     if !on_signed(&hash) {
         return Err(SendError::Failed(

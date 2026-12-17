@@ -4,6 +4,8 @@
 // 보관 파일 입출력(`archive`), 단시간 중복 감지(`repeat`), 체인 확인·x402 정산(`settle`)은 하위 모듈에 둔다.
 
 mod archive;
+pub(crate) mod corpus;
+pub(crate) mod guard;
 mod pending;
 mod repeat;
 mod settle;
@@ -69,7 +71,15 @@ pub(crate) fn log_pending(
     hash: &str,
     reservation: &Reservation,
 ) -> Result<String, Option<String>> {
-    log_entry_with(from, token, to, amount, "unknown", hash, Some(reservation))
+    log_entry_with(
+        from,
+        token,
+        to,
+        amount,
+        ("unknown", hash),
+        Some(reservation),
+        None,
+    )
 }
 
 /// x402 서명("signed")을 예약 일자와 함께 디스크까지 동기화해 기록한다.
@@ -82,12 +92,48 @@ pub(crate) fn log_signed(
     nonce: &str,
     reservation: &Reservation,
 ) -> Result<String, Option<String>> {
-    log_entry_with(from, token, to, amount, "signed", nonce, Some(reservation))
+    log_signed_with_target(from, token, to, amount, nonce, reservation, None)
+}
+
+/// 원문 URL 대신 정규화된 origin과 경로 해시만 서명 이력에 남긴다.
+pub(crate) fn log_signed_with_target(
+    from: &str,
+    token: &str,
+    to: &str,
+    amount: &str,
+    nonce: &str,
+    reservation: &Reservation,
+    target: Option<(&str, &str)>,
+) -> Result<String, Option<String>> {
+    if let Some((origin, hash)) = target {
+        if !guard::is_normalized_origin(origin)
+            || hash.len() != 64
+            || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(None);
+        }
+    }
+    log_entry_with(
+        from,
+        token,
+        to,
+        amount,
+        ("signed", nonce),
+        Some(reservation),
+        target,
+    )
 }
 
 /// `log_pending` 으로 선기록한 줄을 최종 상태로 갱신한다(아직 "unknown" 인 경우에만).
 /// 그사이 체인 확인이 먼저 결말을 적었으면 덮어쓰지 않는다.
-pub(crate) fn finish_pending(id: &str, token: &str, to: &str, amount: &str, status: &str, detail: &str) {
+pub(crate) fn finish_pending(
+    id: &str,
+    token: &str,
+    to: &str,
+    amount: &str,
+    status: &str,
+    detail: &str,
+) {
     // 확실한 실패가 메모리 중복 검사 창에 "unknown" 으로 남지 않도록 메모리 사본도 동기화한다.
     settle_recent(id, status);
     let _g = history_guard();
@@ -151,7 +197,9 @@ fn pending_settled_elsewhere(path: &Path, id: &str) -> bool {
         return true;
     }
     match read_archive_rows(&crate::policy::history_archive_path(path)) {
-        Ok(rows) => rows.iter().any(|(_, e)| e.as_ref().is_some_and(|e| e.id == id)),
+        Ok(rows) => rows
+            .iter()
+            .any(|(_, e)| e.as_ref().is_some_and(|e| e.id == id)),
         Err(_) => true,
     }
 }
@@ -161,7 +209,7 @@ fn log_entry(token: &str, to: &str, amount: &str, status: &str, detail: &str) ->
     let from = crate::wallet::active_account()
         .map(|a| a.address)
         .unwrap_or_default();
-    log_entry_with(&from, token, to, amount, status, detail, None).ok()
+    log_entry_with(&from, token, to, amount, (status, detail), None, None).ok()
 }
 
 /// 예약한 거래는 제출 전에 내역과 중복 검사 기록을 디스크에 동기화한다.
@@ -170,15 +218,18 @@ fn log_entry_with(
     token: &str,
     to: &str,
     amount: &str,
-    status: &str,
-    detail: &str,
+    (status, detail): (&str, &str),
     reservation: Option<&Reservation>,
+    target: Option<(&str, &str)>,
 ) -> Result<String, Option<String>> {
     // 보낸 계정이 없으면 미지출을 확인해도 예약액을 환급할 수 없다.
     if reservation.is_some() && from.trim().is_empty() {
         return Err(None);
     }
+    let (origin, target_hash) = target.unwrap_or_default();
     let entry = HistoryEntry {
+        origin: origin.into(),
+        target_hash: target_hash.into(),
         ts: now_secs(),
         token: token.into(),
         to: to.into(),

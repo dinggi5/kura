@@ -8,8 +8,7 @@ use kura_mcp::{erc8004, wallet};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{CallToolResult, Content, Implementation, ServerCapabilities, ServerInfo},
-    tool, tool_handler, tool_router,
-    ErrorData as McpError, ServerHandler,
+    tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler,
 };
 
 mod args;
@@ -107,9 +106,11 @@ impl WalletServer {
         let addr = status
             .address
             .ok_or_else(|| McpError::internal_error("There is no wallet yet", None))?;
-        let balances = wallet::get_balances(&addr)
-            .await
-            .map_err(|e| McpError::internal_error(e, None))?;
+        let chain = kura_mcp::chain::active_chain();
+        let rpc = wallet::effective_rpc_for(chain);
+        let balances =
+            kura_mcp::taint::track_rpc(&rpc, wallet::get_balances_on(&addr, chain).await)
+                .map_err(|e| McpError::internal_error(e, None))?;
         json_result(&balances)
     }
 
@@ -153,7 +154,12 @@ impl WalletServer {
         unknown: the wallet couldn't confirm whether the request was cancelled before approval or whether \
         the transfer reached the chain (tx_hash is set when known). unknown means it MAY have been sent — \
         never ask again on your own; tell the user and have them check the history or the tx.",
-        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn request_payment(
         &self,
@@ -217,7 +223,12 @@ impl WalletServer {
         for \"confirmed\" or \"unknown\", even when content arrived. Tell the user and check wallet history. \
         `paid` is kept for older callers and is simply payment != \"none\". Read `notice` when present, \
         and never retry on an HTTP status alone.",
-        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn x402_fetch(
         &self,
@@ -228,9 +239,14 @@ impl WalletServer {
         let body = args.body.map(serde_json::Value::Object);
         let request = FetchRequest::build(args.method.as_deref(), &headers, body.as_ref())
             .map_err(|e| McpError::invalid_params(e, None))?;
-        let out = flow::run_x402(args.url.trim(), &request, args.memo.as_deref(), args.agent_id)
-            .await
-            .map_err(|e| McpError::internal_error(e, None))?;
+        let out = flow::run_x402(
+            args.url.trim(),
+            &request,
+            args.memo.as_deref(),
+            args.agent_id,
+        )
+        .await
+        .map_err(|e| McpError::internal_error(e, None))?;
         x402_result(out)
     }
 
@@ -259,7 +275,7 @@ impl WalletServer {
                 None,
             ));
         }
-        let rec = erc8004::lookup(args.agent_id)
+        let rec = flow::lookup_agent(args.agent_id)
             .await
             .map_err(|e| McpError::internal_error(e, None))?;
         let mut body = serde_json::to_value(&rec).unwrap_or(serde_json::Value::Null);

@@ -64,16 +64,24 @@ fn ensure_no_pending_payment(target: Option<u32>) -> Result<(), String> {
 pub(crate) fn add_account(password: String) -> Result<WalletStatus, String> {
     let password = Zeroizing::new(password);
     let _permit = crate::finance::wallet_mutation()?;
-    let _g = wallet_guard();
     ensure_no_pending_payment(None)?;
+    let original = read_encrypted()?;
+    let phrase = decrypt_wallet(&original, &password)?;
+    let _g = wallet_guard();
     let mut w = read_encrypted()?;
-    let phrase = decrypt_wallet(&w, &password)?;
-    super::identity::verify_mnemonic_root(
-        &phrase,
-        &super::identity::root_owner_from_encrypted(&w)?,
-    )?;
+    if original.fingerprint() != w.fingerprint() {
+        return Err(crate::finance::GateError::WalletChanged.user_message());
+    }
+    super::identity::verify_encrypted_and_derive(&phrase, &w, 0)?;
     let list = w.accounts();
-    let next = list.iter().map(|a| a.index).max().unwrap_or(0) + 1;
+    let next = list
+        .iter()
+        .map(|a| a.index)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .filter(|i| *i < (1 << 31))
+        .ok_or_else(super::protection::damaged)?;
     let address = signer_for_account(&phrase, next)?.address().to_string();
     // 구버전 파일의 accounts 에는 계정 0 이 없을 수 있으므로 정규화 목록을 기준으로 갱신한다.
     let mut accounts = list;

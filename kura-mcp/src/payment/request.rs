@@ -48,6 +48,7 @@ pub(crate) struct ClaimedRequest {
     pub id: String,
     pub agent: Option<AgentTrust>,
     pub root_owner: Option<String>,
+    pub from: String,
     explorer: &'static str,
 }
 
@@ -68,6 +69,7 @@ pub fn write_request_agent(
         "",
         agent,
         None,
+        &[],
     )
     .map(|r| (r.id, r.agent, r.explorer))
 }
@@ -81,7 +83,9 @@ pub fn write_x402_request(
     agent: Option<AgentTrust>,
     picked_chain: u64,
 ) -> Result<(String, Option<AgentTrust>), String> {
-    write_x402_request_with_owner(to, amount, memo, resource, agent, picked_chain)
+    let url =
+        reqwest::Url::parse(resource).map_err(|_| ts!("URL을 확인하세요.", "Check the URL."))?;
+    write_x402_request_with_owner(to, amount, memo, resource, agent, picked_chain, &[url])
         .map(|r| (r.id, r.agent))
 }
 
@@ -92,6 +96,7 @@ pub(crate) fn write_x402_request_with_owner(
     resource: &str,
     agent: Option<AgentTrust>,
     picked_chain: u64,
+    hops: &[reqwest::Url],
 ) -> Result<ClaimedRequest, String> {
     write_request_kind(
         "USDC",
@@ -102,6 +107,7 @@ pub(crate) fn write_x402_request_with_owner(
         resource,
         agent,
         Some(picked_chain),
+        hops,
     )
 }
 
@@ -115,6 +121,7 @@ pub(super) fn write_request_kind(
     resource: &str,
     agent: Option<AgentTrust>,
     pin: Option<u64>,
+    hops: &[reqwest::Url],
 ) -> Result<ClaimedRequest, String> {
     let id = new_id();
     let chain = crate::chain::active_chain();
@@ -145,6 +152,8 @@ pub(super) fn write_request_kind(
         .filter(|a| !a.is_empty());
     // 조회와 요청 작성 사이에 네트워크가 바뀌었으면 다른 체인의 대조 결과를 버린다.
     let agent = agent.filter(|a| a.chain_id == chain_id);
+    let taint = crate::taint::evaluate_payment_taint(root_owner.as_deref(), hops, to);
+    super::heartbeat::require_taint()?;
     let req = PaymentRequest {
         id: id.clone(),
         token: token.to_string(),
@@ -160,6 +169,7 @@ pub(super) fn write_request_kind(
         agent: agent.clone(),
         lease: true,
         result_protocol: 2,
+        taint,
     };
     let json = serde_json::to_string_pretty(&req)
         .map_err(|e| tf!("직렬화 실패: {e}", "Couldn't serialize the request: {e}"))?;
@@ -169,6 +179,7 @@ pub(super) fn write_request_kind(
         id,
         agent,
         root_owner,
+        from: req.from,
         explorer: chain.explorer_tx_prefix,
     })
 }

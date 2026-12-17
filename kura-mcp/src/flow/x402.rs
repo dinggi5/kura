@@ -6,7 +6,7 @@ use crate::fetch::{self, FetchRequest};
 use crate::{payment, tf, ts, x402};
 
 use super::app_unavailable;
-use super::deliver::{deliver, payment_url_ok, probe_client, Delivery, MAX_BODY_BYTES};
+use super::deliver::{deliver_pinned, payment_url_ok, Delivery, MAX_BODY_BYTES};
 use super::{X402Outcome, X402Result};
 
 /// x402 유료 리소스를 요청한다(probe → 402 파싱 → GUI 서명 승인 → 결제 헤더 재요청).
@@ -17,38 +17,14 @@ pub async fn run_x402(
     memo: Option<&str>,
     agent_id: Option<u64>,
 ) -> Result<X402Result, String> {
-    let url = url.trim().to_string();
-    // 인자 없는 기본 GET만 첫 요청에서 리다이렉트를 따른다.
-    let follow = request.is_plain_get();
-    let client = probe_client(follow)?;
-
-    // 1) 첫 요청 전송. 402가 아니면 결제 없이 본문을 반환한다.
-    let resp = request
-        .apply(&client, &url)
-        .send()
-        .await
-        .map_err(|e| tf!("요청 실패: {e}", "The request failed: {e}"))?;
+    let owner = crate::taint::current_owner();
+    let super::probe::ProbeResult {
+        response: resp,
+        hops,
+    } = super::probe::probe(url.trim(), request, owner.as_deref()).await?;
     let http_status = resp.status().as_u16();
-    if !follow && matches!(http_status, 301 | 302 | 303 | 307 | 308) {
-        // 상대 경로 Location은 요청 URL 기준으로 절대화해 안내한다.
-        let location = resp
-            .headers()
-            .get(reqwest::header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .map(|l| {
-                resp.url()
-                    .join(l)
-                    .map(|u| u.to_string())
-                    .unwrap_or_else(|_| l.to_string())
-            })
-            .unwrap_or_else(|| "?".to_string());
-        return Err(tf!(
-            "서버가 다른 주소로 가라고 했어요(HTTP {http_status} → {location}). 그 주소로 다시 요청하세요. 아무것도 결제하지 않았어요.",
-            "The server redirected this request (HTTP {http_status} → {location}). Send it to that address instead. Nothing was paid.",
-        ));
-    }
     if http_status != 402 {
-        let body = fetch::read_response(resp).await;
+        let body = fetch::read_response_for(resp, owner.as_deref()).await?;
         // 결제 없는 응답에서는 불필요한 에이전트 RPC 조회를 수행하지 않는다.
         return Ok(X402Result {
             outcome: X402Outcome::NotPaid { http_status, body },
@@ -59,6 +35,16 @@ pub async fn run_x402(
 
     // 리다이렉트를 거쳤을 수 있으므로 402를 반환한 최종 URL을 결제 대상으로 고정한다.
     let final_url = resp.url().clone();
+    let peer = resp.remote_addr();
+    // 2) 결제 요구 파싱(V2는 `payment-required` 헤더, V1은 본문).
+    let pr_header = resp
+        .headers()
+        .get("payment-required")
+        .and_then(|v| v.to_str().ok())
+        .map(String::from);
+    // 402 본문도 스트리밍 상한으로 읽어 거대 응답을 차단한다.
+    let (body402_bytes, truncated) =
+        fetch::read_limited_for(resp, MAX_BODY_BYTES as usize, owner.as_deref()).await?;
     // 평문 HTTP(로컬 루프백 제외)에서는 결제하지 않는다(HTTPS→HTTP 다운그레이드 포함).
     // EIP-3009 인가는 수취인·금액만 묶고 HTTP 메서드·본문은 묶지 않으므로 중간자 탈취 위험이 있다.
     if !payment_url_ok(&final_url) {
@@ -69,14 +55,6 @@ pub async fn run_x402(
         ));
     }
 
-    // 2) 결제 요구 파싱(V2는 `payment-required` 헤더, V1은 본문).
-    let pr_header = resp
-        .headers()
-        .get("payment-required")
-        .and_then(|v| v.to_str().ok())
-        .map(String::from);
-    // 402 본문도 스트리밍 상한으로 읽어 거대 응답을 차단한다.
-    let (body402_bytes, truncated) = fetch::read_limited(resp, MAX_BODY_BYTES as usize).await?;
     if truncated {
         return Err(ts!(
             "402 응답 본문이 너무 큽니다",
@@ -134,7 +112,7 @@ pub async fn run_x402(
             None
         }
         // 서버 주장 `resource`가 아닌 실제 결제 대상 `final_url`과 대조한다.
-        Some(id) => match erc8004::lookup(id).await {
+        Some(id) => match super::lookup_agent(id).await {
             Ok(rec) => Some(erc8004::trust_from(
                 &rec,
                 req.pay_to.trim(),
@@ -167,6 +145,7 @@ pub async fn run_x402(
         &resource,
         agent,
         picked.chain_id,
+        &hops,
     )?;
     let agent = claimed.agent;
     let result = match payment::await_result(&claimed.id, payment::APPROVAL_TIMEOUT).await {
@@ -211,23 +190,35 @@ pub async fn run_x402(
         "Approved, but the signature payload is empty"
     ))?;
     // 프로토콜 버전에 맞는 제출 헤더(V2: PAYMENT-SIGNATURE, V1: X-PAYMENT)를 조립한다.
+    x402::verify_authorization(&req, &payment, &claimed.from, &picked)?;
     let sub = required.build_submission(&req, &payment)?;
-    let outcome = deliver(Delivery {
-        sub,
-        url: final_url.as_str(),
-        request,
-        payment_nonce: Some(&payment.authorization.nonce),
-        expect: x402::SettlementExpect::new(
-            required.version,
-            picked.chain_id,
-            &payment.authorization,
-        ),
-        root_owner: claimed.root_owner,
-        explorer_prefix: picked.explorer_tx_prefix,
-        amount: amount_usdc,
-        pay_to: req.pay_to,
-        resource,
-    })
+    let pin = if hops.len() > 1 {
+        Some(final_url.host_str().zip(peer).ok_or(ts!(
+            "결제 서버 주소를 확인하지 못했어요.",
+            "Could not verify the payment server address."
+        ))?)
+    } else {
+        None
+    };
+    let outcome = deliver_pinned(
+        Delivery {
+            sub,
+            url: final_url.as_str(),
+            request,
+            payment_nonce: Some(&payment.authorization.nonce),
+            expect: x402::SettlementExpect::new(
+                required.version,
+                picked.chain_id,
+                &payment.authorization,
+            ),
+            root_owner: claimed.root_owner,
+            explorer_prefix: picked.explorer_tx_prefix,
+            amount: amount_usdc,
+            pay_to: req.pay_to,
+            resource,
+        },
+        pin,
+    )
     .await?;
     Ok(X402Result {
         outcome,

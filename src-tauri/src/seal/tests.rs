@@ -1,0 +1,493 @@
+use super::{commands::*, diff::SealState, model::*, *};
+use crate::{
+    finance,
+    policy::WalletOwner,
+    settings::Settings,
+    store::{fault, test_dir},
+    wallet,
+};
+use alloy::primitives::{eip191_hash_message, keccak256};
+use std::fs;
+
+const PHRASE: &str = "test test test test test test test test test test test junk";
+const OWNER: &str = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266";
+const OTHER: &str = "0x1111111111111111111111111111111111111111";
+
+fn defaults() -> Settings {
+    Settings {
+        wallet_owner: Some(OWNER.into()),
+        ..Default::default()
+    }
+    .hydrated()
+}
+
+#[test]
+fn eip191_golden() {
+    let owner = WalletOwner::parse(OWNER).unwrap();
+    let snapshot = SealSnapshot {
+        settings: SealedSettings::parse(&defaults(), &owner).unwrap(),
+        trusted: Chains::default(),
+    };
+    let w: wallet::EncryptedWallet = serde_json::from_value(serde_json::json!({
+        "version":3,"address":OWNER,"salt":"","nonce":"","ciphertext":""
+    }))
+    .unwrap();
+    let root = wallet::identity::verify_encrypted_and_derive(PHRASE, &w, 0)
+        .unwrap()
+        .1;
+    let id = std::array::from_fn(|i| i as u8);
+    let mut r = SealV1::sign(snapshot, id, 1, &root).unwrap();
+    assert_eq!(
+        r.settings_hash.to_string(),
+        "0x8bd03ba7875f4685b3a5cc1a073dd10510ec151149ed0b58e9eab113b721fde9"
+    );
+    assert_eq!(
+        r.trusted_hash.to_string(),
+        "0x760a413006c7770c016719a2ec4ca90887ea2f22df4f25256fe568b8fead55a1"
+    );
+    assert_eq!(r.agents_hash, keccak256(b""));
+    assert_eq!(
+        r.agents_hash.to_string(),
+        "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+    );
+    assert_eq!(
+        eip191_hash_message(r.message()).to_string(),
+        "0xefd5d59291e60f1d0b52efe90859e683f2cd60e4176f4f3d643c6bd74fb13681"
+    );
+    assert_eq!(r.sig.to_string(),"0x3867a6ec2bb49fa25ca3d24976fa854c6e998e6d3256baf9065aefccea429f0425fd046aa25a3ba8707e6710817f154706c5f5621fd6df2e17b6d10a0b1ae67c1c");
+    r.verify(&owner, id).unwrap();
+    r.sig[64] = 1;
+    assert!(r.verify(&owner, id).is_err());
+}
+
+fn read_record() -> SealV1 {
+    serde_json::from_slice(&fs::read(crate::store::jigap_dir().unwrap().join("seal.json")).unwrap())
+        .unwrap()
+}
+
+fn digest() -> String {
+    seal_check().digest.unwrap()
+}
+
+#[test]
+fn strict_inputs_and_canonical_units() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-strict");
+    wallet::fixture_wallet();
+    let owner = WalletOwner::parse(OWNER).unwrap();
+    let path = dir.0.join("settings.json");
+    let parse = |raw: &str| {
+        fs::write(&path, raw).unwrap();
+        snapshot::Disk::read()
+            .unwrap()
+            .current(&owner, false)
+            .map(|c| c.snapshot)
+    };
+    let mut s = defaults();
+    let json = serde_json::to_string(&s).unwrap();
+    let base = parse(&json).unwrap();
+    let mut value = serde_json::to_value(&s).unwrap();
+    value["single_usdc"] = "5.000000".into();
+    value["limits_by_chain"]["8453"]["single_usdc"] = "5.0".into();
+    assert_eq!(
+        base,
+        parse(&serde_json::to_string_pretty(&value).unwrap()).unwrap()
+    );
+    for invalid in ["0", "-1", "", "0.0000001", "NaN"] {
+        s.single_usdc = invalid.into();
+        s.limits_by_chain.get_mut("8453").unwrap().single_usdc = invalid.into();
+        assert!(parse(&serde_json::to_string(&s).unwrap()).is_err());
+    }
+    for key in ["08453", "1", "84532"] {
+        assert!(parse(&json.replace("\"8453\":", &format!("\"{key}\":"))).is_err());
+    }
+    assert!(parse(&json.replacen(
+        "\"8453\":",
+        &format!("\"8453\":{},\"8453\":", value["limits_by_chain"]["8453"]),
+        1
+    ))
+    .is_err());
+    assert!(parse(&json.replacen("\"5\"", "\"7\"", 1)).is_err());
+    let mut s = defaults();
+    s.limits_by_chain.get_mut("84532").unwrap().single_eth = "0".into();
+    assert_ne!(base, parse(&serde_json::to_string(&s).unwrap()).unwrap());
+    assert_eq!(seal_check().state, SealState::Changed);
+    assert!(seal_check()
+        .items
+        .iter()
+        .any(|i| i.field == "single_eth" && i.chain_id == Some(84532)));
+}
+
+#[test]
+fn trusted_normalization_owner_isolation_and_registry() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-trusted");
+    wallet::fixture_wallet();
+    let owner = WalletOwner::parse(OWNER).unwrap();
+    let path = dir.0.join("trusted-8453.json");
+    let read = |buckets: &str| {
+        fs::write(&path, format!(r#"{{"v":2,"by_owner":{{{buckets}}}}}"#)).unwrap();
+        snapshot::Disk::read()
+            .unwrap()
+            .current(&owner, false)
+            .map(|c| c.snapshot)
+    };
+    assert_eq!(
+        read(&format!(r#""{OTHER}":["{OTHER}"]"#)).unwrap(),
+        read_record().snapshot
+    );
+    let a = read(&format!(
+        r#""{OWNER}":[" {OTHER} ","{}","{OTHER}"]"#,
+        OWNER.to_uppercase()
+    ))
+    .unwrap();
+    let b = read(&format!(r#""{OWNER}":["{OWNER}","{OTHER}"]"#)).unwrap();
+    assert_eq!(a, b);
+    let mut swapped = a.clone();
+    std::mem::swap(&mut swapped.trusted.main, &mut swapped.trusted.test);
+    assert_ne!(a.hashes(), swapped.hashes());
+    for bad in ["0x1", "0x0000000000000000000000000000000000000000", ""] {
+        assert!(read(&format!(r#""{OWNER}":["{bad}"]"#)).is_err());
+    }
+    assert!(read(&format!(r#""{OWNER}":[]," {} ":[]"#, OWNER.to_uppercase())).is_err());
+    read("").unwrap();
+    fs::write(dir.0.join("agents.json"), "[]").unwrap();
+    assert_eq!(seal_check().state, SealState::Invalid);
+    assert!(!seal_check().can_accept);
+    assert!(seal_reset("pw".into(), digest()).is_err());
+}
+
+#[test]
+fn protected_changes_require_signer_and_pin_policy() {
+    use change::SealChange;
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-commit");
+    wallet::fixture_wallet();
+    wallet::add_account("pw".into()).unwrap();
+    let keys = wallet::storage::unlock_verified("pw").unwrap();
+    assert_ne!(keys.payment.address(), keys.seal.address());
+    let policy = gate::VerifiedPolicy::verify(&keys).unwrap();
+    assert_eq!(policy.account, 1);
+    policy.revalidate().unwrap();
+    let permit = finance::wallet_mutation().unwrap();
+    let mut s = crate::settings::read_settings();
+    s.lang = Some("en".into());
+    let old = read_record();
+    let mut edit = SealChange::begin(&permit).unwrap();
+    edit.settings(&s).unwrap();
+    edit.commit(&permit, None, || snapshot::write_settings(&s))
+        .unwrap();
+    assert_eq!(old.seq, read_record().seq);
+    s.rpc_url = "https://example.com/?secret=token".into();
+    let mut edit = SealChange::begin(&permit).unwrap();
+    edit.settings(&s).unwrap();
+    assert_eq!(
+        edit.commit::<()>(&permit, None, || panic!()).unwrap_err(),
+        NEEDS_UNLOCK
+    );
+    let mut edit = SealChange::begin(&permit).unwrap();
+    edit.trusted(policy.chain_id, &keys.owner, &[OTHER.into()])
+        .unwrap();
+    assert_eq!(
+        edit.commit::<()>(&permit, None, || panic!()).unwrap_err(),
+        NEEDS_UNLOCK
+    );
+    let mut edit = SealChange::begin(&permit).unwrap();
+    edit.settings(&s).unwrap();
+    edit.commit(&permit, Some(&keys), || snapshot::write_settings(&s))
+        .unwrap();
+    let new = read_record();
+    assert_eq!(new.seq, old.seq + 1);
+    assert!(!fs::read_to_string(dir.0.join("seal.json"))
+        .unwrap()
+        .contains("secret"));
+    let next = gate::VerifiedPolicy::verify(&keys).unwrap();
+    assert_eq!(next.rpc_url, s.rpc_url);
+    assert_eq!(policy.revalidate().unwrap_err(), STALE);
+    next.revalidate().unwrap();
+    fs::write(dir.0.join("seal.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(seal_check().state, SealState::Rollback);
+    assert!(!seal_check().can_restore);
+    assert!(SealChange::begin(&permit).is_err());
+}
+
+#[test]
+fn recovery_rechecks_review_and_replaces_lost_baseline() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-recovery");
+    let w = wallet::fixture_wallet();
+    let reviewed = digest();
+    let mut s = crate::settings::read_settings();
+    s.auto_trusted_only = false;
+    s.auto_approve_usdc = "1".into();
+    s.limits_by_chain
+        .insert(s.chain_id.to_string(), s.top_limits());
+    snapshot::write_settings(&s).unwrap();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Changed);
+    assert!(check.can_restore && check.can_accept && check.blocked);
+    assert_eq!(
+        seal_accept("pw".into(), reviewed).err().as_deref(),
+        Some(STALE)
+    );
+    assert!(seal_accept("wrong".into(), digest()).is_err());
+    assert_eq!(
+        seal_restore("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+    assert!(crate::settings::read_settings().auto_trusted_only);
+    let seal = dir.0.join("seal.json");
+    let bytes = fs::read(&seal).unwrap();
+    fs::remove_file(&seal).unwrap();
+    assert_eq!(seal_check().state, SealState::Missing);
+    assert!(!seal_check().can_restore);
+    let old_epoch = finance::FINANCE_GATE.session_epoch();
+    assert_eq!(
+        seal_accept("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+    assert_ne!(wallet::read_encrypted().unwrap().wallet_id, w.wallet_id);
+    assert!(finance::FINANCE_GATE.session_epoch() > old_epoch);
+    fs::write(seal, bytes).unwrap();
+    assert_eq!(seal_check().state, SealState::Invalid);
+    assert!(!seal_check().can_restore);
+}
+
+#[test]
+fn missing_files_never_auto_heal_and_writes_fail_closed() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    for file in [
+        "settings.json",
+        "trusted.json",
+        "trusted-8453.json",
+        "seal.json",
+    ] {
+        let dir = test_dir::use_temp("seal-missing");
+        wallet::fixture_wallet();
+        let p = dir.0.join(file);
+        let bytes = fs::read(&p).unwrap();
+        fs::remove_file(&p).unwrap();
+        assert_eq!(seal_check().state, SealState::Missing);
+        assert!(!p.exists());
+        fs::write(&p, bytes).unwrap();
+        assert!(seal_check().blocked);
+        let permit = finance::wallet_mutation().unwrap();
+        assert!(change::SealChange::begin(&permit).is_err());
+    }
+    for fail in [fault::Fail::NotWritten, fault::Fail::NotDurable] {
+        let _dir = test_dir::use_temp("seal-write-fault");
+        wallet::fixture_wallet();
+        let keys = wallet::storage::unlock_verified("pw").unwrap();
+        let permit = finance::wallet_mutation().unwrap();
+        let mut s = crate::settings::read_settings();
+        s.lock_on_blur = true;
+        let mut edit = change::SealChange::begin(&permit).unwrap();
+        edit.settings(&s).unwrap();
+        let saved = edit.commit(&permit, Some(&keys), || {
+            snapshot::write_settings(&s)?;
+            fault::next(fail);
+            Ok(())
+        });
+        assert!(saved.is_err());
+        assert_eq!(seal_check().state, SealState::WriteFailed);
+        assert!(gate::VerifiedPolicy::verify(&keys).is_err());
+    }
+}
+
+#[test]
+fn noncanonical_signature_domain_and_snapshot_substitution_fail() {
+    use alloy::{primitives::U256, signers::SignerSync};
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let _dir = test_dir::use_temp("seal-signatures");
+    let w = wallet::fixture_wallet();
+    let keys = wallet::storage::unlock_verified("pw").unwrap();
+    let record = read_record();
+    let id = record.wallet_id.0;
+    let verify = |r: &SealV1| r.verify(&keys.owner, id).is_ok();
+    let mut bad = record.clone();
+    bad.snapshot.settings.lock_on_blur = true;
+    assert!(!verify(&bad));
+    bad = record.clone();
+    bad.v = 2;
+    assert!(!verify(&bad));
+    let mut msg = record.message();
+    msg[0] ^= 1;
+    bad = record.clone();
+    bad.sig = keys.seal.sign_message_sync(&msg).unwrap().as_bytes().into();
+    assert!(!verify(&bad));
+    let other = wallet::identity::verify_encrypted_and_derive(PHRASE, &w, 1)
+        .unwrap()
+        .1;
+    assert!(SealV1::sign(record.snapshot.clone(), id, 1, &other).is_err());
+    bad = record.clone();
+    let n = U256::from_str_radix(
+        "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+        16,
+    )
+    .unwrap();
+    let high = n - U256::from_be_slice(&bad.sig[32..64]);
+    bad.sig[32..64].copy_from_slice(&high.to_be_bytes::<32>());
+    bad.sig[64] = 55 - bad.sig[64];
+    assert!(!verify(&bad));
+    let mut json = serde_json::to_value(&record).unwrap();
+    json["unexpected"] = true.into();
+    assert!(serde_json::from_value::<SealV1>(json).is_err());
+}
+
+#[test]
+fn competing_sequence_and_size_limit() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-sequence");
+    wallet::fixture_wallet();
+    let keys = wallet::storage::unlock_verified("pw").unwrap();
+    let mut record = read_record();
+    record.snapshot.settings.agent_lookup = false;
+    let competing =
+        SealV1::sign(record.snapshot, record.wallet_id.0, record.seq, &keys.seal).unwrap();
+    storage::save(&competing).unwrap();
+    assert_eq!(seal_check().state, SealState::Rollback);
+    let mut giant = competing;
+    giant.snapshot.trusted.main.push("x".repeat(MAX_SEAL_BYTES));
+    assert!(storage::save(&giant).is_err());
+    fs::write(dir.0.join("seal.json"), vec![b' '; MAX_SEAL_BYTES + 1]).unwrap();
+    assert_eq!(seal_check().state, SealState::Invalid);
+    assert!(!seal_check().can_restore);
+}
+
+#[test]
+fn reset_after_corruption_keeps_other_owner_buckets_and_emergency_lock() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-reset");
+    let w = wallet::fixture_wallet();
+    let path = dir.0.join("trusted.json");
+    fs::write(
+        &path,
+        format!(r#"{{"v":2,"by_owner":{{"{OWNER}":["{OTHER}"],"{OTHER}":["{OWNER}"]}}}}"#),
+    )
+    .unwrap();
+    fs::write(dir.0.join("seal.json"), "{").unwrap();
+    fs::write(dir.0.join("settings.json"), "{").unwrap();
+    assert!(!seal_check().can_accept);
+    finance::FINANCE_GATE.set_emergency_locked(true);
+    let result = seal_reset("pw".into(), digest());
+    let locked = finance::FINANCE_GATE.is_emergency_locked();
+    finance::FINANCE_GATE.set_emergency_locked(false);
+    assert!(locked);
+    assert_eq!(result.unwrap().state, SealState::Ok);
+    let new = wallet::read_encrypted().unwrap();
+    assert_ne!(w.wallet_id, new.wallet_id);
+    let trusted: crate::trusted::store::TrustedFileV2 =
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(trusted.by_owner[OTHER], [OWNER]);
+    assert!(trusted.by_owner[OWNER].is_empty());
+    assert_eq!(crate::settings::read_settings().auto_approve_usdc, "0");
+}
+
+#[test]
+fn concurrent_edit_does_not_sign_unreviewed_changes() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let _dir = test_dir::use_temp("seal-race");
+    wallet::fixture_wallet();
+    let permit = finance::wallet_mutation().unwrap();
+    let keys = wallet::storage::unlock_verified("pw").unwrap();
+    let mut change = change::SealChange::begin(&permit).unwrap();
+    let mut s = change.source().clone();
+    assert_eq!(change.trusted_source().unwrap().len(), 0);
+    s.notify_auto = false;
+    change.settings(&s).unwrap();
+    s.auto_trusted_only = false;
+    assert_eq!(
+        change
+            .commit(&permit, Some(&keys), || snapshot::write_settings(&s))
+            .unwrap_err(),
+        STALE
+    );
+    assert_eq!(read_record().seq, 1);
+    assert!(seal_check().blocked);
+}
+
+#[test]
+fn reimport_keeps_prior_trust_for_review_without_granting_it() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-reimport");
+    let first = wallet::fixture_wallet();
+    let chain = crate::settings::read_settings().chain_id;
+    let owner = WalletOwner::parse(OWNER).unwrap();
+    crate::trusted::trust_addr_for_owner(chain, &owner, OTHER).unwrap();
+    fs::remove_file(dir.0.join("wallet.enc")).unwrap();
+    let next = wallet::fixture_wallet();
+    assert_ne!(first.wallet_id, next.wallet_id);
+    let review = seal_check();
+    assert!(review.blocked && review.can_restore && review.can_accept);
+    assert_eq!(review.state, SealState::Changed);
+    assert!(read_record()
+        .snapshot
+        .trusted
+        .get(chain)
+        .unwrap()
+        .is_empty());
+    assert!(review
+        .items
+        .iter()
+        .any(|i| i.after.as_deref() == Some(OTHER)));
+    let keys = wallet::storage::unlock_verified("pw").unwrap();
+    assert!(gate::VerifiedPolicy::verify(&keys).is_err());
+    seal_accept("pw".into(), digest()).unwrap();
+    assert_eq!(
+        gate::VerifiedPolicy::verify(&keys).unwrap().trusted,
+        [OTHER]
+    );
+}
+
+#[test]
+fn unreadable_wallet_and_hidden_account_substitution_invalidate_policy() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-bad-header");
+    let w = wallet::fixture_wallet();
+    let keys = wallet::storage::unlock_verified("pw").unwrap();
+    let pinned = gate::VerifiedPolicy::verify(&keys).unwrap();
+    let path = dir.0.join("wallet.enc");
+    let mut raw = serde_json::to_value(&w).unwrap();
+    raw["accounts"] = serde_json::json!([{"address":OTHER,"index":0}]);
+    fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    assert!(pinned.revalidate().is_err());
+    fs::write(&path, serde_json::to_vec(&w).unwrap()).unwrap();
+    seal_restore("pw".into(), digest()).unwrap();
+    fs::write(&path, "{").unwrap();
+    assert_eq!(seal_check().state, SealState::Unreadable);
+    fs::write(&path, serde_json::to_vec(&w).unwrap()).unwrap();
+    assert!(seal_check().blocked);
+}
+
+#[test]
+fn cold_start_requires_authenticated_wallet_and_never_recreates_missing_seal() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let original = test_dir::use_temp("seal-original");
+    wallet::fixture_wallet();
+    for include_seal in [true, false] {
+        let dir = test_dir::use_temp("seal-cold-start");
+        for file in [
+            "wallet.enc",
+            "settings.json",
+            "trusted.json",
+            "trusted-8453.json",
+            "seal.json",
+        ] {
+            if file != "seal.json" || include_seal {
+                fs::copy(original.0.join(file), dir.0.join(file)).unwrap();
+            }
+        }
+        let state = seal_check();
+        assert!(state.blocked);
+        let keys = wallet::storage::unlock_verified("pw").unwrap();
+        if include_seal {
+            assert_eq!(state.state, SealState::Unverified);
+            gate::VerifiedPolicy::verify(&keys).unwrap();
+            assert_eq!(seal_check().state, SealState::Ok);
+        } else {
+            assert_eq!(state.state, SealState::Missing);
+            assert!(gate::VerifiedPolicy::verify(&keys).is_err());
+            assert!(!dir.0.join("seal.json").exists());
+        }
+    }
+}
