@@ -48,8 +48,19 @@ fn app_unavailable() -> String {
     }
 }
 
-/// 모델과 승인 창에 전달할 레지스트리 응답·오류를 같은 경로로 검사한다.
+/// 모델에 직접 전달할 레지스트리 응답과 오류를 모두 추적한다.
 pub async fn lookup_agent(id: u64) -> Result<crate::erc8004::AgentRecord, String> {
     let rpc = crate::wallet::effective_rpc();
     crate::taint::track_rpc(&rpc, crate::erc8004::lookup(id).await)
+}
+
+/// 결제 요청에서 이미 정한 수취인과 등록 지갑을 대조한다.
+async fn check_agent(
+    id: u64,
+    pay_to: &str,
+    resource: &str,
+) -> Result<crate::erc8004::AgentTrust, String> {
+    let rpc = crate::wallet::effective_rpc();
+    let record = crate::taint::track_agent_check(&rpc, crate::erc8004::lookup(id).await, pay_to)?;
+    Ok(crate::erc8004::trust_from(&record, pay_to, resource))
 }

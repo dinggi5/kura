@@ -3,7 +3,7 @@
 // 보안 불변식:
 //   - 복호화된 니모닉은 `Zeroizing`으로 RAM에만 보관하며 디스크에 평문 저장하지 않는다.
 //   - 한 번 잠금 해제된 세션은 같은 지갑에서 파생되는 모든 계정에 공통 적용된다.
-//   - 앱 종료·긴급 잠금·수동 잠금 시 즉시 소멸하며, 유휴 타임아웃은 다음 `session_signer`/`session_status` 호출 시 검사해 제거한다.
+//   - 앱 종료·긴급 잠금·수동 잠금 시 즉시 소멸하며, 서명·제출·인가 공개 직전에 유휴 만료를 검사한다.
 //   - 한도 초과·ETH 송금·`auto_trusted_only` 활성화 시 미신뢰 주소·반복 결제·에이전트 불일치 요청은 사람 승인으로 넘긴다.
 //   - 자율 승인도 `do_send`/`do_sign_x402`를 거쳐 긴급 잠금·단일/일일 한도·내역 기록이 동일하게 적용된다.
 
@@ -17,6 +17,7 @@ use crate::finance::{GateError, FINANCE_GATE};
 use crate::policy::WalletOwner;
 use crate::seal::gate::{session_settings, VerifiedPolicy, BLOCKED};
 use crate::settings::Settings;
+#[cfg(test)]
 use crate::store::now_secs;
 use crate::wallet::identity::current_root_owner;
 use crate::wallet::{
@@ -24,6 +25,7 @@ use crate::wallet::{
     protection::{VerifiedSigners, WalletProtection},
     read_encrypted,
 };
+use std::time::Instant;
 
 /// 자율 승인 불가 신호(프론트엔드가 사람 승인 모달로 전환한다).
 pub(crate) const NEEDS_PASSWORD: &str = "NEEDS_PASSWORD";
@@ -37,8 +39,8 @@ struct SessionKey {
     session_epoch: u64,
     /// 복호화된 니모닉(Drop 시 메모리 zeroize).
     mnemonic: Zeroizing<String>,
-    /// 마지막 자율 결제 시각(유닉스 초, 유휴 타임아웃 계산용).
-    last_active: u64,
+    last_active: Instant,
+    idle: u64,
 }
 
 /// 자동 잠금 시간(분)을 초로 변환한다. 0은 비활성, 파싱 실패 시 안전 측 기본값(30분)을 사용한다.
@@ -57,11 +59,11 @@ fn within_auto_limit(token: &str, amount: U256, auto_limit: U256) -> bool {
 }
 
 impl SessionKey {
-    fn valid(&self, owner: &WalletOwner, now: u64, idle: u64) -> bool {
+    fn valid(&self, owner: &WalletOwner, now: Instant, idle: u64) -> bool {
         self.root_owner == *owner
             && self.wallet_epoch == FINANCE_GATE.wallet_epoch()
             && FINANCE_GATE.validate_session(self.session_epoch).is_ok()
-            && (idle == 0 || now.saturating_sub(self.last_active) < idle)
+            && (idle == 0 || now.saturating_duration_since(self.last_active).as_secs() < idle)
     }
 }
 
@@ -73,8 +75,9 @@ pub(crate) fn session_signer(owner: &WalletOwner, idle: u64) -> Option<VerifiedS
     let current = crate::wallet::identity::root_owner_from_encrypted(&w).ok()?;
     let phrase = {
         let mut g = SESSION.lock().ok()?;
-        let inner = g.as_ref()?;
-        let now = now_secs();
+        let inner = g.as_mut()?;
+        inner.idle = idle;
+        let now = Instant::now();
         if inner.fingerprint != w.fingerprint()
             || current != *owner
             || !inner.valid(&current, now, idle)
@@ -116,14 +119,15 @@ fn unlock(
         w
     };
     let keys = w.signers(&decrypted.phrase, w.active_account().index)?;
-    VerifiedPolicy::verify(&keys).map_err(|_| BLOCKED)?;
+    let policy = VerifiedPolicy::verify(&keys).map_err(|_| BLOCKED)?;
     store_session(SessionKey {
         root_owner: keys.owner,
         fingerprint: keys.fingerprint,
         wallet_epoch,
         session_epoch,
         mnemonic: decrypted.phrase,
-        last_active: now_secs(),
+        last_active: Instant::now(),
+        idle: policy.auto_lock_secs,
     })
 }
 
@@ -161,10 +165,21 @@ pub(crate) fn unlock_for_test() -> Result<(), String> {
     unlock(Zeroizing::new("pw".into()), unlock_epochs()?)
 }
 
+pub(crate) fn is_live(epoch: u64) -> bool {
+    SESSION.lock().is_ok_and(|session| {
+        session.as_ref().is_some_and(|key| {
+            key.session_epoch == epoch && key.valid(&key.root_owner, Instant::now(), key.idle)
+        })
+    })
+}
+
 fn record_activity(epoch: u64) {
     if let Ok(mut session) = SESSION.lock() {
         if let Some(key) = session.as_mut().filter(|key| key.session_epoch == epoch) {
-            key.last_active = now_secs();
+            let now = Instant::now();
+            if key.valid(&key.root_owner, now, key.idle) {
+                key.last_active = now;
+            }
         }
     }
 }
@@ -182,6 +197,8 @@ pub(crate) fn lock_session() {
 /// 프론트엔드용 자율 결제 세션 상태.
 #[derive(Serialize)]
 pub(crate) struct SessionStatus {
+    #[serde(default)]
+    pub(crate) verification_required: bool,
     unlocked: bool,
     /// 자동 잠금까지 남은 초(유휴 잠금 비활성 또는 잠금 상태면 0).
     remaining_secs: u64,
@@ -195,6 +212,7 @@ pub(crate) fn session_status() -> SessionStatus {
     let owner = current_root_owner().ok();
     let Ok(settings) = session_settings() else {
         return SessionStatus {
+            verification_required: crate::seal::gate::verification_required(),
             unlocked: false,
             remaining_secs: 0,
             auto_limit: "0".into(),
@@ -204,7 +222,7 @@ pub(crate) fn session_status() -> SessionStatus {
         .as_ref()
         .is_some_and(|o| settings.wallet_owner_matches(o));
     let idle = auto_lock_secs(&settings);
-    let now = now_secs();
+    let now = Instant::now();
     let (unlocked, remaining) = match SESSION.lock() {
         Ok(mut g) => match g.as_ref() {
             Some(inner)
@@ -213,7 +231,7 @@ pub(crate) fn session_status() -> SessionStatus {
             {
                 (
                     true,
-                    idle.saturating_sub(now.saturating_sub(inner.last_active)),
+                    idle.saturating_sub(now.saturating_duration_since(inner.last_active).as_secs()),
                 )
             }
             Some(_) => {
@@ -227,6 +245,7 @@ pub(crate) fn session_status() -> SessionStatus {
     };
     let limits = settings.limits_for(settings.chain_id);
     SessionStatus {
+        verification_required: false,
         unlocked,
         remaining_secs: remaining,
         auto_limit: if owner_matches {

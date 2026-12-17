@@ -135,7 +135,7 @@ pub(crate) fn finish_approval(
                             id: req.id.clone(),
                             status: "failed".into(),
                             tx_hash: String::new(),
-                            detail: e.clone(),
+                            detail: "AUTHORIZATION_NOT_RELEASED".into(),
                             x402: None,
                         },
                     );
@@ -170,7 +170,11 @@ pub(crate) fn finish_approval(
                     "failed".into()
                 },
                 tx_hash: String::new(),
-                detail: if handed { String::new() } else { e.clone() },
+                detail: if handed {
+                    String::new()
+                } else {
+                    "APPROVAL_FAILED".into()
+                },
                 x402: None,
             };
             write_attempt(&rec)?;
@@ -203,11 +207,11 @@ pub(crate) fn result_from_send(
             detail: String::new(),
             x402: None,
         }),
-        Err(SendError::Unknown { hash, msg }) => Ok(PaymentResult {
+        Err(SendError::Unknown { hash, .. }) => Ok(PaymentResult {
             id: id.to_string(),
             status: "unknown".into(),
             tx_hash: hash,
-            detail: msg,
+            detail: "SUBMISSION_UNKNOWN".into(),
             x402: None,
         }),
         Err(SendError::Failed(m)) => Err(m),

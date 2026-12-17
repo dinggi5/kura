@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { isSealStale, sealAccept, sealInitialize, sealReset, sealRestore } from "@/lib/seal";
 import { useSealContext } from "@/screens/wallet/useSeal";
-import { SealAlert, type Recovery } from "./seal/SealAlert";
+import { recoveryActions, SealAlert, type Recovery } from "./seal/SealAlert";
 import { SealPassword } from "./seal/SealPassword";
 
 const commands = { restore: sealRestore, initialize: sealInitialize, accept: sealAccept, reset: sealReset };
@@ -11,17 +11,19 @@ export function SealDialogs() {
   const seal = useSealContext();
   const { prompt, check } = seal;
   const [choice, setChoice] = useState<{ action: Recovery; digest: string }>();
-  const action = choice?.digest === check?.digest ? choice?.action : undefined;
+  const action = check && choice?.digest === check.digest
+    ? recoveryActions(check).find((item) => item.name === choice.action.name)
+    : undefined;
   const [message, setMessage] = useState<string>();
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
 
   useEffect(() => {
-    if (choice && choice.digest !== check?.digest) {
+    if (choice && !action) {
       setChoice(undefined);
       setMessage(t("검토 중 설정이 바뀌었어요. 다시 확인하세요.", "Settings changed during review. Check them again."));
     }
-  }, [choice, check?.digest]);
+  }, [choice, action]);
 
   async function confirm(password: string) {
     if (!check?.digest || !action || running.current) return;

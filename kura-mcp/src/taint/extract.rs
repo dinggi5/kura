@@ -164,10 +164,24 @@ fn tokens(out: &mut ResponseTaint, text: &str) {
                 .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
                 .count();
             let domain = text[i..i + n].trim_end_matches('.');
-            if !tail.get(n).is_some_and(|b| b"@_".contains(b)) && bare_domain(domain) {
-                add_origin(out, "https", domain);
-                if out.source_origin.starts_with("http:") {
-                    add_origin(out, "http", domain);
+            if bare_domain(domain) {
+                let end = match tail.get(n..) {
+                    Some([b':', digit, ..]) if digit.is_ascii_digit() => {
+                        n + 1
+                            + tail[n + 1..]
+                                .iter()
+                                .take_while(|b| b.is_ascii_digit())
+                                .count()
+                    }
+                    _ => n,
+                };
+                if !tail.get(end).is_some_and(|b| word(b) || *b == b'@') {
+                    // URL 파서가 범위를 벗어난 포트를 거부하고 스킴별 기본 포트를 제거한다.
+                    let authority = &text[i..i + end];
+                    add_origin(out, "https", authority);
+                    if out.source_origin.starts_with("http:") {
+                        add_origin(out, "http", authority);
+                    }
                 }
             }
         }

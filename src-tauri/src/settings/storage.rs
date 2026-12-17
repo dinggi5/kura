@@ -2,7 +2,7 @@
 
 use super::owner::pending_auto_resets;
 use super::{normalized_chain_id, ChainLimits, Settings, SUPPORTED_CHAIN_IDS};
-use crate::chain::active_chain;
+use crate::chain::ChainConfig;
 use crate::policy::{self, SettingsFile};
 use crate::store::{jigap_dir, write_json};
 use std::path::PathBuf;
@@ -140,10 +140,14 @@ pub(crate) fn save_settings(settings: &Settings) -> Result<(), String> {
 }
 
 /// 활성 체인에 적용할 실제 RPC URL 을 반환한다(MCP 와 같은 `policy` 함수 사용).
-pub(crate) fn effective_rpc() -> String {
-    policy::pick_rpc(
-        &policy::rpc_url_for(&settings_file()),
+pub(crate) fn effective_rpc(chain: ChainConfig) -> Result<String, String> {
+    let settings = crate::seal::gate::checked_settings()?;
+    if settings.chain_id != chain.chain_id {
+        return Err(crate::seal::STALE.into());
+    }
+    Ok(policy::pick_rpc(
+        settings.rpc_url.trim(),
         false,
-        active_chain().default_rpc,
-    )
+        chain.default_rpc,
+    ))
 }

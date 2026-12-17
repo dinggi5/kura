@@ -159,7 +159,7 @@ async fn operations_exclude_commands_and_exit_but_allow_managed_preferences() {
             Err(busy.clone())
         );
         assert_eq!(
-            crate::ipc::approve_payment("1".into(), "pw".into(), None, None)
+            crate::ipc::approve_payment("1".into(), "pw".into(), None, None, None)
                 .await
                 .err(),
             Some(busy.clone())
@@ -217,7 +217,7 @@ async fn x402_invalidation_refunds_only_before_history_commit() {
     assert!(result.is_err());
     assert_eq!(today(), U256::ZERO);
     drop(stale);
-
+    crate::session::unlock_for_test().unwrap();
     let permit = FINANCE_GATE.try_enter(AutoApproval).unwrap();
     let signed = crate::x402::do_sign_x402(&permit, &policy, &keys.payment, &req)
         .await
@@ -325,6 +325,7 @@ async fn manual_x402_binds_preview_review_history_and_trust_to_account_zero() {
             "pw".into(),
             Some(report.review_id.clone()),
             confirmed,
+            None,
         )
     };
     assert_eq!(
@@ -343,7 +344,7 @@ async fn manual_x402_binds_preview_review_history_and_trust_to_account_zero() {
     req["amount"] = "0.25".into();
     store::write_json(path, &req).unwrap();
     let result = approve(Some(true)).await.unwrap();
-    assert_eq!(result.x402.unwrap().authorization.from, account.address);
+    assert!(result.x402.is_none());
     let row = crate::history::get_history(None).unwrap().remove(0);
     assert_eq!(
         (row.origin, row.target_hash),
@@ -353,13 +354,27 @@ async fn manual_x402_binds_preview_review_history_and_trust_to_account_zero() {
     assert!(!seal_check().blocked);
     crate::session::clear();
     assert_eq!(
-        trusted::remove_trusted_addr(to.clone(), None)
+        trusted::remove_trusted_addr(to.clone(), None, None)
             .err()
             .unwrap(),
         "SEAL_NEEDS_UNLOCK"
     );
     assert!(trusted::is_trusted(&to));
-    trusted::remove_trusted_addr(to.clone(), Some("pw".into())).unwrap();
+    let wrong_chain = if chain == 8453 { 84532 } else { 8453 };
+    assert_eq!(
+        trusted::remove_trusted_addr(to.clone(), Some("pw".into()), Some(wrong_chain))
+            .err()
+            .unwrap(),
+        crate::seal::STALE
+    );
+    assert!(trusted::is_trusted(&to));
+    trusted::remove_trusted_addr(to.clone(), Some("pw".into()), Some(chain)).unwrap();
+    assert_eq!(
+        trusted::remove_trusted_addr(to.clone(), Some("pw".into()), Some(chain))
+            .err()
+            .unwrap(),
+        crate::seal::STALE
+    );
     assert!(!trusted::is_trusted(&to));
     assert!(!seal_check().blocked);
 }
@@ -389,6 +404,7 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
         0,
         Some("old".into()),
         Some(true),
+        Some("1000000".into()),
     )
     .await
     .unwrap_err();
@@ -401,6 +417,7 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
         0,
         Some(check.review_id.clone()),
         None,
+        Some("1000000".into()),
     )
     .await
     .unwrap_err();
@@ -412,6 +429,7 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
         0,
         Some(check.review_id),
         None,
+        Some("1000000".into()),
     )
     .await
     .unwrap_err();
@@ -429,6 +447,7 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
         "pw".into(),
         Some(report.review_id),
         Some(true),
+        None,
     )
     .await
     .err()
@@ -471,6 +490,7 @@ async fn confirmed_transfer_survives_a_post_submit_seal_failure() {
         0,
         Some(check.review_id),
         Some(true),
+        Some("1000000".into()),
     )
     .await
     .unwrap();
@@ -512,6 +532,7 @@ async fn tampering_during_preflight_stops_signing_and_submission() {
         0,
         Some(check.review_id),
         Some(true),
+        Some("1000000".into()),
     )
     .await
     .unwrap_err();
@@ -525,4 +546,123 @@ async fn tampering_during_preflight_stops_signing_and_submission() {
         .unwrap()
         .iter()
         .all(|row| row.status == "failed"));
+}
+
+#[tokio::test]
+async fn final_fee_must_fit_the_preview_before_any_reservation() {
+    use crate::simulate::{
+        preview,
+        tests::{payment_rpc, Reply},
+    };
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let _serial = TEST_GATE.lock().await;
+    let dir = test_dir::use_temp("fee-preview");
+    wallet::fixture_wallet();
+    let expensive = Arc::new(AtomicBool::new(false));
+    let price = expensive.clone();
+    let _rpc = payment_rpc(move |r| {
+        assert_ne!(r["method"], "eth_sendRawTransaction");
+        if r["method"] == "eth_maxPriorityFeePerGas" && price.load(Ordering::Relaxed) {
+            return Some(Reply::Ok("0x3".into()));
+        }
+        None
+    });
+    let chain = active_chain().chain_id;
+    let preview = preview::preview_send("USDC".into(), PAYEE.into(), "0.5".into(), chain, 0)
+        .await
+        .unwrap();
+    let send = |amount: &str| {
+        crate::transfer::send_usdc(
+            "pw".into(),
+            PAYEE.into(),
+            amount.into(),
+            chain,
+            0,
+            preview.review_id.clone(),
+            Some(true),
+            preview.fee_ceiling_wei.clone(),
+        )
+    };
+    assert_eq!(send("0.6").await.unwrap_err().msg, "REVIEW_CHANGED");
+    expensive.store(true, Ordering::Relaxed);
+    assert_eq!(send("0.5").await.unwrap_err().msg, "REVIEW_CHANGED");
+    assert!(!dir.0.join(crate::chain::chain_file("spend")).exists());
+    assert!(crate::history::get_history(None).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unexpected_submission_hash_is_unknown_and_keeps_the_reservation() {
+    use crate::simulate::tests::{payment_rpc, Reply};
+    let _serial = TEST_GATE.lock().await;
+    let _dir = test_dir::use_temp("submit-hash");
+    wallet::fixture_wallet();
+    let wrong = alloy::primitives::B256::repeat_byte(1);
+    let _rpc = payment_rpc(move |r| {
+        (r["method"] == "eth_sendRawTransaction").then(|| Reply::Ok(serde_json::json!(wrong)))
+    });
+    let chain = active_chain().chain_id;
+    let check = crate::similar::check_similar_address(PAYEE.into(), chain, 0).unwrap();
+    let err = crate::transfer::send_usdc(
+        "pw".into(),
+        PAYEE.into(),
+        "0.5".into(),
+        chain,
+        0,
+        Some(check.review_id),
+        Some(true),
+        Some("462017".into()),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.msg.contains("HASH_MISMATCH"));
+    let row = crate::history::get_history(None).unwrap().remove(0);
+    assert_eq!(row.status, "unknown");
+    assert_ne!(row.detail, wrong.to_string());
+    assert_eq!(today(), U256::from(500_000));
+}
+
+#[tokio::test]
+async fn approval_checks_fees_and_does_not_persist_rpc_rejection_text() {
+    use crate::{
+        ipc,
+        simulate::tests::{payment_rpc, Reply},
+        store,
+    };
+    let _serial = TEST_GATE.lock().await;
+    let dir = test_dir::use_temp("approval-fees");
+    let wallet = wallet::fixture_wallet();
+    let _rpc = payment_rpc(|r| {
+        (r["method"] == "eth_sendRawTransaction")
+            .then_some(Reply::Error("execution reverted: private-relay-detail"))
+    });
+    let id = "32001";
+    let req = serde_json::json!({
+        "id":id, "kind":"transfer", "token":"USDC", "amount":"0.17", "memo":"",
+        "to":"0x236a186663d1b340111a50b6b82d8f854c0374ba", "from":wallet.address,
+        "created":store::now_secs(), "chain_id":active_chain().chain_id,
+        "taint_checked":true, "tainted_from":""
+    });
+    store::write_json(dir.0.join("payment_request.json"), &req).unwrap();
+    let review = ipc::risk::payment_risks(id.into()).unwrap().review_id;
+    let approve = |cap: &str| {
+        ipc::approve_payment(
+            id.into(),
+            "pw".into(),
+            Some(review.clone()),
+            Some(true),
+            Some(cap.into()),
+        )
+    };
+    assert_eq!(approve("462016").await.err().unwrap(), "REVIEW_CHANGED");
+    assert!(crate::history::get_history(None).unwrap().is_empty());
+    let error = approve("462017").await.err().unwrap();
+    assert!(!error.contains("private-relay-detail"));
+    let row = crate::history::get_history(None).unwrap().remove(0);
+    assert_eq!(row.detail, "TRANSFER_FAILED");
+    let attempt = crate::policy::read_attempt_at(&dir.0, id).unwrap().unwrap();
+    assert_eq!(attempt.detail, "APPROVAL_FAILED");
+    assert_eq!(today(), U256::ZERO);
 }

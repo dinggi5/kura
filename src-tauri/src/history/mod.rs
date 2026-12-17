@@ -237,7 +237,7 @@ fn log_entry_with(
         amount: amount.into(),
         status: status.into(),
         detail: detail.into(),
-        id: new_record_id(),
+        id: reservation.map_or_else(new_record_id, |r| r.id.clone()),
         from: from.into(),
         reserved_day: reservation.map_or(0, |r| r.day),
         spend_owner: reservation.map(|r| r.owner.to_string()),
@@ -280,7 +280,7 @@ impl From<String> for RecordError {
 }
 
 /// 기록 고유 번호(나노초 시각 + PID + 프로세스 내 순번).
-fn new_record_id() -> String {
+pub(crate) fn new_record_id() -> String {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()

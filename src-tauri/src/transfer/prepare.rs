@@ -140,11 +140,13 @@ pub(crate) async fn unsigned(
     gas_limit_override: Option<u64>,
 ) -> Result<(TransactionRequest, u64), SimError> {
     let mut tx = intent.request(chain);
-    if intent.asset == Asset::Usdc {
-        let data = tx.input.input().ok_or(SimError::INVALID_TX)?;
-        if decode_transfer(data)? != (intent.to, intent.amount) {
-            return Err(SimError::INVALID_TX);
-        }
+    let token = if intent.asset == Asset::Eth {
+        "ETH"
+    } else {
+        "USDC"
+    };
+    if Intent::read(chain, intent.from, token, tx.clone())? != intent {
+        return Err(SimError::INVALID_TX);
     }
     let (nonce, priority, estimate) =
         tokio::try_join!(at.nonce(intent.from), at.priority(), at.estimate(&tx))?;
@@ -180,6 +182,41 @@ pub(super) fn verify_envelope(
         return Err(invalid);
     }
     Ok(decoded)
+}
+
+pub(crate) const DEFAULT_AUTO_FEE_WEI: u64 = 50_000_000_000_000_000;
+
+pub(super) async fn prepare_and_simulate(
+    policy: &crate::seal::gate::VerifiedPolicy,
+    chain: ChainConfig,
+    intent: Intent,
+    auto: bool,
+    max_fee_wei: Option<&str>,
+) -> Result<CheckedTransfer, super::SendError> {
+    let checked = Box::pin(crate::simulate::transfer::checked_transfer(
+        &policy.rpc_url,
+        chain,
+        intent,
+        None,
+    ))
+    .await?;
+    let cap = if auto && intent.asset == Asset::Usdc {
+        let cap = crate::limits::parse_limit_eth(&policy.limits.single_eth, chain.testnet)?;
+        if chain.testnet && cap.is_zero() {
+            U256::from(DEFAULT_AUTO_FEE_WEI)
+        } else {
+            cap
+        }
+    } else {
+        let raw = max_fee_wei
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or("REVIEW_CHANGED")?;
+        U256::from_str_radix(raw, 10).map_err(|_| "REVIEW_CHANGED")?
+    };
+    if checked.fee_ceiling > cap {
+        return Err("REVIEW_CHANGED".into());
+    }
+    Ok(checked)
 }
 
 pub(super) async fn sign(

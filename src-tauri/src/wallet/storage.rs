@@ -110,8 +110,8 @@ pub(crate) fn upgrade_to_v4_strict(
     let _g = wallet_guard();
     let latest = read_encrypted()?;
     super::identity::verify_encrypted_and_derive(phrase, &latest, 0)?;
-    let new = carry_metadata(prepared, started, &latest).ok_or(crate::seal::STALE)?;
-    new.protection()?.id()?;
+    let mut new = carry_metadata(prepared, started, &latest).ok_or(crate::seal::STALE)?;
+    new.derive_and_sign_accounts(phrase)?;
     crate::seal::durable(write_encrypted_strict(&new))?;
     if read_encrypted()?.fingerprint() != new.fingerprint() {
         return Err(crate::seal::STALE.into());
@@ -131,6 +131,33 @@ pub(super) fn carry_metadata(
     nw.accounts = latest.accounts.clone();
     nw.active = latest.active;
     Some(nw)
+}
+
+// 공존 상태에서는 복호화해 대조한 암호문만 갱신하고 이전 쓰기의 내구성도 다시 확인한다.
+pub(super) fn resume_migration(
+    wallet: &EncryptedWallet,
+    phrase: &str,
+    password: &str,
+) -> Result<EncryptedWallet, String> {
+    if wallet.protection()? == super::protection::WalletProtection::Legacy {
+        let prepared = super::crypto::encrypt_wallet(phrase, &wallet.address, password)?;
+        let upgraded = upgrade_to_v4_strict(wallet, prepared, phrase)?;
+        let saved = read_encrypted()?;
+        if upgraded.fingerprint() != saved.fingerprint()
+            || decrypt_protected(&saved, password)?.phrase.as_str() != phrase
+        {
+            return Err(super::protection::damaged());
+        }
+        return Ok(saved);
+    }
+    let _guard = wallet_guard();
+    let mut latest = read_encrypted()?;
+    if latest.fingerprint() != wallet.fingerprint() {
+        return Err(crate::seal::STALE.into());
+    }
+    latest.derive_and_sign_accounts(phrase)?;
+    crate::seal::durable(write_encrypted_strict(&latest))?;
+    Ok(latest)
 }
 
 pub(crate) fn unlock_verified(password: &str) -> Result<VerifiedSigners, String> {

@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 use crate::chain::{active_chain, chain_file};
 use crate::policy::{self, SettingsFile};
 
+mod accounts;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 sol! {
     #[sol(rpc)]
@@ -94,6 +95,10 @@ pub struct WalletStatus {
 /// `wallet.enc`의 공개 메타데이터 뷰(암호문·솔트 등 비밀 필드는 역직렬화하지 않음).
 #[derive(Deserialize)]
 struct EncMeta {
+    #[serde(default)]
+    version: u8,
+    wallet_id: Option<String>,
+    accounts_sig: Option<String>,
     address: String,
     #[serde(default)]
     backed_up: bool,
@@ -104,36 +109,37 @@ struct EncMeta {
     active: u32,
 }
 
-impl EncMeta {
-    /// 계정 목록을 인덱스 순으로 정규화한다(`policy::normalize_accounts`).
-    fn accounts(&self) -> Vec<Account> {
-        crate::policy::normalize_accounts(&self.address, &self.accounts)
-    }
-
-    /// 활성 계정을 반환한다(없으면 계정 0 폴백, `policy::pick_active`).
-    fn active_account(&self) -> Account {
-        crate::policy::pick_active(&self.accounts(), self.active)
-    }
+/// 공개 API에는 검증을 마친 목록과 그 목록에서 고른 활성 계정만 전달한다.
+struct VerifiedMeta {
+    backed_up: bool,
+    accounts: Vec<Account>,
+    active: Account,
 }
 
-fn read_enc_meta() -> Result<EncMeta, String> {
-    let data = fs::read_to_string(enc_path()?).map_err(|e| {
+fn read_enc_meta(path: &Path) -> Result<VerifiedMeta, String> {
+    let data = fs::read_to_string(path).map_err(|e| {
         tf!(
             "지갑 파일 읽기 실패: {e}",
             "Couldn't read the wallet file: {e}"
         )
     })?;
-    serde_json::from_str(&data).map_err(|e| {
+    let meta: EncMeta = serde_json::from_str(&data).map_err(|e| {
         tf!(
             "지갑 파일 파싱 실패: {e}",
             "Couldn't parse the wallet file: {e}"
         )
+    })?;
+    let accounts = meta.verified_accounts()?;
+    Ok(VerifiedMeta {
+        active: policy::pick_active(&accounts, meta.active),
+        accounts,
+        backed_up: meta.backed_up,
     })
 }
 
 /// 현재 활성 계정을 반환한다(암호화 지갑이 없으면 에러).
 pub fn active_account() -> Result<Account, String> {
-    Ok(read_enc_meta()?.active_account())
+    Ok(read_enc_meta(&enc_path()?)?.active)
 }
 
 #[derive(Deserialize)]
@@ -146,15 +152,15 @@ pub fn wallet_status() -> Result<WalletStatus, String> {
     let (chain, legacy_arc_fallback) = crate::chain::active_chain_state();
     let chain_id = chain.chain_id;
     let network = chain.x402_network_v1;
-    if enc_path()?.exists() {
-        let m = read_enc_meta()?;
-        let active = m.active_account();
+    let enc = enc_path()?;
+    if enc.exists() {
+        let m = read_enc_meta(&enc)?;
         return Ok(WalletStatus {
             state: "encrypted".into(),
-            address: Some(active.address),
+            address: Some(m.active.address),
             backed_up: m.backed_up,
-            account: active.index,
-            accounts: m.accounts(),
+            account: m.active.index,
+            accounts: m.accounts,
             chain_id,
             network,
             legacy_arc_fallback,
@@ -298,27 +304,11 @@ pub fn read_history(limit: usize) -> Result<Vec<HistoryEntry>, String> {
 fn active_history_account_in(dir: &Path) -> Result<Account, String> {
     let enc = dir.join("wallet.enc");
     let acc = if enc.exists() {
-        let data = fs::read_to_string(&enc).map_err(|e| {
-            tf!(
-                "지갑 파일 읽기 실패: {e}",
-                "Couldn't read the wallet file: {e}"
-            )
-        })?;
-        let m: EncMeta = serde_json::from_str(&data).map_err(|e| {
-            tf!(
-                "지갑 파일 파싱 실패: {e}",
-                "Couldn't parse the wallet file: {e}"
-            )
-        })?;
-        m.active_account()
+        read_enc_meta(&enc)?.active
     } else {
         let legacy = dir.join("wallet.json");
         if !legacy.exists() {
-            return Err(ts!(
-                "지갑이 아직 설정되지 않았습니다",
-                "No wallet is set up yet"
-            )
-            .into());
+            return Err(ts!("지갑이 아직 설정되지 않았습니다", "No wallet is set up yet").into());
         }
         let data = fs::read_to_string(&legacy).map_err(|e| {
             tf!(

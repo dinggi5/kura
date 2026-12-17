@@ -158,7 +158,7 @@ impl<P: Provider> Rpc<P> {
         true
     }
 
-    pub(super) async fn pace(&mut self) {
+    pub(super) async fn pace(&mut self) -> Result<(), String> {
         // 20회 연속 성공 시 백오프된 호출 간격을 점진적으로 줄인다.
         self.calm += 1;
         if self.calm >= 20 && self.gap > CALL_GAP {
@@ -173,10 +173,11 @@ impl<P: Provider> Rpc<P> {
             }
         }
         self.last_call = Some(Instant::now());
+        super::check_scan()
     }
 
     async fn block_json(&mut self, n: u64, full: bool) -> Result<serde_json::Value, String> {
-        self.pace().await;
+        self.pace().await?;
         // Base OP 예치 거래(type 0x7E) 호환을 위해 블록을 원시 JSON으로 조회한다.
         let v: serde_json::Value = self
             .provider
@@ -205,7 +206,7 @@ impl<P: Provider> Rpc<P> {
         from: u64,
         to: u64,
     ) -> Result<Vec<Log>, String> {
-        self.pace().await;
+        self.pace().await?;
         let filter = Filter::new()
             .address(token)
             .event_signature(TRANSFER_TOPIC)
@@ -232,14 +233,14 @@ impl<P: Provider> EthView for Rpc<P> {
         if let Some(s) = self.states.get(&n) {
             return Ok(*s);
         }
-        self.pace().await;
+        self.pace().await?;
         let bal = self
             .provider
             .get_balance(self.me)
             .block_id(n.into())
             .await
             .map_err(|e| e.to_string())?;
-        self.pace().await;
+        self.pace().await?;
         let nonce = self
             .provider
             .get_transaction_count(self.me)
@@ -303,7 +304,7 @@ impl<P: Provider> EthView for Rpc<P> {
                 return Err(format!("블록 {n} 거래 해시 없음"));
             }
             // 실패한 거래는 ETH가 이동하지 않으므로 영수증 상태로 걸러낸다.
-            self.pace().await;
+            self.pace().await?;
             let r: serde_json::Value = self
                 .provider
                 .raw_request("eth_getTransactionReceipt".into(), (hash.clone(),))

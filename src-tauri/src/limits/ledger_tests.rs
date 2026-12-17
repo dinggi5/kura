@@ -166,6 +166,7 @@ fn switching_seeds_preserves_independent_reservations() {
     let mut file = parse_spend_file(&legacy(TODAY, "1", "2"), TODAY).unwrap();
     {
         let reservation = Reservation {
+            id: crate::history::new_record_id(),
             owner: a.clone(),
             chain_id: 8453,
             day: TODAY,
@@ -197,14 +198,14 @@ fn refunds_cannot_consume_another_owner_or_legacy_floor() {
     let (a, b) = owners();
     let mut file = parse_spend_file(&legacy(TODAY, "3", "4"), TODAY).unwrap();
     apply_reserve(&mut file, &a, TODAY, true, U256::from(8)).unwrap();
-    assert!(!apply_refund(&mut file, &b, TODAY, true, U256::ONE).unwrap());
     assert!(!apply_refund_once(&mut file, &b, TODAY, "k", true, U256::ONE).unwrap());
     apply_reserve(&mut file, &b, TODAY, false, U256::from(5)).unwrap();
-    assert!(!apply_refund(&mut file, &a, TODAY - 1, true, U256::ONE).unwrap());
-    assert!(!apply_refund(&mut file, &a, TODAY, true, U256::ZERO).unwrap());
+    assert!(!apply_refund_once(&mut file, &a, TODAY - 1, "k", true, U256::ONE).unwrap());
+    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", true, U256::ZERO).unwrap());
     totals(&file, &a, TODAY, 11, 4);
-    assert!(apply_refund(&mut file, &a, TODAY, true, U256::MAX).unwrap());
-    assert!(!apply_refund(&mut file, &a, TODAY, true, U256::ONE).unwrap());
+    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", true, U256::MAX).unwrap());
+    assert!(apply_refund_once(&mut file, &a, TODAY, "k", true, U256::from(8)).unwrap());
+    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", true, U256::ONE).unwrap());
     totals(&file, &a, TODAY, 3, 4);
     totals(&file, &b, TODAY, 3, 9);
 }

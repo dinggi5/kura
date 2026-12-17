@@ -60,6 +60,8 @@ pub(crate) struct WalletInfo {
 #[derive(Serialize)]
 pub(crate) struct WalletStatus {
     state: String,
+    accounts_verified: bool,
+    migration_pending: bool,
     /// 활성 계정의 주소.
     address: Option<String>,
     /// 시드 백업 완료 여부(encrypted 상태에서만 유효).
@@ -88,6 +90,8 @@ pub(crate) struct EncryptedWallet {
         deserialize_with = "protection::present_id"
     )]
     pub(crate) wallet_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) accounts_sig: Option<String>,
     pub(crate) address: String,
     salt: String,       // base64
     nonce: String,      // base64
@@ -134,6 +138,8 @@ fn status_of(w: &EncryptedWallet) -> WalletStatus {
     let active = w.active_account();
     WalletStatus {
         state: "encrypted".into(),
+        accounts_verified: w.accounts_verified(),
+        migration_pending: legacy_path().map_or(true, |p| p.try_exists().unwrap_or(true)),
         address: Some(active.address),
         backed_up: w.backed_up,
         accounts: w.accounts(),
@@ -163,6 +169,8 @@ pub(crate) fn get_wallet_status() -> Result<WalletStatus, String> {
         })?;
         return Ok(WalletStatus {
             state: "legacy".into(),
+            accounts_verified: false,
+            migration_pending: false,
             address: Some(lw.address),
             backed_up: false,
             accounts: Vec::new(),
@@ -171,6 +179,8 @@ pub(crate) fn get_wallet_status() -> Result<WalletStatus, String> {
     }
     Ok(WalletStatus {
         state: "none".into(),
+        accounts_verified: false,
+        migration_pending: false,
         address: None,
         backed_up: false,
         accounts: Vec::new(),
@@ -225,13 +235,6 @@ pub(crate) fn create_wallet(password: String) -> Result<WalletInfo, String> {
 pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
     let password = Zeroizing::new(password);
     let permit = crate::finance::wallet_mutation()?;
-    if enc_path()?.exists() {
-        return Err(ts!(
-            "이미 암호화된 지갑이 있습니다",
-            "An encrypted wallet already exists"
-        )
-        .into());
-    }
     let legacy = legacy_path()?;
     let data = Zeroizing::new(fs::read_to_string(&legacy).map_err(|e| {
         tf!(
@@ -257,14 +260,24 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
         .into());
     }
 
-    let w = encrypt_wallet(&mnemonic, &derived, &password)?;
-    // 평문 원본은 유일한 사본일 수 있으므로 암호화본의 디스크 동기화 및 복호화 검증이 끝난 뒤에만 삭제한다.
+    let resume = enc_path()?
+        .try_exists()
+        .map_err(|_| protection::damaged())?;
+    let w = if resume {
+        read_encrypted()?
+    } else {
+        encrypt_wallet(&mnemonic, &derived, &password)?
+    };
     crate::session::clear();
     crate::finance::FINANCE_GATE.bump_wallet_epoch(&permit);
-    let _wallet = wallet_guard();
-    crate::seal::durable(create_encrypted_strict(&w))?;
-    let back = read_encrypted()?;
-    drop(_wallet);
+    if !resume {
+        let _wallet = wallet_guard();
+        crate::seal::durable(create_encrypted_strict(&w))?;
+    }
+    let mut back = read_encrypted()?;
+    if back.fingerprint() != w.fingerprint() {
+        return Err(protection::damaged());
+    }
     let again = decrypt_wallet(&back, &password)?;
     identity::verify_mnemonic_root(&again, &identity::root_owner_from_encrypted(&back)?)?;
     if *again != *mnemonic {
@@ -275,13 +288,16 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
         .into());
     }
 
+    if resume {
+        back = storage::resume_migration(&back, &again, &password)?;
+    }
     let _seal = crate::seal::write_guard();
-    if back.fingerprint() != w.fingerprint()
+    let guard = wallet_guard();
+    if read_encrypted()?.fingerprint() != back.fingerprint()
         || *Zeroizing::new(fs::read_to_string(&legacy).map_err(|_| protection::damaged())?) != *data
     {
         return Err(protection::damaged());
     }
-    crate::seal::bootstrap(&back, &again)?;
     fs::remove_file(&legacy).map_err(|e| {
         tf!(
             "기존 평문 파일 삭제 실패: {e}",
@@ -289,6 +305,18 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
         )
     })?;
 
+    drop(guard);
+    // 이미 봉인한 지갑은 평문 정리 때문에 기존 정책을 덮어쓰지 않는다.
+    if !resume
+        || !crate::store::jigap_dir()?
+            .join("seal.json")
+            .try_exists()
+            .map_err(|_| protection::damaged())?
+    {
+        if let Err(e) = crate::seal::bootstrap(&back, &again) {
+            eprintln!("[wallet] {e}");
+        }
+    }
     Ok(WalletInfo { address: derived })
 }
 

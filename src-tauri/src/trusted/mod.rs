@@ -161,6 +161,7 @@ fn save_list(
 pub(crate) fn remove_trusted_addr(
     addr: String,
     password: Option<String>,
+    expected_chain_id: Option<u64>,
 ) -> Result<TrustedAddrs, String> {
     let permit = crate::finance::wallet_mutation()?;
     let mut change = SealChange::begin(&permit).map_err(|_| BLOCKED)?;
@@ -169,7 +170,11 @@ pub(crate) fn remove_trusted_addr(
     verify_trusted_chain(active_chain().chain_id, chain)?;
     let addr = policy::normalize_evm_address(&addr)?;
     let mut list = change.trusted_source()?.to_vec();
-    list.retain(|a| a != &addr);
+    if expected_chain_id.is_some_and(|expected| expected != chain) {
+        return Err(crate::seal::STALE.into());
+    }
+    let index = list.binary_search(&addr).map_err(|_| crate::seal::STALE)?;
+    list.remove(index);
     change.trusted(chain, &owner, &list)?;
     let keys = change.signing_keys(password)?;
     change.commit(&permit, keys.as_ref(), || save_list(chain, &owner, list))

@@ -3,6 +3,10 @@ import { formatBaseUnits } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { BalanceChange, SimulationPreview as Preview } from "@/lib/types";
 
+const permanentErrors = new Set([
+  "CONTRACT_RECIPIENT", "ETH_BALANCE", "USDC_BALANCE", "CHAIN_ID", "PAUSED", "BLACKLISTED", "INVALID_PAYMENT",
+]);
+
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
@@ -37,9 +41,14 @@ function Changes({ preview, x402 }: { preview: Preview; x402: boolean }) {
       <h3 className="font-semibold text-md text-ink-900">{t("예상 잔액 변화", "Estimated balance changes")}</h3>
       <dl className="space-y-2">
         {preview.changes.map((change) => <Change key={change.role + change.token} change={change} />)}
-        <Row label={t("내 네트워크 수수료", "My network fee")}>
+        <Row label={x402 ? t("내 네트워크 수수료", "My network fee") : t("예상 수수료", "Estimated fee")}>
           {x402 ? "0" : formatBaseUnits(preview.estimatedFeeWei ?? "", 18)} ETH
         </Row>
+        {!x402 && preview.feeCeilingWei != null && preview.feeCeilingWei !== preview.estimatedFeeWei && (
+          <Row label={t("최대 수수료", "Maximum fee")}>
+            {formatBaseUnits(preview.feeCeilingWei, 18)} ETH
+          </Row>
+        )}
         {eth && sendsEth && (
           <Row label={t("예상 총차감액", "Estimated total debit")}>
             {formatBaseUnits(eth.delta.replace(/^-/, ""), 18)} ETH
@@ -53,7 +62,7 @@ function Changes({ preview, x402 }: { preview: Preview; x402: boolean }) {
 }
 
 export function SimulationPreview({
-  simulation, loading, simExpired, refresh, x402 = false, disabled, blocked,
+  simulation, loading, simExpired, refresh, x402 = false, disabled,
 }: {
   simulation?: Preview;
   loading: boolean;
@@ -61,34 +70,35 @@ export function SimulationPreview({
   refresh: () => void;
   x402?: boolean;
   disabled?: boolean;
-  blocked?: boolean;
 }) {
   const status = simulation?.status;
-  const message = blocked
-    ? t("최종 거래 검사를 통과하지 못했어요. 다시 확인하세요.", "The final transaction check failed. Check again.")
-    : simExpired
-      ? t("미리보기가 만료됐어요. 잔액과 수수료를 다시 확인하세요.", "Preview expired. Check the balance and fee again.")
-      : status === "failed"
-        ? t("거래를 실행할 수 없어요.", "This transaction would fail.")
-        : status === "mismatch"
-          ? t("예상한 금액과 실제 잔액 변화가 달라요.", "The balance changes differ from the expected amount.")
-          : t("네트워크에서 거래를 확인하지 못했어요.", "Couldn't verify the transaction on the network.");
+  const canRetry = simExpired || (status === "unavailable" && !permanentErrors.has(simulation?.errorCode ?? ""));
+  const fallback = status === "failed"
+    ? t("거래를 실행할 수 없어요.", "This transaction would fail.")
+    : status === "mismatch"
+      ? t("예상한 금액과 실제 잔액 변화가 달라요.", "The balance changes differ from the expected amount.")
+      : t("거래를 확인하지 못했어요.", "Couldn't verify the transaction.");
+  const message = simExpired
+    ? t("미리보기가 만료됐어요. 잔액과 수수료를 다시 확인하세요.", "Preview expired. Check the balance and fee again.")
+    : simulation?.detail || fallback;
   return (
     <section aria-live="polite" className="space-y-2.5 rounded-[var(--radius-card)] bg-surface px-4 py-3.5 text-sm">
-      {loading && !blocked ? (
+      {loading ? (
         <p className="flex items-center gap-2 text-ink-700">
           <Loader2 size={14} className="animate-spin" />
           {t("잔액 변화를 확인하고 있어요.", "Checking balance changes…")}
         </p>
-      ) : simulation && status === "ok" && !simExpired && !blocked ? (
+      ) : simulation && status === "ok" && !simExpired ? (
         <Changes preview={simulation} x402={x402} />
       ) : (
         <>
-          <p className="text-danger">{message}</p>
-          <button type="button" disabled={disabled} onClick={refresh}
-            className="inline-flex items-center gap-1.5 font-medium text-ink-900">
-            <RefreshCw size={13} />{t("다시 확인", "Check again")}
-          </button>
+          <p className="break-words text-danger">{message}</p>
+          {canRetry && (
+            <button type="button" disabled={disabled} onClick={refresh}
+              className="inline-flex items-center gap-1.5 font-medium text-ink-900">
+              <RefreshCw size={13} />{t("다시 확인", "Check again")}
+            </button>
+          )}
         </>
       )}
     </section>

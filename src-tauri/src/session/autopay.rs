@@ -60,8 +60,8 @@ async fn auto_work(
     }
 
     let guard = ipc::begin_approval(&permit, &req)?;
-    let outcome = ipc::execute_payment(&permit, &req, &keys, &policy).await;
-    let result = ipc::finish_approval(&permit, &req, outcome)?;
+    let outcome = ipc::execute_payment(&permit, &req, &keys, &policy, None).await;
+    let mut result = ipc::finish_approval(&permit, &req, outcome)?;
     super::record_activity(permit.session_epoch());
     drop(guard);
     drop(permit);
@@ -76,5 +76,6 @@ async fn auto_work(
         );
         show_notification(&notice.0, &notice.1);
     }
+    result.x402 = None;
     Ok(result)
 }

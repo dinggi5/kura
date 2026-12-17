@@ -154,6 +154,7 @@ fn trusted_normalization_owner_isolation_and_registry() {
     fs::write(dir.0.join("agents.json"), "[]").unwrap();
     assert_eq!(seal_check().state, SealState::Invalid);
     assert!(!seal_check().can_accept);
+    assert!(!seal_check().can_reset);
     assert!(seal_reset("pw".into(), digest()).is_err());
 }
 
@@ -490,4 +491,132 @@ fn cold_start_requires_authenticated_wallet_and_never_recreates_missing_seal() {
             assert!(!dir.0.join("seal.json").exists());
         }
     }
+}
+
+#[test]
+fn reset_quarantines_invalid_trust_and_preserves_valid_buckets_and_chain() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-trust-reset");
+    wallet::fixture_wallet();
+    let mut settings = crate::settings::get_settings();
+    settings.chain_id = crate::policy::BASE_SEPOLIA_ID;
+    crate::settings::set_settings(settings, Some("pw".into())).unwrap();
+    let data = serde_json::json!({"v":2,"by_owner":{(OTHER): [OWNER], (OWNER):42}});
+    fs::write(dir.0.join("trusted.json"), data.to_string()).unwrap();
+    fs::write(dir.0.join("trusted-8453.json"), "{").unwrap();
+    let check = seal_check();
+    assert!(check.can_reset && !check.can_accept && !check.can_restore);
+    assert_eq!(
+        seal_reset("pw".into(), check.digest.unwrap())
+            .unwrap()
+            .state,
+        SealState::Ok
+    );
+    assert_eq!(
+        crate::settings::read_settings().chain_id,
+        crate::policy::BASE_SEPOLIA_ID
+    );
+    let trusted: crate::trusted::store::TrustedFileV2 =
+        serde_json::from_slice(&fs::read(dir.0.join("trusted.json")).unwrap()).unwrap();
+    assert!(trusted.by_owner[OWNER].is_empty());
+    assert_eq!(trusted.by_owner[OTHER], [OWNER]);
+    let backups = fs::read_dir(&dir.0)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(".broken."))
+        .count();
+    assert_eq!(backups, 2);
+}
+
+#[test]
+fn open_session_cannot_sign_relaxations_on_either_chain() {
+    use crate::settings::{get_settings, set_settings};
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let _dir = test_dir::use_temp("seal-relaxation");
+    wallet::fixture_wallet();
+    let mut base = get_settings();
+    base.lock_on_blur = true;
+    base.auto_trusted_only = true;
+    base.auto_lock_mins = "9".into();
+    set_settings(base, Some("pw".into())).unwrap();
+    crate::session::unlock_for_test().unwrap();
+    let base = get_settings();
+    let epoch = finance::FINANCE_GATE.session_epoch();
+    let check = |s| {
+        assert_eq!(set_settings(s, None).unwrap_err(), NEEDS_UNLOCK);
+        assert!(crate::session::is_live(epoch));
+    };
+    for field in [
+        "daily_eth",
+        "single_eth",
+        "daily_usdc",
+        "single_usdc",
+        "auto_approve_usdc",
+    ] {
+        for id in CHAINS {
+            let mut data = serde_json::to_value(&base).unwrap();
+            if id == base.chain_id {
+                data[field] = "100".into();
+            }
+            data["limits_by_chain"][id.to_string()][field] = "100".into();
+            check(serde_json::from_value(data).unwrap());
+        }
+    }
+    check(Settings {
+        auto_trusted_only: false,
+        ..base.clone()
+    });
+    check(Settings {
+        lock_on_blur: false,
+        ..base.clone()
+    });
+    check(Settings {
+        chain_id: *CHAINS.iter().find(|&&id| id != base.chain_id).unwrap(),
+        ..base.clone()
+    });
+    for mins in ["0", "10"] {
+        check(Settings {
+            auto_lock_mins: mins.into(),
+            ..base.clone()
+        });
+    }
+    let new = Settings {
+        rpc_url: "https://rpc.example".into(),
+        ..base
+    };
+    check(new.clone());
+    assert!(set_settings(new.clone(), Some("wrong".into())).is_err());
+    assert!(crate::session::is_live(epoch));
+    set_settings(new, Some("pw".into())).unwrap();
+    assert!(!crate::session::is_live(epoch));
+    assert_eq!(seal_check().state, SealState::Ok);
+}
+
+#[test]
+fn reset_preserves_the_oversized_trust_file_before_replacing_it() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-oversized");
+    wallet::fixture_wallet();
+    let path = dir.0.join("trusted.json");
+    let size = 4 * 1024 * 1024 + 1;
+    fs::File::create(&path).unwrap().set_len(size).unwrap();
+    let review = seal_check();
+    assert!(review.can_reset);
+    assert_eq!(
+        seal_reset("pw".into(), review.digest.unwrap())
+            .unwrap()
+            .state,
+        SealState::Ok
+    );
+    let backup = fs::read_dir(&dir.0)
+        .unwrap()
+        .flatten()
+        .find(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("trusted.json.broken.")
+        })
+        .unwrap();
+    assert_eq!(backup.metadata().unwrap().len(), size);
+    assert!(path.metadata().unwrap().len() < size);
 }

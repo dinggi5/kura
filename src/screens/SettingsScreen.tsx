@@ -131,7 +131,7 @@ export function SettingsScreen({
     try {
       const chain = chainFromId(trusted.chain_id).name;
       const updated = await protectedEdit<TrustedAddrs>(
-        "remove_trusted_addr", { addr },
+        "remove_trusted_addr", { addr, expectedChainId: trusted.chain_id },
         t(`${chain} 신뢰 주소 철회 · ${addr}`, `Remove trusted address on ${chain} · ${addr}`),
         async () => {
           const fresh = await invoke<TrustedAddrs>("get_trusted_addrs");

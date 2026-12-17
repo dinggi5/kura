@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reservation {
+    pub(crate) id: String,
     pub(crate) owner: WalletOwner,
     pub(crate) chain_id: u64,
     pub(crate) day: u64,
@@ -169,34 +170,6 @@ pub(crate) fn apply_reserve(
     Ok(())
 }
 
-fn refund(entry: &mut OwnerSpend, is_usdc: bool, amount: U256) -> Result<bool, String> {
-    let value = balance(entry, is_usdc);
-    let before = decimal(value)?;
-    let after = before.saturating_sub(amount);
-    if before == after {
-        return Ok(false);
-    }
-    *value = after.to_string();
-    Ok(true)
-}
-
-pub(crate) fn apply_refund(
-    file: &mut SpendFileV2,
-    owner: &WalletOwner,
-    day: u64,
-    is_usdc: bool,
-    amount: U256,
-) -> Result<bool, String> {
-    let Some(entry) = file
-        .by_owner
-        .get_mut(owner.as_str())
-        .filter(|s| s.day == day)
-    else {
-        return Ok(false);
-    };
-    refund(entry, is_usdc, amount)
-}
-
 pub(crate) fn apply_refund_once(
     file: &mut SpendFileV2,
     owner: &WalletOwner,
@@ -215,7 +188,14 @@ pub(crate) fn apply_refund_once(
     if refund_key.is_empty() || entry.refunded.iter().any(|k| k == refund_key) {
         return Ok(false);
     }
-    refund(entry, is_usdc, amount)?;
+    let balance = balance(entry, is_usdc);
+    let Some(after) = decimal(balance)?.checked_sub(amount) else {
+        return Ok(false);
+    };
+    if amount.is_zero() {
+        return Ok(false);
+    }
+    *balance = after.to_string();
     entry.refunded.push(refund_key.into());
     Ok(true)
 }

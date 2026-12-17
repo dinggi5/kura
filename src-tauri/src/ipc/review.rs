@@ -23,6 +23,7 @@ pub(crate) fn request_digest(req: &PaymentRequest) -> String {
         &req.to,
         &req.amount,
         &req.memo,
+        &req.agent,
         &req.resource,
         req.created,
         req.result_protocol,
@@ -89,7 +90,6 @@ pub(crate) fn address_review_id(
     ))
 }
 
-#[cfg(test)]
 pub(crate) fn compute_send_review_id(
     chain_id: u64,
     account: u32,
@@ -100,6 +100,7 @@ pub(crate) fn compute_send_review_id(
 ) -> String {
     digest((
         "kura-send-review-v1",
+        FINANCE_GATE.policy_epoch(),
         FINANCE_GATE.wallet_epoch(),
         chain_id,
         account,
@@ -152,11 +153,10 @@ pub(crate) fn verify_send_review(
     review_id: Option<&str>,
     address_confirmed: Option<bool>,
 ) -> Result<(), String> {
-    if review_id.is_some_and(|id| id != current) {
-        return Err("REVIEW_CHANGED".into());
-    }
-    if (check.unreadable || !check.matches.is_empty()) && address_confirmed != Some(true) {
-        return Err("ADDRESS_CONFIRMATION_REQUIRED".into());
-    }
-    Ok(())
+    verify(
+        current,
+        review_id,
+        check.unreadable || !check.matches.is_empty(),
+        address_confirmed,
+    )
 }

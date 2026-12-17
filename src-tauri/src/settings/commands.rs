@@ -220,6 +220,7 @@ fn save_change(
     preserve_managed(&mut settings, change.source());
     settings.stamp_owner();
     change.settings(&settings)?;
+    let clear_session = change.relaxes_policy();
     let keys = change.signing_keys(password)?;
     change.commit(permit, keys.as_ref(), || {
         let _guard = super::settings_guard();
@@ -228,7 +229,11 @@ fn save_change(
             &read_settings_for_update().ok_or(crate::seal::STALE)?,
         );
         save_settings(&settings)
-    })
+    })?;
+    if clear_session {
+        crate::session::clear();
+    }
+    Ok(())
 }
 
 fn is_limit_field(k: &str) -> bool {

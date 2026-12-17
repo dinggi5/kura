@@ -188,6 +188,7 @@ pub fn run() {
             wallet::get_wallet_status,
             wallet::create_wallet,
             wallet::migrate_wallet,
+            wallet::verify_wallet_accounts,
             wallet::import_wallet,
             wallet::reveal_mnemonic,
             wallet::mark_backed_up,

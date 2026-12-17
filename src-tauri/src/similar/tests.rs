@@ -108,7 +108,7 @@ fn command_scopes_trust_and_requires_confirmation_on_corruption() {
     );
     let check = |s: &str| check_similar_address(s.to_string(), scope.chain_id, 0);
     let result = check(&to.to_uppercase()).unwrap();
-    assert!(!result.unreadable);
+    assert!(result.unreadable);
     assert_eq!(result.matches.len(), 1);
     assert_eq!(result.matches[0].address, trusted);
     assert_eq!(result.matches[0].source, Trusted);

@@ -15,8 +15,14 @@ pub(super) struct Corpus {
 
 impl Corpus {
     pub fn collect(scope: &GuardScope, history: &OwnerHistory) -> Self {
-        let mut corpus = Self::default();
+        let mut corpus = Self {
+            corpus_error: !history.accounts_verified,
+            ..Self::default()
+        };
         for account in &history.accounts {
+            if !history.accounts_verified && account.index != 0 {
+                continue;
+            }
             corpus.insert(&account.address, AddressSource::Account, &account.label);
         }
         match crate::trusted::checked_addrs(scope.chain_id, &scope.root_owner) {

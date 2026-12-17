@@ -72,6 +72,37 @@ function Item({ item, diff }: { item: SealItem; diff: boolean }) {
 
 export type Recovery = { name: "restore" | "initialize" | "accept" | "reset"; label: string };
 
+export function recoveryActions(check: SealCheck): Recovery[] {
+  if (!check.digest) return [];
+  const actions: Recovery[] = [];
+  if (check.can_restore) {
+    actions.push({ name: "restore", label: t("이전 설정으로 복구", "Restore previous settings") });
+  }
+  if (check.can_accept) {
+    actions.push({
+      name: check.state === "uninitialized" ? "initialize" : "accept",
+      label: t("현재 설정 사용", "Use current settings"),
+    });
+  }
+  if (check.can_reset) {
+    actions.push({ name: "reset", label: t("안전한 설정으로 초기화", "Reset to safe settings") });
+  }
+  return actions;
+}
+
+function resetNotice(check: SealCheck) {
+  if (!check.digest || (!check.can_reset && check.state === "unreadable")) {
+    return t("보호 기록을 읽지 못해 초기화할 수 없어요. 파일 접근 권한을 확인한 뒤 다시 확인하세요.",
+      "Can't reset because the protection record couldn't be read. Check file permissions and try again.");
+  }
+  if (!check.can_reset) {
+    return t("설정 파일을 안전하게 초기화할 수 없어요. 이전 에이전트 설정 파일이 남아 있거나 신뢰 주소 파일이 너무 큰지 확인하세요.",
+      "Can't reset settings safely. Check for a legacy agent settings file or an oversized trusted address file.");
+  }
+  return t("초기화하면 한도를 기본값으로 되돌리고 이 지갑의 신뢰 주소를 모두 지워요. 초기화 후 네트워크를 확인하세요.",
+    "Resetting restores default limits and clears this wallet's trusted addresses. Check the network after resetting.");
+}
+
 export function SealAlert({ check, choose, dismiss, reload, message }: {
   check: SealCheck;
   choose: (action: Recovery) => void;
@@ -80,48 +111,45 @@ export function SealAlert({ check, choose, dismiss, reload, message }: {
   message?: string;
 }) {
   const ref = useDialogFocus(dismiss);
-  const diff = check.state === "changed";
+  const actions = recoveryActions(check);
+  const previousOnly = check.can_restore && !check.can_accept && check.items.every((item) => item.after == null);
+  const diff = !previousOnly && (check.can_restore || check.items.some((item) => item.before != null));
+  const heading = previousOnly ? t("이전 설정", "Previous settings")
+    : diff ? t("이전 → 현재", "Previous → Current") : t("현재 설정", "Current settings");
   const title = titles[check.state];
-  const first: Recovery = diff
-    ? { name: "restore", label: t("이전 설정으로 복구", "Restore previous settings") }
-    : { name: "reset", label: t("안전한 설정으로 초기화", "Reset to safe settings") };
-  const accept: Recovery = {
-    name: check.state === "uninitialized" ? "initialize" : "accept",
-    label: diff ? t("현재 설정 사용", "Use current settings") : t("현재 설정 검토·적용", "Review and apply current settings"),
-  };
   return (
     <div className={modalOverlay}>
       <section ref={ref} role="dialog" aria-modal="true" tabIndex={-1} aria-label={title}
         className={cn(modalCard, "max-w-md space-y-4 p-7 outline-none")}>
         <h2 className="text-lg font-semibold text-ink-900">{title}</h2>
         <p className="text-md text-ink-700">
-          {diff
-            ? t("앱 밖에서 설정이 바뀌었어요. 변경 내용을 확인할 때까지 자율 결제를 중지했어요.",
-              "Settings changed outside the app. Autopay is paused until you review the changes.")
-            : t("이전 설정과 비교할 수 없어 자율 결제를 중지했어요. 초기화하면 한도를 기본값으로 바꾸고 신뢰 주소를 모두 지워요.",
-              "Autopay is paused because we can't verify previous settings. Resetting restores default limits and clears trusted addresses.")}
+          {check.can_restore
+            ? t("설정을 확인할 때까지 결제를 중지했어요. 서명으로 확인한 이전 설정을 복구할 수 있어요.",
+              "Payments are paused. You can restore the previously signed settings.")
+            : t("설정 보호를 확인할 때까지 결제를 중지했어요.", "Payments are paused until you review settings protection.")}
         </p>
+        <p className="text-sm text-ink-700">{resetNotice(check)}</p>
         {message && <p role="alert" className="text-sm text-danger">{message}</p>}
         {check.items.length > 0 && (
           <div className="rounded-[var(--radius-card)] bg-surface p-4">
-            <h3 className="mb-3 text-sm font-semibold">{diff ? t("이전 → 현재", "Previous → Current") : t("현재 설정", "Current settings")}</h3>
+            <h3 className="mb-3 text-sm font-semibold">{heading}</h3>
             <dl className="space-y-3 text-sm">
-              {check.items.map((item, i) => <Item key={i} item={item} diff={diff} />)}
+              {check.items.map((item, i) => (
+                <Item key={i} item={previousOnly ? { ...item, after: item.before } : item} diff={diff} />
+              ))}
             </dl>
           </div>
         )}
-        {diff && check.items.some((i) => i.field.startsWith("rpc")) && (
+        {check.can_restore && check.items.some((i) => i.field.startsWith("rpc")) && (
           <p className="text-sm text-ink-700">{t("이전 RPC 주소가 없으면 공식 RPC로 복구해요.",
             "If the previous RPC endpoint is missing, recovery uses the official endpoint.")}</p>
         )}
         <div className="grid gap-2">
-          {check.digest && (!diff || check.can_restore) && (
-            <button type="button" className={primaryBtn} onClick={() => choose(first)}>{first.label}</button>
-          )}
-          {check.digest && check.can_accept && (
-            <button type="button" className={secondaryBtn} onClick={() => choose(accept)}>{accept.label}</button>
-          )}
-          {(!check.digest || (diff && !check.can_restore && !check.can_accept)) && (
+          {actions.map((action, index) => (
+            <button key={action.name} type="button" className={index === 0 ? primaryBtn : secondaryBtn}
+              onClick={() => choose(action)}>{action.label}</button>
+          ))}
+          {actions.length === 0 && (
             <button type="button" className={secondaryBtn} onClick={reload}>{t("다시 확인", "Check again")}</button>
           )}
           <button type="button" className="h-10 text-md text-ink-700" onClick={dismiss}>

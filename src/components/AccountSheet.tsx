@@ -22,11 +22,13 @@ import { t } from "@/lib/i18n";
 
 export function AccountSheet({
   accounts,
+  accountsVerified,
   active,
   onChange,
   onClose,
 }: {
   accounts: Account[];
+  accountsVerified: boolean;
   active: number;
   onChange: (status: WalletStatus) => void;
   onClose: () => void;
@@ -158,9 +160,13 @@ export function AccountSheet({
                       >
                         {accountName(a)}
                       </span>
-                      <span className="block text-sm font-mono text-ink-500" title={a.address}>
-                        {shortenAddress(a.address)}
-                      </span>
+                      {a.index > 0 && !accountsVerified ? (
+                        <span className="block text-sm text-ink-500">{t("주소 확인 필요", "Address not verified")}</span>
+                      ) : (
+                        <span className="block text-sm font-mono text-ink-500" title={a.address}>
+                          {shortenAddress(a.address)}
+                        </span>
+                      )}
                     </span>
                   </button>
                 )}

@@ -17,7 +17,7 @@ export function BalanceCard({
   refreshing,
   onRefresh,
 }: {
-  address: string;
+  address: string | null;
   copied: boolean;
   onCopy: () => void;
   balances: Balances | null;
@@ -40,7 +40,7 @@ export function BalanceCard({
         <button
           type="button"
           onClick={onRefresh}
-          disabled={refreshing}
+          disabled={refreshing || !address}
           aria-label={t("잔액 새로고침", "Refresh balance")}
           className={cn(
             "inline-flex items-center justify-center w-8 h-8 rounded-full",
@@ -70,7 +70,7 @@ export function BalanceCard({
         )}
       </p>
 
-      <div className="mt-8">
+      {address ? <div className="mt-8">
         <button
           type="button"
           onClick={onCopy}
@@ -89,7 +89,11 @@ export function BalanceCard({
             <Copy size={13} className="text-ink-300 group-hover:text-ink-700 transition-colors" />
           )}
         </button>
-      </div>
+      </div> : (
+        <p className="mt-8 text-sm text-ink-700">
+          {t("받기에서 계정 주소를 먼저 확인하세요.", "Verify your account address in Receive first.")}
+        </p>
+      )}
     </motion.section>
   );
 }

@@ -12,6 +12,7 @@ import { WindowHomeLayout, WindowShell, type AppTab } from "@/components/WindowS
 import { AccountSheet } from "@/components/AccountSheet";
 import { BalanceCard } from "@/components/BalanceCard";
 import { ReceiveCard } from "@/components/ReceiveCard";
+import { MigrationNotice } from "@/components/WalletPasswordAction";
 import { SendCard } from "@/components/SendCard";
 import { PaymentApprovalModal } from "@/components/PaymentApprovalModal";
 import { UnlockSessionModal } from "@/components/SessionBar";
@@ -33,21 +34,23 @@ import { useSealContext } from "./wallet/useSeal";
 type Mode = "balance" | "receive" | "send";
 
 export function WalletScreen({
-  address,
-  initialBackedUp,
-  accounts,
-  active,
+  status,
   onAccountsChange,
   sidePanel,
 }: {
-  address: string;
-  initialBackedUp: boolean;
-  accounts: Account[];
-  active: number;
+  status: WalletStatus;
   onAccountsChange: (status: WalletStatus) => void;
   /** 큰 창 홈의 우측 보조 패널(320px) 확장 슬롯. */
   sidePanel?: React.ReactNode;
 }) {
+  const { accounts, active, backed_up: initialBackedUp } = status;
+  const address = status.address!;
+  const accountsVerified = status.accounts_verified === true;
+  const receivingAddress = active === 0 || accountsVerified ? address : null;
+  function updateWallet(next: WalletStatus) {
+    onAccountsChange(next);
+    notifySync();
+  }
   const [tab, setTab] = useState<AppTab>("home");
   const [mode, setMode] = useState<Mode>("balance");
   const [showAccounts, setShowAccounts] = useState(false);
@@ -74,7 +77,7 @@ export function WalletScreen({
   const closeSend = useCallback(() => setMode("balance"), []);
 
   const state = useWalletState({
-    address,
+    address: receivingAddress, activeAccount: active,
     initialBackedUp,
     sendBusy,
     onResetMode: closeSend,
@@ -108,11 +111,13 @@ export function WalletScreen({
 
   const seal = useSealContext();
   const blocked = !seal.check || seal.blocked;
+  const canUnlock = !state.locked && !state.session.unlocked && (!blocked || seal.check?.state === "unverified")
+    && (state.session.verification_required === true || Number(state.session.auto_limit) > 0);
   useEffect(() => {
-    if (blocked) setShowUnlock(false);
-  }, [blocked]);
+    if (!canUnlock) setShowUnlock(false);
+  }, [canUnlock]);
   const approvalOpen = Boolean(state.pending && !isWindow && !blocked && !seal.dialogOpen);
-  const anyModalOpen = showTour || showAccounts || (showUnlock && !blocked) || approvalOpen;
+  const anyModalOpen = showTour || showAccounts || (showUnlock && canUnlock) || approvalOpen;
 
   // 모든 하위 화면 위로 모달·투어 오버레이를 공통 배치하고, 열려 있는 동안 배경·하위 모달 포커스를 차단한다.
   const withModal = (node: React.ReactNode) => (
@@ -120,9 +125,9 @@ export function WalletScreen({
       <div inert={anyModalOpen ? true : undefined}>{node}</div>
       <div inert={approvalOpen ? true : undefined}>
         <AnimatePresence>
-          {showUnlock && !blocked && (
+          {showUnlock && canUnlock && (
             <UnlockSessionModal
-              autoLimit={state.session.auto_limit}
+              session={state.session}
               onUnlock={state.unlockSession}
               onClose={() => setShowUnlock(false)}
             />
@@ -131,12 +136,9 @@ export function WalletScreen({
         <AnimatePresence>
           {showAccounts && (
             <AccountSheet
-              accounts={accounts}
+              accounts={accounts} accountsVerified={accountsVerified}
               active={active}
-              onChange={(st) => {
-                onAccountsChange(st);
-                notifySync();
-              }}
+              onChange={updateWallet}
               onClose={() => setShowAccounts(false)}
             />
           )}
@@ -288,13 +290,14 @@ export function WalletScreen({
 
   const homeMain = (
     <div className={isWindow ? "w-full" : "w-full max-w-md"}>
+      {status.migration_pending && <MigrationNotice onComplete={updateWallet} />}
       <AnimatePresence mode="wait">
         {mode === "balance" && (
           <BalanceCard
             key="balance"
-            address={address}
+            address={receivingAddress}
             copied={copied}
-            onCopy={() => copy(address)}
+            onCopy={() => { if (receivingAddress) copy(receivingAddress); }}
             balances={state.balances}
             balanceError={state.balanceError}
             refreshing={state.refreshing}
@@ -302,7 +305,8 @@ export function WalletScreen({
           />
         )}
         {mode === "receive" && (
-          <ReceiveCard key="receive" address={address} onClose={() => setMode("balance")} />
+          <ReceiveCard key="receive" address={address} activeAccount={active}
+            accountsVerified={accountsVerified} onVerified={updateWallet} onClose={closeSend} />
         )}
         {mode === "send" && (
           <SendCard

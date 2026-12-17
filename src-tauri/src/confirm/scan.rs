@@ -52,6 +52,7 @@ impl ScanCache {
         self.chunks.push_back((rpc, chunk));
         RpcBudget {
             remaining: 20,
+            policy_epoch: None,
             deadline: Instant::now() + CALL_WAIT,
             rate_limited: false,
             rpc,
@@ -68,6 +69,7 @@ fn take<T>(entries: &mut VecDeque<T>, matches: impl Fn(&T) -> bool) -> Option<T>
 
 pub(super) struct RpcBudget<'a> {
     remaining: u8,
+    pub(super) policy_epoch: Option<u64>,
     pub deadline: Instant,
     rate_limited: bool,
     rpc: RpcKey,
@@ -98,7 +100,13 @@ impl RpcBudget<'_> {
         &mut self,
         call: impl IntoFuture<Output = Result<T, E>>,
     ) -> Result<T, RpcFailure> {
-        if self.rate_limited || self.remaining == 0 || Instant::now() >= self.deadline {
+        if self.policy_epoch.is_some_and(|epoch| {
+            let gate = &crate::finance::FINANCE_GATE;
+            gate.seal_blocked() || gate.policy_epoch() != epoch
+        }) || self.rate_limited
+            || self.remaining == 0
+            || Instant::now() >= self.deadline
+        {
             return Err(RpcFailure::Paused);
         }
         self.remaining -= 1;

@@ -30,7 +30,7 @@ impl GuardScope {
         Ok(scope)
     }
 
-    fn accounts(&self) -> Result<Vec<Account>, String> {
+    fn accounts(&self) -> Result<(Vec<Account>, bool), String> {
         let wallet = wallet::read_encrypted()?;
         let accounts = wallet.accounts();
         if chain::chain_by_id(self.chain_id).is_none()
@@ -42,7 +42,7 @@ impl GuardScope {
         {
             return Err("REVIEW_CHANGED".into());
         }
-        Ok(accounts)
+        Ok((accounts, wallet.accounts_verified()))
     }
 
     fn path(&self) -> Result<PathBuf, ()> {
@@ -154,6 +154,7 @@ pub(super) fn window(scope: &GuardScope, now: u64) -> Result<Vec<HistoryEntry>, 
 #[derive(Default)]
 pub(crate) struct OwnerHistory {
     pub accounts: Vec<Account>,
+    pub accounts_verified: bool,
     pub rows: Vec<Vec<HistoryEntry>>,
     pub owner_error: bool,
     pub history_error: bool,
@@ -162,10 +163,11 @@ pub(crate) struct OwnerHistory {
 impl OwnerHistory {
     pub fn read(scope: &GuardScope, now: u64) -> Self {
         let mut result = Self::default();
-        let Ok(accounts) = scope.accounts() else {
+        let Ok((accounts, verified)) = scope.accounts() else {
             result.owner_error = true;
             return result;
         };
+        result.accounts_verified = verified;
         for account in accounts {
             let Ok(sender) = WalletOwner::parse(&account.address) else {
                 result.owner_error = true;

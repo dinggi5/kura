@@ -36,7 +36,7 @@ fn usdc_transfer_calldata_is_standard() {
     assert_eq!(data.len(), 68);
 }
 
-// 제출 오류가 Rejected / AlreadyKnown / Unknown 으로 정확히 분류된다.
+// 제출 오류가 Rejected / Unknown 으로 정확히 분류된다.
 #[test]
 fn send_errors_split_rejected_from_unknown() {
     use alloy::providers::transport::{RpcError, TransportError, TransportErrorKind};
@@ -71,20 +71,16 @@ fn send_errors_split_rejected_from_unknown() {
     );
     // 클라이언트별 중복 tx 문구 -> AlreadyKnown.
     for m in ["already known", "AlreadyKnown", "Known transaction: 0xabc"] {
-        assert_eq!(
-            classify_send_error(&resp(m)),
-            SendFault::AlreadyKnown,
-            "{m}"
-        );
+        assert_eq!(classify_send_error(&resp(m)), SendFault::Unknown, "{m}");
     }
-    // "unknown transaction" 은 단어 경계 불일치 -> Rejected.
+    // 알려지지 않은 거절 사유로는 미전송을 확정할 수 없다.
     for m in ["unknown transaction type", "Unknown transaction"] {
-        assert_eq!(classify_send_error(&resp(m)), SendFault::Rejected, "{m}");
+        assert_eq!(classify_send_error(&resp(m)), SendFault::Unknown, "{m}");
     }
-    // 4xx -> Rejected, 5xx·연결 오류·빈 응답 -> Unknown.
+    // HTTP 오류만으로는 하위 노드의 수신 여부를 모른다.
     assert_eq!(
         classify_send_error(&TransportErrorKind::http_error(429, String::new())),
-        SendFault::Rejected
+        SendFault::Unknown
     );
     assert_eq!(
         classify_send_error(&TransportErrorKind::http_error(502, String::new())),
@@ -170,22 +166,24 @@ fn assert_same_raw(f: &FakeRpc, hash: &str, sends: usize) {
     assert_eq!(h, hash, "해시는 제출한 바이트의 것이어야 한다");
 }
 
-// 첫 제출 응답 유실 후 재제출에서 already known 이면 전송 성공으로 처리한다.
 #[tokio::test]
-async fn lost_reply_then_already_known_is_sent() {
-    let f = fake_rpc(vec![Act::Drop, Act::RpcErr("already known")]).await;
-    let signer = PrivateKeySigner::random();
-    let hash = broadcast_via(
-        &f.server.url,
-        &signer,
-        native_tx(),
-        "ETH",
-        || Ok(()),
-        |_| true,
-    )
-    .await
-    .expect("already known 은 받힌 것이다");
-    assert_same_raw(&f, &hash, 2);
+async fn ambiguous_resubmission_keeps_the_local_hash_and_reservation() {
+    for reply in ["already known", "relay refused", "nonce too low"] {
+        let f = fake_rpc(vec![Act::Drop, Act::RpcErr(reply)]).await;
+        let result = broadcast_via(
+            &f.server.url,
+            &PrivateKeySigner::random(),
+            native_tx(),
+            "ETH",
+            || Ok(()),
+            |_| true,
+        )
+        .await;
+        let Err(SendError::Unknown { hash, .. }) = result else {
+            panic!("{result:?}")
+        };
+        assert_same_raw(&f, &hash, 2);
+    }
 }
 
 // 채우기 완료 후 제출 직전에 긴급 잠금이 켜져 있으면 제출하지 않고 실패한다.
@@ -285,6 +283,12 @@ async fn lock_between_submits_stops_the_resubmit() {
         other => panic!("불명이어야 한다: {other:?}"),
     }
     assert_eq!(f.raws.lock().unwrap().len(), 1, "재제출하면 안 된다");
+    assert!(!f
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|r| r["method"] == "eth_getTransactionByHash"));
 }
 
 // 내역 선기록 실패 또는 선기록 중 긴급 잠금 발생 시 제출하지 않고 실패한다.
@@ -637,11 +641,11 @@ fn humanize_maps_common_chain_errors() {
     let other = "execution reverted: Pausable: paused, data: \"0xdeadbeef\"";
     assert_eq!(
         humanize_chain_error(other, "USDC"),
-        "전송이 거부됐어요: Pausable: paused"
+        "전송이 체인에서 거부됐어요."
     );
     assert_eq!(
         humanize_chain_error("server returned an error response: nonce too low", "ETH"),
-        "전송에 실패했어요: nonce too low"
+        "전송이 체인에서 거부됐어요."
     );
 }
 

@@ -5,8 +5,7 @@ import { paymentKey } from "@/lib/payment";
 import { useReviewQuery } from "@/lib/useReviewQuery";
 import { useSimulation } from "@/lib/useSimulation";
 
-export function useApprovalData(request: PaymentRequest, enabled: boolean, initialBlock: boolean) {
-  const [blocked, setBlocked] = useState(initialBlock);
+export function useApprovalData(request: PaymentRequest, enabled: boolean) {
   const [changed, setChanged] = useState(false);
   const [addrConfirmed, setAddrConfirmed] = useState(false);
   const [password, setPassword] = useState("");
@@ -36,7 +35,7 @@ export function useApprovalData(request: PaymentRequest, enabled: boolean, initi
     (r.kind === "unverified" && (r.what === "trusted" || r.what === "corpus" || r.what === "owner")),
   );
   const needsAddrConfirm = matches.length > 0 || unreadable;
-  const preview = useSimulation(riskReady && !blocked
+  const preview = useSimulation(riskReady
     ? { id: request.id, requestDigest: report!.request_digest } : null, review.key);
 
   function reset() {
@@ -61,13 +60,11 @@ export function useApprovalData(request: PaymentRequest, enabled: boolean, initi
 
   return {
     password, setPassword, addrConfirmed, setAddrConfirmed, needsAddrConfirm, matches, unreadable,
-    riskReady, riskFailed, report, risks, changed, refreshReview, blocked,
-    block: () => { reset(); setBlocked(true); },
+    riskReady, riskFailed, report, risks, changed, refreshReview,
     preview: {
       ...preview,
       refresh: () => {
         reset();
-        setBlocked(false);
         preview.refresh();
       },
     },

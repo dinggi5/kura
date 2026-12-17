@@ -838,13 +838,9 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
     assert_eq!(jigap_dir().unwrap(), dir);
     fs::create_dir(&dir).unwrap();
     let wallet = dir.join("wallet.enc");
-    fs::write(
-        &wallet,
-        json!({"address":"root", "active":2,
-        "accounts":[{"index":2,"address":"sub"}]})
-        .to_string(),
-    )
-    .unwrap();
+    use crate::wallet::tests::{signed_wallet, SUB};
+    let signed = signed_wallet();
+    fs::write(&wallet, signed.to_string()).unwrap();
     let chain = crate::chain::active_chain().chain_id;
     fs::write(
         heartbeat_path().unwrap(),
@@ -856,7 +852,7 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
         serde_json::from_slice(&fs::read(request_path().unwrap()).unwrap()).unwrap();
     assert_eq!(req.id, claimed.id);
     assert_eq!(req.result_protocol, 2);
-    assert_eq!((req.account, req.from.as_str()), (2, "sub"));
+    assert_eq!((req.account, req.from.as_str()), (2, SUB));
     fs::write(wallet, json!({"address":"replacement"}).to_string()).unwrap();
     record_settlement(chain, "old", "", false).unwrap();
     record_settlement_with_owner(
@@ -864,7 +860,7 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
         "new",
         "tx",
         true,
-        Some("sub"),
+        Some(SUB),
         claimed.root_owner.as_deref(),
     )
     .unwrap();
@@ -874,7 +870,7 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
         entries,
         json!([
             {"nonce":"old","tx":"","success":false},
-            {"nonce":"new","tx":"tx","success":true,"authorizer":"sub","root_owner":"root"}
+            {"nonce":"new","tx":"tx","success":true,"authorizer":SUB,"root_owner":signed["address"]}
         ])
     );
 }

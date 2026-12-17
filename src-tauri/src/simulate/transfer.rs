@@ -72,6 +72,8 @@ pub(super) async fn check_call(
 
 pub(crate) struct CheckedTransfer {
     preview: SimulationPreview,
+    pub(crate) fee_ceiling: U256,
+    pub(crate) intent: Intent,
     tx: TransactionRequest,
     provider: Rpc,
 }
@@ -116,6 +118,8 @@ pub(crate) async fn checked_transfer(
             Asset::Usdc => eval::usdc(sender, recipient, intent.amount, Some((eth, fees)))?,
         };
         Ok(CheckedTransfer {
+            fee_ceiling: fees.ceiling,
+            intent,
             preview: SimulationPreview::success(&at.head, changes, Some(fees)),
             tx,
             provider: at.provider,

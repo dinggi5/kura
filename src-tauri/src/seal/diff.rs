@@ -41,6 +41,7 @@ pub(crate) struct SealCheck {
     pub items: Vec<SealItem>,
     pub can_restore: bool,
     pub can_accept: bool,
+    pub can_reset: bool,
 }
 
 impl SealCheck {
@@ -53,6 +54,7 @@ impl SealCheck {
             items: vec![],
             can_restore: false,
             can_accept: false,
+            can_reset: false,
         }
     }
 }
@@ -152,7 +154,11 @@ impl Review {
             owner: Some(owner.clone()),
             digest: Some(digest.to_string()),
             items: items(baseline, snapshot),
-            can_restore: record.is_some() && !disk.agents && disk.can_write_trusted(),
+            can_reset: !disk.agents && !matches!(state, SealState::Unreadable),
+            can_restore: record.is_some()
+                && !disk.agents
+                && disk.can_write_trusted()
+                && !matches!(state, SealState::Unreadable),
             can_accept: current.is_some() && !matches!(state, SealState::Unreadable),
         };
         Ok(Self {

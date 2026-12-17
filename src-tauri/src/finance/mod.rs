@@ -313,7 +313,12 @@ impl FinanceGate {
         if state.wallet_epoch != permit.wallet_epoch() {
             return Err(GateError::WalletChanged);
         }
+        // 세션 잠금 안에서도 게이트를 검사하므로 두 잠금을 역순으로 잡지 않는다.
         if require_session && state.session_epoch != permit.session_epoch() {
+            return Err(GateError::SessionInvalidated);
+        }
+        drop(state);
+        if require_session && !crate::session::is_live(permit.session_epoch()) {
             return Err(GateError::SessionInvalidated);
         }
         Ok(())

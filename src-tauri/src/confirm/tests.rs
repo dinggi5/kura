@@ -916,3 +916,94 @@ async fn historical_scan_resumes_after_rate_limit_and_prefers_used() {
     );
     assert!(q.read_q().is_empty());
 }
+
+#[test]
+fn only_the_requested_receipt_can_settle_a_transfer() {
+    let hash = B256::repeat_byte(1);
+    assert_eq!(receipt_verdict(hash, B256::repeat_byte(2), false), None);
+    assert_eq!(receipt_verdict(hash, hash, false), Some(Verdict::Reverted));
+    assert_eq!(receipt_verdict(hash, hash, true), Some(Verdict::Mined));
+}
+
+#[tokio::test]
+async fn quarantine_stops_confirmation_and_refunds_in_either_completion_order() {
+    use crate::finance::{FinanceOp, TEST_GATE};
+    use crate::limits::{self, refund_reservation};
+    use alloy::primitives::U256;
+    let _serial = TEST_GATE.lock().await;
+    let _dir = crate::store::test_dir::use_temp("confirm-reservation");
+    let wallet = crate::wallet::fixture_wallet();
+    let owner = crate::wallet::identity::current_root_owner().unwrap();
+    let reserve = || async {
+        let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
+        limits::reserve_spend(
+            &permit,
+            &owner,
+            "USDC",
+            U256::from(1_000_000),
+            U256::MAX,
+            U256::MAX,
+            6,
+        )
+        .await
+    };
+    let retained = reserve().await.unwrap();
+    let total = || {
+        let view = serde_json::to_value(limits::get_today_spend().unwrap()).unwrap();
+        limits::parse_usdc_nonneg(view["usdc"].as_str().unwrap(), 6).unwrap()
+    };
+    for background_first in [true, false] {
+        let res = reserve().await.unwrap();
+        assert_ne!(res.id, retained.id);
+        let id = crate::history::log_pending(
+            &wallet.address,
+            "USDC",
+            "0x8349b4eb8bc31b59ed21f7fcb83bb414d75c0f27",
+            "1",
+            HASH,
+            &res,
+        )
+        .unwrap();
+        assert_eq!(id, res.id);
+        let row = crate::history::read_account_history(0)
+            .into_iter()
+            .find(|e| e.id == id)
+            .unwrap();
+        assert!(crate::history::apply_confirmation(0, &row, Verdict::Reverted).unwrap());
+        FINANCE_GATE.set_seal_blocked(true);
+        let blocked = tick(&mut ScanCache::default()).await;
+        let deposits = crate::deposits::scan_once().await;
+        FINANCE_GATE.set_seal_blocked(false);
+        assert_eq!(blocked.unwrap(), 0);
+        assert_eq!(deposits.unwrap().added, 0);
+        assert_eq!(total(), retained.amount + res.amount);
+        if !background_first {
+            refund_reservation(&res).await;
+        }
+        assert_eq!(
+            tick(&mut ScanCache::default()).await.unwrap(),
+            usize::from(background_first)
+        );
+        refund_reservation(&res).await;
+        assert_eq!(total(), retained.amount);
+    }
+}
+
+#[tokio::test]
+async fn blocked_scan_does_not_poll_another_rpc() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let mut cache = ScanCache::default();
+    let mut budget = cache.budget(8453, "https://rpc.invalid");
+    let called = std::cell::Cell::new(false);
+    FINANCE_GATE.set_seal_blocked(true);
+    budget.policy_epoch = Some(FINANCE_GATE.policy_epoch());
+    let result = budget
+        .extra(async {
+            called.set(true);
+            Ok::<_, String>(())
+        })
+        .await;
+    FINANCE_GATE.set_seal_blocked(false);
+    assert!(matches!(result, Err(scan::RpcFailure::Paused)));
+    assert!(!called.get());
+}

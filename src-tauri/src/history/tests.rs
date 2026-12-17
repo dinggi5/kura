@@ -6,8 +6,7 @@ use super::pending::{
     PENDING_TTL_SECS,
 };
 use super::repeat::{
-    archive_covers_window, last_same_payment, recent_in_memory,
-    set_aside_recently,
+    archive_covers_window, last_same_payment, recent_in_memory, set_aside_recently,
 };
 use super::settle::{
     apply_settlement, apply_settlements_in as scan, confirm_at, settle_in_archive, ApplyResult,
@@ -100,10 +99,16 @@ fn durable_record_failures_say_where_the_row_is() {
     let hot = temp_hot("durable");
     record_at(&hot, entry("old"), 10).unwrap();
     next(Fail::NotWritten);
-    assert!(matches!(record_at_with(&hot, entry("a"), 10, true), Err(RecordError::NotWritten(_))));
+    assert!(matches!(
+        record_at_with(&hot, entry("a"), 10, true),
+        Err(RecordError::NotWritten(_))
+    ));
     assert_eq!(tags(&read_history_at(&hot)), ["old"]);
     next(Fail::NotDurable);
-    assert!(matches!(record_at_with(&hot, entry("b"), 10, true), Err(RecordError::InPlace(_))));
+    assert!(matches!(
+        record_at_with(&hot, entry("b"), 10, true),
+        Err(RecordError::InPlace(_))
+    ));
     assert_eq!(tags(&read_history_at(&hot)), ["b", "old"]);
     // 일반 쓰기는 durable 오류 주입을 소비하지 않는다.
     next(Fail::NotWritten);
@@ -152,7 +157,10 @@ fn pending_entry_is_finished_only_while_unknown() {
     let archive = crate::policy::history_archive_path(&hot);
     let arch = crate::policy::read_history_archive(&archive);
     let j2: Vec<_> = arch.iter().filter(|e| e.id == "j2").collect();
-    assert_eq!((j2.len(), j2[0].status.as_str(), j2[0].detail.as_str()), (1, "failed", "x"));
+    assert_eq!(
+        (j2.len(), j2[0].status.as_str(), j2[0].detail.as_str()),
+        (1, "failed", "x")
+    );
     assert_eq!(tags(&read_history_at(&hot)), ["newer"]);
     assert!(!finish_at(&hot, "j2", "sent", "y").unwrap());
     assert!(pending_settled_elsewhere(&hot, "j2"));
@@ -224,8 +232,7 @@ fn multi_evict_crash_does_not_duplicate() {
         let list: Vec<HistoryEntry> = ["4", "3", "2", "1", "0"].iter().map(|t| e(t)).collect();
         write_json(hot.clone(), &list).unwrap();
         let archive = crate::policy::history_archive_path(&hot);
-        let mut raw =
-            serde_json::to_string(&entry(&format!("f {}", "가".repeat(90_000)))).unwrap();
+        let mut raw = serde_json::to_string(&entry(&format!("f {}", "가".repeat(90_000)))).unwrap();
         raw.push_str(pad);
         raw.push('\n');
         for t in ["0", "1", "2"] {
@@ -319,16 +326,35 @@ fn archive_tail_must_cover_window() {
     };
     let now = 10_000;
     assert!(archive_covers_window(&[], true, now, 600));
-    assert!(!archive_covers_window(&[at(now - 100), at(now - 5)], false, now, 600));
+    assert!(!archive_covers_window(
+        &[at(now - 100), at(now - 5)],
+        false,
+        now,
+        600
+    ));
     assert!(!archive_covers_window(&[], false, now, 600));
-    assert!(!archive_covers_window(&[at(now - 600), at(now - 5)], false, now, 600));
-    assert!(archive_covers_window(&[at(now - 601), at(now - 5)], false, now, 600));
+    assert!(!archive_covers_window(
+        &[at(now - 600), at(now - 5)],
+        false,
+        now,
+        600
+    ));
+    assert!(archive_covers_window(
+        &[at(now - 601), at(now - 5)],
+        false,
+        now,
+        600
+    ));
 }
 
 // archive_tail_checked 가 파일 없음·읽기 실패·손상 줄·256KB 절단 첫 줄을 정확히 구분한다.
 #[test]
 fn archive_tail_checked_separates_missing_from_unreadable() {
-    let dir = std::env::temp_dir().join(format!("kura-archive-{}-{}", std::process::id(), now_secs()));
+    let dir = std::env::temp_dir().join(format!(
+        "kura-archive-{}-{}",
+        std::process::id(),
+        now_secs()
+    ));
     fs::create_dir_all(&dir).unwrap();
     let (v, whole) = archive_tail_checked(&dir.join("none.jsonl")).unwrap();
     assert!(v.is_empty() && whole);
@@ -341,7 +367,11 @@ fn archive_tail_checked_separates_missing_from_unreadable() {
         status: "sent".into(),
         ..Default::default()
     };
-    fs::write(&small, format!("{}\n", serde_json::to_string(&one).unwrap())).unwrap();
+    fs::write(
+        &small,
+        format!("{}\n", serde_json::to_string(&one).unwrap()),
+    )
+    .unwrap();
     let (v, whole) = archive_tail_checked(&small).unwrap();
     assert_eq!(v.len(), 1);
     assert!(whole);
@@ -393,13 +423,7 @@ fn same_payment_within_window() {
             "{s}"
         );
     }
-    for s in [
-        "blocked",
-        "failed",
-        "reverted",
-        "expired",
-        "received",
-    ] {
+    for s in ["blocked", "failed", "reverted", "expired", "received"] {
         assert_eq!(
             hit(&[rec(now - 5, s, "0xabc", "0.01")], "0.01"),
             None,
@@ -415,7 +439,10 @@ fn same_payment_within_window() {
         Some(600)
     );
     assert_eq!(hit(&[rec(now - 5, "sent", "0xabc", "0.02")], "0.01"), None);
-    assert_eq!(hit(&[rec(now - 5, "sent", "0xabc", "abc")], "0.01"), Some(5));
+    assert_eq!(
+        hit(&[rec(now - 5, "sent", "0xabc", "abc")], "0.01"),
+        Some(5)
+    );
     assert_eq!(hit(&[rec(now - 5, "sent", "0xabd", "0.01")], "0.01"), None);
     let mut eth = rec(now - 5, "sent", "0xabc", "0.01");
     eth.token = "ETH".into();
@@ -686,8 +713,10 @@ fn claimed_files(dir: &std::path::Path) -> Vec<PathBuf> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with(".x402_settlements.json.claimed."))
+            p.file_name().is_some_and(|n| {
+                n.to_string_lossy()
+                    .starts_with(".x402_settlements.json.claimed.")
+            })
         })
         .collect()
 }
@@ -860,7 +889,10 @@ fn repeat_single_read_handles_missing_loaded_and_unreadable() {
 
     assert!(corpus::read_disk(&hot, now, false).unwrap().is_empty());
     record_at(&hot, entry("loaded"), 10).unwrap();
-    assert_eq!(tags(&corpus::read_disk(&hot, now, false).unwrap()), ["loaded"]);
+    assert_eq!(
+        tags(&corpus::read_disk(&hot, now, false).unwrap()),
+        ["loaded"]
+    );
     fs::write(&hot, "[{ broken").unwrap();
     assert!(corpus::read_disk(&hot, now, false).is_err());
     let _ = fs::remove_dir_all(&dir);
@@ -1489,8 +1521,7 @@ mod ipc_guards {
         write_json(
             dir.0.join("wallet.enc"),
             &json!({
-                "version":3, "address":ROOT, "salt":"", "nonce":"", "ciphertext":"",
-                "accounts":[{"index":1, "address":SECOND}]
+                "version":3, "address":ROOT, "salt":"", "nonce":"", "ciphertext":""
             }),
         )
         .unwrap();
@@ -1678,7 +1709,15 @@ mod ipc_guards {
 
     #[test]
     fn full_archive_across_accounts_checks_membership_before_truncation() {
-        let (_dir, scope, mut req) = setup("pins");
+        let (dir, scope, mut req) = setup("pins");
+        write_json(
+            dir.0.join("wallet.enc"),
+            &json!({
+                "version":3, "address":ROOT, "salt":"", "nonce":"", "ciphertext":"",
+                "accounts":[{"index":1, "address":SECOND}]
+            }),
+        )
+        .unwrap();
         let hot = history_path_for(1).unwrap();
         let archive = policy::history_archive_path(&hot);
         let mut rows = Vec::new();
@@ -1763,6 +1802,7 @@ mod ipc_guards {
         let sender = "0x4444444444444444444444444444444444444444";
         let (origin, hash) = normalize_resource_url(URL).unwrap();
         let reservation = Reservation {
+            id: crate::history::new_record_id(),
             owner: scope.root_owner,
             chain_id: scope.chain_id,
             day: 1,

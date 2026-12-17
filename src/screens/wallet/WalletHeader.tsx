@@ -165,7 +165,7 @@ export function WalletHeader({
 
       {isWindow && pending && <ApprovalElsewhereBanner />}
       {locked && <LockBanner onUnlock={onToggleLock} />}
-      {!locked && (Number(session.auto_limit) > 0 || session.unlocked) && (
+      {!locked && (session.verification_required || Number(session.auto_limit) > 0 || session.unlocked) && (
         <SessionBar session={session} onUnlock={onOpenUnlock} onLock={onLockSession} />
       )}
       {!backedUp && <BackupNag onBackup={unlessSending(onOpenBackup)} />}

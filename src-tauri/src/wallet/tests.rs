@@ -626,16 +626,9 @@ async fn committed_wallet_survives_settings_write_failure() {
             "migrate" => migrate_wallet("pw".into()),
             _ => unreachable!(),
         };
-        // 봉인까지 검증할 수 없는 마이그레이션은 평문 원본을 유지한다.
-        assert_eq!(legacy_path().unwrap().exists(), command == "migrate");
+        assert!(!legacy_path().unwrap().exists());
         let (owner, _) = unlock_signer("pw").unwrap();
-        let address = if command == "migrate" {
-            assert!(result.is_err());
-            assert_eq!(read_encrypted().unwrap().address, ROOT);
-            ROOT.to_string()
-        } else {
-            result.unwrap().address
-        };
+        let address = result.unwrap().address;
         assert_eq!(owner, policy::WalletOwner::parse(&address).unwrap());
         assert_eq!(
             crate::seal::commands::seal_check().state,
@@ -705,8 +698,15 @@ fn same_seed_reimport_blocks_autopay_until_reset_is_saved() {
 
     assert!(settings::set_auto_check_update(true).is_err());
     assert!(!settings::read_settings().wallet_owner_matches(&owner));
-    let edit = settings::SettingsEdit { form, changed: vec![], base_chain_id: saved.chain_id };
-    assert_eq!(settings::save_settings_edit(edit, Some("pw".into())).unwrap_err(), "SEAL_BLOCKED");
+    let edit = settings::SettingsEdit {
+        form,
+        changed: vec![],
+        base_chain_id: saved.chain_id,
+    };
+    assert_eq!(
+        settings::save_settings_edit(edit, Some("pw".into())).unwrap_err(),
+        "SEAL_BLOCKED"
+    );
     let check = crate::seal::commands::seal_check();
     crate::seal::commands::seal_reset("pw".into(), check.digest.unwrap()).unwrap();
     let reset = settings::read_settings();
@@ -879,22 +879,40 @@ fn seal_rejects_invalid_wallet_versions_ids_and_unauthenticated_v4() {
 
 #[test]
 fn first_unlock_upgrades_legacy_before_activating_only_empty_policies() {
-    use crate::{session, seal::{commands::*, diff::SealState}, settings, store};
+    use crate::{
+        seal::{commands::*, diff::SealState},
+        session, settings, store,
+    };
     let _serial = crate::finance::TEST_GATE.blocking_lock();
     for (version, rights) in [(2, "none"), (3, "limit"), (3, "trusted"), (3, "unassigned")] {
         let dir = store::test_dir::use_temp("legacy-session");
         let w = encrypt_with(HARDHAT, ROOT, "pw", version, 32, 1, 1).unwrap();
         write_encrypted(&w).unwrap();
-        let mut s = settings::Settings { wallet_owner: Some(ROOT.into()), ..Default::default() }.hydrated();
+        let mut s = settings::Settings {
+            wallet_owner: Some(ROOT.into()),
+            ..Default::default()
+        }
+        .hydrated();
         if rights == "limit" {
-            s.limits_by_chain.get_mut("84532").unwrap().auto_approve_usdc = "2".into();
+            s.limits_by_chain
+                .get_mut("84532")
+                .unwrap()
+                .auto_approve_usdc = "2".into();
         }
         if rights == "unassigned" {
-            fs::write(dir.0.join("trusted.json"), r#"["0x1234567890123456789012345678901234567890"]"#).unwrap();
+            fs::write(
+                dir.0.join("trusted.json"),
+                r#"["0x1234567890123456789012345678901234567890"]"#,
+            )
+            .unwrap();
         }
         if rights == "trusted" {
-            crate::trusted::trust_addr_for_owner(84532, &identity::current_root_owner().unwrap(),
-                "0x1234567890123456789012345678901234567890").unwrap();
+            crate::trusted::trust_addr_for_owner(
+                84532,
+                &identity::current_root_owner().unwrap(),
+                "0x1234567890123456789012345678901234567890",
+            )
+            .unwrap();
         }
         settings::save_settings(&s).unwrap();
         assert_eq!(seal_check().state, SealState::Uninitialized);
@@ -918,4 +936,64 @@ fn first_unlock_upgrades_legacy_before_activating_only_empty_policies() {
         }
         session::clear();
     }
+}
+
+#[test]
+fn authenticated_accounts_repair_tampering_without_signing_foreign_addresses() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let _dir = crate::store::test_dir::use_temp("wallet-auth");
+    let root = fixture_wallet();
+    assert!(root.accounts_sig.is_some());
+    let status = add_account("pw".into()).unwrap();
+    assert!(status.accounts_verified);
+    let genuine = status.address.unwrap();
+    let mut wallet = read_encrypted().unwrap();
+    let sig = wallet.accounts_sig.clone().unwrap();
+    assert_eq!(sig.len(), 132);
+    assert_eq!(sig, sig.to_ascii_lowercase());
+    rename_account(1, "Savings".into()).unwrap();
+    switch_account(0).unwrap();
+    assert_eq!(read_encrypted().unwrap().accounts_sig.as_ref(), Some(&sig));
+    wallet.accounts[1].address = "0x1111111111111111111111111111111111111111".into();
+    write_encrypted(&wallet).unwrap();
+    assert!(!get_wallet_status().unwrap().accounts_verified);
+    assert!(verify_wallet_accounts("wrong".into()).is_err());
+    let fixed = verify_wallet_accounts("pw".into()).unwrap();
+    assert_eq!(fixed.address.as_ref(), Some(&genuine));
+    assert!(fixed.accounts_verified);
+    wallet.accounts_sig = None;
+    write_encrypted(&wallet).unwrap();
+    assert!(!get_wallet_status().unwrap().accounts_verified);
+    let added = add_account("pw".into()).unwrap();
+    assert!(added.accounts_verified);
+    assert_eq!(added.accounts[1].address, genuine);
+}
+
+#[test]
+fn migration_resumes_only_when_both_mnemonics_match_and_preserves_existing_seal() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let dir = crate::store::test_dir::use_temp("wallet-resume");
+    fixture_wallet();
+    let path = legacy_path().unwrap();
+    let seal = || fs::read(dir.0.join("seal.json")).unwrap();
+    let before = seal();
+    let legacy = |phrase: &str| {
+        fs::write(
+            &path,
+            serde_json::json!({"mnemonic":phrase, "address":derive_address(phrase).unwrap()})
+                .to_string(),
+        )
+        .unwrap();
+        assert!(get_wallet_status().unwrap().migration_pending);
+    };
+    legacy("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about");
+    assert!(migrate_wallet("pw".into()).is_err());
+    assert!(path.exists());
+    legacy(HARDHAT);
+    assert!(migrate_wallet("other".into()).is_err());
+    assert!(path.exists());
+    migrate_wallet("pw".into()).unwrap();
+    assert!(!path.exists());
+    assert!(!get_wallet_status().unwrap().migration_pending);
+    assert_eq!(seal(), before);
 }

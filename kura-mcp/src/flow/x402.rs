@@ -21,6 +21,7 @@ pub async fn run_x402(
     let super::probe::ProbeResult {
         response: resp,
         hops,
+        pin_peer,
     } = super::probe::probe(url.trim(), request, owner.as_deref()).await?;
     let http_status = resp.status().as_u16();
     if http_status != 402 {
@@ -112,12 +113,8 @@ pub async fn run_x402(
             None
         }
         // 서버 주장 `resource`가 아닌 실제 결제 대상 `final_url`과 대조한다.
-        Some(id) => match super::lookup_agent(id).await {
-            Ok(rec) => Some(erc8004::trust_from(
-                &rec,
-                req.pay_to.trim(),
-                final_url.as_str(),
-            )),
+        Some(id) => match super::check_agent(id, req.pay_to.trim(), final_url.as_str()).await {
+            Ok(trust) => Some(trust),
             Err(e) => {
                 agent_note = e;
                 None
@@ -192,7 +189,7 @@ pub async fn run_x402(
     // 프로토콜 버전에 맞는 제출 헤더(V2: PAYMENT-SIGNATURE, V1: X-PAYMENT)를 조립한다.
     x402::verify_authorization(&req, &payment, &claimed.from, &picked)?;
     let sub = required.build_submission(&req, &payment)?;
-    let pin = if hops.len() > 1 {
+    let pin = if pin_peer {
         Some(final_url.host_str().zip(peer).ok_or(ts!(
             "결제 서버 주소를 확인하지 못했어요.",
             "Could not verify the payment server address."

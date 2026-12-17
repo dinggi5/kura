@@ -1,8 +1,9 @@
 // 암호문 인증이 끝난 뒤에만 지갑 인스턴스와 서명자를 함께 전달한다.
 use super::{crypto, identity, EncryptedWallet};
 use crate::{i18n::ts, policy::WalletOwner};
-use alloy::primitives::{hex, keccak256};
+use alloy::primitives::{hex, keccak256, Signature};
 use alloy::signers::local::PrivateKeySigner;
+use alloy::signers::SignerSync;
 use zeroize::Zeroizing;
 
 pub(crate) const WALLET_VERSION_SEALED: u8 = 4;
@@ -120,6 +121,65 @@ impl EncryptedWallet {
             }
         }
         found
+    }
+
+    fn accounts_message(&self, owner: &WalletOwner) -> Result<Vec<u8>, String> {
+        let entries = self
+            .accounts()
+            .into_iter()
+            .map(|a| Ok((a.index, WalletOwner::parse(&a.address)?.as_bytes20())))
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(kura_shared::wallet_accounts_sign_message(
+            owner,
+            &self.protection()?.id()?,
+            &entries,
+        ))
+    }
+
+    pub(crate) fn accounts_verified(&self) -> bool {
+        if self.accounts.iter().all(|a| a.index == 0) {
+            return true;
+        }
+        let verify = || -> Option<bool> {
+            let owner = identity::root_owner_from_encrypted(self).ok()?;
+            let raw = self.accounts_sig.as_ref()?;
+            let bytes = hex::decode_to_array::<_, 65>(raw).ok()?;
+            if !matches!(bytes[64], 27 | 28) || *raw != hex::encode_prefixed(bytes) {
+                return None;
+            }
+            let sig = Signature::from_raw(&bytes).ok()?;
+            let message = self.accounts_message(&owner).ok()?;
+            Some(
+                sig.normalize_s().is_none()
+                    && sig.recover_address_from_msg(message).ok()?.into_array()
+                        == owner.as_bytes20(),
+            )
+        };
+        verify() == Some(true)
+    }
+
+    // 디스크의 주소를 그대로 재서명하면 기존 변조까지 인증하게 된다.
+    pub(super) fn derive_and_sign_accounts(&mut self, phrase: &str) -> Result<(), String> {
+        let root = crypto::signer_from_phrase(phrase)?;
+        let owner = identity::root_owner_from_encrypted(self)?;
+        if root.address().into_array() != owner.as_bytes20() {
+            return Err(damaged());
+        }
+        self.accounts.sort_by_key(|a| a.index);
+        self.accounts.dedup_by_key(|a| a.index);
+        for account in &mut self.accounts {
+            account.address = match account.index {
+                0 => root.address(),
+                1..=0x7fff_ffff => crypto::signer_for_account(phrase, account.index)?.address(),
+                _ => return Err(damaged()),
+            }
+            .to_string();
+        }
+        let sig = root
+            .sign_message_sync(&self.accounts_message(&owner)?)
+            .map_err(|_| damaged())?;
+        self.accounts_sig = Some(hex::encode_prefixed(sig.as_bytes()));
+        Ok(())
     }
 
     pub(crate) fn signers(&self, phrase: &str, account: u32) -> Result<VerifiedSigners, String> {
