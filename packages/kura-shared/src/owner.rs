@@ -32,6 +32,27 @@ impl WalletOwner {
     }
 }
 
+/// 보조 계정 목록 인증용 결정적 서명 메시지 바이트를 구성한다.
+/// 라벨·활성 인덱스는 제외하고 `(wallet_id, owner, [(index, addr20)...])`만 고정 길이로 결합한다.
+pub fn wallet_accounts_sign_message(
+    owner: &WalletOwner,
+    wallet_id: &[u8; 16],
+    accounts: &[(u32, [u8; 20])],
+) -> Vec<u8> {
+    let mut sorted = accounts.to_vec();
+    sorted.sort_by_key(|(idx, _)| *idx);
+    let mut out = Vec::with_capacity(24 + 20 + 16 + 4 + sorted.len() * 24);
+    out.extend_from_slice(b"Kura/wallet-accounts/v1\0");
+    out.extend_from_slice(&owner.as_bytes20());
+    out.extend_from_slice(wallet_id);
+    out.extend_from_slice(&(sorted.len() as u32).to_be_bytes());
+    for (idx, addr) in sorted {
+        out.extend_from_slice(&idx.to_be_bytes());
+        out.extend_from_slice(&addr);
+    }
+    out
+}
+
 impl fmt::Display for WalletOwner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
