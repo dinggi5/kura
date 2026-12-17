@@ -571,6 +571,10 @@ fn open_session_cannot_sign_relaxations_on_either_chain() {
         ..base.clone()
     });
     check(Settings {
+        agent_lookup: false,
+        ..base.clone()
+    });
+    check(Settings {
         chain_id: *CHAINS.iter().find(|&&id| id != base.chain_id).unwrap(),
         ..base.clone()
     });
@@ -619,4 +623,88 @@ fn reset_preserves_the_oversized_trust_file_before_replacing_it() {
         .unwrap();
     assert_eq!(backup.metadata().unwrap().len(), size);
     assert!(path.metadata().unwrap().len() < size);
+}
+
+#[test]
+fn disabling_agent_lookup_requires_password_and_clears_session() {
+    use crate::settings::{get_settings, set_settings};
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let _dir = test_dir::use_temp("seal-agent-lookup");
+    wallet::fixture_wallet();
+    let mut base = get_settings();
+    base.agent_lookup = true;
+    set_settings(base, Some("pw".into())).unwrap();
+    crate::session::unlock_for_test().unwrap();
+    let epoch = finance::FINANCE_GATE.session_epoch();
+    let mut disabled = get_settings();
+    disabled.agent_lookup = false;
+    assert_eq!(set_settings(disabled.clone(), None).unwrap_err(), NEEDS_UNLOCK);
+    assert!(crate::session::is_live(epoch));
+    set_settings(disabled, Some("pw".into())).unwrap();
+    assert!(!crate::session::is_live(epoch));
+    assert!(!get_settings().agent_lookup);
+    // 다시 켜는 변경(강화)은 열린 세션만으로 서명할 수 있다.
+    crate::session::unlock_for_test().unwrap();
+    let mut enabled = get_settings();
+    enabled.agent_lookup = true;
+    set_settings(enabled, None).unwrap();
+    assert!(get_settings().agent_lookup);
+}
+
+#[test]
+fn reset_chain_id_prefers_verified_seal_then_valid_settings_then_default() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-reset-chain");
+    wallet::fixture_wallet();
+    // 검증된 봉인은 Base Sepolia인데 손상된 settings.json이 메인넷을 가리켜도 봉인 체인을 우선한다.
+    fs::write(
+        dir.0.join("settings.json"),
+        serde_json::json!({"chain_id": crate::policy::BASE_MAINNET_ID, "single_usdc": "-1"})
+            .to_string(),
+    )
+    .unwrap();
+    let check = seal_check();
+    assert_eq!(check.reset_chain_id, crate::policy::BASE_SEPOLIA_ID);
+    assert_eq!(
+        seal_reset("pw".into(), check.digest.unwrap())
+            .unwrap()
+            .state,
+        SealState::Ok
+    );
+    assert_eq!(
+        crate::settings::read_settings().chain_id,
+        crate::policy::BASE_SEPOLIA_ID
+    );
+
+    // 검증된 봉인이 메인넷으로 변경된 뒤 settings.json을 Sepolia로 변조해도 reset_chain_id는 메인넷이다.
+    let mut main = crate::settings::get_settings();
+    main.chain_id = crate::policy::BASE_MAINNET_ID;
+    crate::settings::set_settings(main.clone(), Some("pw".into())).unwrap();
+    fs::write(
+        dir.0.join("settings.json"),
+        serde_json::json!({"chain_id": crate::policy::BASE_SEPOLIA_ID, "broken": true}).to_string(),
+    )
+    .unwrap();
+    let check = seal_check();
+    assert_eq!(check.reset_chain_id, crate::policy::BASE_MAINNET_ID);
+    seal_reset("pw".into(), check.digest.unwrap()).unwrap();
+    assert_eq!(
+        crate::settings::read_settings().chain_id,
+        crate::policy::BASE_MAINNET_ID
+    );
+
+    // 봉인이 사라진 상태에서 현재 설정이 유효하면 현재 설정의 체인을 유지한다.
+    fs::remove_file(dir.0.join("seal.json")).unwrap();
+    let check = seal_check();
+    assert_eq!(check.reset_chain_id, crate::policy::BASE_MAINNET_ID);
+
+    // 봉인도 없고 설정도 손상됐으면 기본 체인(Base Sepolia)으로 떨어진다.
+    fs::write(
+        dir.0.join("settings.json"),
+        serde_json::json!({"chain_id": crate::policy::BASE_MAINNET_ID, "single_usdc": "-1"})
+            .to_string(),
+    )
+    .unwrap();
+    let check = seal_check();
+    assert_eq!(check.reset_chain_id, crate::policy::BASE_SEPOLIA_ID);
 }

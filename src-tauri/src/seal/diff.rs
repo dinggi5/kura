@@ -42,6 +42,7 @@ pub(crate) struct SealCheck {
     pub can_restore: bool,
     pub can_accept: bool,
     pub can_reset: bool,
+    pub reset_chain_id: u64,
 }
 
 impl SealCheck {
@@ -55,8 +56,70 @@ impl SealCheck {
             can_restore: false,
             can_accept: false,
             can_reset: false,
+            reset_chain_id: crate::policy::BASE_SEPOLIA_ID,
         }
     }
+}
+
+pub(super) fn reset_chain_id(record: Option<&SealV1>, current: Option<&Current>) -> u64 {
+    record
+        .map(|r| r.snapshot.settings.chain_id)
+        .or_else(|| current.map(|c| c.snapshot.settings.chain_id))
+        .filter(|id| CHAINS.contains(id))
+        .unwrap_or(crate::policy::BASE_SEPOLIA_ID)
+}
+
+pub(crate) fn accounts_seal_verified(wallet: &EncryptedWallet) -> bool {
+    if crate::finance::FINANCE_GATE.seal_blocked() {
+        return false;
+    }
+    let _guard = storage::guard();
+    let Ok(owner) = wallet::identity::root_owner_from_encrypted(wallet) else {
+        return false;
+    };
+    let Ok(protection) = wallet.protection() else {
+        return false;
+    };
+    let id = protection.id().ok();
+    if storage::has_other_authenticated_wallet(id.map(|id| (&owner, id))).unwrap_or(true) {
+        return false;
+    }
+    let Ok(disk) = Disk::read() else {
+        return false;
+    };
+    let files = disk.files();
+    if disk.agents
+        || files
+            .iter()
+            .any(|f| matches!(f, FileData::Unreadable | FileData::Oversize(_)))
+    {
+        return false;
+    }
+    let Ok(current) = disk.current(&owner, protection == WalletProtection::Legacy) else {
+        return false;
+    };
+    let Some(id) = id else {
+        return matches!(disk.seal, FileData::Missing);
+    };
+    if files.iter().any(|f| matches!(f, FileData::Missing)) {
+        return false;
+    }
+    let Ok(bytes) = disk.seal.bytes() else {
+        return false;
+    };
+    let Ok(record) = SealV1::decode(bytes) else {
+        return false;
+    };
+    if record.verify(&owner, id).is_err() || record.owner != owner || record.wallet_id.0 != id {
+        return false;
+    }
+    if storage::is_rollback_readonly(&record).unwrap_or(true) {
+        return false;
+    }
+    let Ok(runtime) = storage::status(&owner, id, wallet.fingerprint()) else {
+        return false;
+    };
+    matches!(runtime, SealState::Ok | SealState::Unverified) && current.snapshot == record.snapshot
 }
 
 pub(super) struct Review {
@@ -129,6 +192,8 @@ impl Review {
             } else {
                 runtime
             }
+        } else if !matches!(disk.seal, FileData::Missing) {
+            SealState::Invalid
         } else {
             SealState::Uninitialized
         };
@@ -137,6 +202,7 @@ impl Review {
                 storage::block(&owner, id, state);
             }
         }
+        let reset_chain = reset_chain_id(record.as_ref(), current.as_ref());
         // 손상 파일도 검토 중 교체되면 재확인한다. 원문과 RPC는 반환하지 않는다.
         let digest = json_hash((
             &owner,
@@ -147,6 +213,7 @@ impl Review {
             snapshot,
             files.map(FileData::evidence),
             disk.agents,
+            reset_chain,
         ));
         let check = SealCheck {
             state,
@@ -160,6 +227,7 @@ impl Review {
                 && disk.can_write_trusted()
                 && !matches!(state, SealState::Unreadable),
             can_accept: current.is_some() && !matches!(state, SealState::Unreadable),
+            reset_chain_id: reset_chain,
         };
         Ok(Self {
             wallet,

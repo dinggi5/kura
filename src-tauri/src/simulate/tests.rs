@@ -303,6 +303,7 @@ fn draft() -> AuthorizationPrecheck {
 
 #[tokio::test]
 async fn eth_and_usdc_project_checked_deltas_and_l1_l2_fees() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let server = fixture(|_| None).await;
     let p = serde_json::to_value(eth(&server.url).await.unwrap()).unwrap();
     assert_eq!(p["status"], "ok");
@@ -336,6 +337,7 @@ async fn eth_and_usdc_project_checked_deltas_and_l1_l2_fees() {
 
 #[tokio::test]
 async fn payment_validation_and_exact_fee_ceiling() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     for (to, amount) in [
         (Address::ZERO, U256::ONE),
         (FROM, U256::ONE),
@@ -410,6 +412,7 @@ fn overflow_or_inconsistent_fee_is_never_wrapped() {
 
 #[tokio::test]
 async fn oracle_revert_bad_abi_and_overflow_block_only_code_free_mock_uses_zero() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     for (mode, code) in [(0, "L1_FEE"), (1, "L1_FEE"), (2, "OVERFLOW")] {
         let f = fixture(move |r| {
             data(r).starts_with("0x49948e0e").then(|| match mode {
@@ -437,6 +440,7 @@ async fn oracle_revert_bad_abi_and_overflow_block_only_code_free_mock_uses_zero(
 
 #[tokio::test]
 async fn contracts_reverts_and_unverifiable_retained_eth_block() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     for revert in [true, false] {
         let server = fixture(move |r| {
             if r["method"] == "eth_getCode" && r["params"][0] == json!(TO) {
@@ -459,6 +463,7 @@ async fn contracts_reverts_and_unverifiable_retained_eth_block() {
 
 #[tokio::test]
 async fn both_usdc_paths_reject_missing_code_restrictions_and_invalid_returns() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     for (selector, output, expected) in [
         ("0x5c975abb", word(U256::ONE), "PAUSED"),
         ("0x5c975abb", word(U256::from(2)), "ABI_BOOL"),
@@ -505,6 +510,7 @@ async fn both_usdc_paths_reject_missing_code_restrictions_and_invalid_returns() 
 
 #[tokio::test]
 async fn x402_rejects_delegation_wrong_domain_and_used_or_malformed_nonce() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = fixture(|r| {
         (r["method"] == "eth_getCode" && r["params"][0] == json!(FROM))
             .then(|| Reply::Ok(json!("0xef0100")))
@@ -545,6 +551,7 @@ async fn x402_rejects_delegation_wrong_domain_and_used_or_malformed_nonce() {
 
 #[tokio::test]
 async fn presign_enforces_strict_time_boundaries_and_clock_skew() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = fixture(|_| None).await;
     for (after, before, now, ok) in [
         (*BLOCK_TIME, *BLOCK_TIME + 600, *BLOCK_TIME, false),
@@ -573,6 +580,7 @@ async fn presign_enforces_strict_time_boundaries_and_clock_skew() {
 
 #[tokio::test]
 async fn rpc_only_sees_pinned_reads_and_unsigned_proxy_calls() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let log = Arc::new(Mutex::new(vec![]));
     let requests = log.clone();
     let f = fixture(move |r| {
@@ -636,6 +644,7 @@ async fn rpc_only_sees_pinned_reads_and_unsigned_proxy_calls() {
 
 #[tokio::test]
 async fn state_is_reloaded_on_reorg_and_stops_after_second_mismatch() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     use std::sync::atomic::{AtomicU64, Ordering};
     for twice in [false, true] {
         let attempts = Arc::new(AtomicU64::new(0));
@@ -676,6 +685,7 @@ async fn state_is_reloaded_on_reorg_and_stops_after_second_mismatch() {
 
 #[tokio::test]
 async fn different_chain_rate_limit_and_malformed_responses_block() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = serve(|_| Reply::Ok(json!("0x1"))).await;
     for err in [eth(&f.url).await, usdc(&f.url).await, x402(&f.url).await] {
         assert_eq!(err.unwrap_err(), SimError::failed("CHAIN_ID"));
@@ -699,12 +709,14 @@ async fn different_chain_rate_limit_and_malformed_responses_block() {
 
 #[tokio::test]
 async fn individual_call_times_out() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = serve(|_| Reply::Delay(Duration::from_secs(8), Value::Null)).await;
     assert_eq!(eth(&f.url).await.unwrap_err().code, "TIMEOUT");
 }
 
 #[tokio::test]
 async fn total_timeout_covers_multiple_successful_calls() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = serve(|r| {
         let Reply::Ok(v) = normal(r, BASE_SEPOLIA) else {
             unreachable!()
@@ -811,6 +823,7 @@ fn same_id_does_not_bind_a_changed_request() {
 
 #[tokio::test]
 async fn preview_rejects_unknown_kind_and_non_usdc_authorizations() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = fixture(|_| None).await;
     let to = TO.to_string();
     let check =
@@ -826,6 +839,7 @@ async fn preview_rejects_unknown_kind_and_non_usdc_authorizations() {
 
 #[tokio::test]
 async fn invalid_rpc_fields_and_unavailable_estimates_block() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     for mode in 0..5 {
         let f = fixture(move |r| {
             let method = r["method"].as_str()?;
@@ -850,6 +864,7 @@ async fn invalid_rpc_fields_and_unavailable_estimates_block() {
 
 #[tokio::test]
 async fn stale_or_future_blocks_are_unavailable_for_both_transfers() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     for timestamp in [now_secs() - 121, now_secs() + 600] {
         let server = fixture(move |r| {
             (r["method"] == "eth_getBlockByNumber").then(|| {
@@ -863,4 +878,38 @@ async fn stale_or_future_blocks_are_unavailable_for_both_transfers() {
             assert_eq!(result.unwrap_err(), SimError::unavailable("STALE_BLOCK"));
         }
     }
+}
+
+#[tokio::test]
+async fn seal_blocked_stops_simulation_rpc_before_and_during_calls() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let server = fixture(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        None
+    })
+    .await;
+    crate::finance::FINANCE_GATE.set_seal_blocked(true);
+    let err = eth(&server.url).await.unwrap_err();
+    crate::finance::FINANCE_GATE.set_seal_blocked(false);
+    assert_eq!(err, SimError::unavailable(crate::seal::gate::BLOCKED));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    // 시뮬레이션 도중 봉인이 차단되면 이후 RPC 요청을 즉시 중단한다.
+    let mid_calls = Arc::new(AtomicUsize::new(0));
+    let seen = mid_calls.clone();
+    let mid_server = fixture(move |r| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        if r["method"] == "eth_getBlockByNumber" {
+            crate::finance::FINANCE_GATE.set_seal_blocked(true);
+        }
+        None
+    })
+    .await;
+    let mid_err = eth(&mid_server.url).await.unwrap_err();
+    crate::finance::FINANCE_GATE.set_seal_blocked(false);
+    assert_eq!(mid_err, SimError::unavailable(crate::seal::gate::BLOCKED));
+    assert_eq!(mid_calls.load(Ordering::SeqCst), 2);
 }

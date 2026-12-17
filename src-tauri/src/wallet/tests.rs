@@ -997,3 +997,59 @@ fn migration_resumes_only_when_both_mnemonics_match_and_preserves_existing_seal(
     assert!(!get_wallet_status().unwrap().migration_pending);
     assert_eq!(seal(), before);
 }
+
+#[test]
+fn wallet_status_clears_accounts_verified_when_seal_is_blocked_or_mismatched() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let dir = crate::store::test_dir::use_temp("wallet-seal-status");
+    fixture_wallet();
+    assert!(get_wallet_status().unwrap().accounts_verified);
+
+    // 다른 시드의 v4 지갑과 자체 accounts_sig로 교체해도 기존 봉인과 어긋나면 미검증으로 본다.
+    let attacker_phrase =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    let attacker_addr = derive_address(attacker_phrase).unwrap();
+    let attacker_wallet = encrypt_wallet(attacker_phrase, &attacker_addr, "pw").unwrap();
+    write_encrypted(&attacker_wallet).unwrap();
+    assert!(!get_wallet_status().unwrap().accounts_verified);
+    assert!(crate::seal::commands::seal_check().blocked);
+    assert!(crate::finance::FINANCE_GATE.seal_blocked());
+
+    // 봉인 파일이 삭제된 상태에서도 accounts_verified는 false여야 한다.
+    crate::finance::FINANCE_GATE.set_seal_blocked(false);
+    fs::remove_file(dir.0.join("seal.json")).unwrap();
+    assert!(!get_wallet_status().unwrap().accounts_verified);
+}
+
+#[test]
+fn verify_wallet_accounts_normalizes_invalid_active_and_repairs_from_account_zero() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let _dir = crate::store::test_dir::use_temp("wallet-active-repair");
+    fixture_wallet();
+    let added = add_account("pw".into()).unwrap();
+    let genuine_secondary = added.address.unwrap();
+    switch_account(0).unwrap();
+
+    // 0번 계정이 활성인 상태에서 보조 계정이 변조돼도 verify_wallet_accounts로 복구할 수 있다.
+    let mut w = read_encrypted().unwrap();
+    assert_eq!(w.active, 0);
+    w.accounts[1].address = "0x1111111111111111111111111111111111111111".into();
+    write_encrypted(&w).unwrap();
+    let status = get_wallet_status().unwrap();
+    assert_eq!(status.active, 0);
+    assert!(!status.accounts_verified);
+    let repaired = verify_wallet_accounts("pw".into()).unwrap();
+    assert_eq!(repaired.active, 0);
+    assert!(repaired.accounts_verified);
+    assert_eq!(repaired.accounts[1].address, genuine_secondary);
+
+    // 존재하지 않는 active 인덱스도 미검증으로 감지하고 0으로 정규화·저장한다.
+    let mut bad_active = read_encrypted().unwrap();
+    bad_active.active = 99;
+    write_encrypted(&bad_active).unwrap();
+    assert!(!get_wallet_status().unwrap().accounts_verified);
+    let fixed = verify_wallet_accounts("pw".into()).unwrap();
+    assert_eq!(fixed.active, 0);
+    assert!(fixed.accounts_verified);
+    assert_eq!(read_encrypted().unwrap().active, 0);
+}

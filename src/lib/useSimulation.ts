@@ -5,7 +5,9 @@ import { useReviewQuery } from "./useReviewQuery";
 export type SendIntent = {
   token: "USDC" | "ETH"; to: string; amount: string; chainId: number; account: number;
 };
-type PreviewInput = { id: string; requestDigest: string } | SendIntent;
+type PreviewInput =
+  | { id: string; requestDigest: string }
+  | (SendIntent & { addressReviewId: string });
 
 export function simulationExpired(preview: SimulationPreview) {
   const age = Date.now() - preview.checkedAt * 1000;

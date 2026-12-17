@@ -1,6 +1,8 @@
+import { useEffect, useRef } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { formatBaseUnits } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { isSealBlocked } from "@/lib/seal";
 import type { BalanceChange, SimulationPreview as Preview } from "@/lib/types";
 
 const permanentErrors = new Set([
@@ -62,25 +64,52 @@ function Changes({ preview, x402 }: { preview: Preview; x402: boolean }) {
 }
 
 export function SimulationPreview({
-  simulation, loading, simExpired, refresh, x402 = false, disabled,
+  simulation, loading, simExpired, error, refresh, onReviewChanged, onSealBlocked, x402 = false, disabled,
 }: {
   simulation?: Preview;
   loading: boolean;
   simExpired: boolean;
+  error?: string | null;
   refresh: () => void;
+  onReviewChanged?: () => void;
+  onSealBlocked?: () => void;
   x402?: boolean;
   disabled?: boolean;
 }) {
+  const sealBlocked = !!error && isSealBlocked(error);
+  const reviewChanged = !!error && (error.includes("REVIEW_CHANGED") || error.includes("FEE_EXCEEDED"));
+  const sealRef = useRef(onSealBlocked);
+  sealRef.current = onSealBlocked;
+  const notifiedSeal = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sealBlocked || !error) {
+      notifiedSeal.current = null;
+      return;
+    }
+    if (notifiedSeal.current === error) return;
+    notifiedSeal.current = error;
+    sealRef.current?.();
+  }, [sealBlocked, error]);
+
   const status = simulation?.status;
-  const canRetry = simExpired || (status === "unavailable" && !permanentErrors.has(simulation?.errorCode ?? ""));
+  const canRetry = error
+    ? !sealBlocked
+    : simExpired || (status === "unavailable" && !permanentErrors.has(simulation?.errorCode ?? ""));
   const fallback = status === "failed"
     ? t("거래를 실행할 수 없어요.", "This transaction would fail.")
     : status === "mismatch"
       ? t("예상한 금액과 실제 잔액 변화가 달라요.", "The balance changes differ from the expected amount.")
       : t("거래를 확인하지 못했어요.", "Couldn't verify the transaction.");
-  const message = simExpired
-    ? t("미리보기가 만료됐어요. 잔액과 수수료를 다시 확인하세요.", "Preview expired. Check the balance and fee again.")
-    : simulation?.detail || fallback;
+  const message = sealBlocked
+    ? t("설정 보호를 먼저 확인해야 거래를 미리 볼 수 있어요.", "Review settings protection first to preview this transaction.")
+    : reviewChanged
+      ? t("거래 정보나 주소 확인 결과가 바뀌었어요. 다시 확인하세요.", "Transaction or address details changed. Check again.")
+      : error
+        ? t("미리보기를 불러오지 못했어요. 다시 확인하세요.", "Couldn't load the preview. Check again.")
+        : simExpired
+          ? t("미리보기가 만료됐어요. 잔액과 수수료를 다시 확인하세요.", "Preview expired. Check the balance and fee again.")
+          : simulation?.detail || fallback;
+  const retryAction = reviewChanged && onReviewChanged ? onReviewChanged : refresh;
   return (
     <section aria-live="polite" className="space-y-2.5 rounded-[var(--radius-card)] bg-surface px-4 py-3.5 text-sm">
       {loading ? (
@@ -88,13 +117,19 @@ export function SimulationPreview({
           <Loader2 size={14} className="animate-spin" />
           {t("잔액 변화를 확인하고 있어요.", "Checking balance changes…")}
         </p>
-      ) : simulation && status === "ok" && !simExpired ? (
+      ) : !error && simulation && status === "ok" && !simExpired ? (
         <Changes preview={simulation} x402={x402} />
       ) : (
         <>
           <p className="break-words text-danger">{message}</p>
+          {sealBlocked && onSealBlocked && (
+            <button type="button" disabled={disabled} onClick={onSealBlocked}
+              className="inline-flex items-center gap-1.5 font-medium text-ink-900 underline">
+              {t("설정 보호 확인", "Review settings protection")}
+            </button>
+          )}
           {canRetry && (
-            <button type="button" disabled={disabled} onClick={refresh}
+            <button type="button" disabled={disabled} onClick={retryAction}
               className="inline-flex items-center gap-1.5 font-medium text-ink-900">
               <RefreshCw size={13} />{t("다시 확인", "Check again")}
             </button>

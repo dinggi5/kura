@@ -47,12 +47,15 @@ export function useApprovalData(request: PaymentRequest, enabled: boolean) {
     reset();
     setChanged(changed);
     review.refresh();
+    preview.refresh();
   }
 
   // 요청이 없어지거나 계속 바뀔 때 무한 재조회를 막는다.
   const retried = useRef(false);
   useEffect(() => {
-    if (!review.error?.includes("REVIEW_CHANGED") && !preview.error?.includes("REVIEW_CHANGED")) return;
+    const err = review.error ?? preview.error;
+    if (!err || (!err.includes("REVIEW_CHANGED") && !err.includes("FEE_EXCEEDED"))) return;
+    reset();
     if (retried.current) return;
     retried.current = true;
     refreshReview();
@@ -60,7 +63,7 @@ export function useApprovalData(request: PaymentRequest, enabled: boolean) {
 
   return {
     password, setPassword, addrConfirmed, setAddrConfirmed, needsAddrConfirm, matches, unreadable,
-    riskReady, riskFailed, report, risks, changed, refreshReview,
+    riskReady, riskFailed, riskError: review.error, report, risks, changed, refreshReview,
     preview: {
       ...preview,
       refresh: () => {

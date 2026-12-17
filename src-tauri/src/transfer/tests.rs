@@ -47,12 +47,30 @@ fn send_errors_split_rejected_from_unknown() {
     };
     assert_eq!(
         classify_send_error(&resp("nonce too low")),
-        SendFault::Rejected
+        SendFault::Unknown
     );
     assert_eq!(
         classify_send_error(&resp("insufficient funds for gas * price + value")),
         SendFault::Rejected
     );
+    // 거절 접두사 뒤에 모호한 중계·네트워크 문구가 섞이면 Unknown으로 분류한다.
+    for m in [
+        "execution reverted: upstream timeout",
+        "execution reverted: request timed out",
+        "insufficient funds: connection reset by peer",
+        "execution reverted: unexpected eof",
+        "execution reverted: broken pipe",
+        "execution reverted: 502 bad gateway",
+        "execution reverted: 503 service unavailable",
+        "execution reverted: 504 gateway timeout",
+        "execution reverted: rate limit exceeded",
+        "execution reverted: 429 too many requests",
+        "execution reverted: already known",
+        "execution reverted: known transaction",
+        "nonce too low: next nonce 5, tx nonce 4",
+    ] {
+        assert_eq!(classify_send_error(&resp(m)), SendFault::Unknown, "{m}");
+    }
     // 중계 타임아웃·내부 오류·408 -> Unknown.
     for m in [
         "request timed out",
@@ -168,6 +186,7 @@ fn assert_same_raw(f: &FakeRpc, hash: &str, sends: usize) {
 
 #[tokio::test]
 async fn ambiguous_resubmission_keeps_the_local_hash_and_reservation() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     for reply in ["already known", "relay refused", "nonce too low"] {
         let f = fake_rpc(vec![Act::Drop, Act::RpcErr(reply)]).await;
         let result = broadcast_via(
@@ -189,6 +208,7 @@ async fn ambiguous_resubmission_keeps_the_local_hash_and_reservation() {
 // 채우기 완료 후 제출 직전에 긴급 잠금이 켜져 있으면 제출하지 않고 실패한다.
 #[tokio::test]
 async fn lock_turned_on_before_submit_sends_nothing() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = fake_rpc(vec![Act::Ok]).await;
     let signer = PrivateKeySigner::random();
     match broadcast_via(
@@ -210,6 +230,7 @@ async fn lock_turned_on_before_submit_sends_nothing() {
 // 응답이 두 번 모두 유실되면 tx 해시를 포함한 Unknown 을 반환한다.
 #[tokio::test]
 async fn lost_twice_is_unknown_with_the_hash() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = fake_rpc(vec![Act::Drop, Act::Drop]).await;
     let signer = PrivateKeySigner::random();
     let journaled = std::sync::Mutex::new(None::<String>);
@@ -238,6 +259,7 @@ async fn lost_twice_is_unknown_with_the_hash() {
 // 게이트웨이 5xx 후 재제출 성공 시 전송 성공으로 처리한다.
 #[tokio::test]
 async fn gateway_error_then_ok_is_sent() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = fake_rpc(vec![Act::Http(502), Act::Ok]).await;
     let signer = PrivateKeySigner::random();
     let hash = broadcast_via(
@@ -256,6 +278,7 @@ async fn gateway_error_then_ok_is_sent() {
 // 첫 제출 불명 뒤 긴급 잠금이 켜지면 재제출하지 않고 Unknown 을 반환한다.
 #[tokio::test]
 async fn lock_between_submits_stops_the_resubmit() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static CALLS: AtomicUsize = AtomicUsize::new(0);
     fn locked_after_first() -> bool {
@@ -294,6 +317,7 @@ async fn lock_between_submits_stops_the_resubmit() {
 // 내역 선기록 실패 또는 선기록 중 긴급 잠금 발생 시 제출하지 않고 실패한다.
 #[tokio::test]
 async fn lock_during_journal_or_journal_failure_sends_nothing() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static CALLS: AtomicUsize = AtomicUsize::new(0);
     fn locked_after_journal() -> bool {
@@ -333,7 +357,8 @@ async fn lock_during_journal_or_journal_failure_sends_nothing() {
 // 노드의 명시적 거절은 재제출 없이 즉시 실패한다.
 #[tokio::test]
 async fn node_rejection_is_final_and_not_resent() {
-    let f = fake_rpc(vec![Act::RpcErr("nonce too low")]).await;
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let f = fake_rpc(vec![Act::RpcErr("insufficient funds")]).await;
     let signer = PrivateKeySigner::random();
     match broadcast_via(
         &f.server.url,
@@ -351,8 +376,97 @@ async fn node_rejection_is_final_and_not_resent() {
     assert_eq!(f.raws.lock().unwrap().len(), 1);
 }
 
+// 첫 제출의 nonce too low는 미전송으로 확정하지 않고 해시 조회 경로를 탄다.
+#[tokio::test]
+async fn first_nonce_too_low_looks_up_hash_and_stays_unknown_when_missing() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    // 해시 조회에 없으면 Unknown을 유지해 한도 오환불을 막는다.
+    let f = fake_rpc(vec![
+        Act::RpcErr("nonce too low"),
+        Act::RpcErr("nonce too low"),
+    ])
+    .await;
+    let signer = PrivateKeySigner::random();
+    let result = broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        || Ok(()),
+        |_| true,
+    )
+    .await;
+    let Err(SendError::Unknown { hash, .. }) = result else {
+        panic!("불명이어야 한다: {result:?}");
+    };
+    assert_same_raw(&f, &hash, 2);
+    assert!(f
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|r| r["method"] == "eth_getTransactionByHash"));
+
+    // 해시 조회로 이미 제출된 거래가 확인되면 재제출 없이 성공으로 확정한다.
+    let found_rpc = fake_rpc_with(vec![Act::RpcErr("nonce too low")], |req| {
+        if req["method"] != "eth_getTransactionByHash" {
+            return None;
+        }
+        let h = req["params"][0].as_str().unwrap();
+        Some(Reply::Ok(json!({
+            "blockHash": null,
+            "blockNumber": null,
+            "from": "0x1111111111111111111111111111111111111111",
+            "gas": "0x5208",
+            "gasPrice": "0x16",
+            "maxFeePerGas": "0x16",
+            "maxPriorityFeePerGas": "0x2",
+            "hash": h,
+            "input": "0x",
+            "nonce": "0x7",
+            "to": "0x2222222222222222222222222222222222222222",
+            "transactionIndex": null,
+            "value": "0x1",
+            "type": "0x2",
+            "accessList": [],
+            "chainId": "0x14a34",
+            "v": "0x0",
+            "yParity": "0x0",
+            "r": "0x1",
+            "s": "0x1"
+        })))
+    })
+    .await;
+    let ok_hash = broadcast_via(
+        &found_rpc.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        || Ok(()),
+        |_| true,
+    )
+    .await
+    .unwrap();
+    assert_same_raw(&found_rpc, &ok_hash, 1);
+}
+
+#[tokio::test]
+async fn get_balances_fails_closed_when_seal_is_blocked() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let _dir = crate::store::test_dir::use_temp("balance-seal-blocked");
+    crate::wallet::fixture_wallet();
+    crate::finance::FINANCE_GATE.set_seal_blocked(true);
+    let err = get_balances("0x1111111111111111111111111111111111111111".into())
+        .await
+        .err()
+        .unwrap();
+    crate::finance::FINANCE_GATE.set_seal_blocked(false);
+    assert_eq!(err, crate::seal::gate::BLOCKED);
+}
+
 #[tokio::test]
 async fn wrong_rpc_chain_stops_before_signing_and_submission() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = fake_rpc_with(vec![Act::Ok], |r| {
         (r["method"] == "eth_chainId").then(|| Reply::Ok(json!("0x1")))
     })
@@ -377,6 +491,7 @@ async fn wrong_rpc_chain_stops_before_signing_and_submission() {
 
 #[tokio::test]
 async fn reverting_call_never_reaches_journal_or_submission() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = fake_rpc_with(vec![Act::Ok], |r| {
         (r["method"] == "eth_call" && data(r) == "0x").then_some(Reply::Error("execution reverted"))
     })
@@ -397,6 +512,7 @@ async fn reverting_call_never_reaches_journal_or_submission() {
 
 #[tokio::test]
 async fn signed_transactions_match_simulated_fields_and_unsigned_oracle_bytes() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     use crate::transfer::prepare::{verify_envelope, Intent};
     use alloy::consensus::{SignableTransaction, Transaction};
     use alloy::sol_types::SolValue;
@@ -510,6 +626,7 @@ fn reject_unapproved_fields_and_noncanonical_calldata() {
 // 정상 제출은 1회 전송으로 성공한다.
 #[tokio::test]
 async fn plain_success_sends_once() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
     let f = fake_rpc(vec![Act::Ok]).await;
     let signer = PrivateKeySigner::random();
     let hash = broadcast_via(

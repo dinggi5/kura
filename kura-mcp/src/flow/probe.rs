@@ -59,8 +59,9 @@ pub(super) fn local(ip: IpAddr) -> bool {
 
 fn host_matches(host: &str, check_ip: impl FnOnce(IpAddr) -> bool) -> bool {
     let host = host.trim_end_matches('.');
-    host == "localhost"
-        || host.ends_with(".localhost")
+    let bytes = host.as_bytes();
+    host.eq_ignore_ascii_case("localhost")
+        || (bytes.len() > 10 && bytes[bytes.len() - 10..].eq_ignore_ascii_case(b".localhost"))
         || host
             .trim_matches(['[', ']'])
             .parse::<IpAddr>()
@@ -71,19 +72,29 @@ fn local_host(host: &str) -> bool {
     host_matches(host, local)
 }
 
-// 새 도구 호출도 외부 응답에서 유도됐으면 첫 연결부터 DNS를 검사하고 고정한다.
+fn is_loopback_source(source: &Url) -> bool {
+    source
+        .host_str()
+        .is_some_and(|host| host_matches(host, |ip| ip.to_canonical().is_loopback()))
+}
+
+// 새 도구 호출도 외부 응답·불완전 기록·저장소 장애의 영향을 받을 수 있으면 첫 연결부터 DNS를 검사하고 고정한다.
 pub(super) fn requires_public_destination(owner: Option<&str>, url: &Url) -> bool {
-    taint::referring_origins(owner, url).any(|source| {
-        !source
-            .host_str()
-            .is_some_and(|host| host_matches(host, |ip| ip.to_canonical().is_loopback()))
-    })
+    let check = taint::referring_origins(owner, url);
+    check.uncertain
+        || check
+            .sources
+            .iter()
+            .any(|source| !is_loopback_source(source))
 }
 
 // 검사한 DNS 응답을 연결에도 사용한다. 프록시의 별도 DNS 조회를 거치지 않는다.
 async fn client_for(url: &Url, public: bool, deadline: Instant) -> Result<Client, String> {
     let mut builder = Client::builder().redirect(Policy::none());
     if public {
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(blocked());
+        }
         let host = url.host_str().ok_or_else(blocked)?;
         if local_host(host) {
             return Err(blocked());

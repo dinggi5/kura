@@ -32,8 +32,18 @@ pub(crate) struct BlockHead {
 pub(crate) struct Snapshot {
     pub(super) provider: Rpc,
     pub head: BlockHead,
+    policy_epoch: u64,
     #[cfg(test)]
     pub local_mock: bool,
+}
+
+fn check_seal(policy_epoch: u64) -> Result<(), SimError> {
+    if crate::finance::FINANCE_GATE.seal_blocked()
+        || crate::finance::FINANCE_GATE.policy_epoch() != policy_epoch
+    {
+        return Err(SimError::unavailable(crate::seal::gate::BLOCKED));
+    }
+    Ok(())
 }
 
 fn quantity(v: &Value) -> Result<U256, SimError> {
@@ -62,7 +72,13 @@ fn bytes(v: Value) -> Result<Bytes, SimError> {
     alloy::hex::decode(s).map(Into::into).map_err(|_| MALFORMED)
 }
 
-async fn request(provider: &Rpc, method: &'static str, params: Value) -> Result<Value, SimError> {
+async fn request(
+    provider: &Rpc,
+    policy_epoch: u64,
+    method: &'static str,
+    params: Value,
+) -> Result<Value, SimError> {
+    check_seal(policy_epoch)?;
     timeout(CALL_WAIT, provider.raw_request(method.into(), params))
         .await
         .map_err(|_| TIMEOUT)?
@@ -86,9 +102,15 @@ async fn request(provider: &Rpc, method: &'static str, params: Value) -> Result<
         })
 }
 
-async fn block(provider: &Rpc, tag: &str) -> Result<BlockHead, SimError> {
+async fn block(provider: &Rpc, policy_epoch: u64, tag: &str) -> Result<BlockHead, SimError> {
     // Base 예치 트랜잭션을 역직렬화하지 않는다.
-    let v = request(provider, "eth_getBlockByNumber", json!([tag, false])).await?;
+    let v = request(
+        provider,
+        policy_epoch,
+        "eth_getBlockByNumber",
+        json!([tag, false]),
+    )
+    .await?;
     if v.is_null() {
         return Err(STALE);
     }
@@ -114,22 +136,28 @@ pub(super) async fn pinned<T, F: Future<Output = Result<T, SimError>>>(
     run: impl Fn(Snapshot) -> F,
 ) -> Result<T, SimError> {
     validate_chain(chain)?;
+    let policy_epoch = crate::finance::FINANCE_GATE.policy_epoch();
+    check_seal(policy_epoch)?;
     timeout(TOTAL_WAIT, async {
+        check_seal(policy_epoch)?;
         let provider = timeout(CALL_WAIT, Rpc::connect(url))
             .await
             .map_err(|_| TIMEOUT)?
             .map_err(|_| SimError::unavailable("RPC_CONNECT"))?;
         for _ in 0..2 {
-            if number(&request(&provider, "eth_chainId", json!([])).await?)? != chain.chain_id {
+            if number(&request(&provider, policy_epoch, "eth_chainId", json!([])).await?)?
+                != chain.chain_id
+            {
                 return Err(SimError::failed("CHAIN_ID"));
             }
-            let head = match block(&provider, "latest").await {
+            let head = match block(&provider, policy_epoch, "latest").await {
                 Err(STALE) => continue,
                 other => other?,
             };
             let snapshot = Snapshot {
                 provider: provider.clone(),
                 head,
+                policy_epoch,
                 #[cfg(test)]
                 local_mock: url.starts_with("mock://")
                     || url
@@ -144,7 +172,7 @@ pub(super) async fn pinned<T, F: Future<Output = Result<T, SimError>>>(
             if matches!(&result, Err(e) if e.status == super::SimulationStatus::Unavailable) {
                 return result;
             }
-            match block(&provider, &format!("{:#x}", head.number)).await {
+            match block(&provider, policy_epoch, &format!("{:#x}", head.number)).await {
                 Ok(check) if head == check => return result,
                 Ok(_) | Err(STALE) => continue,
                 Err(e) => return Err(e),
@@ -164,6 +192,7 @@ impl Snapshot {
     ) -> Result<Value, SimError> {
         request(
             &self.provider,
+            self.policy_epoch,
             method,
             json!([arg, format!("{:#x}", self.head.number)]),
         )
@@ -204,6 +233,7 @@ impl Snapshot {
         number(
             &request(
                 &self.provider,
+                self.policy_epoch,
                 "eth_getTransactionCount",
                 json!([from, "pending"]),
             )
@@ -212,6 +242,14 @@ impl Snapshot {
     }
 
     pub(crate) async fn priority(&self) -> Result<U256, SimError> {
-        quantity(&request(&self.provider, "eth_maxPriorityFeePerGas", json!([])).await?)
+        quantity(
+            &request(
+                &self.provider,
+                self.policy_epoch,
+                "eth_maxPriorityFeePerGas",
+                json!([]),
+            )
+            .await?,
+        )
     }
 }

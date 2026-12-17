@@ -111,8 +111,17 @@ pub(crate) async fn do_sign_x402(
     let bytes = match signed {
         Ok(bytes) => bytes,
         Err(e) => {
-            refund_reservation(&reservation).await;
-            log_attempt("USDC", to, amt, "blocked", &e);
+            match refund_reservation(&reservation).await {
+                Ok(_) => log_attempt("USDC", to, amt, "blocked", &e),
+                Err(_) => crate::history::log_refund_pending(
+                    &draft.from.to_string(),
+                    "USDC",
+                    to,
+                    amt,
+                    "X402_FAILED",
+                    &reservation,
+                ),
+            }
             return Err(e);
         }
     };
@@ -128,7 +137,7 @@ pub(crate) async fn do_sign_x402(
         Some((&origin, &target_hash)),
     ) {
         if row.is_none() {
-            refund_reservation(&reservation).await;
+            let _ = refund_reservation(&reservation).await;
         }
         return Err(ts!(
             "결제 기록을 저장하지 못해 서명을 보내지 않았어요. 디스크 공간을 확인하고 다시 시도하세요.",

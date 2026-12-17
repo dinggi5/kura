@@ -168,11 +168,11 @@ pub(crate) fn remove_trusted_addr(
     let owner = current_root_owner()?;
     let chain = change.source().chain_id;
     verify_trusted_chain(active_chain().chain_id, chain)?;
-    let addr = policy::normalize_evm_address(&addr)?;
-    let mut list = change.trusted_source()?.to_vec();
-    if expected_chain_id.is_some_and(|expected| expected != chain) {
+    if expected_chain_id != Some(active_chain().chain_id) || expected_chain_id != Some(chain) {
         return Err(crate::seal::STALE.into());
     }
+    let addr = policy::normalize_evm_address(&addr)?;
+    let mut list = change.trusted_source()?.to_vec();
     let index = list.binary_search(&addr).map_err(|_| crate::seal::STALE)?;
     list.remove(index);
     change.trusted(chain, &owner, &list)?;

@@ -1,4 +1,4 @@
-import { CHAINS } from "@/lib/chain";
+import { chainFromId, CHAINS } from "@/lib/chain";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { SealCheck, SealItem } from "@/lib/types";
@@ -85,7 +85,11 @@ export function recoveryActions(check: SealCheck): Recovery[] {
     });
   }
   if (check.can_reset) {
-    actions.push({ name: "reset", label: t("안전한 설정으로 초기화", "Reset to safe settings") });
+    const target = chainFromId(check.reset_chain_id).name;
+    actions.push({
+      name: "reset",
+      label: t(`${target} 기본 설정으로 초기화`, `Reset to ${target} defaults`),
+    });
   }
   return actions;
 }
@@ -99,8 +103,11 @@ function resetNotice(check: SealCheck) {
     return t("설정 파일을 안전하게 초기화할 수 없어요. 이전 에이전트 설정 파일이 남아 있거나 신뢰 주소 파일이 너무 큰지 확인하세요.",
       "Can't reset settings safely. Check for a legacy agent settings file or an oversized trusted address file.");
   }
-  return t("초기화하면 한도를 기본값으로 되돌리고 이 지갑의 신뢰 주소를 모두 지워요. 초기화 후 네트워크를 확인하세요.",
-    "Resetting restores default limits and clears this wallet's trusted addresses. Check the network after resetting.");
+  const target = chainFromId(check.reset_chain_id).name;
+  return t(
+    `초기화하면 ${target} 네트워크로 설정하고 한도를 기본값으로 되돌리며 이 지갑의 신뢰 주소를 모두 지워요.`,
+    `Resetting sets the network to ${target}, restores default limits, and clears this wallet's trusted addresses.`,
+  );
 }
 
 export function SealAlert({ check, choose, dismiss, reload, message }: {

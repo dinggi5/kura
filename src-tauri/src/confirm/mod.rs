@@ -1,10 +1,14 @@
 // 내역과 장부를 따로 저장하므로 미지출 확정 후에도 환급 여부를 다시 확인한다.
 
 mod authorization;
+mod refund;
 mod scan;
 
 use alloy::primitives::{Address, B256};
 use alloy::providers::{Provider, ProviderBuilder};
+#[cfg(test)]
+use refund::{refund_day, refund_due, refund_key};
+use refund::refund_pass;
 use scan::ScanCache;
 use std::time::Duration;
 
@@ -70,6 +74,8 @@ pub(crate) enum Verdict {
     AuthCanceled,
     /// x402 인가가 유효 시간 내 미사용으로 만료됨.
     AuthExpired,
+    /// 미전송 확정 거래의 지연 환불이 완료됨.
+    Refunded,
 }
 
 /// 내역 항목에 대해 온체인 질의가 필요하면 `Ask`를 반환한다.
@@ -99,6 +105,7 @@ pub(crate) fn verdict_status(v: &Verdict) -> &'static str {
         Verdict::AuthUsed { .. } => "settled",
         Verdict::AuthCanceled => "canceled",
         Verdict::AuthExpired => "expired",
+        Verdict::Refunded => "failed",
     }
 }
 
@@ -114,6 +121,7 @@ pub(crate) fn apply_verdict(e: &mut HistoryEntry, v: &Verdict) -> (bool, bool) {
         Verdict::AuthCanceled | Verdict::AuthExpired => {
             (&["signed", "settle_failed", "settled"], true)
         }
+        Verdict::Refunded => (&["refund_pending"], false),
     };
     if !from.contains(&e.status.as_str()) {
         return (false, false);
@@ -129,13 +137,6 @@ pub(crate) fn apply_verdict(e: &mut HistoryEntry, v: &Verdict) -> (bool, bool) {
         _ => {}
     }
     (true, refund)
-}
-
-/// 예약일이 기록되지 않은 구 내역의 환불 대상 UTC 일을 보수적으로 추정한다.
-/// 기록 시각이 오늘이고 자정 직후 5분 이내가 아닐 때만 예약일과 동일하다고 본다.
-fn refund_day(ts: u64, now: u64) -> Option<u64> {
-    let day = ts / 86_400;
-    (day == now / 86_400 && ts.saturating_sub(300) / 86_400 == day).then_some(day)
 }
 
 /// 서명 만료를 확정할 수 있는 최소 온체인 블록 시각(로컬 시계 오차와 RPC 지연 방지).
@@ -289,84 +290,6 @@ async fn tick_with(chain_id: u64, url: String, cache: &mut ScanCache) -> Result<
     Ok(refunded + fixed + refund_pass(&root_owner, &accounts, now).await)
 }
 
-/// 내역 항목의 환불 중복 방지 키(고유 ID, 구 내역은 시각·상세 조합).
-fn refund_key(e: &HistoryEntry) -> String {
-    if e.id.is_empty() {
-        format!("{}:{}", e.ts, e.detail)
-    } else {
-        e.id.clone()
-    }
-}
-
-/// 미지출이 확정된 당일 내역이면 환불 대상 UTC 일을 반환한다.
-fn refund_due(e: &HistoryEntry, now: u64) -> Option<u64> {
-    (e.checked && matches!(e.status.as_str(), "reverted" | "expired" | "canceled"))
-        .then(|| {
-            // 예약일이 기록돼 있으면 해당 날이 오늘일 때만 환불한다.
-            if e.reserved_day != 0 {
-                (e.reserved_day == now / 86_400).then_some(e.reserved_day)
-            } else {
-                refund_day(e.ts, now)
-            }
-        })
-        .flatten()
-}
-
-/// 미지출이 확정된 내역의 한도를 기록 키당 1회만 환불한다(`limits::refund_once`).
-/// 내역 파일 쓰기와 분리해 부분 쓰기나 중단이 발생해도 누락·이중 환불을 방지한다.
-async fn refund_pass(
-    root_owner: &crate::policy::WalletOwner,
-    accounts: &[crate::policy::Account],
-    now: u64,
-) -> usize {
-    let mut n = 0;
-    let epoch = FINANCE_GATE.policy_epoch();
-    for a in accounts {
-        for e in crate::history::read_account_history(a.index) {
-            // 구버전 사용액은 당일 공통 한도에만 반영되어 소유자별 환불 대상이 아니다.
-            let owner = e
-                .spend_owner
-                .as_deref()
-                .and_then(|raw| crate::policy::WalletOwner::parse(raw).ok());
-            if owner.as_ref() != Some(root_owner) {
-                continue;
-            }
-            if e.from.is_empty() || !e.from.eq_ignore_ascii_case(&a.address) {
-                continue;
-            }
-            let (Some(day), Some(value)) = (refund_due(&e, now), refund_value(&e)) else {
-                continue;
-            };
-            if FINANCE_GATE.seal_blocked() {
-                return n;
-            }
-            let reservation = crate::limits::ledger::Reservation {
-                chain_id: crate::chain::active_chain().chain_id,
-                owner: root_owner.clone(),
-                is_usdc: e.token == "USDC",
-                amount: value,
-                day,
-                id: refund_key(&e),
-            };
-            if crate::limits::refund_once(&reservation, Some(epoch)).await {
-                n += 1;
-            }
-        }
-    }
-    n
-}
-
-fn refund_value(e: &HistoryEntry) -> Option<alloy::primitives::U256> {
-    if !matches!(e.token.as_str(), "ETH" | "USDC") {
-        return None;
-    }
-    if e.token == "ETH" {
-        crate::limits::parse_eth_nonneg(&e.amount).ok()
-    } else {
-        crate::limits::parse_usdc_nonneg(&e.amount, crate::chain::active_chain().usdc_decimals).ok()
-    }
-}
-
 /// 30초 주기로 온체인 결말 확인 작업을 실행하고 변경 시 `history-changed` 이벤트를 발행한다.
 pub(crate) fn spawn(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -383,6 +306,11 @@ pub(crate) fn spawn(app: tauri::AppHandle) {
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
     });
+}
+
+#[cfg(test)]
+pub(crate) async fn tick_for_test() -> Result<usize, String> {
+    tick(&mut ScanCache::default()).await
 }
 
 #[cfg(test)]

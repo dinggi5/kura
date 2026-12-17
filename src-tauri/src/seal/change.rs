@@ -60,6 +60,7 @@ impl SealChange {
             || old.rpc_hash != new.rpc_hash
             || (old.auto_trusted_only && !new.auto_trusted_only)
             || (old.lock_on_blur && !new.lock_on_blur)
+            || (old.agent_lookup && !new.agent_lookup)
             || extended(&old.auto_lock_mins, &new.auto_lock_mins)
             || super::CHAINS.into_iter().any(|id| {
                 let (Ok(a), Ok(b)) = (old.limits_by_chain.get(id), new.limits_by_chain.get(id))

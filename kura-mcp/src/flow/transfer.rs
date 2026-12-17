@@ -65,7 +65,7 @@ pub async fn run_payment(
             .to_string();
             None
         }
-        Some(id) => match super::check_agent(id, to.trim(), "").await {
+        Some(id) => match super::check_agent(id, to.trim(), None).await {
             Ok(trust) => Some(trust),
             Err(e) => {
                 agent_note = e;
