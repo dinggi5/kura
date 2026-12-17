@@ -3,6 +3,7 @@
 // 긴급 잠금·단일/일일 한도·내역·누적 기록은 모두 코어에서 일괄 적용한다.
 
 mod broadcast;
+pub(crate) mod prepare;
 mod send;
 #[cfg(test)]
 mod tests;
