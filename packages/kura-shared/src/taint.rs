@@ -180,8 +180,22 @@ pub fn prune_taint_store(store: &mut TaintStoreFile, now: u64) {
                 .map_or(now, |prev| prev.max(now)),
         );
     }
-    // 최신순 정렬 후 상한 초과로 유효 항목이 밀려나면 추적 공백으로 표시한다.
+    // 최신순 정렬 후 동일한 출처·대상·주소·불완전 근거를 중복 병합해 반복 응답에 의한 오탐 밀림을 막는다.
     store.entries.sort_by_key(|b| std::cmp::Reverse(b.at_secs));
+    let mut deduped: Vec<ResponseTaint> = Vec::with_capacity(store.entries.len());
+    for entry in store.entries.drain(..) {
+        let same = deduped.iter().any(|prev| {
+            prev.source_origin == entry.source_origin
+                && prev.cross_origins == entry.cross_origins
+                && prev.addresses == entry.addresses
+                && prev.from_redirect == entry.from_redirect
+                && prev.partial == entry.partial
+        });
+        if !same {
+            deduped.push(entry);
+        }
+    }
+    store.entries = deduped;
     if store.entries.len() > TAINT_MAX_ENTRIES {
         let evicted_max = store.entries[TAINT_MAX_ENTRIES..]
             .iter()

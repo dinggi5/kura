@@ -139,3 +139,32 @@ fn taint_store_paths_and_strict_history_ownership() {
     assert!(is_active_payment_status("settle_failed"));
     assert!(!is_active_payment_status("expired"));
 }
+
+#[test]
+fn taint_store_dedups_identical_entries_without_false_degradation() {
+    let mut store = TaintStoreFile::default();
+    for i in 0..25 {
+        store.entries.push(ResponseTaint {
+            source_origin: "https://same.example".into(),
+            at_secs: 2000 + i as u64,
+            cross_origins: vec!["https://other.example".into()],
+            addresses: vec![],
+            from_redirect: false,
+            partial: false,
+        });
+    }
+    prune_taint_store(&mut store, 2030);
+    assert_eq!(store.entries.len(), 1);
+    assert_eq!(store.entries[0].at_secs, 2024);
+    assert_eq!(store.store_degraded_at, None);
+}
+
+#[test]
+fn wallet_accounts_sign_message_is_order_independent() {
+    let owner = WalletOwner::parse("0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266").unwrap();
+    let wid = [7u8; 16];
+    let a = wallet_accounts_sign_message(&owner, &wid, &[(1, [2u8; 20]), (0, owner.as_bytes20())]);
+    let b = wallet_accounts_sign_message(&owner, &wid, &[(0, owner.as_bytes20()), (1, [2u8; 20])]);
+    assert_eq!(a, b);
+    assert!(a.starts_with(b"Kura/wallet-accounts/v1\0"));
+}
