@@ -110,6 +110,16 @@ pub fn run() {
         .manage(tray::PopoverState::default())
         .manage(update::PendingUpdate::default())
         .setup(|app| {
+            use tauri::Emitter;
+            let handle = app.handle().clone();
+            seal::gate::on_change(move |change| {
+                seal::gate::apply_change(change);
+                let _ = handle.emit("seal-changed", ());
+            })
+            .map_err(std::io::Error::other)?;
+            if settings::wallet_exists() {
+                seal::commands::seal_check();
+            }
             // 트레이 메뉴 문자열 초기화 전에 언어를 결정한다.
             i18n::init();
             #[cfg(target_os = "macos")]
@@ -149,7 +159,7 @@ pub fn run() {
             tauri::WindowEvent::Focused(false) => {
                 use tauri::Manager;
                 // 자리비움 잠금: 앱 내 다른 창으로 이동한 경우를 제외하기 위해 짧게 대기 후 포커스를 재확인한다.
-                if settings::read_settings().lock_on_blur {
+                if seal::gate::checked_settings().map_or(true, |s| s.lock_on_blur) {
                     let app = window.app_handle().clone();
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(BLUR_LOCK_DELAY_MS));
@@ -166,6 +176,15 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            seal::commands::seal_check,
+            seal::commands::seal_initialize,
+            seal::commands::seal_restore,
+            seal::commands::seal_accept,
+            seal::commands::seal_reset,
+            similar::check_similar_address,
+            ipc::risk::payment_risks,
+            simulate::preview::preview_payment,
+            simulate::preview::preview_send,
             wallet::get_wallet_status,
             wallet::create_wallet,
             wallet::migrate_wallet,

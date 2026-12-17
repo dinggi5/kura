@@ -27,3 +27,10 @@ export function useSync(reload: () => void): void {
     };
   }, []);
 }
+
+export function useSealChanged(reload: () => void) {
+  useEffect(() => {
+    const off = listen("seal-changed", reload);
+    return () => { void off.then((stop) => stop()); };
+  }, [reload]);
+}

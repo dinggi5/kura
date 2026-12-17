@@ -35,6 +35,10 @@ pub(crate) fn requests_match(a: &PaymentRequest, b: &PaymentRequest) -> bool {
     request_digest(a) == request_digest(b)
 }
 
+pub(crate) fn same_pending(a: &PaymentRequest, b: &PaymentRequest) -> bool {
+    a.lease == b.lease && a.agent == b.agent && requests_match(a, b)
+}
+
 pub(crate) fn compute_review_id(
     request_digest: &str,
     wallet_epoch: u64,
@@ -85,7 +89,7 @@ pub(crate) fn address_review_id(
     ))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn compute_send_review_id(
     chain_id: u64,
     account: u32,
@@ -124,7 +128,6 @@ fn verify(
 }
 
 /// 호출자가 승인 직전에 다시 평가한 보고서만 사용한다.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn verify_payment_review(
     report: &RiskReport,
     review_id: Option<&str>,
@@ -135,27 +138,25 @@ pub(crate) fn verify_payment_review(
             r,
             Risk::SimilarAddress { .. }
                 | Risk::Unverified {
-                    what: UnverifiedField::Owner
-                        | UnverifiedField::Trusted
-                        | UnverifiedField::Corpus
+                    what: UnverifiedField::Trusted | UnverifiedField::Corpus
                 }
         )
     });
     verify(&report.review_id, review_id, confirm, address_confirmed)
 }
 
-/// current는 고정한 체인·계정·토큰·금액으로 계산한 최종 송금 검토 ID다.
-#[cfg_attr(not(test), allow(dead_code))]
+/// 보내기 화면에서 받은 검토 ID와 현재 주소 검사 결과를 대조한다.
 pub(crate) fn verify_send_review(
     current: &str,
     check: &SimilarCheck,
     review_id: Option<&str>,
     address_confirmed: Option<bool>,
 ) -> Result<(), String> {
-    verify(
-        current,
-        review_id,
-        check.unreadable || !check.matches.is_empty(),
-        address_confirmed,
-    )
+    if review_id.is_some_and(|id| id != current) {
+        return Err("REVIEW_CHANGED".into());
+    }
+    if (check.unreadable || !check.matches.is_empty()) && address_confirmed != Some(true) {
+        return Err("ADDRESS_CONFIRMATION_REQUIRED".into());
+    }
+    Ok(())
 }

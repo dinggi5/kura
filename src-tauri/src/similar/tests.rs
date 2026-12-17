@@ -128,7 +128,8 @@ fn command_scopes_trust_and_requires_confirmation_on_corruption() {
     assert!(verify_send_review(&id, &broken, Some(&id), None).is_err());
     assert!(verify_send_review(&id, &broken, Some(&id), Some(false)).is_err());
     assert!(verify_send_review(&id, &broken, Some(&id), Some(true)).is_ok());
-    assert!(verify_send_review(&id, &broken, None, Some(true)).is_err());
+    assert!(verify_send_review(&id, &broken, Some("stale"), Some(true)).is_err());
+    assert!(verify_send_review(&id, &broken, None, None).is_err());
 }
 
 #[test]

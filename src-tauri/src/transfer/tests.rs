@@ -1,6 +1,7 @@
 // 온체인 송금·제출 오류 분류·멱등 재제출·체인 에러 정리 단위 테스트.
 
-use super::broadcast::{broadcast_via, classify_send_error, unknown_send_message, SendFault};
+use super::broadcast::{broadcast_via, unknown_send_message};
+use super::fault::{classify_send_error, SendFault};
 use super::*;
 use crate::chain::{with_pinned_chain, BASE_SEPOLIA};
 use crate::limits::parse_usdc_nonneg;
@@ -179,7 +180,7 @@ async fn lost_reply_then_already_known_is_sent() {
         &signer,
         native_tx(),
         "ETH",
-        || false,
+        || Ok(()),
         |_| true,
     )
     .await
@@ -197,7 +198,7 @@ async fn lock_turned_on_before_submit_sends_nothing() {
         &signer,
         native_tx(),
         "ETH",
-        || true,
+        || Err("locked".into()),
         |_| true,
     )
     .await
@@ -219,7 +220,7 @@ async fn lost_twice_is_unknown_with_the_hash() {
         &signer,
         native_tx(),
         "ETH",
-        || false,
+        || Ok(()),
         |h| {
             *journaled.lock().unwrap() = Some(h.to_string());
             true
@@ -246,7 +247,7 @@ async fn gateway_error_then_ok_is_sent() {
         &signer,
         native_tx(),
         "ETH",
-        || false,
+        || Ok(()),
         |_| true,
     )
     .await
@@ -269,7 +270,13 @@ async fn lock_between_submits_stops_the_resubmit() {
         &signer,
         native_tx(),
         "ETH",
-        locked_after_first,
+        || {
+            if locked_after_first() {
+                Err("locked".into())
+            } else {
+                Ok(())
+            }
+        },
         |_| true,
     )
     .await
@@ -295,7 +302,13 @@ async fn lock_during_journal_or_journal_failure_sends_nothing() {
         &signer,
         native_tx(),
         "ETH",
-        locked_after_journal,
+        || {
+            if locked_after_journal() {
+                Err("locked".into())
+            } else {
+                Ok(())
+            }
+        },
         |_| true,
     )
     .await;
@@ -305,7 +318,7 @@ async fn lock_during_journal_or_journal_failure_sends_nothing() {
         &signer,
         native_tx(),
         "ETH",
-        || false,
+        || Ok(()),
         |_| false,
     )
     .await;
@@ -323,7 +336,7 @@ async fn node_rejection_is_final_and_not_resent() {
         &signer,
         native_tx(),
         "ETH",
-        || false,
+        || Ok(()),
         |_| true,
     )
     .await
@@ -348,7 +361,7 @@ async fn wrong_rpc_chain_stops_before_signing_and_submission() {
             &signer,
             native_tx(),
             "ETH",
-            || false,
+            || Ok(()),
             |_| panic!("journal called"),
         ),
     )
@@ -370,7 +383,7 @@ async fn reverting_call_never_reaches_journal_or_submission() {
         &signer,
         native_tx(),
         "ETH",
-        || false,
+        || Ok(()),
         |_| panic!("journal called"),
     )
     .await;
@@ -402,7 +415,7 @@ async fn signed_transactions_match_simulated_fields_and_unsigned_oracle_bytes() 
                     &signer,
                     original.clone(),
                     token,
-                    || false,
+                    || Ok(()),
                     |_| true,
                 )
                 .await
@@ -500,7 +513,7 @@ async fn plain_success_sends_once() {
         &signer,
         native_tx(),
         "ETH",
-        || false,
+        || Ok(()),
         |_| true,
     )
     .await
@@ -512,9 +525,6 @@ async fn plain_success_sends_once() {
 #[tokio::test]
 #[ignore = "네트워크 필요 — Base Sepolia RPC (잔액 0 키, 돈 안 듦)"]
 async fn broadcast_from_an_empty_key_is_a_definite_failure() {
-    let permit = crate::finance::FINANCE_GATE
-        .try_enter(crate::finance::FinanceOp::ManualSend)
-        .unwrap();
     let signer = PrivateKeySigner::random();
     let to = Address::from([0x11u8; 20]);
     with_pinned_chain(BASE_SEPOLIA.chain_id, async {
@@ -528,7 +538,16 @@ async fn broadcast_from_an_empty_key_is_a_definite_failure() {
                 }
                 .abi_encode(),
             );
-        match broadcast(&permit, false, &signer, tx, &Journal::unrecorded("USDC")).await {
+        match broadcast_via(
+            BASE_SEPOLIA.default_rpc,
+            &signer,
+            tx,
+            "USDC",
+            || Ok(()),
+            |_| true,
+        )
+        .await
+        {
             Err(SendError::Failed(m)) => println!("① Failed: {m}"),
             other => panic!("① 확실한 실패여야 한다: {other:?}"),
         }
@@ -536,7 +555,16 @@ async fn broadcast_from_an_empty_key_is_a_definite_failure() {
         let tx = TransactionRequest::default()
             .with_to(to)
             .with_value(U256::ZERO);
-        match broadcast(&permit, false, &signer, tx, &Journal::unrecorded("ETH")).await {
+        match broadcast_via(
+            BASE_SEPOLIA.default_rpc,
+            &signer,
+            tx,
+            "ETH",
+            || Ok(()),
+            |_| true,
+        )
+        .await
+        {
             Err(SendError::Failed(m)) => println!("② Failed: {m}"),
             other => panic!("② 확실한 실패여야 한다: {other:?}"),
         }

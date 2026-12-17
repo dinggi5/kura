@@ -1,10 +1,16 @@
 pub(crate) mod store;
 
 use crate::chain::active_chain;
-use crate::i18n::{tf, ts};
+use crate::finance::FinancePermit;
+#[cfg(test)]
+use crate::i18n::tf;
+use crate::i18n::ts;
 use crate::policy::{self, WalletOwner};
+use crate::seal::change::SealChange;
+use crate::seal::gate::{VerifiedPolicy, BLOCKED};
 use crate::store::{jigap_dir, write_json};
 use crate::wallet::identity::current_root_owner;
+use crate::wallet::protection::VerifiedSigners;
 use serde::Serialize;
 use std::fs;
 use std::path::PathBuf;
@@ -51,6 +57,7 @@ fn trusted_guard() -> std::sync::MutexGuard<'static, ()> {
     TRUSTED_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[cfg(test)]
 pub(crate) fn trust_addr_for_owner(
     chain_id: u64,
     owner: &WalletOwner,
@@ -74,6 +81,15 @@ pub(crate) fn is_trusted_for_owner(chain_id: u64, owner: &WalletOwner, addr: &st
         .is_ok_and(|(file, _)| store::is_trusted_for(&file, owner, addr))
 }
 
+pub(crate) fn checked_addrs(chain_id: u64, owner: &WalletOwner) -> Result<Vec<String>, String> {
+    let _guard = trusted_guard();
+    let (file, _) = read_trusted_checked_for(chain_id)?;
+    store::addrs_for(&file, owner)
+        .iter()
+        .map(|a| policy::normalize_evm_address(a))
+        .collect()
+}
+
 pub(crate) fn get_trusted_addrs_for_owner(chain_id: u64, owner: &WalletOwner) -> TrustedAddrs {
     let _guard = trusted_guard();
     let addrs = read_trusted_checked_for(chain_id)
@@ -82,6 +98,7 @@ pub(crate) fn get_trusted_addrs_for_owner(chain_id: u64, owner: &WalletOwner) ->
     TrustedAddrs { chain_id, addrs }
 }
 
+#[cfg(test)]
 pub(crate) fn revoke_trusted_for_owner(
     owner: &WalletOwner,
     to: &str,
@@ -125,10 +142,64 @@ pub(crate) fn get_trusted_addrs() -> TrustedAddrs {
     }
 }
 
+fn save_list(
+    chain_id: u64,
+    owner: &WalletOwner,
+    addrs: Vec<String>,
+) -> Result<TrustedAddrs, String> {
+    let _guard = trusted_guard();
+    let (mut file, legacy) = read_trusted_checked_for(chain_id)?;
+    if legacy.is_some() {
+        return Err(crate::seal::STALE.into());
+    }
+    file.by_owner.insert(owner.to_string(), addrs.clone());
+    write_json(trusted_path_for(chain_id)?, &file)?;
+    Ok(TrustedAddrs { chain_id, addrs })
+}
+
 #[tauri::command]
-pub(crate) fn remove_trusted_addr(to: String, chain_id: u64) -> Result<TrustedAddrs, String> {
-    let _permit = crate::finance::wallet_mutation()?;
-    revoke_trusted_for_owner(&current_root_owner()?, &to, chain_id)
+pub(crate) fn remove_trusted_addr(
+    addr: String,
+    password: Option<String>,
+) -> Result<TrustedAddrs, String> {
+    let permit = crate::finance::wallet_mutation()?;
+    let mut change = SealChange::begin(&permit).map_err(|_| BLOCKED)?;
+    let owner = current_root_owner()?;
+    let chain = change.source().chain_id;
+    verify_trusted_chain(active_chain().chain_id, chain)?;
+    let addr = policy::normalize_evm_address(&addr)?;
+    let mut list = change.trusted_source()?.to_vec();
+    list.retain(|a| a != &addr);
+    change.trusted(chain, &owner, &list)?;
+    let keys = change.signing_keys(password)?;
+    change.commit(&permit, keys.as_ref(), || save_list(chain, &owner, list))
+}
+
+/// 결제 결과를 확정한 다음에만 호출한다. 실패하면 결제 결과는 유지하고 자율 승인을 중지한다.
+pub(crate) fn after_payment(
+    permit: &FinancePermit<'_>,
+    policy: &VerifiedPolicy,
+    keys: &VerifiedSigners,
+    to: &str,
+) {
+    let update = || -> Result<(), String> {
+        policy.revalidate()?;
+        let mut change = SealChange::begin(permit)?;
+        let mut list = change.trusted_source()?.to_vec();
+        let addr = policy::normalize_evm_address(to)?;
+        let Err(index) = list.binary_search(&addr) else {
+            return Ok(());
+        };
+        list.insert(index, addr);
+        change.trusted(policy.chain_id, &keys.owner, &list)?;
+        change.commit(permit, Some(keys), || {
+            save_list(policy.chain_id, &keys.owner, list)
+        })?;
+        Ok(())
+    };
+    if update().is_err() {
+        policy.block_after_write_failure();
+    }
 }
 
 #[cfg(test)]

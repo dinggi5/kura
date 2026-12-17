@@ -40,7 +40,7 @@ impl Intent {
         amount: &str,
     ) -> Result<Self, SimError> {
         let invalid = SimError::failed("INVALID_PAYMENT");
-        let to = to.trim().parse().map_err(|_| invalid)?;
+        let to = super::parse_to_addr(to).map_err(|_| invalid)?;
         let (asset, amount) = match token {
             "ETH" => (Asset::Eth, parse_eth_nonneg(amount)),
             "USDC" => (Asset::Usdc, parse_usdc_nonneg(amount, chain.usdc_decimals)),

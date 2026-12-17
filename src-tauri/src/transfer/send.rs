@@ -1,250 +1,173 @@
-// ETH·USDC 온체인 송금 커맨드와 서명자 기반 송금 코어(잠금·한도·내역 일괄 적용).
-
+// 수동 송금과 IPC 결제 모두 검증한 정책과 같은 미서명 요청을 사용한다.
 use super::{
-    broadcast, ensure_seen_target, parse_to_addr, settle_broadcast, Journal, ManualSendError,
-    SendError,
+    broadcast, ensure_seen_target,
+    prepare::{Asset, Intent},
+    settle_broadcast, Journal, ManualSendError, SendError,
 };
-use crate::chain::{active_chain, with_pinned_chain, IERC20};
-use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
-use crate::history::log_attempt;
-use crate::i18n::ts;
-use crate::limits::{
-    parse_eth_nonneg, parse_limit_eth, parse_limit_usdc, parse_usdc_nonneg, reserve_spend,
+use crate::{
+    chain::{active_chain, with_pinned_chain},
+    finance::{FinanceOp, FinancePermit, FINANCE_GATE},
+    history::{corpus::GuardScope, log_attempt},
+    ipc::{review, PaymentRequest},
+    limits::{parse_limit_eth, parse_limit_usdc, reserve_spend},
+    seal::gate::{checked_settings, VerifiedPolicy},
+    similar::check_for_scope,
+    wallet::{unlock_verified, with_pinned_account},
 };
-use crate::lock::is_locked;
-use crate::policy::WalletOwner;
-use crate::settings::read_settings;
-use crate::trusted::trust_addr_for_owner;
-use crate::wallet::{unlock_signer, with_pinned_account};
-use alloy::network::TransactionBuilder;
-use alloy::primitives::U256;
-use alloy::rpc::types::TransactionRequest;
 use alloy::signers::local::PrivateKeySigner;
-use alloy::sol_types::SolCall;
 use zeroize::Zeroizing;
 
-/// 비밀번호로 복호화해 활성 체인에서 ETH 를 송금한다.
+struct ManualSend {
+    token: &'static str,
+    to: String,
+    amount: String,
+    chain_id: u64,
+    account: u32,
+    review_id: Option<String>,
+    address_confirmed: Option<bool>,
+}
+
 #[tauri::command]
 pub(crate) async fn send_eth(
     password: String,
     to: String,
-    amount_eth: String,
+    amount: String,
     chain_id: u64,
     account: u32,
+    review_id: Option<String>,
+    address_confirmed: Option<bool>,
 ) -> Result<String, ManualSendError> {
-    let permit = FINANCE_GATE
-        .try_enter(FinanceOp::ManualSend)
-        .map_err(|e| e.user_message())?;
-    ensure_seen_target(chain_id, account)?;
-    // 검증한 체인·계정을 작업 단위로 고정해 복호화·RPC 대기 중 설정 변경의 영향을 차단한다.
-    with_pinned_chain(
+    ManualSend {
+        token: "ETH",
+        to,
+        amount,
         chain_id,
-        with_pinned_account(
-            account,
-            send_eth_approved(&permit, password, to, amount_eth),
-        ),
-    )
+        account,
+        review_id,
+        address_confirmed,
+    }
+    .run(Zeroizing::new(password))
     .await
-    .map_err(ManualSendError::from)
 }
 
-/// 결제 승인(`approve_payment`)용 ETH 송금 래퍼(`SendError::Unknown` 구분 보존).
-pub(crate) async fn send_eth_approved(
-    permit: &FinancePermit<'_>,
-    password: String,
-    to: String,
-    amount_eth: String,
-) -> Result<String, SendError> {
-    let password = Zeroizing::new(password);
-    let (owner, signer) = match unlock_signer(&password) {
-        Ok(s) => s,
-        Err(e) => {
-            log_attempt("ETH", to.trim(), amount_eth.trim(), "failed", &e);
-            return Err(e.into());
-        }
-    };
-    let to_addr = to.clone();
-    let hash = do_send_eth(permit, &owner, false, &signer, to, amount_eth).await?;
-    let _ = trust_addr_for_owner(active_chain().chain_id, &owner, &to_addr); // 비밀번호 승인 성공 시 신뢰 주소로 등록
-    Ok(hash)
-}
-
-/// ETH 송금 코어(수동 송금과 비밀번호로 승인한 AI 결제 요청 공용). 잠금·한도·내역을 모두 적용한다.
-pub(crate) async fn do_send_eth(
-    permit: &FinancePermit<'_>,
-    owner: &WalletOwner,
-    require_session: bool,
-    signer: &PrivateKeySigner,
-    to: String,
-    amount_eth: String,
-) -> Result<String, SendError> {
-    let amt = amount_eth.trim();
-    let value = parse_eth_nonneg(amt)?;
-    if value.is_zero() {
-        return Err(ts!(
-            "0보다 큰 금액을 입력하세요",
-            "Enter an amount greater than 0"
-        )
-        .into());
-    }
-    let to_addr = parse_to_addr(&to)?;
-    let to = to.trim();
-
-    // 긴급 잠금 확인.
-    if is_locked() {
-        log_attempt(
-            "ETH",
-            to,
-            amt,
-            "blocked",
-            ts!("긴급 잠금", "Emergency lock"),
-        );
-        return Err(ts!(
-            "긴급 잠금이 켜져 있어 송금이 차단됐어요. 해제 후 다시 시도하세요.",
-            "Emergency lock is on, so the payment was blocked. Turn it off and try again."
-        )
-        .into());
-    }
-
-    // 단일·일일 한도 검사 및 낙관적 선예약(락은 파일 I/O 구간에만 유지).
-    let chain = active_chain();
-    let limits = read_settings().limits_for(chain.chain_id);
-    let single = parse_limit_eth(&limits.single_eth, chain.testnet)?;
-    let daily = parse_limit_eth(&limits.daily_eth, chain.testnet)?;
-    let reservation = match reserve_spend(permit, owner, "ETH", value, single, daily, 18).await {
-        Ok(d) => d,
-        Err(e) => {
-            log_attempt("ETH", to, amt, "blocked", &e);
-            return Err(e.into());
-        }
-    };
-
-    // RPC 전송은 락 밖에서 수행하고, 확실한 실패 시 예약한 날짜의 사용액을 환불한다.
-    let tx = TransactionRequest::default()
-        .with_to(to_addr)
-        .with_value(value);
-    let journal = Journal::new("ETH", to, amt, &reservation);
-    let hash = settle_broadcast(
-        Box::pin(broadcast(permit, require_session, signer, tx, &journal)).await,
-        &journal,
-        &reservation,
-    )
-    .await?;
-    Ok(hash)
-}
-
-/// 비밀번호로 복호화해 활성 체인에서 USDC(ERC20) 를 송금한다.
 #[tauri::command]
 pub(crate) async fn send_usdc(
     password: String,
     to: String,
-    amount_usdc: String,
+    amount: String,
     chain_id: u64,
     account: u32,
+    review_id: Option<String>,
+    address_confirmed: Option<bool>,
 ) -> Result<String, ManualSendError> {
-    let permit = FINANCE_GATE
-        .try_enter(FinanceOp::ManualSend)
-        .map_err(|e| e.user_message())?;
-    ensure_seen_target(chain_id, account)?;
-    // 검증한 체인·계정을 작업 단위로 고정한다.
-    with_pinned_chain(
+    ManualSend {
+        token: "USDC",
+        to,
+        amount,
         chain_id,
-        with_pinned_account(
-            account,
-            send_usdc_approved(&permit, password, to, amount_usdc),
-        ),
-    )
+        account,
+        review_id,
+        address_confirmed,
+    }
+    .run(Zeroizing::new(password))
     .await
-    .map_err(ManualSendError::from)
 }
 
-/// 결제 승인(`approve_payment`)용 USDC 송금 래퍼(`SendError::Unknown` 구분 보존).
-pub(crate) async fn send_usdc_approved(
-    permit: &FinancePermit<'_>,
-    password: String,
-    to: String,
-    amount_usdc: String,
-) -> Result<String, SendError> {
-    let password = Zeroizing::new(password);
-    let (owner, signer) = match unlock_signer(&password) {
-        Ok(s) => s,
-        Err(e) => {
-            log_attempt("USDC", to.trim(), amount_usdc.trim(), "failed", &e);
-            return Err(e.into());
+impl ManualSend {
+    async fn run(self, password: Zeroizing<String>) -> Result<String, ManualSendError> {
+        let permit = FINANCE_GATE
+            .try_enter(FinanceOp::ManualSend)
+            .map_err(|e| e.user_message())?;
+        let settings = checked_settings()?;
+        ensure_seen_target(self.chain_id, self.account)?;
+        let scope = GuardScope::active()?;
+        if scope.chain_id != self.chain_id
+            || scope.account != self.account
+            || settings.chain_id != self.chain_id
+        {
+            return Err("REVIEW_CHANGED".to_string().into());
         }
-    };
-    let to_addr = to.clone();
-    let hash = do_send_usdc(permit, &owner, false, &signer, to, amount_usdc).await?;
-    let _ = trust_addr_for_owner(active_chain().chain_id, &owner, &to_addr); // 비밀번호 승인 성공 시 신뢰 주소로 등록
-    Ok(hash)
+        let check = check_for_scope(&self.to, &scope)?;
+        review::verify_send_review(
+            &check.review_id,
+            &check,
+            self.review_id.as_deref(),
+            self.address_confirmed,
+        )?;
+        with_pinned_chain(
+            self.chain_id,
+            with_pinned_account(self.account, async {
+                let keys = unlock_verified(&password).inspect_err(|e| {
+                    log_attempt(self.token, self.to.trim(), self.amount.trim(), "failed", e)
+                })?;
+                drop(password);
+                let policy = VerifiedPolicy::for_payment(&keys)?;
+                let hash = do_send(
+                    &permit,
+                    &policy,
+                    &keys.payment,
+                    self.token,
+                    &self.to,
+                    &self.amount,
+                    None,
+                )
+                .await?;
+                crate::trusted::after_payment(&permit, &policy, &keys, &self.to);
+                Ok(hash)
+            }),
+        )
+        .await
+    }
 }
 
-/// USDC 송금 코어(수동 송금과 자율 승인 공용). 잠금·한도·내역을 모두 적용한다.
-pub(crate) async fn do_send_usdc(
+pub(crate) async fn do_send(
     permit: &FinancePermit<'_>,
-    owner: &WalletOwner,
-    require_session: bool,
+    policy: &VerifiedPolicy,
     signer: &PrivateKeySigner,
-    to: String,
-    amount_usdc: String,
+    token: &str,
+    to: &str,
+    amount: &str,
+    req: Option<&PaymentRequest>,
 ) -> Result<String, SendError> {
-    let dec = active_chain().usdc_decimals;
-    let amt = amount_usdc.trim();
-    let value: U256 = parse_usdc_nonneg(amt, dec)?;
-    if value.is_zero() {
-        return Err(ts!(
-            "0보다 큰 금액을 입력하세요",
-            "Enter an amount greater than 0"
-        )
-        .into());
-    }
-    let to_addr = parse_to_addr(&to)?;
-    let to = to.trim();
-
-    // 긴급 잠금 확인.
-    if is_locked() {
-        log_attempt(
-            "USDC",
-            to,
-            amt,
-            "blocked",
-            ts!("긴급 잠금", "Emergency lock"),
-        );
-        return Err(ts!(
-            "긴급 잠금이 켜져 있어 송금이 차단됐어요. 해제 후 다시 시도하세요.",
-            "Emergency lock is on, so the payment was blocked. Turn it off and try again."
-        )
-        .into());
-    }
-
-    // 단일·일일 한도 검사 및 낙관적 선예약(락은 파일 I/O 구간에만 유지).
     let chain = active_chain();
-    let limits = read_settings().limits_for(chain.chain_id);
-    let single: U256 = parse_limit_usdc(&limits.single_usdc, dec, chain.testnet)?;
-    let daily: U256 = parse_limit_usdc(&limits.daily_usdc, dec, chain.testnet)?;
-    let reservation = match reserve_spend(permit, owner, "USDC", value, single, daily, dec).await {
-        Ok(d) => d,
-        Err(e) => {
-            log_attempt("USDC", to, amt, "blocked", &e);
-            return Err(e.into());
-        }
+    let to = to.trim();
+    let amt = amount.trim();
+    let intent = Intent::parse(chain, signer.address(), token, to, amt)?;
+    let limits = &policy.limits;
+    let dec = chain.usdc_decimals;
+    let (single, daily, decimals) = match intent.asset {
+        Asset::Eth => (
+            parse_limit_eth(&limits.single_eth, chain.testnet)?,
+            parse_limit_eth(&limits.daily_eth, chain.testnet)?,
+            18,
+        ),
+        Asset::Usdc => (
+            parse_limit_usdc(&limits.single_usdc, dec, chain.testnet)?,
+            parse_limit_usdc(&limits.daily_usdc, dec, chain.testnet)?,
+            dec,
+        ),
     };
-
-    // RPC 전송은 락 밖에서 수행하고, 확실한 실패 시 예약한 날짜의 사용액을 환불한다.
-    let tx = TransactionRequest::default()
-        .with_to(active_chain().usdc_address)
-        .with_input(
-            IERC20::transferCall {
-                to: to_addr,
-                amount: value,
-            }
-            .abi_encode(),
-        );
-    let journal = Journal::new("USDC", to, amt, &reservation);
-    settle_broadcast(
-        Box::pin(broadcast(permit, require_session, signer, tx, &journal)).await,
-        &journal,
-        &reservation,
+    policy.validate_payment(permit, req)?;
+    let reservation = reserve_spend(
+        permit,
+        &policy.owner,
+        token,
+        intent.amount,
+        single,
+        daily,
+        decimals,
     )
     .await
+    .inspect_err(|e| log_attempt(token, to, amt, "blocked", e))?;
+    let journal = Journal::new(token, to, amt, &reservation);
+    let sent = Box::pin(broadcast(
+        permit,
+        policy,
+        signer,
+        intent.request(chain),
+        &journal,
+        req,
+    ))
+    .await;
+    settle_broadcast(sent, &journal, &reservation).await
 }

@@ -2,7 +2,6 @@
 use super::AddressSource;
 use crate::history::corpus::{is_payment, GuardScope, OwnerHistory};
 use crate::policy::{self, normalize_evm_address, sanitize_display_label};
-use crate::trusted::store::{addrs_for, parse_trusted_file};
 use std::collections::BTreeMap;
 
 const RECENT_LIMIT: usize = 200;
@@ -14,32 +13,19 @@ pub(super) struct Corpus {
     pub corpus_error: bool,
 }
 
-fn trusted(scope: &GuardScope) -> Result<Vec<String>, ()> {
-    let path = crate::store::jigap_dir()
-        .map_err(|_| ())?
-        .join(policy::chain_file_name(scope.chain_id, "trusted"));
-    let raw = match std::fs::read_to_string(path) {
-        Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err(()),
-    };
-    let file = parse_trusted_file(&raw).map_err(|_| ())?;
-    Ok(addrs_for(&file, &scope.root_owner))
-}
-
 impl Corpus {
     pub fn collect(scope: &GuardScope, history: &OwnerHistory) -> Self {
         let mut corpus = Self::default();
         for account in &history.accounts {
             corpus.insert(&account.address, AddressSource::Account, &account.label);
         }
-        match trusted(scope) {
+        match crate::trusted::checked_addrs(scope.chain_id, &scope.root_owner) {
             Ok(addresses) => {
                 for addr in addresses {
                     corpus.insert(&addr, AddressSource::Trusted, "");
                 }
             }
-            Err(()) => corpus.trusted_error = true,
+            Err(_) => corpus.trusted_error = true,
         }
         for rows in &history.rows {
             for payment in [true, false] {

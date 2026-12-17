@@ -62,8 +62,10 @@ export function parseBaseUnits(decimal: string | undefined, decimals: number): b
   }
 }
 
-/** 비음수 BigInt base unit 을 반올림 없는 십진 문자열로 변환한다. */
-export function formatBaseUnits(units: bigint, decimals: number): string {
+/** 부호 있는 BigInt base unit 을 반올림 없는 십진 문자열로 변환한다. */
+export function formatBaseUnits(value: bigint | string, decimals: number): string {
+  if (typeof value === "string" && !/^[+-]?\d+$/.test(value)) return "—";
+  const units = BigInt(value);
   const neg = units < 0n;
   const abs = neg ? -units : units;
   if (decimals === 0) return (neg ? "-" : "") + abs.toString();
@@ -74,7 +76,7 @@ export function formatBaseUnits(units: bigint, decimals: number): string {
 }
 
 export function isAddressLike(s: string): boolean {
-  return /^0x[0-9a-fA-F]{40}$/.test(s.trim());
+  return /^0x[0-9a-f]{40}$/i.test(s.trim()) && !/^0x0{40}$/i.test(s.trim());
 }
 
 export function fmtRelTime(ts: number): string {

@@ -128,7 +128,7 @@ pub(crate) fn inspect(
     })
 }
 
-/// 주소 입력 단계에는 토큰과 금액이 없다. 최종 검토에서는 실제 두 값을 별도로 결합한다.
+/// 수신 주소와 비교 근거를 검토 ID에 묶는다.
 pub(crate) fn check_for_scope(address: &str, scope: &GuardScope) -> Result<SimilarCheck, String> {
     let to = normalize_evm_address(address)?;
     let history = OwnerHistory::read(scope, crate::store::now_secs());
@@ -141,7 +141,6 @@ pub(crate) fn check_for_scope(address: &str, scope: &GuardScope) -> Result<Simil
     })
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // 명령 등록 전에도 백엔드에서 같은 검사를 호출할 수 있다.
 #[tauri::command]
 pub(crate) fn check_similar_address(
     address: String,

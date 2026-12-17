@@ -15,6 +15,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 import { shell } from "@/components/ui";
+import { SealBanner } from "./SealDialogs";
 
 export type AppTab = "home" | "history" | "connect" | "backup" | "help" | "settings";
 
@@ -272,6 +273,7 @@ export function SubPageShell({
           </button>
         )}
       </header>
+      <SealBanner />
       <div className="w-full max-w-md flex flex-col gap-4 pb-4">{children}</div>
     </main>
   );

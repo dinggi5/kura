@@ -409,19 +409,19 @@ fn set_settings_rejects_negative_limits() {
         single_usdc: "-1".into(),
         ..Default::default()
     };
-    assert!(set_settings(neg_single).is_err());
+    assert!(set_settings(neg_single, None).is_err());
 
     let neg_auto = Settings {
         auto_approve_usdc: "-0.01".into(),
         ..Default::default()
     };
-    assert!(set_settings(neg_auto).is_err());
+    assert!(set_settings(neg_auto, None).is_err());
 
     let neg_eth = Settings {
         daily_eth: "-0.2".into(),
         ..Default::default()
     };
-    assert!(set_settings(neg_eth).is_err());
+    assert!(set_settings(neg_eth, None).is_err());
 }
 
 // 미지원 체인 ID 저장을 거부한다(실제 설정 파일을 건드리지 않도록 거부 경로만 검증).
@@ -433,7 +433,7 @@ fn set_settings_rejects_unknown_chain() {
             chain_id: unsupported,
             ..Default::default()
         };
-        let err = set_settings(bad).unwrap_err();
+        let err = set_settings(bad, None).unwrap_err();
         assert!(
             err.contains("지원하지 않는 체인") || err.contains("not supported") || err.contains("isn't supported"),
             "체인 {unsupported} 검증 메시지가 아님: {err}"
@@ -491,7 +491,7 @@ fn mainnet_rejects_zero_spend_caps_but_allows_zero_autopay_and_testnet_zero() {
             daily_eth: bad.daily_eth.clone(),
             ..Default::default()
         };
-        assert!(set_settings(s).is_err());
+        assert!(set_settings(s, None).is_err());
         // 테스트넷에서는 0(무제한)을 허용한다.
         assert!(validate_chain_limits(BASE_SEPOLIA.chain_id, &bad).is_ok());
         // 활성 체인이 테스트넷이어도 메인넷 맵에 0을 몰래 넣으면 거부한다.
@@ -502,7 +502,7 @@ fn mainnet_rejects_zero_spend_caps_but_allows_zero_autopay_and_testnet_zero() {
         smuggled
             .limits_by_chain
             .insert(BASE_MAINNET.chain_id.to_string(), std::mem::take(&mut bad));
-        assert!(set_settings(smuggled).is_err());
+        assert!(set_settings(smuggled, None).is_err());
     }
 
     // 미지원 체인 키가 체인별 맵에 들어가도 거부한다.
@@ -513,7 +513,7 @@ fn mainnet_rejects_zero_spend_caps_but_allows_zero_autopay_and_testnet_zero() {
     bad_key
         .limits_by_chain
         .insert("1".into(), ChainLimits::default());
-    assert!(set_settings(bad_key).is_err());
+    assert!(set_settings(bad_key, None).is_err());
 }
 
 // 체인 전환·다중 창 병합 시 타 체인 한도 보존 및 교차 전파 차단을 검증한다.
@@ -700,7 +700,7 @@ fn saving_one_chain_never_relaxes_other_chain_unknown_limits_to_defaults() {
     direct
         .limits_by_chain
         .insert(BASE_MAINNET.chain_id.to_string(), ChainLimits::unknown());
-    assert!(set_settings(direct).is_err());
+    assert!(set_settings(direct, None).is_err());
 
     // 4) 이후 사용자가 메인넷을 열어 명시적으로 한도를 저장하면 정상 해제된다.
     let new_main = ChainLimits {

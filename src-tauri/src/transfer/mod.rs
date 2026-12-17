@@ -1,8 +1,9 @@
 // 온체인 송금 및 잔액 조회 — 잔액 조회·주소 파싱·체인 오류 정리와 수동 송금 상태 가드를 담당한다.
-// 서명자를 받는 `do_send_*` 코어와 비밀번호 래퍼를 분리해 수동 송금·AI 승인 경로가 공유한다(자율 승인은 USDC만 사용).
+// 서명자를 받는 `do_send` 코어와 비밀번호 래퍼를 분리해 수동 송금·AI 승인 경로가 공유한다(자율 승인은 USDC만 사용).
 // 긴급 잠금·단일/일일 한도·내역·누적 기록은 모두 코어에서 일괄 적용한다.
 
 mod broadcast;
+mod fault;
 pub(crate) mod prepare;
 mod send;
 #[cfg(test)]
@@ -164,12 +165,14 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
 
 /// 받는 주소 문자열을 파싱한다(ETH/USDC 송금·x402 서명 공용).
 pub(crate) fn parse_to_addr(to: &str) -> Result<Address, String> {
-    to.trim().parse().map_err(|e| {
-        tf!(
-            "받는 주소가 올바르지 않습니다: {e}",
-            "That recipient address isn't valid: {e}"
-        )
-    })
+    crate::policy::normalize_evm_address(to)?
+        .parse()
+        .map_err(|e| {
+            tf!(
+                "받는 주소가 올바르지 않습니다: {e}",
+                "That recipient address isn't valid: {e}"
+            )
+        })
 }
 
 /// 보내기 화면을 연 시점의 체인·계정이 현재 활성 값과 일치하는지 검증한다(다중 창 전환 방어).
@@ -196,7 +199,7 @@ fn ensure_seen_target(chain_id: u64, account: u32) -> Result<(), String> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ManualSendError {
-    msg: String,
+    pub(crate) msg: String,
     unknown_hash: Option<String>,
 }
 

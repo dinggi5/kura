@@ -1,345 +1,137 @@
-// 결제 승인 팝업 (AI 에이전트 → 사람 승인) — 모든 하위 화면 위에 오버레이로 뜬다.
-
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { motion } from "framer-motion";
-import {
-  AlertTriangle,
-  ArrowUpRight,
-  Bot,
-  FileSignature,
-  Globe,
-  Loader2,
-  Lock,
-  ShieldAlert,
-  ShieldCheck,
-  Wallet,
-} from "lucide-react";
+import { Bot, FileSignature, Loader2, Lock } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { isLegacyArcChain, useChain } from "@/lib/chain";
-import { accountName, fmtCountdown, fmtExact, parseBaseUnits, secsLeft, shortenAddress } from "@/lib/format";
+import { useChain } from "@/lib/chain";
+import { fmtCountdown, fmtExact, parseBaseUnits, secsLeft } from "@/lib/format";
 import type { Account, Balances, PaymentRequest } from "@/lib/types";
-import { modalCard, modalOverlay, primaryBtn, secondaryBtn, useDialogFocus, PwInput } from "@/components/ui";
-import { AgentTrustLines } from "@/components/approval/AgentTrustLines";
+import { isSealBlocked } from "@/lib/seal";
 import { t } from "@/lib/i18n";
+import { modalCard, modalOverlay, primaryBtn, secondaryBtn, useDialogFocus, PwInput } from "./ui";
+import { ApprovalFacts } from "./approval/ApprovalFacts";
+import { RiskWarnings } from "./approval/RiskWarnings";
+import { useApprovalData } from "./approval/useApprovalData";
+import { SimilarAddressAlert } from "./SimilarAddressAlert";
+import { SimulationPreview } from "./SimulationPreview";
 
 export function PaymentApprovalModal({
-  request,
-  locked,
-  balances,
-  accounts,
-  onResolved,
+  request, locked, balances, accounts, onResolved, onSealBlocked, simulationBlocked, reviewChanged,
 }: {
   request: PaymentRequest;
   locked: boolean;
   balances: Balances | null;
   accounts: Account[];
   onResolved: () => void;
+  onSealBlocked: () => void;
+  simulationBlocked: boolean;
+  reviewChanged: boolean;
 }) {
   const chain = useChain();
-  const fromAccount = request.from
-    ? accounts.find((a) => a.address.toLowerCase() === request.from!.toLowerCase()) ?? null
-    : null;
-  const multiAccount = accounts.length > 1;
-  const [pw, setPw] = useState("");
+  const dialogRef = useDialogFocus();
+  const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [remaining, setRemaining] = useState(() => secsLeft(request.created));
-  const [trusted, setTrusted] = useState<boolean | null>(null);
-  const dialogRef = useDialogFocus();
-
-  const isX402 = request.kind === "x402";
-  const kindOk = !request.kind || request.kind === "transfer" || request.kind === "x402";
-  const reqChainId = request.chain_id && request.chain_id !== 0 ? request.chain_id : null;
-  const chainMismatch = reqChainId !== null && reqChainId !== chain.id;
-  const legacyArcReq = isLegacyArcChain(reqChainId ?? undefined);
-  const tokenOk =
-    kindOk && (isX402 ? request.token === "USDC" : request.token === "USDC" || request.token === "ETH");
-
   useEffect(() => {
     const h = setInterval(() => setRemaining(secsLeft(request.created)), 1000);
     return () => clearInterval(h);
   }, [request.created]);
 
-  useEffect(() => {
-    if (chainMismatch) {
-      setTrusted(null);
-      return;
-    }
-    let alive = true;
-    invoke<boolean>("is_trusted_addr", { to: request.to })
-      .then((v) => {
-        if (alive) setTrusted(v);
-      })
-      .catch(() => {
-        if (alive) setTrusted(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [request.to, chain.id, chainMismatch]);
-
-  const [repeatSecs, setRepeatSecs] = useState<number | null>(null);
-  useEffect(() => {
-    if (chainMismatch) {
-      setRepeatSecs(null);
-      return;
-    }
-    let alive = true;
-    invoke<number | null>("recent_same_payment_secs", {
-      token: request.token,
-      to: request.to,
-      amount: request.amount,
-    })
-      .then((v) => {
-        if (alive) setRepeatSecs(v);
-      })
-      .catch(() => {
-        if (alive) setRepeatSecs(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [request.token, request.to, request.amount, chain.id, chainMismatch]);
-
-  // 사전 잔액 UX 가드(보안 경계는 백엔드 한도·잠금 및 온체인 revert).
-  const haveStr = request.token === "ETH" ? balances?.eth : balances?.usdc;
+  const isX402 = request.kind === "x402";
+  const chainMismatch = !!request.chain_id && request.chain_id !== chain.id;
+  const tokenOk = isX402 ? request.token === "USDC" :
+    (!request.kind || request.kind === "transfer") && ["USDC", "ETH"].includes(request.token);
   const decimals = request.token === "ETH" ? 18 : 6;
-  const needUnits = parseBaseUnits(request.amount, decimals);
-  const haveUnits = parseBaseUnits(haveStr, decimals);
-  const insufficient =
-    kindOk && !chainMismatch && needUnits != null && haveUnits != null && needUnits > haveUnits;
-  const canApprove = Boolean(pw) && !busy && tokenOk && !chainMismatch && !locked && !insufficient;
+  const need = parseBaseUnits(request.amount, decimals);
+  const have = parseBaseUnits(request.token === "ETH" ? balances?.eth : balances?.usdc, decimals);
+  const insufficient = !chainMismatch && need != null && have != null && need > have;
+  const valid = tokenOk && !chainMismatch && remaining > 0;
+  const data = useApprovalData(request, valid, simulationBlocked);
+  const { password, setPassword, report, riskReady, needsAddrConfirm, addrConfirmed, preview } = data;
 
-  async function approve() {
+  function canApprove() {
+    return Boolean(password) && !busy && !busyRef.current && !locked && valid && !insufficient &&
+      secsLeft(request.created) > 0 && riskReady && !data.blocked && preview.canSubmit() &&
+      (!needsAddrConfirm || addrConfirmed);
+  }
+
+  async function resolve(approve: boolean) {
+    if (busyRef.current || (approve && (!canApprove() || !report))) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
+    setPassword("");
     try {
-      await invoke("approve_payment", { id: request.id, password: pw });
-      setPw("");
+      if (approve) {
+        await invoke("approve_payment", {
+          id: request.id, password, reviewId: report!.review_id, addressConfirmed: addrConfirmed,
+        });
+      } else {
+        await invoke("reject_payment", {
+          id: request.id, reason: t("사용자가 거부함", "Rejected by the user"),
+        });
+      }
       onResolved();
     } catch (e) {
-      setError(String(e));
-      setPw("");
+      if (String(e).includes("REVIEW_CHANGED")) data.refreshReview();
+      else if (String(e).includes("SIMULATION_BLOCKED")) data.block();
+      else if (isSealBlocked(e)) onSealBlocked();
+      else setError(String(e));
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
-  async function reject() {
-    setBusy(true);
-    setError(null);
-    try {
-      await invoke("reject_payment", {
-        id: request.id,
-        reason: t("사용자가 거부함", "Rejected by the user"),
-      });
-      onResolved();
-    } catch (e) {
-      setError(String(e));
-      setBusy(false);
-    }
-  }
-
-  const formattedAmount = fmtExact(request.amount);
-
+  const amount = fmtExact(request.amount);
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.2 }}
-      className={modalOverlay}
-    >
-      <motion.section
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className={modalOverlay}>
+      <motion.section ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true"
         aria-label={t("AI 결제 요청 승인", "Approve AI payment request")}
-        initial={{ scale: 0.96, opacity: 0, y: 10 }}
-        animate={{ scale: 1, opacity: 1, y: 0 }}
-        exit={{ scale: 0.97, opacity: 0 }}
-        transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
-        className={cn(modalCard, "px-7 py-7 outline-none")}
-      >
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-sm font-medium text-ok">
+        className={cn(modalCard, "space-y-4 p-6 outline-none")}>
+        <header className="flex items-center justify-between text-sm">
+          <span className="flex items-center gap-1.5 font-medium text-ok">
             <Bot size={14} />
-            {isX402
-              ? t("AI x402 결제 요청", "AI x402 payment request")
-              : t("AI 결제 요청", "AI payment request")}
+            {isX402 ? t("AI x402 결제 요청", "AI x402 payment request") : t("AI 결제 요청", "AI payment request")}
           </span>
-          <span className="num text-sm text-ink-500">{fmtCountdown(remaining)}</span>
+          <span className="num text-ink-500">{fmtCountdown(remaining)}</span>
+        </header>
+        <div className="flex flex-wrap items-baseline justify-center gap-2 py-2 break-all">
+          <span className={cn("balance num text-ink-900", amount.length > 7 ? "text-lg" : "text-hero")}>{amount}</span>
+          <span className="text-md font-medium text-ink-700">{request.token}</span>
         </div>
-
-        <div
-          className={cn(
-            "mt-2 inline-flex items-center gap-1.5 text-sm",
-            chainMismatch
-              ? "text-danger font-medium"
-              : chain.testnet
-                ? "text-ink-500"
-                : "text-danger font-medium",
-          )}
-        >
-          <Globe size={12} />
-          {chainMismatch ? (
-            legacyArcReq ? (
-              t(`Arc (지원 종료 · 체인 ${reqChainId})`, `Arc (unsupported · chain ${reqChainId})`)
-            ) : (
-              t(`다른 네트워크 (체인 ${reqChainId})`, `Other network (chain ${reqChainId})`)
-            )
-          ) : (
-            <>
-              {chain.name}
-              {!chain.testnet && t(" · 실제 자금", " · real funds")}
-            </>
-          )}
-        </div>
-        {request.from && (multiAccount || !fromAccount) && (
-          <p className="mt-1 flex items-center gap-1.5 text-sm text-ink-500">
-            <Wallet size={12} />
-            {fromAccount
-              ? t(`${accountName(fromAccount)}에서 나가요`, `From ${accountName(fromAccount)}`)
-              : t(`알 수 없는 계정 ${shortenAddress(request.from)}`, `Unknown account ${shortenAddress(request.from)}`)}
-          </p>
-        )}
-
-        {request.memo ? (
-          <p className="mt-4 text-md leading-relaxed text-ink-700">{request.memo}</p>
-        ) : (
-          <p className="mt-4 text-md text-ink-500">
-            {t("결제 사유가 제공되지 않았어요.", "No reason was given for this payment.")}
-          </p>
-        )}
-
-        {isX402 && request.resource && (
-          <p className="mt-2 flex items-center gap-1.5 text-sm font-mono text-ink-500 break-all">
-            <Globe size={12} className="shrink-0" />
-            {request.resource}
-          </p>
-        )}
-
-        <div className="mt-5 flex flex-col items-center py-2">
-          <div className="flex items-baseline gap-2">
-            <span
-              className={cn(
-                "balance leading-none num text-ink-900",
-                formattedAmount.length > 8 ? "text-lg break-all" : "text-hero",
-              )}
-            >
-              {formattedAmount}
-            </span>
-            <span className="text-md font-medium text-ink-500">{request.token}</span>
+        <ApprovalFacts request={request} accounts={accounts} chainMismatch={chainMismatch}
+          showTrust={riskReady && !data.unreadable && !data.risks.some((r) => r.kind === "pay_to_changed")} />
+        {locked && <p className="text-sm text-danger">{t("긴급 잠금을 먼저 해제하세요.", "Turn off emergency lock first.")}</p>}
+        {!tokenOk && <p className="text-sm text-danger">{t("지원하지 않는 결제 방식 또는 토큰이에요.", "Unsupported payment type or token.")}</p>}
+        {insufficient && <p className="text-sm text-danger">{t(`${request.token} 잔액이 부족해요.`, `Insufficient ${request.token} balance.`)}</p>}
+        {(data.changed || reviewChanged) && <p role="alert" className="text-sm text-danger">
+          {t("결제 정보가 바뀌어 다시 조회했어요. 내용을 확인하세요.", "Payment details changed. Review the updated request.")}
+        </p>}
+        {valid && !riskReady && (data.riskFailed ? (
+          <div role="alert" className="space-y-2 text-sm text-danger">
+            <p>{t("결제 위험을 확인하지 못했어요.", "Couldn't check payment risks.")}</p>
+            <button type="button" onClick={() => data.refreshReview(false)} className="underline">{t("다시 확인", "Check again")}</button>
           </div>
-          <p className="mt-3 flex items-center gap-1.5 text-sm font-mono text-ink-500">
-            <ArrowUpRight size={13} />
-            {shortenAddress(request.to)}
-          </p>
-          {trusted === true && (
-            <p className="mt-2 flex items-center gap-1.5 text-sm text-ink-500">
-              <ShieldCheck size={12} />
-              {t("이전에 승인한 주소", "You've approved this address before")}
-            </p>
-          )}
-          {trusted === false && (
-            <p className="mt-2 flex items-center gap-1.5 text-sm text-danger">
-              <AlertTriangle size={12} />
-              {t("처음 보는 주소예요", "You haven't sent here before")}
-            </p>
-          )}
-          {repeatSecs != null && (
-            <p className="mt-2 flex items-center gap-1.5 text-sm text-danger text-center">
-              <AlertTriangle size={12} className="shrink-0" />
-              {t(
-                `${Math.max(1, Math.round(repeatSecs / 60))}분 전에도 같은 곳에 같은 금액 결제가 있었어요`,
-                `A payment of the same amount to this address was made ${Math.max(1, Math.round(repeatSecs / 60))} min ago`,
-              )}
-            </p>
-          )}
-          {request.agent && <AgentTrustLines agent={request.agent} />}
-          {isX402 && (
-            <p className="mt-2 flex items-center gap-1.5 text-sm text-ink-500 text-center">
-              <FileSignature size={12} className="shrink-0" />
-              {t(
-                "오프체인 서명 · 가스 없음 (정산은 페이실리테이터)",
-                "Off-chain signature · no gas (the facilitator settles it)",
-              )}
-            </p>
-          )}
-        </div>
-
-        {locked && (
-          <p className="mt-2 flex items-center gap-1.5 text-sm text-danger">
-            <ShieldAlert size={13} className="shrink-0" />
-            {t(
-              "긴급 잠금 중 — 승인해도 차단돼요. 먼저 잠금을 해제하세요.",
-              "Emergency lock is on — approving won't send. Turn the lock off first.",
-            )}
-          </p>
-        )}
-        {chainMismatch && (
-          <p className="mt-2 text-sm leading-snug text-danger">
-            {legacyArcReq
-              ? t(
-                  "지원이 종료된 Arc 네트워크 요청이에요. AI 앱(MCP)을 다시 시작하고, 설정에서 Base 네트워크를 골라 저장하세요.",
-                  "This request targets Arc, which is no longer supported. Restart your AI app (MCP) and save a Base network in Settings.",
-                )
-              : t(
-                  `현재 네트워크(${chain.name})와 다른 체인(${reqChainId})의 요청이에요. 거부한 뒤 다시 시도하세요.`,
-                  `This request is for another chain (${reqChainId}), not ${chain.name}. Reject it and try again.`,
-                )}
-          </p>
-        )}
-        {!kindOk && (
-          <p className="mt-2 text-sm text-danger">
-            {t(`지원하지 않는 결제 방식: ${request.kind}`, `Unsupported payment kind: ${request.kind}`)}
-          </p>
-        )}
-        {kindOk && !tokenOk && (
-          <p className="mt-2 text-sm text-danger">
-            {t(`알 수 없는 토큰: ${request.token}`, `Unknown token: ${request.token}`)}
-          </p>
-        )}
-        {insufficient && (
-          <p className="mt-2 flex items-center gap-1.5 text-sm text-danger">
-            <AlertTriangle size={13} className="shrink-0" />
-            {t(
-              `${request.token} 잔액이 부족해요 · 보유 ${fmtExact(haveStr ?? "0")} / 필요 ${fmtExact(request.amount)}`,
-              `Not enough ${request.token} · you have ${fmtExact(haveStr ?? "0")}, this needs ${fmtExact(request.amount)}`,
-            )}
-            {isX402 && t(" (정산 시 실패)", " (settlement would fail)")}
-          </p>
-        )}
-
-        <div className="mt-5">
-          <PwInput
-            value={pw}
-            onChange={setPw}
-            placeholder={
-              isX402
-                ? t("비밀번호로 서명 승인", "Password to approve the signature")
-                : t("비밀번호로 승인", "Password to approve")
-            }
-            autoFocus
-            onEnter={() => canApprove && approve()}
-          />
-        </div>
-
-        {error && <p className="mt-3 text-sm text-danger font-mono break-all">{error}</p>}
-
-        <div className="mt-5 grid grid-cols-[1fr_1.8fr] gap-2.5">
-          <button type="button" onClick={reject} disabled={busy} className={cn(secondaryBtn, "w-full h-11")}>
+        ) : <p className="text-sm text-ink-500">{t("결제 정보를 확인하고 있어요.", "Checking payment details…")}</p>)}
+        {riskReady && <>
+          <RiskWarnings risks={data.risks} request={request} />
+          <SimilarAddressAlert address={request.to.trim()} matches={data.matches} unreadable={data.unreadable}
+            confirmed={addrConfirmed} onConfirm={data.setAddrConfirmed} disabled={busy} />
+          <SimulationPreview {...preview} x402={isX402} blocked={data.blocked} disabled={busy} />
+        </>}
+        <fieldset disabled={busy || locked || !valid || !riskReady || data.blocked}>
+          <PwInput value={password} onChange={setPassword}
+            placeholder={isX402 ? t("비밀번호로 서명 승인", "Password to approve signing") : t("비밀번호로 승인", "Password to approve")}
+            onEnter={() => void resolve(true)} />
+        </fieldset>
+        {error && <p role="alert" className="text-sm text-danger break-all">{error}</p>}
+        <div className="grid grid-cols-[1fr_1.8fr] gap-2.5">
+          <button type="button" onClick={() => resolve(false)} disabled={busy} className={cn(secondaryBtn, "h-11")}>
             {t("거부", "Reject")}
           </button>
-          <button type="button" onClick={approve} disabled={!canApprove} className={primaryBtn}>
-            {busy ? (
-              <Loader2 size={15} className="animate-spin" />
-            ) : isX402 ? (
-              <FileSignature size={15} />
-            ) : (
-              <Lock size={15} />
-            )}
+          <button type="button" onClick={() => resolve(true)} disabled={!canApprove()} className={primaryBtn}>
+            {busy ? <Loader2 size={15} className="animate-spin" /> : isX402 ? <FileSignature size={15} /> : <Lock size={15} />}
             {isX402 ? t("승인하고 서명", "Approve and sign") : t("승인하고 보내기", "Approve and send")}
           </button>
         </div>

@@ -1,4 +1,8 @@
 use super::*;
+use crate::{
+    chain::active_chain,
+    wallet::{decrypt_wallet, identity::verify_encrypted_and_derive},
+};
 
 // USDC 결제이고 한도(>0) 이하일 때만 자율 승인을 허용한다.
 #[test]
@@ -37,6 +41,7 @@ fn invalidation_between_decryption_and_storage_discards_the_key() {
         let mnemonic = decrypt_wallet(&w, "pw").unwrap();
         let (root_owner, _) = verify_encrypted_and_derive(&mnemonic, &w, 0).unwrap();
         let key = SessionKey {
+            fingerprint: w.fingerprint(),
             session_epoch,
             wallet_epoch,
             root_owner,
@@ -91,44 +96,105 @@ async fn autopay_requires_bound_settings_and_trust_for_verified_owner() {
     let dir = crate::store::test_dir::use_temp("session-policy");
     let w = crate::wallet::fixture_wallet();
     let owner = current_root_owner().unwrap();
-    let other = WalletOwner::parse("0x1111111111111111111111111111111111111111").unwrap();
-    let payee = "0x2222222222222222222222222222222222222222";
+    let _rpc = crate::simulate::tests::payment_rpc(|_| None);
+    let payee = "0x730c186663d1b340111a50b6b82d8f854c0374ba";
     unlock(Zeroizing::new("pw".into()), unlock_epochs().unwrap()).unwrap();
     let chain = active_chain().chain_id;
     let req = serde_json::json!({
         "id":"1234", "token":"USDC", "amount":"1", "kind":"x402", "memo":"",
-        "to":payee, "from":w.address, "created":now_secs(), "chain_id":chain
+        "to":payee, "from":w.address, "created":now_secs(), "chain_id":chain,
+        "resource":"https://session.example/pay", "taint_checked":true, "tainted_from":""
     });
     crate::store::write_json(dir.0.join("payment_request.json"), &req).unwrap();
-    let mut settings = Settings {
-        chain_id: chain,
-        auto_approve_usdc: "2".into(),
-        auto_trusted_only: false,
-        notify_auto: false,
-        ..Settings::default()
-    };
-    for binding in [None, Some(other.to_string())] {
-        settings.wallet_owner = binding;
-        crate::settings::save_settings(&settings).unwrap();
-        assert_eq!(
-            auto_approve_payment("1234".into()).await.err().as_deref(),
-            Some(NEEDS_PASSWORD)
-        );
-    }
-    settings.wallet_owner = Some(owner.to_string());
-    settings.auto_trusted_only = true;
-    crate::settings::save_settings(&settings).unwrap();
-    crate::trusted::trust_addr_for_owner(chain, &other, payee).unwrap();
+    let mut settings = crate::settings::get_settings();
+    settings.auto_approve_usdc = "2".into();
+    settings.notify_auto = false;
+    crate::settings::set_settings(settings, None).unwrap();
     assert_eq!(
         auto_approve_payment("1234".into()).await.err().as_deref(),
         Some(NEEDS_PASSWORD)
     );
     assert!(!dir.0.join("payment_result.json").exists());
-    crate::trusted::trust_addr_for_owner(chain, &owner, payee).unwrap();
+    {
+        let permit = FINANCE_GATE
+            .try_enter(crate::finance::FinanceOp::ManualSend)
+            .unwrap();
+        let keys = crate::wallet::unlock_verified("pw").unwrap();
+        let policy = VerifiedPolicy::for_payment(&keys).unwrap();
+        crate::trusted::after_payment(&permit, &policy, &keys, payee);
+    }
+    assert!(crate::trusted::is_trusted_for_owner(chain, &owner, payee));
     let result = auto_approve_payment("1234".into()).await.unwrap();
     assert_eq!(result.status, "approved");
     assert_eq!(result.x402.unwrap().authorization.from, w.address);
     assert!(dir.0.join("payment_result.json").exists());
     assert!(!FINANCE_GATE.is_busy());
+    let mut tampered = crate::settings::get_settings();
+    tampered.wallet_owner = None;
+    crate::settings::save_settings(&tampered).unwrap();
+    let status = session_status();
+    assert!(!status.unlocked);
+    assert_eq!(status.auto_limit, "0");
+    assert_eq!(
+        auto_approve_payment("1234".into()).await.err().as_deref(),
+        Some(BLOCKED)
+    );
+    assert!(SESSION.lock().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn taint_holds_autopay_and_simulation_rechecks_the_same_request_before_signing() {
+    use crate::simulate::tests::{payment_rpc, Reply};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let dir = crate::store::test_dir::use_temp("autopay-recheck");
+    let w = crate::wallet::fixture_wallet();
+    let path = dir.0.join("payment_request.json");
+    let mut req = serde_json::json!({
+        "id":"977", "kind":"transfer", "token":"USDC", "amount":"0.23", "memo":"",
+        "to":"0xc9459ca244705526b45de70baeaa36ae499746bf", "from":w.address,
+        "created":now_secs(), "chain_id":active_chain().chain_id,
+        "taint_checked":true, "tainted_from":"https://external.example"
+    });
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let mut replaced = req.clone();
+    replaced["amount"] = "0.91".into();
+    let slot = path.clone();
+    let _rpc = payment_rpc(move |r| {
+        let count = seen.fetch_add(1, Ordering::SeqCst);
+        if count == 0 {
+            return Some(Reply::Error("offline"));
+        }
+        if count == 1 {
+            crate::store::write_json(slot.clone(), &replaced).unwrap();
+        }
+        assert_ne!(r["method"], "eth_sendRawTransaction");
+        None
+    });
+    unlock_for_test().unwrap();
+    let mut form = crate::settings::get_settings();
+    form.auto_trusted_only = false;
+    form.auto_approve_usdc = "1".into();
+    form.notify_auto = false;
+    crate::settings::set_settings(form, None).unwrap();
+    crate::store::write_json(path.clone(), &req).unwrap();
+    let pay = || auto_approve_payment("977".into());
+    assert_eq!(pay().await.err().unwrap(), NEEDS_PASSWORD);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    req["tainted_from"] = "".into();
+    crate::store::write_json(path, &req).unwrap();
+    let err = pay().await.err().unwrap();
+    assert!(err.starts_with("SIMULATION_BLOCKED: "), "{err}");
+    assert_eq!(pay().await.err().unwrap(), "REVIEW_CHANGED");
+    let spent = serde_json::to_value(crate::limits::get_today_spend().unwrap()).unwrap();
+    assert_eq!(
+        crate::limits::parse_usdc_nonneg(spent["usdc"].as_str().unwrap(), 6).unwrap(),
+        U256::ZERO
+    );
+    assert_eq!(crate::ipc::live_request().unwrap().amount, "0.91");
     clear();
 }
