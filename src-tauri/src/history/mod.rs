@@ -84,6 +84,7 @@ pub(crate) fn log_pending(
 
 /// x402 서명("signed")을 예약 일자와 함께 디스크까지 동기화해 기록한다.
 /// 기록에 실패(`Err`)하면 호출자는 서명을 외부로 내보내지 않는다.
+#[cfg(test)]
 pub(crate) fn log_signed(
     from: &str,
     token: &str,

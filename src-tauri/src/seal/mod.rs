@@ -26,7 +26,7 @@ fn invalid() -> String {
     .into()
 }
 
-pub(crate) use recovery::bootstrap;
+pub(crate) use recovery::{bootstrap, upgrade_legacy};
 pub(crate) use storage::durable;
 
 pub(crate) fn write_guard() -> std::sync::MutexGuard<'static, ()> {

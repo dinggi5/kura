@@ -279,3 +279,30 @@ fn missing_app_lock_blocks_every_operation() {
     assert_eq!(gate.phase(), Ok(Ready));
     assert!(!GateError::AppLockMissing.user_message().is_empty());
 }
+
+#[test]
+fn quarantine_and_recovery_do_not_resurrect_permits() {
+    let gate = FinanceGate::new();
+    for op in [AutoApproval, ManualApproval, ManualSend] {
+        let permit = gate.try_enter(op).unwrap();
+        let epoch = gate.policy_epoch();
+        gate.set_seal_blocked(true);
+        assert!(gate.policy_epoch() > epoch);
+        assert!(gate.session_epoch() > permit.session_epoch());
+        assert_eq!(
+            gate.validate_before_commit(&permit, false),
+            Err(GateError::SealBlocked)
+        );
+        gate.set_seal_blocked(false);
+        assert_eq!(
+            gate.validate_before_commit(&permit, false),
+            Err(GateError::SealBlocked)
+        );
+    }
+    gate.set_seal_blocked(true);
+    assert_eq!(
+        gate.try_enter(AutoApproval).err(),
+        Some(GateError::SealBlocked)
+    );
+    assert!(gate.try_enter(WalletMutation).is_ok());
+}

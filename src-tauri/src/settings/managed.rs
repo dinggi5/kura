@@ -4,6 +4,7 @@ use crate::i18n::ts;
 /// 시작 시 업데이트 자동 확인 토글(앱 관리 필드, 즉시 저장).
 #[tauri::command]
 pub(crate) fn set_auto_check_update(enabled: bool) -> Result<(), String> {
+    let _seal = crate::seal::gate::managed_guard()?;
     let _guard = super::settings_guard();
     let mut s = read_settings_for_update().ok_or(ts!(
         "설정 파일을 읽지 못해서 저장하지 않았어요",
@@ -17,6 +18,7 @@ pub(crate) fn set_auto_check_update(enabled: bool) -> Result<(), String> {
 #[tauri::command]
 pub(crate) fn set_lang(app: tauri::AppHandle, lang: String) -> Result<(), String> {
     let parsed = crate::i18n::parse(&lang);
+    let _seal = crate::seal::gate::managed_guard()?;
     let _guard = super::settings_guard();
     let mut s = read_settings_for_update().ok_or(ts!(
         "설정 파일을 읽지 못해서 저장하지 않았어요",
@@ -25,6 +27,7 @@ pub(crate) fn set_lang(app: tauri::AppHandle, lang: String) -> Result<(), String
     s.lang = Some(crate::i18n::code(parsed).to_string());
     save_settings(&s)?;
     drop(_guard);
+    drop(_seal);
     crate::i18n::set(parsed);
     crate::tray::retitle(&app);
     #[cfg(target_os = "macos")]

@@ -1,0 +1,80 @@
+import { useRef, useState } from "react";
+import { Lock } from "lucide-react";
+import { cn } from "@/lib/cn";
+import { fmtExact } from "@/lib/format";
+import { t } from "@/lib/i18n";
+import type { useSimilarAddress } from "@/lib/useSimilarAddress";
+import { useSimulation, type SendIntent } from "@/lib/useSimulation";
+import { primaryBtn, PwInput } from "../ui";
+import { SimilarAddressAlert } from "../SimilarAddressAlert";
+import { SimulationPreview } from "../SimulationPreview";
+
+export function SendConfirm({ intent, similar, error, blocked, onRefresh, onSend }: {
+  intent: SendIntent;
+  similar: ReturnType<typeof useSimilarAddress>;
+  error: string | null;
+  blocked: boolean;
+  onRefresh: () => void;
+  onSend: (password: string) => Promise<void>;
+}) {
+  const [password, setPassword] = useState("");
+  const busy = useRef(false);
+  const amount = fmtExact(intent.amount);
+  const { similarCheck, needsAddrConfirm, addrConfirmed, setAddrConfirmed } = similar;
+  const preview = useSimulation(similarCheck?.review_id && !blocked ? intent : null);
+  function canSend() {
+    return !!password && !busy.current && !blocked && !!similarCheck?.review_id && preview.canSubmit() &&
+      (!needsAddrConfirm || addrConfirmed);
+  }
+
+  function submit() {
+    if (!canSend()) return;
+    busy.current = true;
+    setPassword("");
+    void onSend(password);
+  }
+
+  function refresh() {
+    setPassword("");
+    setAddrConfirmed(false);
+    onRefresh();
+    if (preview.error?.includes("REVIEW_CHANGED")) similar.refresh();
+    preview.refresh();
+  }
+
+  return (
+    <div className="mt-5 space-y-4">
+      <div className="flex flex-wrap items-baseline justify-center gap-2 break-all">
+        <span className={cn("balance num text-ink-900", amount.length > 7 ? "text-lg" : "text-hero")}>{amount}</span>
+        <span className="text-md font-medium text-ink-700">{intent.token}</span>
+      </div>
+      {error && <p role="alert" className="text-sm text-danger break-all">{error}</p>}
+      {similarCheck?.review_id ? (
+        <>
+          {needsAddrConfirm ? (
+            <SimilarAddressAlert address={intent.to} matches={similarCheck.matches} unreadable={similarCheck.unreadable}
+              confirmed={addrConfirmed} onConfirm={setAddrConfirmed} />
+          ) : (
+            <div className="space-y-1 text-sm">
+              <p className="text-ink-500">{t("받는 주소", "Recipient address")}</p>
+              <p dir="ltr" className="font-mono break-all text-ink-900 select-text">{intent.to}</p>
+            </div>
+          )}
+          <div className="rounded-[var(--radius-card)] border border-line">
+            <SimulationPreview {...preview} refresh={refresh} blocked={blocked} />
+          </div>
+          <fieldset disabled={blocked}>
+            <PwInput value={password} onChange={setPassword} placeholder={t("비밀번호", "Password")} onEnter={submit} />
+          </fieldset>
+        </>
+      ) : similar.failed ? (
+        <button type="button" className="text-sm text-danger underline" onClick={similar.refresh}>
+          {t("주소를 확인하지 못했어요. 다시 확인", "Couldn't check this address. Check again")}
+        </button>
+      ) : <p className="text-sm text-ink-500">{t("주소 확인 중…", "Checking address…")}</p>}
+      <button type="button" onClick={submit} disabled={!canSend()} className={primaryBtn}>
+        <Lock size={15} />{t("보내기", "Send")}
+      </button>
+    </div>
+  );
+}

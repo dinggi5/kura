@@ -8,7 +8,7 @@ use crate::chain::{active_chain, ChainConfig};
 use crate::finance::FINANCE_GATE;
 use crate::ipc::{self, PaymentRequest};
 use crate::policy::{KIND_TRANSFER, KIND_X402};
-use crate::settings::effective_rpc;
+use crate::seal::gate::checked_settings;
 use crate::store::now_secs;
 use crate::transfer::prepare::{Asset, Intent};
 use crate::wallet::active_account;
@@ -16,31 +16,9 @@ use alloy::primitives::{keccak256, Address};
 
 const CHANGED: &str = "REVIEW_CHANGED";
 
-pub(super) fn digest(req: &PaymentRequest) -> Result<String, String> {
-    let fields = (
-        &req.id,
-        &req.kind,
-        req.chain_id,
-        req.account,
-        &req.from,
-        &req.token,
-        &req.to,
-        &req.amount,
-        &req.memo,
-        &req.resource,
-        req.created,
-        req.result_protocol,
-        req.taint.taint_checked,
-        &req.taint.tainted_from,
-    );
-    serde_json::to_vec(&fields)
-        .map(|v| keccak256(v).to_string())
-        .map_err(|_| CHANGED.into())
-}
-
 fn payment(id: &str, expected: Option<&str>) -> Result<(PaymentRequest, String), String> {
     let req = ipc::live_request().ok_or(CHANGED)?;
-    let hash = digest(&req)?;
+    let hash = crate::ipc::review::request_digest(&req);
     if req.id != id
         || expected.is_some_and(|d| d != hash)
         || now_secs().saturating_sub(req.created) >= 300
@@ -87,13 +65,19 @@ struct Target {
     from: Address,
     rpc: String,
     epoch: u64,
+    policy_epoch: u64,
 }
 
 impl Target {
     fn read(chain_id: u64, account: u32) -> Result<Self, String> {
         let epoch = FINANCE_GATE.wallet_epoch();
+        let policy_epoch = FINANCE_GATE.policy_epoch();
+        let settings = checked_settings()?;
         let active = active_account()?;
-        if active.index != account || active_chain().chain_id != chain_id {
+        if settings.chain_id != chain_id
+            || active.index != account
+            || active_chain().chain_id != chain_id
+        {
             return Err(CHANGED.into());
         }
         let from = active.address.parse().map_err(|_| CHANGED)?;
@@ -101,8 +85,15 @@ impl Target {
             chain_id,
             account,
             from,
-            rpc: effective_rpc(),
+            rpc: crate::policy::pick_rpc(
+                settings.rpc_url.trim(),
+                false,
+                crate::chain::chain_by_id(chain_id)
+                    .ok_or(CHANGED)?
+                    .default_rpc,
+            ),
             epoch,
+            policy_epoch,
         })
     }
 
@@ -120,6 +111,7 @@ impl Target {
             self.account,
             self.from,
             self.epoch,
+            self.policy_epoch,
             keccak256(&self.rpc),
             &preview,
         );
@@ -129,7 +121,6 @@ impl Target {
     }
 }
 
-#[allow(dead_code)]
 #[tauri::command]
 pub(crate) async fn preview_payment(
     id: String,
@@ -158,7 +149,6 @@ pub(crate) async fn preview_payment(
     target.finish(result, hash)
 }
 
-#[allow(dead_code)]
 #[tauri::command]
 pub(crate) async fn preview_send(
     token: String,

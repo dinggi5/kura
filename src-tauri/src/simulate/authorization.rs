@@ -101,7 +101,6 @@ pub(crate) async fn simulate_x402_preview(
     .await
 }
 
-#[allow(dead_code)] // x402 서명 경로에서 호출할 진입점
 pub(crate) async fn simulate_x402_presign(
     rpc_url: &str,
     chain: ChainConfig,
@@ -117,7 +116,7 @@ pub(crate) async fn simulate_x402_presign(
     precheck(rpc_url, chain, intent, Some((*draft, local_now))).await
 }
 
-#[allow(dead_code, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_local_x402_signature(
     chain: ChainConfig,
     from: Address,
