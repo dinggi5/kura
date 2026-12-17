@@ -31,6 +31,7 @@ scripts/release.env
 # --- 지갑 데이터 (절대 커밋 금지) ---
 .jigap/
 wallet.enc
+wallet.json
 *.wallet
 seed.txt
 mnemonic.txt

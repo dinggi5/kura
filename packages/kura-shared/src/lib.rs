@@ -32,7 +32,7 @@ pub use history::{
     read_history_archive, read_sent_history, redact_urls, Deposit, DepositLog, HistoryEntry,
     HISTORY_HOT_CAP,
 };
-pub use owner::WalletOwner;
+pub use owner::{wallet_accounts_sign_message, WalletOwner};
 pub use payment_slot::{PaymentSlot, SlotError};
 pub use settings::{
     account_file_name, agent_lookup_for, agent_lookup_in, chain_file_name, chain_id_for,
