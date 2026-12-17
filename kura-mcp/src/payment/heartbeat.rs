@@ -21,6 +21,25 @@ pub(super) struct Heartbeat {
     /// WebView가 정상 응답해 승인 창을 띄울 수 있는지 여부(하위 호환 기본값 true).
     #[serde(default = "ui_ok_default")]
     pub(super) ui_ok: bool,
+    #[serde(default)]
+    capabilities: Vec<String>,
+}
+
+impl Heartbeat {
+    pub(super) fn supports(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|s| s == capability)
+    }
+}
+
+pub(super) fn require_taint() -> Result<(), String> {
+    if read_heartbeat().is_some_and(|h| h.ui_ok && h.supports(kura_shared::CAPABILITY_TAINT_V1)) {
+        return Ok(());
+    }
+    Err(crate::ts!(
+        "외부 응답 출처 검사를 지원하는 지갑 앱으로 업데이트하고 실행하세요.",
+        "Open an updated wallet app that supports external response tracking (taint-v1)."
+    )
+    .into())
 }
 
 fn ui_ok_default() -> bool {

@@ -1,8 +1,10 @@
 // 지갑 암호화·복호화(Argon2id + AES-256-GCM)와 BIP-39/BIP-44 키 파생.
 
+use super::protection::{DecryptedWallet, WalletProtection, WALLET_VERSION_SEALED};
 use super::EncryptedWallet;
 use crate::i18n::{tf, ts};
 use aes_gcm::aead::rand_core::RngCore;
+use aes_gcm::aead::Payload;
 use aes_gcm::aead::{Aead, KeyInit, OsRng};
 use aes_gcm::{Aes256Gcm, Nonce};
 use alloy::signers::local::{coins_bip39::English, MnemonicBuilder, PrivateKeySigner};
@@ -97,11 +99,24 @@ pub(super) fn encrypt_with(
     phrase: &str,
     address: &str,
     password: &str,
-    version: u32,
+    version: u8,
     m: u32,
     t: u32,
     p: u32,
 ) -> Result<EncryptedWallet, String> {
+    let protection = match version {
+        WALLET_VERSION_SEALED => {
+            let mut wallet_id = [0; 16];
+            OsRng.fill_bytes(&mut wallet_id);
+            if wallet_id == [0; 16] {
+                return Err(super::protection::damaged());
+            }
+            WalletProtection::Sealed { wallet_id }
+        }
+        2 | 3 => WalletProtection::Legacy,
+        _ => return Err(super::protection::damaged()),
+    };
+    let aad = protection.aad(address)?;
     let mut salt = [0u8; 16];
     OsRng.fill_bytes(&mut salt);
     let mut nonce_bytes = [0u8; 12];
@@ -112,11 +127,21 @@ pub(super) fn encrypt_with(
         .map_err(|e| tf!("암호기 생성 실패: {e}", "Couldn't set up encryption: {e}"))?;
     let nonce = Nonce::from_slice(&nonce_bytes);
     let ciphertext = cipher
-        .encrypt(nonce, phrase.as_bytes())
+        .encrypt(
+            nonce,
+            Payload {
+                msg: phrase.as_bytes(),
+                aad: &aad,
+            },
+        )
         .map_err(|e| tf!("암호화 실패: {e}", "Encryption failed: {e}"))?;
 
     Ok(EncryptedWallet {
         version,
+        wallet_id: protection
+            .id()
+            .ok()
+            .map(alloy::primitives::hex::encode_prefixed),
         address: address.to_string(),
         salt: B64.encode(salt),
         nonce: B64.encode(nonce_bytes),
@@ -130,13 +155,21 @@ pub(super) fn encrypt_with(
     })
 }
 
-/// 니모닉을 최신 형식(v3, 강화 KDF)으로 암호화한다.
+/// 니모닉을 최신 형식(v4, AAD)으로 암호화한다.
 pub(super) fn encrypt_wallet(
     phrase: &str,
     address: &str,
     password: &str,
 ) -> Result<EncryptedWallet, String> {
-    encrypt_with(phrase, address, password, 3, KDF_M_V3, KDF_T_V3, KDF_P_V3)
+    encrypt_with(
+        phrase,
+        address,
+        password,
+        WALLET_VERSION_SEALED,
+        KDF_M_V3,
+        KDF_T_V3,
+        KDF_P_V3,
+    )
 }
 
 /// 암호화된 지갑에서 니모닉을 복호화한다(`Zeroizing` 반환으로 드랍 시 메모리 0 초기화).
@@ -144,6 +177,15 @@ pub(crate) fn decrypt_wallet(
     w: &EncryptedWallet,
     password: &str,
 ) -> Result<Zeroizing<String>, String> {
+    Ok(decrypt_protected(w, password)?.phrase)
+}
+
+pub(crate) fn decrypt_protected(
+    w: &EncryptedWallet,
+    password: &str,
+) -> Result<DecryptedWallet, String> {
+    let protection = w.protection()?;
+    let aad = protection.aad(&w.address)?;
     let salt = B64
         .decode(&w.salt)
         .map_err(|e| tf!("솔트 디코드 실패: {e}", "Couldn't decode the salt: {e}"))?;
@@ -170,18 +212,27 @@ pub(crate) fn decrypt_wallet(
         .into());
     }
     let nonce = Nonce::from_slice(&nonce_bytes);
-    let plaintext = cipher.decrypt(nonce, ciphertext.as_ref()).map_err(|_| {
-        ts!("비밀번호가 올바르지 않습니다", "That password isn't right").to_string()
-    })?;
+    let plaintext = cipher
+        .decrypt(
+            nonce,
+            Payload {
+                msg: &ciphertext,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| {
+            ts!("비밀번호가 올바르지 않습니다", "That password isn't right").to_string()
+        })?;
 
-    String::from_utf8(plaintext)
+    let phrase = String::from_utf8(plaintext)
         .map(Zeroizing::new)
         .map_err(|e| {
             tf!(
                 "복호화 데이터 손상: {e}",
                 "The decrypted data is damaged: {e}"
             )
-        })
+        })?;
+    Ok(DecryptedWallet { phrase, protection })
 }
 
 /// 복구 문구의 공백·줄바꿈을 단일 공백으로 정규화하고 ASCII 소문자로 변환한다.

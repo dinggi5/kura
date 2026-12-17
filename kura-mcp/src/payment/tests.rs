@@ -55,6 +55,7 @@ fn x402_request_refuses_when_chain_moved() {
         "",
         None,
         Some(0),
+        &[],
     )
     .expect_err("체인이 다르면 거절");
     assert!(err.contains("네트워크") || err.contains("network"), "{err}");
@@ -78,6 +79,7 @@ fn payment_request_roundtrip() {
         agent: None,
         lease: false,
         result_protocol: 0,
+        taint: Default::default(),
     };
     let json = serde_json::to_string(&r).unwrap();
     let back: PaymentRequest = serde_json::from_str(&json).unwrap();
@@ -95,6 +97,10 @@ fn heartbeat_without_ui_ok_is_alive() {
     assert!(h.ui_ok, "옛 하트비트는 「띄울 수 있다」로 읽혀야 한다");
     let h: Heartbeat = serde_json::from_str(r#"{"ts":100,"ui_ok":false}"#).unwrap();
     assert!(!h.ui_ok);
+    assert!(!h.supports(kura_shared::CAPABILITY_TAINT_V1));
+    let current: Heartbeat =
+        serde_json::from_str(r#"{"ts":100,"capabilities":["other","taint-v1"]}"#).unwrap();
+    assert!(current.supports(kura_shared::CAPABILITY_TAINT_V1));
 }
 
 /// `kind`/`resource`가 없는 구버전 요청 파일의 기본값을 검증한다.
@@ -105,6 +111,7 @@ fn legacy_request_defaults_to_transfer() {
     assert_eq!(r.kind, "transfer");
     assert_eq!(r.resource, "");
     assert_eq!(r.result_protocol, 0);
+    assert!(!r.taint.is_clear());
     assert!(r.agent.is_none());
 }
 
@@ -126,6 +133,7 @@ fn agent_field_is_omitted_when_absent() {
         agent: None,
         lease: false,
         result_protocol: 0,
+        taint: Default::default(),
     };
     let json = serde_json::to_string(&r).unwrap();
     assert!(!json.contains("agent"), "{json}");
@@ -185,7 +193,9 @@ fn heartbeat_freshness() {
 fn new_id_is_128_bit_lowercase_hex() {
     let id = new_id();
     assert_eq!(id.len(), 32);
-    assert!(id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+    assert!(id
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
     assert_ne!(id, new_id());
 }
 
@@ -234,6 +244,7 @@ fn write_req_kind(path: &Path, id: &str, kind: &str) {
         agent: None,
         lease: false,
         result_protocol: 0,
+        taint: Default::default(),
     };
     fs::write(path, serde_json::to_string(&r).unwrap()).unwrap();
 }
@@ -471,31 +482,20 @@ fn touch_only_refreshes_my_existing_request() {
 #[tokio::test]
 async fn timeout_cancel_io_error_returns_unknown_not_none() {
     let dir = tmp_dir("cancel-io-err");
-    let r = await_result_with(
-        &dir,
-        "A",
-        Duration::ZERO,
-        Duration::from_secs(1),
-        |_, _| crate::policy::RemoveOutcome::IoError,
-    )
+    let r = await_result_with(&dir, "A", Duration::ZERO, Duration::from_secs(1), |_, _| {
+        crate::policy::RemoveOutcome::IoError
+    })
     .await
     .expect("회수 실패 시 None 이 아니라 unknown 을 반환해야 한다");
     assert_eq!(r.status, "unknown");
     assert!(r.tx_hash.is_empty());
 
     // failed·handed 기록은 요청 파일이 재승인 가능 상태로 남으므로 동일하게 unknown 을 반환한다.
-    for state in [
-        crate::policy::ATTEMPT_FAILED,
-        crate::policy::ATTEMPT_HANDED,
-    ] {
+    for state in [crate::policy::ATTEMPT_FAILED, crate::policy::ATTEMPT_HANDED] {
         write_attempt(&dir, "A", state, "", "");
-        let r = await_result_with(
-            &dir,
-            "A",
-            Duration::ZERO,
-            Duration::from_secs(1),
-            |_, _| crate::policy::RemoveOutcome::IoError,
-        )
+        let r = await_result_with(&dir, "A", Duration::ZERO, Duration::from_secs(1), |_, _| {
+            crate::policy::RemoveOutcome::IoError
+        })
         .await
         .expect("재승인 가능 상태에서도 회수 실패는 unknown 이어야 한다");
         assert_eq!(r.status, "unknown");
@@ -503,16 +503,15 @@ async fn timeout_cancel_io_error_returns_unknown_not_none() {
 
     // 이미 완료된 시도 기록이 있으면 회수 실패와 무관하게 최종 결과를 반환한다.
     write_attempt(&dir, "A", crate::policy::ATTEMPT_DONE, "approved", "0xDone");
-    let r = await_result_with(
-        &dir,
-        "A",
-        Duration::ZERO,
-        Duration::from_secs(1),
-        |_, _| crate::policy::RemoveOutcome::IoError,
-    )
+    let r = await_result_with(&dir, "A", Duration::ZERO, Duration::from_secs(1), |_, _| {
+        crate::policy::RemoveOutcome::IoError
+    })
     .await
     .unwrap();
-    assert_eq!((r.status.as_str(), r.tx_hash.as_str()), ("approved", "0xDone"));
+    assert_eq!(
+        (r.status.as_str(), r.tx_hash.as_str()),
+        ("approved", "0xDone")
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -533,7 +532,10 @@ async fn timeout_cancel_readonly_dir_returns_unknown() {
 
     let r = res.expect("읽기 전용 디렉터리에서 회수 실패 시 unknown 이어야 한다");
     assert_eq!(r.status, "unknown");
-    assert!(req_path.exists(), "회수 실패한 요청 파일은 그대로 남아 있다");
+    assert!(
+        req_path.exists(),
+        "회수 실패한 요청 파일은 그대로 남아 있다"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -844,7 +846,12 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
     )
     .unwrap();
     let chain = crate::chain::active_chain().chain_id;
-    let claimed = write_x402_request_with_owner("payee", "1", "", "", None, chain).unwrap();
+    fs::write(
+        heartbeat_path().unwrap(),
+        json!({"ts": now_secs(), "capabilities": [crate::policy::CAPABILITY_TAINT_V1]}).to_string(),
+    )
+    .unwrap();
+    let claimed = write_x402_request_with_owner("payee", "1", "", "", None, chain, &[]).unwrap();
     let req: PaymentRequest =
         serde_json::from_slice(&fs::read(request_path().unwrap()).unwrap()).unwrap();
     assert_eq!(req.id, claimed.id);

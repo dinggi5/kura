@@ -14,4 +14,74 @@ pub use response::{
     classify, read_limited, read_response, FetchedBody, InlineImage, MAX_BODY_CHARS,
     MAX_INLINE_IMAGE_BYTES, MAX_RESPONSE_BYTES,
 };
+pub(crate) use response::{read_limited_for, read_response_for};
 pub use storage::mime_of;
+
+pub(crate) fn redirect_status(status: u16) -> bool {
+    matches!(status, 301 | 302 | 303 | 307 | 308)
+}
+
+/// 원본 본문과 모델에 전달할 헤더를 함께 검사해 항목별 상한을 적용한다.
+pub(crate) fn record_received(
+    owner: Option<&str>,
+    url: &reqwest::Url,
+    headers: &reqwest::header::HeaderMap,
+    bytes: &[u8],
+    incomplete: bool,
+) -> Result<(), String> {
+    use crate::taint;
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    use reqwest::header::CONTENT_TYPE;
+
+    let mime = headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(mime_of)
+        .unwrap_or_default();
+    let prefix = &bytes[..bytes.len().min(kura_shared::TAINT_MAX_SCAN_BYTES)];
+    let mut partial = incomplete
+        || !storage::textual_bytes(&mime, prefix)
+        || prefix.contains(&0)
+        || headers.contains_key(reqwest::header::CONTENT_ENCODING);
+    let mut extras = Vec::new();
+    for name in ["payment-required", "payment-response", "x-payment-response"] {
+        for header in headers.get_all(name) {
+            match header.to_str().ok().and_then(|s| B64.decode(s.trim()).ok()) {
+                Some(decoded) => extras.push(decoded),
+                None => {
+                    partial = true;
+                    extras.push(header.as_bytes().to_vec());
+                }
+            }
+        }
+    }
+    let mut redirect = None;
+    if let Some(value) = headers.get(reqwest::header::LOCATION) {
+        if let Some(next) = value.to_str().ok().and_then(|l| url.join(l).ok()) {
+            if matches!(next.scheme(), "http" | "https") {
+                // 이동 대상 origin은 별도 리다이렉트 항목에 한 번만 남긴다.
+                for part in [Some(next.path()), next.query(), next.fragment()]
+                    .into_iter()
+                    .flatten()
+                {
+                    extras.push(part.as_bytes().to_vec());
+                }
+                redirect = Some(next);
+            } else {
+                partial = true;
+            }
+        } else {
+            partial = true;
+        }
+        if redirect.is_none() {
+            extras.push(value.as_bytes().to_vec());
+        }
+    }
+    let mut parts = vec![bytes, mime.as_bytes()];
+    parts.extend(extras.iter().map(Vec::as_slice));
+    taint::record_response(owner, url, &parts, partial)?;
+    if let Some(next) = redirect {
+        taint::record_redirect_hops(owner, &[url.clone(), next])?;
+    }
+    Ok(())
+}

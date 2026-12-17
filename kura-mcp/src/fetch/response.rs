@@ -5,10 +5,10 @@ use std::path::PathBuf;
 
 use reqwest::header::CONTENT_TYPE;
 
-use crate::tf;
+use crate::{taint, tf};
 
 use super::storage::{
-    download_dirs, extension_for, inline_image_mime, is_textual, mime_of, save_bytes, Trying,
+    download_dirs, extension_for, inline_image_mime, mime_of, save_bytes, textual_bytes, Trying,
 };
 
 /// 응답 스트리밍 읽기 상한(바이트, 메모리 보호).
@@ -63,7 +63,15 @@ impl FetchedBody {
 
 /// 응답 본문을 `cap` 바이트까지만 스트리밍으로 읽는다. 반환: (읽은 바이트, 상한 초과 여부).
 pub async fn read_limited(resp: reqwest::Response, cap: usize) -> Result<(Vec<u8>, bool), String> {
-    match read_partial(resp, cap).await {
+    read_limited_for(resp, cap, taint::current_owner().as_deref()).await
+}
+
+pub(crate) async fn read_limited_for(
+    resp: reqwest::Response,
+    cap: usize,
+    owner: Option<&str>,
+) -> Result<(Vec<u8>, bool), String> {
+    match read_tracked(resp, cap, owner).await? {
         (buf, truncated, None) => Ok((buf, truncated)),
         (_, _, Some(e)) => Err(e),
     }
@@ -93,16 +101,41 @@ async fn read_partial(mut resp: reqwest::Response, cap: usize) -> (Vec<u8>, bool
     }
 }
 
+// 본문을 표시용으로 자르거나 파일로 넘기기 전에 검사한다. 수신 실패 시에도 받은 부분은 보존한다.
+async fn read_tracked(
+    resp: reqwest::Response,
+    cap: usize,
+    owner: Option<&str>,
+) -> Result<(Vec<u8>, bool, Option<String>), String> {
+    let url = resp.url().clone();
+    let mut headers = resp.headers().clone();
+    if !super::redirect_status(resp.status().as_u16()) {
+        headers.remove(reqwest::header::LOCATION);
+    }
+    let (bytes, truncated, err) = read_partial(resp, cap).await;
+    super::record_received(owner, &url, &headers, &bytes, truncated || err.is_some())?;
+    Ok((bytes, truncated, err))
+}
+
 /// 응답 본문을 읽어 `FetchedBody`로 분류한다.
 /// 결제 후 호출되므로 읽기·저장 실패 시에도 `Err`를 내지 않고 본문·플래그로 보고한다.
 pub async fn read_response(resp: reqwest::Response) -> FetchedBody {
+    read_response_for(resp, taint::current_owner().as_deref())
+        .await
+        .unwrap_or_else(FetchedBody::text)
+}
+
+pub(crate) async fn read_response_for(
+    resp: reqwest::Response,
+    owner: Option<&str>,
+) -> Result<FetchedBody, String> {
     let content_type = resp
         .headers()
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(mime_of)
         .unwrap_or_default();
-    let (bytes, truncated, read_err) = read_partial(resp, MAX_RESPONSE_BYTES).await;
+    let (bytes, truncated, read_err) = read_tracked(resp, MAX_RESPONSE_BYTES, owner).await?;
     // 파일 쓰기는 권한 프롬프트 등으로 블로킹될 수 있어 별도 스레드에서 타임아웃을 두고 실행한다.
     let ct = content_type.clone();
     let len = bytes.len();
@@ -133,7 +166,7 @@ pub async fn read_response(resp: reqwest::Response) -> FetchedBody {
             "\n…(the response didn't arrive in full: {e})"
         ));
     }
-    body
+    Ok(body)
 }
 
 /// 저장이 `SAVE_WAIT`을 초과했을 때의 응답을 생성한다(백그라운드 저장은 계속 진행).
@@ -195,11 +228,7 @@ fn classify_tracked(
     trying: Option<&Trying>,
 ) -> FetchedBody {
     let len = bytes.len();
-    let textual = if content_type.is_empty() {
-        std::str::from_utf8(&bytes).is_ok()
-    } else {
-        is_textual(&content_type)
-    };
+    let textual = textual_bytes(&content_type, &bytes);
 
     if textual {
         let full = String::from_utf8_lossy(&bytes).into_owned();

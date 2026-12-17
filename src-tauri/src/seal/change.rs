@@ -1,0 +1,138 @@
+use super::{
+    diff::{Review, SealState},
+    invalid,
+    model::{addresses, SealSnapshot, SealV1, SealedSettings},
+    recovery,
+    snapshot::Disk,
+    storage, NEEDS_UNLOCK, STALE,
+};
+use crate::{
+    finance::FinancePermit, policy::WalletOwner, settings::Settings,
+    wallet::protection::VerifiedSigners,
+};
+
+pub(crate) struct SealChange {
+    before: SealSnapshot,
+    source: Settings,
+    candidate: SealSnapshot,
+    expected_seq: u64,
+    owner: WalletOwner,
+    wallet_id: [u8; 16],
+    fingerprint: [u8; 32],
+}
+
+// 변경 후보는 검증한 원본에서만 만든다. 이 안에서 설정·신뢰 잠금을 새로 획득한다.
+#[allow(dead_code)]
+impl SealChange {
+    pub(crate) fn begin(_permit: &FinancePermit<'_>) -> Result<Self, String> {
+        let _guard = storage::guard();
+        let view = Review::read()?;
+        if !matches!(view.check.state, SealState::Ok | SealState::Unverified) {
+            return Err(invalid());
+        }
+        let record = view.record.ok_or_else(invalid)?;
+        Ok(Self {
+            source: view.current.ok_or_else(invalid)?.settings,
+            candidate: record.snapshot.clone(),
+            before: record.snapshot,
+            expected_seq: record.seq,
+            owner: view.owner,
+            wallet_id: record.wallet_id.0,
+            fingerprint: view.wallet.fingerprint(),
+        })
+    }
+
+    /// merge_edit는 이 값에만 적용한다. 디스크를 다시 읽으면 외부 변경이 섞일 수 있다.
+    pub(crate) fn source(&self) -> &Settings {
+        &self.source
+    }
+
+    pub(crate) fn trusted_source(&self) -> Result<&[String], String> {
+        Ok(self.before.trusted.get(self.source.chain_id)?)
+    }
+
+    pub(crate) fn settings(&mut self, settings: &Settings) -> Result<(), String> {
+        self.candidate.settings = SealedSettings::parse(settings, &self.owner)?;
+        Ok(())
+    }
+
+    pub(crate) fn trusted(
+        &mut self,
+        chain: u64,
+        owner: &WalletOwner,
+        list: &[String],
+    ) -> Result<(), String> {
+        if owner != &self.owner || chain != self.before.settings.chain_id {
+            return Err(STALE.into());
+        }
+        let trusted = &mut self.candidate.trusted;
+        if chain == super::CHAINS[0] {
+            trusted.main = addresses(list)?;
+        } else {
+            trusted.test = addresses(list)?;
+        }
+        Ok(())
+    }
+
+    /// save는 검토한 후보만 기록한다. 서명·디스크 검증이 끝나기 전에 성공을 반환하지 않는다.
+    pub(crate) fn commit<T>(
+        self,
+        _permit: &FinancePermit<'_>,
+        keys: Option<&VerifiedSigners>,
+        save: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _guard = storage::guard();
+        let view = Review::read()?;
+        let record = view.record.ok_or_else(invalid)?;
+        if !matches!(view.check.state, SealState::Ok | SealState::Unverified)
+            || view.wallet.fingerprint() != self.fingerprint
+            || record.seq != self.expected_seq
+            || record.snapshot != self.before
+        {
+            return Err(STALE.into());
+        }
+        let signer = if self.before == self.candidate {
+            None
+        } else {
+            let keys = keys.ok_or(NEEDS_UNLOCK)?;
+            if keys.owner != self.owner
+                || keys.protection.id()? != self.wallet_id
+                || keys.fingerprint != self.fingerprint
+            {
+                return Err(STALE.into());
+            }
+            Some(&keys.seal)
+        };
+        let result = (|| {
+            let value = save()?;
+            let disk = Disk::read()?;
+            if view.disk.seal.bytes()? != disk.seal.bytes()? {
+                return Err(STALE.into());
+            }
+            if let Some(signer) = signer {
+                if disk.current(&self.owner, false)?.snapshot != self.candidate {
+                    return Err(STALE.into());
+                }
+                let next = SealV1::sign(
+                    self.candidate,
+                    self.wallet_id,
+                    self.expected_seq.checked_add(1).ok_or_else(invalid)?,
+                    signer,
+                )?;
+                recovery::finish(&view.wallet, &next, false)?;
+            } else {
+                let check = Review::read()?.check;
+                if !matches!(check.state, SealState::Ok | SealState::Unverified)
+                    || crate::wallet::read_encrypted()?.fingerprint() != self.fingerprint
+                {
+                    return Err(invalid());
+                }
+            }
+            Ok(value)
+        })();
+        if result.is_err() {
+            storage::block(&self.owner, self.wallet_id, SealState::WriteFailed);
+        }
+        result
+    }
+}

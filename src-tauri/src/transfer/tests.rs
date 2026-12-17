@@ -2,13 +2,16 @@
 
 use super::broadcast::{broadcast_via, classify_send_error, unknown_send_message, SendFault};
 use super::*;
-use crate::chain::with_pinned_chain;
+use crate::chain::{with_pinned_chain, BASE_SEPOLIA};
 use crate::limits::parse_usdc_nonneg;
+use crate::simulate::tests::{data, normal, serve, Reply, Server};
 use alloy::network::TransactionBuilder;
 use alloy::primitives::address;
 use alloy::rpc::types::TransactionRequest;
 use alloy::signers::local::PrivateKeySigner;
 use alloy::sol_types::SolCall;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
 
 // RPC 체인 ID 가 선택된 체인과 다르면 오류를 반환한다.
 #[test]
@@ -50,12 +53,16 @@ fn send_errors_split_rejected_from_unknown() {
         SendFault::Rejected
     );
     // 중계 타임아웃·내부 오류·408 -> Unknown.
-    for m in ["request timed out", "upstream request timeout", "service unavailable", "Internal error"] {
+    for m in [
+        "request timed out",
+        "upstream request timeout",
+        "service unavailable",
+        "Internal error",
+    ] {
         assert_eq!(classify_send_error(&resp(m)), SendFault::Unknown, "{m}");
     }
-    let internal: TransportError = RpcError::ErrorResp(
-        serde_json::from_str(r#"{"code":-32603,"message":"boom"}"#).unwrap(),
-    );
+    let internal: TransportError =
+        RpcError::ErrorResp(serde_json::from_str(r#"{"code":-32603,"message":"boom"}"#).unwrap());
     assert_eq!(classify_send_error(&internal), SendFault::Unknown);
     assert_eq!(
         classify_send_error(&TransportErrorKind::http_error(408, String::new())),
@@ -101,93 +108,47 @@ enum Act {
 }
 
 struct FakeRpc {
-    url: String,
-    /// 수신한 raw tx(hex) 목록.
-    raws: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    server: Server,
+    raws: Arc<Mutex<Vec<String>>>,
+    requests: Arc<Mutex<Vec<Value>>>,
 }
 
-fn fake_rpc(script: Vec<Act>) -> FakeRpc {
-    use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let raws = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let raws2 = raws.clone();
-    let mut script: std::collections::VecDeque<Act> = script.into();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut st) = stream else { continue };
-            let mut buf = Vec::new();
-            let mut byte = [0u8; 1];
-            while !buf.ends_with(b"\r\n\r\n") {
-                if st.read(&mut byte).unwrap_or(0) == 0 {
-                    break;
-                }
-                buf.push(byte[0]);
-            }
-            let head = String::from_utf8_lossy(&buf).to_lowercase();
-            let len: usize = head
-                .lines()
-                .find_map(|l| l.strip_prefix("content-length:"))
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(0);
-            let mut body = vec![0u8; len];
-            let _ = st.read_exact(&mut body);
-            let req: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-            let id = req["id"].clone();
-            let method = req["method"].as_str().unwrap_or("").to_string();
-            let ok = |result: serde_json::Value| serde_json::json!({"jsonrpc":"2.0","id":id,"result":result});
-            let reply: Option<(u16, serde_json::Value)> = match method.as_str() {
-                "eth_chainId" => Some((200, ok("0x1".into()))),
-                "eth_getTransactionCount" => Some((200, ok("0x7".into()))),
-                "eth_estimateGas" => Some((200, ok("0x5208".into()))),
-                "eth_gasPrice" | "eth_maxPriorityFeePerGas" => {
-                    Some((200, ok("0x3b9aca00".into())))
-                }
-                "eth_feeHistory" => Some((
-                    200,
-                    ok(serde_json::json!({
-                        "oldestBlock":"0x1","baseFeePerGas":["0x3b9aca00","0x3b9aca00"],
-                        "gasUsedRatio":[0.5],"reward":[["0x3b9aca00"]]
-                    })),
-                )),
-                "eth_getBlockByNumber" => Some((200, ok(serde_json::Value::Null))),
-                // 재제출 경로를 검증하기 위해 해시 조회는 항상 null 을 반환.
-                "eth_getTransactionByHash" => Some((200, ok(serde_json::Value::Null))),
-                "eth_sendRawTransaction" => {
-                    let raw = req["params"][0].as_str().unwrap_or("").to_string();
-                    raws2.lock().unwrap().push(raw.clone());
-                    match script.pop_front().unwrap_or(Act::Drop) {
-                        Act::Drop => None,
-                        Act::Http(code) => Some((code, serde_json::json!({}))),
-                        Act::RpcErr(m) => Some((
-                            200,
-                            serde_json::json!({"jsonrpc":"2.0","id":id,
-                                "error":{"code":-32000,"message":m}}),
-                        )),
-                        Act::Ok => {
-                            let bytes = alloy::hex::decode(&raw).unwrap();
-                            let h = alloy::primitives::keccak256(bytes).to_string();
-                            Some((200, ok(h.into())))
-                        }
-                    }
-                }
-                other => Some((
-                    200,
-                    serde_json::json!({"jsonrpc":"2.0","id":id,
-                        "error":{"code":-32601,"message":format!("fake: {other}")}}),
-                )),
-            };
-            if let Some((code, v)) = reply {
-                let b = v.to_string();
-                let _ = write!(
-                    st,
-                    "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
-                    b.len()
-                );
-            }
+async fn fake_rpc(script: Vec<Act>) -> FakeRpc {
+    fake_rpc_with(script, |_| None).await
+}
+
+async fn fake_rpc_with(
+    script: Vec<Act>,
+    change: impl Fn(&Value) -> Option<Reply> + Send + Sync + 'static,
+) -> FakeRpc {
+    let raws = Arc::new(Mutex::new(Vec::new()));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let sent = raws.clone();
+    let log = requests.clone();
+    let script = Mutex::new(std::collections::VecDeque::from(script));
+    let chain = active_chain();
+    let server = serve(move |req| {
+        log.lock().unwrap().push(req.clone());
+        if req["method"] != "eth_sendRawTransaction" {
+            return change(req).unwrap_or_else(|| normal(req, chain));
         }
-    });
-    FakeRpc { url, raws }
+        let raw = req["params"][0].as_str().unwrap();
+        sent.lock().unwrap().push(raw.to_string());
+        match script.lock().unwrap().pop_front().unwrap_or(Act::Drop) {
+            Act::Drop => Reply::Drop,
+            Act::Http(code) => Reply::Http(code),
+            Act::RpcErr(msg) => Reply::Error(msg),
+            Act::Ok => Reply::Ok(json!(alloy::primitives::keccak256(
+                alloy::hex::decode(raw).unwrap()
+            ))),
+        }
+    })
+    .await;
+    FakeRpc {
+        server,
+        raws,
+        requests,
+    }
 }
 
 fn native_tx() -> TransactionRequest {
@@ -211,20 +172,36 @@ fn assert_same_raw(f: &FakeRpc, hash: &str, sends: usize) {
 // 첫 제출 응답 유실 후 재제출에서 already known 이면 전송 성공으로 처리한다.
 #[tokio::test]
 async fn lost_reply_then_already_known_is_sent() {
-    let f = fake_rpc(vec![Act::Drop, Act::RpcErr("already known")]);
+    let f = fake_rpc(vec![Act::Drop, Act::RpcErr("already known")]).await;
     let signer = PrivateKeySigner::random();
-    let hash = broadcast_via(&f.url, &signer, native_tx(), "USDC", || false, |_| true)
-        .await
-        .expect("already known 은 받힌 것이다");
+    let hash = broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        || false,
+        |_| true,
+    )
+    .await
+    .expect("already known 은 받힌 것이다");
     assert_same_raw(&f, &hash, 2);
 }
 
 // 채우기 완료 후 제출 직전에 긴급 잠금이 켜져 있으면 제출하지 않고 실패한다.
 #[tokio::test]
 async fn lock_turned_on_before_submit_sends_nothing() {
-    let f = fake_rpc(vec![Act::Ok]);
+    let f = fake_rpc(vec![Act::Ok]).await;
     let signer = PrivateKeySigner::random();
-    match broadcast_via(&f.url, &signer, native_tx(), "USDC", || true, |_| true).await {
+    match broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        || true,
+        |_| true,
+    )
+    .await
+    {
         Err(SendError::Failed(_)) => {}
         other => panic!("확실한 실패여야 한다: {other:?}"),
     }
@@ -234,13 +211,20 @@ async fn lock_turned_on_before_submit_sends_nothing() {
 // 응답이 두 번 모두 유실되면 tx 해시를 포함한 Unknown 을 반환한다.
 #[tokio::test]
 async fn lost_twice_is_unknown_with_the_hash() {
-    let f = fake_rpc(vec![Act::Drop, Act::Drop]);
+    let f = fake_rpc(vec![Act::Drop, Act::Drop]).await;
     let signer = PrivateKeySigner::random();
     let journaled = std::sync::Mutex::new(None::<String>);
-    let sent = broadcast_via(&f.url, &signer, native_tx(), "USDC", || false, |h| {
-        *journaled.lock().unwrap() = Some(h.to_string());
-        true
-    })
+    let sent = broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        || false,
+        |h| {
+            *journaled.lock().unwrap() = Some(h.to_string());
+            true
+        },
+    )
     .await;
     match sent {
         Err(SendError::Unknown { hash, msg }) => {
@@ -255,11 +239,18 @@ async fn lost_twice_is_unknown_with_the_hash() {
 // 게이트웨이 5xx 후 재제출 성공 시 전송 성공으로 처리한다.
 #[tokio::test]
 async fn gateway_error_then_ok_is_sent() {
-    let f = fake_rpc(vec![Act::Http(502), Act::Ok]);
+    let f = fake_rpc(vec![Act::Http(502), Act::Ok]).await;
     let signer = PrivateKeySigner::random();
-    let hash = broadcast_via(&f.url, &signer, native_tx(), "USDC", || false, |_| true)
-        .await
-        .unwrap();
+    let hash = broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        || false,
+        |_| true,
+    )
+    .await
+    .unwrap();
     assert_same_raw(&f, &hash, 2);
 }
 
@@ -271,9 +262,18 @@ async fn lock_between_submits_stops_the_resubmit() {
     fn locked_after_first() -> bool {
         CALLS.fetch_add(1, Ordering::SeqCst) >= 2
     }
-    let f = fake_rpc(vec![Act::Http(502), Act::Ok]);
+    let f = fake_rpc(vec![Act::Http(502), Act::Ok]).await;
     let signer = PrivateKeySigner::random();
-    match broadcast_via(&f.url, &signer, native_tx(), "USDC", locked_after_first, |_| true).await {
+    match broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        locked_after_first,
+        |_| true,
+    )
+    .await
+    {
         Err(SendError::Unknown { .. }) => {}
         other => panic!("불명이어야 한다: {other:?}"),
     }
@@ -288,11 +288,27 @@ async fn lock_during_journal_or_journal_failure_sends_nothing() {
     fn locked_after_journal() -> bool {
         CALLS.fetch_add(1, Ordering::SeqCst) >= 1
     }
-    let f = fake_rpc(vec![Act::Ok]);
+    let f = fake_rpc(vec![Act::Ok]).await;
     let signer = PrivateKeySigner::random();
-    let r = broadcast_via(&f.url, &signer, native_tx(), "USDC", locked_after_journal, |_| true).await;
+    let r = broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        locked_after_journal,
+        |_| true,
+    )
+    .await;
     assert!(matches!(r, Err(SendError::Failed(_))), "{r:?}");
-    let r = broadcast_via(&f.url, &signer, native_tx(), "USDC", || false, |_| false).await;
+    let r = broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        || false,
+        |_| false,
+    )
+    .await;
     assert!(matches!(r, Err(SendError::Failed(_))), "{r:?}");
     assert_eq!(f.raws.lock().unwrap().len(), 0, "제출하면 안 된다");
 }
@@ -300,42 +316,195 @@ async fn lock_during_journal_or_journal_failure_sends_nothing() {
 // 노드의 명시적 거절은 재제출 없이 즉시 실패한다.
 #[tokio::test]
 async fn node_rejection_is_final_and_not_resent() {
-    let f = fake_rpc(vec![Act::RpcErr("nonce too low")]);
+    let f = fake_rpc(vec![Act::RpcErr("nonce too low")]).await;
     let signer = PrivateKeySigner::random();
-    match broadcast_via(&f.url, &signer, native_tx(), "USDC", || false, |_| true).await {
+    match broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        || false,
+        |_| true,
+    )
+    .await
+    {
         Err(SendError::Failed(_)) => {}
         other => panic!("확실한 실패여야 한다: {other:?}"),
     }
     assert_eq!(f.raws.lock().unwrap().len(), 1);
 }
 
-// RPC 가 다른 체인을 응답해도 고정된 선택 체인 ID 로 EIP-155 서명한다.
 #[tokio::test]
-async fn signs_for_the_selected_chain_not_the_rpcs() {
-    use alloy::consensus::{Transaction, TxEnvelope};
-    use alloy::network::eip2718::Decodable2718;
-    let f = fake_rpc(vec![Act::Ok]);
+async fn wrong_rpc_chain_stops_before_signing_and_submission() {
+    let f = fake_rpc_with(vec![Act::Ok], |r| {
+        (r["method"] == "eth_chainId").then(|| Reply::Ok(json!("0x1")))
+    })
+    .await;
     let signer = PrivateKeySigner::random();
-    let base = crate::chain::BASE_SEPOLIA.chain_id;
-    with_pinned_chain(
-        base,
-        broadcast_via(&f.url, &signer, native_tx(), "USDC", || false, |_| true),
+    let result = with_pinned_chain(
+        BASE_SEPOLIA.chain_id,
+        broadcast_via(
+            &f.server.url,
+            &signer,
+            native_tx(),
+            "ETH",
+            || false,
+            |_| panic!("journal called"),
+        ),
     )
-    .await
-    .unwrap();
-    let raw = alloy::hex::decode(&f.raws.lock().unwrap()[0]).unwrap();
-    let env = TxEnvelope::decode_2718(&mut raw.as_slice()).unwrap();
-    assert_eq!(env.chain_id(), Some(base));
+    .await;
+    assert!(matches!(result,Err(SendError::Failed(s)) if s.contains("CHAIN_ID")));
+    assert_eq!(f.requests.lock().unwrap().len(), 1);
+    assert!(f.raws.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn reverting_call_never_reaches_journal_or_submission() {
+    let f = fake_rpc_with(vec![Act::Ok], |r| {
+        (r["method"] == "eth_call" && data(r) == "0x").then_some(Reply::Error("execution reverted"))
+    })
+    .await;
+    let signer = PrivateKeySigner::random();
+    let result = broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        || false,
+        |_| panic!("journal called"),
+    )
+    .await;
+    assert!(matches!(result,Err(SendError::Failed(s)) if s.contains("EXECUTION_FAILED")));
+    assert!(f.raws.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn signed_transactions_match_simulated_fields_and_unsigned_oracle_bytes() {
+    use crate::transfer::prepare::{verify_envelope, Intent};
+    use alloy::consensus::{SignableTransaction, Transaction};
+    use alloy::sol_types::SolValue;
+    for chain in [BASE_SEPOLIA, crate::chain::BASE_MAINNET] {
+        with_pinned_chain(chain.chain_id, async {
+            for token in ["ETH", "USDC"] {
+                let f = fake_rpc(vec![Act::Ok]).await;
+                let signer = PrivateKeySigner::random();
+                let intent = Intent::parse(
+                    chain,
+                    signer.address(),
+                    token,
+                    &Address::repeat_byte(0x22).to_string(),
+                    "1",
+                )
+                .unwrap();
+                let original = intent.request(chain);
+                broadcast_via(
+                    &f.server.url,
+                    &signer,
+                    original.clone(),
+                    token,
+                    || false,
+                    |_| true,
+                )
+                .await
+                .unwrap();
+                let raw = alloy::hex::decode(&f.raws.lock().unwrap()[0]).unwrap();
+                let log = f.requests.lock().unwrap();
+                let n = log.len();
+                assert_eq!(log[n - 1]["method"], "eth_sendRawTransaction");
+                assert_eq!(log[n - 2]["method"], "eth_getBlockByNumber");
+                assert_eq!(log[n - 2]["params"][0], "0x2a");
+                let call = log
+                    .iter()
+                    .find(|r| {
+                        r["method"] == "eth_call"
+                            && r["params"][0]["from"] == json!(signer.address())
+                    })
+                    .unwrap();
+                let mut checked: TransactionRequest =
+                    serde_json::from_value(call["params"][0].clone()).unwrap();
+                let env = verify_envelope(&raw, &checked).unwrap();
+                assert_eq!(env.chain_id(), Some(chain.chain_id));
+                assert_eq!(env.to(), original.to.unwrap().to().copied());
+                assert_eq!(env.value(), original.value.unwrap());
+                assert_eq!(
+                    env.input(),
+                    &original.input.into_input().unwrap_or_default()
+                );
+                assert_eq!(env.nonce(), 7);
+                let oracle = log
+                    .iter()
+                    .find(|r| data(r).starts_with("0x49948e0e"))
+                    .unwrap();
+                let bytes = alloy::hex::decode(data(oracle)).unwrap();
+                let unsigned = alloy::primitives::Bytes::abi_decode(&bytes[4..]).unwrap();
+                assert_eq!(
+                    unsigned.as_ref(),
+                    env.as_eip1559().unwrap().tx().encoded_for_signing()
+                );
+                checked.value = Some(U256::MAX);
+                assert!(verify_envelope(&raw, &checked).is_err());
+            }
+        })
+        .await;
+    }
+}
+
+#[test]
+fn reject_unapproved_fields_and_noncanonical_calldata() {
+    use crate::transfer::prepare::Intent;
+    let signer = Address::repeat_byte(0x11);
+    let chain = BASE_SEPOLIA;
+    let to = Address::repeat_byte(0x33);
+    let intent = Intent::parse(chain, signer, "USDC", &to.to_string(), "1").unwrap();
+    let tx = intent.request(chain);
+    let read = |tx| Intent::read(chain, signer, "USDC", tx);
+    assert_eq!(read(tx.clone()).unwrap(), intent);
+    for modified in [
+        tx.clone().with_from(to),
+        tx.clone().with_chain_id(1),
+        tx.clone().with_to(to),
+        tx.clone().with_value(U256::ONE),
+        tx.clone().with_nonce(1),
+        tx.clone().with_gas_limit(21000),
+        TransactionRequest {
+            authorization_list: Some(vec![]),
+            ..tx.clone()
+        },
+    ] {
+        assert!(read(modified).is_err());
+    }
+    let data = tx.input.input().unwrap().to_vec();
+    let mut wrong_selector = data.clone();
+    wrong_selector[0] ^= 1;
+    let mut bad_padding = data.clone();
+    bad_padding[4] = 1;
+    for bad in [
+        wrong_selector,
+        bad_padding,
+        data[..67].to_vec(),
+        [data, vec![0]].concat(),
+    ] {
+        assert!(read(tx.clone().with_input(bad)).is_err());
+    }
+    assert!(Intent::read(chain, signer, "ETH", native_tx().with_input(vec![1])).is_err());
+    assert!(Intent::parse(chain, signer, "USDC", &to.to_string(), "0.0000001").is_err());
 }
 
 // 정상 제출은 1회 전송으로 성공한다.
 #[tokio::test]
 async fn plain_success_sends_once() {
-    let f = fake_rpc(vec![Act::Ok]);
+    let f = fake_rpc(vec![Act::Ok]).await;
     let signer = PrivateKeySigner::random();
-    let hash = broadcast_via(&f.url, &signer, native_tx(), "USDC", || false, |_| true)
-        .await
-        .unwrap();
+    let hash = broadcast_via(
+        &f.server.url,
+        &signer,
+        native_tx(),
+        "ETH",
+        || false,
+        |_| true,
+    )
+    .await
+    .unwrap();
     assert_same_raw(&f, &hash, 1);
 }
 
@@ -343,8 +512,9 @@ async fn plain_success_sends_once() {
 #[tokio::test]
 #[ignore = "네트워크 필요 — Base Sepolia RPC (잔액 0 키, 돈 안 듦)"]
 async fn broadcast_from_an_empty_key_is_a_definite_failure() {
-    use crate::chain::BASE_SEPOLIA;
-    let permit = crate::finance::FINANCE_GATE.try_enter(crate::finance::FinanceOp::ManualSend).unwrap();
+    let permit = crate::finance::FINANCE_GATE
+        .try_enter(crate::finance::FinanceOp::ManualSend)
+        .unwrap();
     let signer = PrivateKeySigner::random();
     let to = Address::from([0x11u8; 20]);
     with_pinned_chain(BASE_SEPOLIA.chain_id, async {
@@ -406,7 +576,10 @@ fn manual_send_error_shape_splits_unknown_from_failed() {
         serde_json::json!({ "msg": "f", "unknownHash": null })
     );
     let early = ManualSendError::from("잠김".to_string());
-    assert_eq!(serde_json::to_value(&early).unwrap()["unknownHash"], serde_json::Value::Null);
+    assert_eq!(
+        serde_json::to_value(&early).unwrap()["unknownHash"],
+        serde_json::Value::Null
+    );
 }
 
 // USDC 6 decimals 금액 파싱을 검증한다.

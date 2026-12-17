@@ -412,7 +412,8 @@ fn x402_loop_cli_distinguishes_unverified_and_pending_responses() {
         .unwrap();
         fs::write(
             dir.join("app_alive.json"),
-            json!({"ts": payment::now_secs()}).to_string(),
+            json!({"ts": payment::now_secs(), "capabilities": [policy::CAPABILITY_TAINT_V1]})
+                .to_string(),
         )
         .unwrap();
         let mut cli = Command::new(env!("CARGO_BIN_EXE_kura"))

@@ -10,31 +10,21 @@ use super::X402Outcome;
 /// 402 응답 본문 크기 상한(바이트). 콘텐츠 응답 상한은 `fetch::MAX_RESPONSE_BYTES`.
 pub(super) const MAX_BODY_BYTES: u64 = 4 * 1024 * 1024; // 4 MiB
 
-/// 첫 요청 타임아웃.
-const HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
 /// 결제 재요청 타임아웃(이미지 생성 등 장시간 유료 API의 정산 후 응답 유실 방지).
 const PAID_SIGNED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
-pub(super) fn probe_client(follow: bool) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder().timeout(HTTP_TIMEOUT);
-    if !follow {
-        builder = builder.redirect(reqwest::redirect::Policy::none());
+fn payment_client(pin: Option<(&str, std::net::SocketAddr)>) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(PAID_SIGNED_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never());
+    if let Some((host, addr)) = pin {
+        builder = builder.no_proxy().resolve(host, addr);
     }
     build_client(builder)
 }
 
-fn payment_client() -> Result<reqwest::Client, String> {
-    // 리다이렉트나 프로토콜 오류로 서명한 인가를 자동 재전송하지 않는다.
-    build_client(
-        reqwest::Client::builder()
-            .timeout(PAID_SIGNED_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never()),
-    )
-}
-
-fn build_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, String> {
+pub(super) fn build_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, String> {
     builder.build().map_err(|e| {
         tf!(
             "HTTP 클라이언트 생성 실패: {e}",
@@ -95,7 +85,15 @@ pub(super) struct Delivery<'a> {
 }
 
 /// 결제 헤더를 붙여 재요청하고 응답을 `X402Outcome`으로 변환한다.
+#[cfg(test)]
 pub(super) async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
+    deliver_pinned(d, None).await
+}
+
+pub(super) async fn deliver_pinned(
+    d: Delivery<'_>,
+    pin: Option<(&str, std::net::SocketAddr)>,
+) -> Result<X402Outcome, String> {
     let Delivery {
         sub,
         url,
@@ -108,7 +106,7 @@ pub(super) async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
         pay_to,
         resource,
     } = d;
-    let pay_client = payment_client()?;
+    let pay_client = payment_client(pin)?;
     let paid_resp = match request
         .apply(&pay_client, url)
         .header(sub.header_name, &sub.value)
@@ -117,6 +115,10 @@ pub(super) async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
     {
         Ok(r) => r,
         Err(e) => {
+            if let Ok(source) = reqwest::Url::parse(url) {
+                let _ = crate::taint::record_partial(root_owner.as_deref(), &source);
+            }
+            let e = e.without_url();
             let msg = tf!("결제 재요청 실패: {e}", "The paid re-request failed: {e}");
             // TCP 연결 수립 이후의 오류는 서명이 이미 서버에 도달해 정산됐을 수 있으므로
             // `Err` 대신 `PaidNoContent`(unknown)로 반환해 이중 결제를 방지한다.
@@ -131,7 +133,7 @@ pub(super) async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
         }
     };
     let paid_status = paid_resp.status().as_u16();
-    let settlement_raw = paid_resp
+    let mut settlement_raw = paid_resp
         .headers()
         .get(sub.response_header)
         .and_then(|v| v.to_str().ok())
@@ -152,8 +154,8 @@ pub(super) async fn deliver(d: Delivery<'_>) -> Result<X402Outcome, String> {
         }
     }
     let (settlement_tx, settlement_explorer) = seller_settlement_link(&evidence, explorer_prefix);
-    let body = fetch::read_response(paid_resp).await;
-    let notice = response_notice(&body);
+    let received = fetch::read_response_for(paid_resp, root_owner.as_deref()).await;
+    let (body, notice) = paid_content(received, &mut settlement_raw);
 
     Ok(X402Outcome::Paid {
         notice,
@@ -184,4 +186,24 @@ pub(super) fn response_notice(body: &fetch::FetchedBody) -> String {
         ));
     }
     notices.join("\n")
+}
+
+/// 서명을 전송한 뒤에는 추적 실패를 미결제 오류로 바꾸지 않는다.
+pub(super) fn paid_content(
+    received: Result<fetch::FetchedBody, String>,
+    settlement: &mut String,
+) -> (fetch::FetchedBody, String) {
+    match received {
+        Ok(body) => {
+            let notice = response_notice(&body);
+            (body, notice)
+        }
+        Err(_) => {
+            settlement.clear();
+            (
+                fetch::FetchedBody::default(),
+                super::outcome::withheld_notice(),
+            )
+        }
+    }
 }

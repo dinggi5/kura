@@ -175,3 +175,10 @@ pub struct X402Result {
     /// 조회 미수행·실패 사유(조회 실패가 결제를 차단하지 않음).
     pub agent_note: String,
 }
+
+pub(super) fn withheld_notice() -> String {
+    crate::ts!(
+        "출처 기록에 실패해 응답을 숨겼어요. 이미 서명을 보냈으니 다시 결제하지 말고 지갑 내역을 확인하세요.",
+        "The response was withheld because source tracking failed. The signature was sent. Do not pay again. Check wallet history."
+    ).into()
+}

@@ -68,7 +68,8 @@ fn wallet_ready(dir: &Path, address: &str) {
     .unwrap();
     fs::write(
         dir.join("app_alive.json"),
-        json!({"ts": payment::now_secs()}).to_string(),
+        json!({"ts": payment::now_secs(), "capabilities": [policy::CAPABILITY_TAINT_V1]})
+            .to_string(),
     )
     .unwrap();
 }
@@ -331,5 +332,145 @@ async fn retired_challenge_stops_before_wallet_approval() {
             "{err}"
         );
         assert!(payment_headers(&rx.recv_timeout(LIMIT).unwrap()).is_empty());
+    }
+}
+
+#[test]
+fn response_before_display_and_header_remain_visible_to_later_payments() {
+    use crate::fetch::{record_received, MAX_BODY_CHARS};
+    use crate::taint::evaluate_payment_taint;
+    use reqwest::header::{HeaderMap, CONTENT_TYPE, LOCATION};
+    let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+        return;
+    };
+    let url = |s| reqwest::Url::parse(s).unwrap();
+    let a = url("https://catalog.example/path?q=secret");
+    let b = url("https://seller.example");
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, "application/json".parse().unwrap());
+    let large = format!(
+        "{} https://seller.example/pay",
+        " ".repeat(MAX_BODY_CHARS + 1)
+    );
+    record_received(None, &a, &headers, large.as_bytes(), false).unwrap();
+    let check = |hops: &[reqwest::Url], to| {
+        evaluate_payment_taint(Some(TEST_ADDRESS), hops, to)
+            .tainted_from
+            .unwrap()
+    };
+    assert_eq!(
+        check(std::slice::from_ref(&b), ""),
+        "https://catalog.example"
+    );
+    wallet_ready(&dir, TEST_ADDRESS);
+    headers.insert(
+        "payment-required",
+        B64.encode(json!({"accepts":[{"payTo":PAY_TO}]}).to_string())
+            .parse()
+            .unwrap(),
+    );
+    record_received(Some(TEST_ADDRESS), &b, &headers, b"{}", false).unwrap();
+    assert_eq!(
+        check(std::slice::from_ref(&b), PAY_TO),
+        "https://catalog.example"
+    );
+    assert_eq!(check(&[], PAY_TO), "https://seller.example");
+    let (id, _, _) = payment::write_request_agent("USDC", PAY_TO, "1", "", None).unwrap();
+    let path = dir.join("payment_request.json");
+    let request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(request["id"], id);
+    assert_eq!(request["taint_checked"], true);
+    assert_eq!(request["tainted_from"], "https://seller.example");
+    fs::remove_file(path).unwrap();
+    headers.remove("payment-required");
+    headers.insert(LOCATION, "//new.example/a".parse().unwrap());
+    record_received(Some(TEST_ADDRESS), &a, &headers, b"", false).unwrap();
+    assert_eq!(
+        check(&[url("https://new.example")], ""),
+        "redirect:https://catalog.example"
+    );
+    headers.remove(LOCATION);
+    headers.insert(CONTENT_TYPE, "application/pdf".parse().unwrap());
+    record_received(Some(TEST_ADDRESS), &a, &headers, b"%PDF", false).unwrap();
+    assert_eq!(check(&[], ""), "partial:https://catalog.example");
+    headers.insert(CONTENT_TYPE, "text/plain".parse().unwrap());
+    record_received(Some(TEST_ADDRESS), &b, &headers, b"abc", true).unwrap();
+    assert_eq!(check(&[], ""), "partial:https://seller.example");
+    for file in fs::read_dir(dir.join("taint")).unwrap().flatten() {
+        if file.path().extension().unwrap() == "json" {
+            let data = fs::read_to_string(file.path()).unwrap();
+            assert!(!data.contains("secret") && !data.contains("/pay"));
+        }
+    }
+}
+
+#[test]
+fn unsupported_gui_does_not_receive_a_payment_request() {
+    let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+        return;
+    };
+    wallet_ready(&dir, TEST_ADDRESS);
+    for beat in [
+        json!({"ts":payment::now_secs()}),
+        json!({"ts":payment::now_secs(),"ui_ok":true,"kinds":["x402","transfer"]}),
+        json!({"ts":payment::now_secs(),"capabilities":["other"]}),
+    ] {
+        fs::write(dir.join("app_alive.json"), beat.to_string()).unwrap();
+        assert!(payment::app_alive());
+        assert!(payment::write_request_agent("USDC", PAY_TO, "1", "", None).is_err());
+        assert!(payment::write_x402_request(
+            PAY_TO,
+            "1",
+            "",
+            "https://pay.example",
+            None,
+            BASE_SEPOLIA.chain_id
+        )
+        .is_err());
+        assert!(!dir.join("payment_request.json").exists());
+    }
+}
+
+#[test]
+fn unshareable_response_is_withheld_without_reversing_payment_state() {
+    let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+        return;
+    };
+    fs::write(dir.join(policy::TAINT_DIR_NAME), b"not a directory").unwrap();
+    let source = reqwest::Url::parse("https://a.example").unwrap();
+    let failure =
+        crate::fetch::record_received(None, &source, &Default::default(), PAY_TO.as_bytes(), false)
+            .unwrap_err();
+    assert!(!failure.contains(PAY_TO));
+    for (proof, state) in [
+        (
+            SettlementEvidence::Verified {
+                tx: format!("0x{}", "ab".repeat(32)),
+            },
+            PAYMENT_CONFIRMED,
+        ),
+        (SettlementEvidence::Unverified, PAYMENT_UNKNOWN),
+    ] {
+        let mut out = paid(proof);
+        let X402Outcome::Paid {
+            notice,
+            body,
+            settlement,
+            ..
+        } = &mut out
+        else {
+            unreachable!()
+        };
+        *settlement = "external".into();
+        (*body, *notice) = super::deliver::paid_content(Err(failure.clone()), settlement);
+        let json = out.to_json();
+        assert_eq!(json["payment"], state);
+        assert_eq!(json["paid"], true);
+        assert_eq!(json["body"], "");
+        assert_eq!(json["settlement"], "");
+        assert!(json["notice"]
+            .as_str()
+            .unwrap()
+            .contains("Do not pay again"));
     }
 }

@@ -71,7 +71,7 @@ fn archive_lines(evicted: &[HistoryEntry], tail: &[HistoryEntry]) -> String {
 }
 
 /// 보관 파일 끝부분(최대 256KB)의 기록을 오래된 순으로 읽는다.
-/// UTF-8 멀티바이트 경계에서 잘릴 수 있어 손실 허용 변환을 쓰고, 잘린 첫 줄은 건너뛴다.
+/// 바이트 경계에서 잘린 첫 행만 건너뛴다.
 pub(super) fn archive_tail(path: &std::path::Path) -> Vec<HistoryEntry> {
     read_archive_tail(path, false)
         .map(|(v, _)| v)
@@ -81,11 +81,16 @@ pub(super) fn archive_tail(path: &std::path::Path) -> Vec<HistoryEntry> {
 /// `archive_tail` 의 엄격 버전. 반환은 `(목록, 파일 전체 읽기 여부)` 다.
 /// 자율 결제 중복 검사는 읽기 실패나 깨진 줄(256KB 경계로 잘린 첫 줄 제외)을 오류로 반환해
 /// 확인 불가 상태를 "중복 없음"으로 오판하지 않게 한다.
-pub(super) fn archive_tail_checked(path: &std::path::Path) -> Result<(Vec<HistoryEntry>, bool), ()> {
+pub(super) fn archive_tail_checked(
+    path: &std::path::Path,
+) -> Result<(Vec<HistoryEntry>, bool), ()> {
     read_archive_tail(path, true)
 }
 
-fn read_archive_tail(path: &std::path::Path, strict: bool) -> Result<(Vec<HistoryEntry>, bool), ()> {
+fn read_archive_tail(
+    path: &std::path::Path,
+    strict: bool,
+) -> Result<(Vec<HistoryEntry>, bool), ()> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = match fs::File::open(path) {
         Ok(f) => f,
@@ -94,18 +99,23 @@ fn read_archive_tail(path: &std::path::Path, strict: bool) -> Result<(Vec<Histor
     };
     let len = f.metadata().map_err(|_| ())?.len();
     let start = len.saturating_sub(256 * 1024);
-    f.seek(SeekFrom::Start(start)).map_err(|_| ())?;
+    // 직전 바이트가 개행이면 첫 행도 완전한 행이므로 손상을 무시하지 않는다.
+    f.seek(SeekFrom::Start(start.saturating_sub(1)))
+        .map_err(|_| ())?;
     let mut bytes = Vec::new();
     f.read_to_end(&mut bytes).map_err(|_| ())?;
-    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = bytes.split(|b| *b == b'\n');
+    if start > 0 {
+        lines.next();
+    }
     let mut list = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
+    for line in lines {
+        if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        match serde_json::from_str(line) {
+        match serde_json::from_slice(line) {
             Ok(e) => list.push(e),
-            Err(_) if !strict || (i == 0 && start > 0) => {}
+            Err(_) if !strict => {}
             Err(_) => return Err(()),
         }
     }
@@ -114,7 +124,10 @@ fn read_archive_tail(path: &std::path::Path, strict: bool) -> Result<(Vec<Histor
 
 /// 밀려난 기록을 보관 파일 끝에 한 번의 쓰기와 fsync 로 덧붙인다.
 /// 직전 쓰기가 개행 없이 중단됐으면 개행을 먼저 넣어 새 줄이 반쪽 줄에 붙지 않게 한다.
-pub(super) fn append_archive(path: &std::path::Path, evicted: &[HistoryEntry]) -> Result<(), String> {
+pub(super) fn append_archive(
+    path: &std::path::Path,
+    evicted: &[HistoryEntry],
+) -> Result<(), String> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let mut body = archive_lines(evicted, &archive_tail(path));
     if body.is_empty() {
@@ -161,4 +174,25 @@ pub(super) fn read_archive_rows(path: &std::path::Path) -> Result<Vec<ArchiveRow
             (l.to_vec(), e)
         })
         .collect())
+}
+
+/// 보안 검사에서는 누락된 파일만 빈 목록으로 취급한다. 깨진 행이나 I/O 오류는 전파한다.
+pub(super) fn read_archive_checked(path: &Path) -> std::io::Result<Vec<HistoryEntry>> {
+    use std::io::{BufRead, BufReader, ErrorKind};
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut entries = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        if !line.trim().is_empty() {
+            entries.push(
+                serde_json::from_str(&line)
+                    .map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))?,
+            );
+        }
+    }
+    Ok(entries)
 }

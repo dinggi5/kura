@@ -1,6 +1,6 @@
 // x402 HTTP 결제 프로토콜 파싱 및 제출 조립(V1·V2 호환).
 //
-// 서명은 GUI 프로세스만 수행하며, 이 모듈은 402 요구 해석·필터링·결제 헤더 조립·정산 응답 파싱만 담당한다.
+// 서명은 GUI 프로세스만 수행하며, 이 모듈은 요구를 해석하고 서명과 결제 조건을 검증한 뒤 제출 헤더를 조립한다.
 // V1/V2 차이:
 //   - V1: 응답 본문 JSON, `maxAmountRequired`, 제출 `X-PAYMENT`, 정산 `X-PAYMENT-RESPONSE`
 //   - V2: `payment-required` 헤더(base64 JSON), `amount`, 제출 `PAYMENT-SIGNATURE`, 정산 `PAYMENT-RESPONSE`
@@ -82,24 +82,22 @@ fn extra_domain_ok(entry: &Value, chain: &crate::chain::ChainConfig) -> bool {
     let Some(extra) = entry.get("extra") else {
         return true;
     };
-    // name·version은 EIP-712 도메인 문자열이므로 대소문자까지 정확히 일치해야 한다.
-    if let Some(name) = str_field(extra, "name") {
-        if name != chain.usdc_eip712_name {
-            return false;
-        }
-    }
-    if let Some(version) = str_field(extra, "version") {
-        if version != chain.usdc_eip712_version {
-            return false;
-        }
-    }
-    // 주소는 체크섬 대소문자를 무시하고 비교한다.
-    if let Some(vc) = str_field(extra, "verifyingContract") {
-        if vc.trim().to_lowercase() != chain.usdc_address.to_string().to_lowercase() {
-            return false;
-        }
-    }
-    true
+    // 명시된 도메인 값은 타입도 검사한다. 체인 ID는 숫자와 십진수 문자열을 지원한다.
+    extra
+        .get("name")
+        .is_none_or(|v| v == chain.usdc_eip712_name)
+        && extra
+            .get("version")
+            .is_none_or(|v| v == chain.usdc_eip712_version)
+        && extra
+            .get("chainId")
+            .is_none_or(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()) == Some(chain.chain_id))
+        && extra.get("verifyingContract").is_none_or(|v| {
+            v.as_str().is_some_and(|s| {
+                s.trim()
+                    .eq_ignore_ascii_case(&chain.usdc_address.to_string())
+            })
+        })
 }
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -151,7 +149,10 @@ pub fn pick_requirement(pr: &PaymentRequired) -> Result<Requirement, String> {
 }
 
 /// 지정 체인 스냅샷 기준으로 처리 가능한 요구를 선택한다.
-pub fn pick_requirement_for(pr: &PaymentRequired, chain: &crate::chain::ChainConfig) -> Result<Requirement, String> {
+pub fn pick_requirement_for(
+    pr: &PaymentRequired,
+    chain: &crate::chain::ChainConfig,
+) -> Result<Requirement, String> {
     let usdc_lower = chain.usdc_address.to_string().to_lowercase();
     let accepts = pr.raw.get("accepts").and_then(Value::as_array);
     if let Some(list) = accepts {
@@ -306,4 +307,83 @@ pub fn signed_unknown_notice(err: &str) -> String {
         "The signed payment authorization was sent but no reply came back ({err}). The server may already have \
          settled it — **asking again may pay twice.** Tell the user and check the wallet history (settlement) before retrying."
     )
+}
+
+// 도메인과 지급 조건은 승인 요청에 사용한 로컬 스냅샷에서 재구성한다.
+alloy::sol! {
+    struct TransferWithAuthorization {
+        address from;
+        address to;
+        uint256 value;
+        uint256 validAfter;
+        uint256 validBefore;
+        bytes32 nonce;
+    }
+}
+
+pub(crate) fn verify_authorization(
+    req: &Requirement,
+    payment: &X402Payment,
+    signer: &str,
+    chain: &crate::chain::ChainConfig,
+) -> Result<(), String> {
+    use alloy::primitives::{Address, Signature, U256};
+    use alloy::sol_types::{eip712_domain, SolStruct};
+
+    let invalid = || {
+        crate::ts!(
+            "서명 또는 결제 조건을 확인하지 못해 서명을 서버에 보내지 않았어요.",
+            "The signature or payment terms could not be verified. No signature was sent."
+        )
+        .to_string()
+    };
+    let address = |s: &str| {
+        s.parse::<Address>()
+            .ok()
+            .filter(|a| !a.is_zero())
+            .ok_or_else(invalid)
+    };
+    let decimal = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| s.parse::<U256>().ok())
+            .flatten()
+            .ok_or_else(invalid)
+    };
+    let auth = &payment.authorization;
+    let order = TransferWithAuthorization {
+        from: address(&auth.from)?,
+        to: address(&auth.to)?,
+        value: decimal(&auth.value)?,
+        validAfter: decimal(&auth.valid_after)?,
+        validBefore: decimal(&auth.valid_before)?,
+        nonce: auth.nonce.parse().map_err(|_| invalid())?,
+    };
+    if order.from != address(signer)?
+        || order.to != address(req.pay_to.trim())?
+        || order.value != decimal(req.amount.trim())?
+        || order.value.is_zero()
+        || !network_supported(&req.network, chain)
+        || !extra_domain_ok(&req.raw, chain)
+        || address(str_field(&req.raw, "asset").ok_or_else(invalid)?)? != chain.usdc_address
+    {
+        return Err(invalid());
+    }
+    let domain = eip712_domain! {
+        name: chain.usdc_eip712_name,
+        version: chain.usdc_eip712_version,
+        chain_id: chain.chain_id,
+        verifying_contract: chain.usdc_address,
+    };
+    let hash = order.eip712_signing_hash(&domain);
+    let raw = alloy::hex::decode(payment.signature.strip_prefix("0x").ok_or_else(invalid)?)
+        .map_err(|_| invalid())?;
+    if raw.len() != 65 || !matches!(raw[64], 27 | 28) {
+        return Err(invalid());
+    }
+    let sig = Signature::try_from(raw.as_slice()).map_err(|_| invalid())?;
+    if sig.recover_address_from_prehash(&hash).ok() != Some(order.from) {
+        return Err(invalid());
+    }
+    Ok(())
 }

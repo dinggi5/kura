@@ -1,0 +1,213 @@
+// 상태 조회는 반드시 Snapshot을 거친다. pending nonce만 제출 대기 거래를 반영한다.
+#[cfg(test)]
+pub(crate) use super::tests::Rpc;
+use super::{validate_chain, SimError};
+use crate::chain::ChainConfig;
+use alloy::primitives::{Address, Bytes, B256, U256};
+use alloy::providers::transport::RpcError;
+#[cfg(not(test))]
+use alloy::providers::Provider;
+#[cfg(not(test))]
+pub(crate) use alloy::providers::RootProvider as Rpc;
+use alloy::rpc::types::TransactionRequest;
+use serde_json::{json, Value};
+use std::{future::Future, time::Duration};
+use tokio::time::timeout;
+
+const CALL_WAIT: Duration = Duration::from_secs(5);
+const TOTAL_WAIT: Duration = Duration::from_secs(12);
+const TIMEOUT: SimError = SimError::unavailable("TIMEOUT");
+const MALFORMED: SimError = SimError::unavailable("RPC_RESPONSE");
+const STALE: SimError = SimError::unavailable("STALE_BLOCK");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BlockHead {
+    pub number: u64,
+    pub hash: B256,
+    pub timestamp: u64,
+    pub base_fee_per_gas: U256,
+}
+
+#[derive(Clone)]
+pub(crate) struct Snapshot {
+    pub(super) provider: Rpc,
+    pub head: BlockHead,
+    #[cfg(test)]
+    pub local_mock: bool,
+}
+
+fn quantity(v: &Value) -> Result<U256, SimError> {
+    let s = v
+        .as_str()
+        .and_then(|s| s.strip_prefix("0x"))
+        .ok_or(MALFORMED)?;
+    if s.is_empty() || s.len() > 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(MALFORMED);
+    }
+    U256::from_str_radix(s, 16).map_err(|_| MALFORMED)
+}
+
+fn number(v: &Value) -> Result<u64, SimError> {
+    quantity(v)?.try_into().map_err(|_| MALFORMED)
+}
+
+fn bytes(v: Value) -> Result<Bytes, SimError> {
+    let s = v
+        .as_str()
+        .and_then(|s| s.strip_prefix("0x"))
+        .ok_or(MALFORMED)?;
+    if !s.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(MALFORMED);
+    }
+    alloy::hex::decode(s).map(Into::into).map_err(|_| MALFORMED)
+}
+
+async fn request(provider: &Rpc, method: &'static str, params: Value) -> Result<Value, SimError> {
+    timeout(CALL_WAIT, provider.raw_request(method.into(), params))
+        .await
+        .map_err(|_| TIMEOUT)?
+        .map_err(|e| {
+            if let RpcError::ErrorResp(p) = e {
+                let msg = p.message.to_ascii_lowercase();
+                if p.code == 3
+                    || msg.contains("execution reverted")
+                    || msg.contains("insufficient funds")
+                {
+                    return SimError::failed("EXECUTION_FAILED");
+                }
+                if msg.contains("header not found")
+                    || msg.contains("missing trie node")
+                    || msg.contains("block not found")
+                {
+                    return STALE;
+                }
+            }
+            SimError::unavailable("RPC_ERROR")
+        })
+}
+
+async fn block(provider: &Rpc, tag: &str) -> Result<BlockHead, SimError> {
+    // Base 예치 트랜잭션을 역직렬화하지 않는다.
+    let v = request(provider, "eth_getBlockByNumber", json!([tag, false])).await?;
+    if v.is_null() {
+        return Err(STALE);
+    }
+    let hash = B256::try_from(bytes(v["hash"].clone())?.as_ref()).map_err(|_| MALFORMED)?;
+    if hash.is_zero() {
+        return Err(MALFORMED);
+    }
+    Ok(BlockHead {
+        number: number(&v["number"])?,
+        hash,
+        timestamp: number(&v["timestamp"])?,
+        base_fee_per_gas: quantity(&v["baseFeePerGas"])?,
+    })
+}
+
+pub(super) async fn pinned<T, F: Future<Output = Result<T, SimError>>>(
+    url: &str,
+    chain: ChainConfig,
+    run: impl Fn(Snapshot) -> F,
+) -> Result<T, SimError> {
+    validate_chain(chain)?;
+    timeout(TOTAL_WAIT, async {
+        let provider = timeout(CALL_WAIT, Rpc::connect(url))
+            .await
+            .map_err(|_| TIMEOUT)?
+            .map_err(|_| SimError::unavailable("RPC_CONNECT"))?;
+        for _ in 0..2 {
+            if number(&request(&provider, "eth_chainId", json!([])).await?)? != chain.chain_id {
+                return Err(SimError::failed("CHAIN_ID"));
+            }
+            let head = match block(&provider, "latest").await {
+                Err(STALE) => continue,
+                other => other?,
+            };
+            let snapshot = Snapshot {
+                provider: provider.clone(),
+                head,
+                #[cfg(test)]
+                local_mock: url.starts_with("mock://")
+                    || url
+                        .strip_prefix("http://")
+                        .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
+                        .is_some_and(|a| a.ip().is_loopback()),
+            };
+            let result = run(snapshot).await;
+            if matches!(result, Err(STALE)) {
+                continue;
+            }
+            if matches!(&result, Err(e) if e.status == super::SimulationStatus::Unavailable) {
+                return result;
+            }
+            match block(&provider, &format!("{:#x}", head.number)).await {
+                Ok(check) if head == check => return result,
+                Ok(_) | Err(STALE) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(STALE)
+    })
+    .await
+    .map_err(|_| TIMEOUT)?
+}
+
+impl Snapshot {
+    async fn state(
+        &self,
+        method: &'static str,
+        arg: impl serde::Serialize,
+    ) -> Result<Value, SimError> {
+        request(
+            &self.provider,
+            method,
+            json!([arg, format!("{:#x}", self.head.number)]),
+        )
+        .await
+    }
+
+    pub(super) async fn balance(&self, address: Address) -> Result<U256, SimError> {
+        quantity(&self.state("eth_getBalance", address).await?)
+    }
+
+    pub(super) async fn has_code(&self, address: Address) -> Result<bool, SimError> {
+        Ok(!bytes(self.state("eth_getCode", address).await?)?.is_empty())
+    }
+
+    pub(super) async fn call(&self, tx: &TransactionRequest) -> Result<Bytes, SimError> {
+        bytes(self.state("eth_call", tx).await?)
+    }
+
+    pub(super) async fn word(&self, address: Address, input: Vec<u8>) -> Result<U256, SimError> {
+        let output = self
+            .call(
+                &TransactionRequest::default()
+                    .to(address)
+                    .input(input.into()),
+            )
+            .await?;
+        if output.len() != 32 {
+            return Err(SimError::mismatch("ABI_WORD"));
+        }
+        Ok(U256::from_be_slice(&output))
+    }
+
+    pub(crate) async fn estimate(&self, tx: &TransactionRequest) -> Result<u64, SimError> {
+        number(&self.state("eth_estimateGas", tx).await?)
+    }
+
+    pub(crate) async fn nonce(&self, from: Address) -> Result<u64, SimError> {
+        number(
+            &request(
+                &self.provider,
+                "eth_getTransactionCount",
+                json!([from, "pending"]),
+            )
+            .await?,
+        )
+    }
+
+    pub(crate) async fn priority(&self) -> Result<U256, SimError> {
+        quantity(&request(&self.provider, "eth_maxPriorityFeePerGas", json!([])).await?)
+    }
+}
