@@ -179,16 +179,7 @@ fn plan(review: &Review, action: Action) -> Result<(Settings, Chains<Vec<String>
                 return Err(invalid());
             }
             let old = raw();
-            let chain_id = review
-                .disk
-                .settings
-                .bytes()
-                .ok()
-                .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
-                .and_then(|v| v["chain_id"].as_u64())
-                .filter(|id| super::CHAINS.contains(id))
-                .or_else(|| review.record.as_ref().map(|r| r.snapshot.settings.chain_id))
-                .unwrap_or(crate::policy::BASE_SEPOLIA_ID);
+            let chain_id = review.check.reset_chain_id;
             let s = Settings {
                 wallet_owner: Some(review.owner.to_string()),
                 chain_id,

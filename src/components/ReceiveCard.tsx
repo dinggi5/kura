@@ -14,7 +14,7 @@ import type { WalletStatus } from "@/lib/types";
 import { WalletPasswordAction } from "./WalletPasswordAction";
 
 export function ReceiveCard({ address, activeAccount, accountsVerified, onVerified, onClose }: {
-  address: string;
+  address: string | null;
   activeAccount: number;
   accountsVerified: boolean;
   onVerified: (status: WalletStatus) => void;
@@ -25,28 +25,39 @@ export function ReceiveCard({ address, activeAccount, accountsVerified, onVerifi
 
   async function verify(password: string) {
     const status = await invoke<WalletStatus>("verify_wallet_accounts", { password });
-    if (status.state !== "encrypted" || !status.accounts_verified || !status.address) {
+    if (status.state !== "encrypted" || !status.address) {
       throw t("계정 주소를 확인하지 못했어요.", "Couldn't verify the account addresses.");
+    }
+    if (!status.accounts_verified) {
+      onVerified(status);
+      throw t(
+        "설정 보호를 먼저 확인해야 받는 주소를 표시할 수 있어요.",
+        "Review settings protection first before showing the receiving address.",
+      );
     }
     onVerified(status);
   }
 
-  if (activeAccount > 0 && !accountsVerified) {
+  if (!accountsVerified || !address) {
     return (
       <motion.section {...enter} className={cn(cardBase, "relative space-y-4 p-7 win:p-9")}>
         <CloseButton onClose={onClose} />
         <h2 className="pr-6 text-md font-medium">{t("받는 주소 확인", "Verify receiving address")}</h2>
         <p className="text-sm leading-relaxed text-ink-700">
-          {t("비밀번호를 입력하면 복구 문구에서 계정 주소를 다시 계산해요. 저장된 주소가 다르면 바로잡은 뒤 받는 주소를 표시해요.",
-            "Enter your password to derive account addresses from your recovery phrase. We'll correct any mismatches before showing the receiving address.")}
+          {t(
+            "비밀번호를 입력하면 복구 문구에서 지갑과 계정 주소를 다시 계산해 확인해요. 확인이 끝나기 전에는 받는 주소를 표시하지 않아요.",
+            "Enter your password to derive and verify your wallet and account addresses from your recovery phrase. Your receiving address stays hidden until verified.",
+          )}
         </p>
-        <WalletPasswordAction key={activeAccount} label={t("계정 주소 확인", "Verify addresses")} run={verify} />
+        <WalletPasswordAction key={activeAccount} label={t("지갑 주소 확인", "Verify addresses")} run={verify} />
       </motion.section>
     );
   }
 
+  const verifiedAddress = address;
+
   async function openFaucet(url: string) {
-    navigator.clipboard?.writeText(address).catch(() => {});
+    navigator.clipboard?.writeText(verifiedAddress).catch(() => {});
     try {
       await openUrl(url);
     } catch {

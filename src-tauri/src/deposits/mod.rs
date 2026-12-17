@@ -51,18 +51,22 @@ pub(crate) async fn scan_once() -> Result<TickResult, String> {
             ..Default::default()
         });
     }
+    let policy_epoch = crate::finance::FINANCE_GATE.policy_epoch();
     let account = crate::wallet::active_account()?;
     let chain = crate::chain::active_chain();
     let url = effective_rpc(chain)?;
+    check_scan(policy_epoch)?;
     with_pinned_chain(
         chain.chain_id,
-        scan_with(chain, account.index, account.address, url),
+        scan_with(chain, account.index, account.address, url, policy_epoch),
     )
     .await
 }
 
-fn check_scan() -> Result<(), String> {
-    if crate::finance::FINANCE_GATE.seal_blocked() {
+fn check_scan(policy_epoch: u64) -> Result<(), String> {
+    if crate::finance::FINANCE_GATE.seal_blocked()
+        || crate::finance::FINANCE_GATE.policy_epoch() != policy_epoch
+    {
         return Err(crate::seal::gate::BLOCKED.into());
     }
     Ok(())
@@ -73,14 +77,16 @@ async fn scan_with(
     index: u32,
     address: String,
     url: String,
+    policy_epoch: u64,
 ) -> Result<TickResult, String> {
+    check_scan(policy_epoch)?;
     let me: Address = address.parse().map_err(|e| format!("주소: {e}"))?;
     let provider = ProviderBuilder::new()
         .connect(&url)
         .await
         .map_err(|e| crate::settings::redact_urls(&e.to_string()))?;
     // RPC 체인 ID를 검증해 타 체인 입금이 현재 체인 기록에 섞이는 것을 막는다.
-    check_scan()?;
+    check_scan(policy_epoch)?;
     let got = provider
         .get_chain_id()
         .await
@@ -92,6 +98,7 @@ async fn scan_with(
         provider,
         me,
         chain_id: chain.chain_id,
+        policy_epoch,
         gap: learned_gap(chain.chain_id),
         calm: 0,
         last_call: None,
@@ -111,7 +118,7 @@ async fn scan_with(
     let tip = head.saturating_sub(CONFIRMATIONS);
 
     // 새 입금이 없어도 이전 주소의 기록을 분리하고 기존 보관분을 복원하도록 매 회차 소유자를 맞춘다.
-    check_scan()?;
+    check_scan(policy_epoch)?;
     claim_owner(&dp, &address)?;
     let mut st: ScanState = read_json(&sp);
     if !st.address.eq_ignore_ascii_case(&address) || st.logs.high == 0 {
@@ -129,7 +136,7 @@ async fn scan_with(
                 high: tip,
             },
         };
-        check_scan()?;
+        check_scan(policy_epoch)?;
         write_json(sp.clone(), &st)?;
     }
 
@@ -140,7 +147,7 @@ async fn scan_with(
 
     // 입금 기록 저장 후 커서를 전진시켜 중단 시 재스캔과 중복 키 제거로 무결성을 보장한다.
     let mut commit = |found: Vec<Deposit>, st: &ScanState| -> Result<(), String> {
-        check_scan()?;
+        check_scan(policy_epoch)?;
         added += store_found(&dp, &address, found)?;
         write_json(sp.clone(), st)
     };

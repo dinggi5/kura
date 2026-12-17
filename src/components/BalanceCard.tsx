@@ -12,6 +12,7 @@ export function BalanceCard({
   address,
   copied,
   onCopy,
+  onVerify,
   balances,
   balanceError,
   refreshing,
@@ -20,6 +21,7 @@ export function BalanceCard({
   address: string | null;
   copied: boolean;
   onCopy: () => void;
+  onVerify?: () => void;
   balances: Balances | null;
   balanceError: string | null;
   refreshing: boolean;
@@ -90,9 +92,14 @@ export function BalanceCard({
           )}
         </button>
       </div> : (
-        <p className="mt-8 text-sm text-ink-700">
-          {t("받기에서 계정 주소를 먼저 확인하세요.", "Verify your account address in Receive first.")}
-        </p>
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-2 text-sm text-ink-700">
+          <p>{t("받기에서 지갑 주소를 먼저 확인하세요.", "Verify your wallet address in Receive first.")}</p>
+          {onVerify && (
+            <button type="button" onClick={onVerify} className="font-medium text-ink-900 underline">
+              {t("주소 확인", "Verify")}
+            </button>
+          )}
+        </div>
       )}
     </motion.section>
   );

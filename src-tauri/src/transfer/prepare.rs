@@ -186,12 +186,19 @@ pub(super) fn verify_envelope(
 
 pub(crate) const DEFAULT_AUTO_FEE_WEI: u64 = 50_000_000_000_000_000;
 
+pub(crate) fn parse_fee_wei(raw: Option<&str>) -> Result<U256, String> {
+    let raw = raw
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or("REVIEW_CHANGED")?;
+    U256::from_str_radix(raw, 10).map_err(|_| "REVIEW_CHANGED".into())
+}
+
 pub(super) async fn prepare_and_simulate(
     policy: &crate::seal::gate::VerifiedPolicy,
     chain: ChainConfig,
     intent: Intent,
     auto: bool,
-    max_fee_wei: Option<&str>,
+    max_fee_wei: Option<U256>,
 ) -> Result<CheckedTransfer, super::SendError> {
     let checked = Box::pin(crate::simulate::transfer::checked_transfer(
         &policy.rpc_url,
@@ -208,10 +215,7 @@ pub(super) async fn prepare_and_simulate(
             cap
         }
     } else {
-        let raw = max_fee_wei
-            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .ok_or("REVIEW_CHANGED")?;
-        U256::from_str_radix(raw, 10).map_err(|_| "REVIEW_CHANGED")?
+        max_fee_wei.ok_or("REVIEW_CHANGED")?
     };
     if checked.fee_ceiling > cap {
         return Err("REVIEW_CHANGED".into());

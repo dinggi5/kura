@@ -978,15 +978,73 @@ async fn quarantine_stops_confirmation_and_refunds_in_either_completion_order() 
         assert_eq!(deposits.unwrap().added, 0);
         assert_eq!(total(), retained.amount + res.amount);
         if !background_first {
-            refund_reservation(&res).await;
+            refund_reservation(&res).await.unwrap();
         }
         assert_eq!(
             tick(&mut ScanCache::default()).await.unwrap(),
             usize::from(background_first)
         );
-        refund_reservation(&res).await;
+        refund_reservation(&res).await.unwrap();
         assert_eq!(total(), retained.amount);
     }
+}
+
+#[tokio::test]
+async fn refund_pending_retries_until_saved_and_never_settles_while_blocked() {
+    use crate::finance::{FinanceOp, TEST_GATE};
+    use crate::limits;
+    use alloy::primitives::U256;
+    let _serial = TEST_GATE.lock().await;
+    let _dir = crate::store::test_dir::use_temp("confirm-refund-pending");
+    let wallet = crate::wallet::fixture_wallet();
+    let owner = crate::wallet::identity::current_root_owner().unwrap();
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
+    let res = limits::reserve_spend(
+        &permit,
+        &owner,
+        "USDC",
+        U256::from(2_000_000),
+        U256::MAX,
+        U256::MAX,
+        6,
+    )
+    .await
+    .unwrap();
+    drop(permit);
+    crate::history::log_refund_pending(
+        &wallet.address,
+        "USDC",
+        "0x8349b4eb8bc31b59ed21f7fcb83bb414d75c0f27",
+        "2",
+        "TRANSFER_FAILED",
+        &res,
+    );
+    let total = || {
+        let view = serde_json::to_value(limits::get_today_spend().unwrap()).unwrap();
+        limits::parse_usdc_nonneg(view["usdc"].as_str().unwrap(), 6).unwrap()
+    };
+    // 봉인 차단 중에는 refund_pending을 failed로 확정하지 않는다.
+    FINANCE_GATE.set_seal_blocked(true);
+    let epoch = FINANCE_GATE.policy_epoch();
+    assert!(limits::refund_once(&res, Some(epoch)).await.is_err());
+    assert_eq!(tick(&mut ScanCache::default()).await.unwrap(), 0);
+    FINANCE_GATE.set_seal_blocked(false);
+    assert_eq!(crate::history::read_account_history(0)[0].status, "refund_pending");
+    assert_eq!(total(), U256::from(2_000_000));
+
+    // 환불 저장이 다시 실패하면 refund_pending 상태를 유지한다.
+    crate::store::fault::fail_next_atomic();
+    assert_eq!(tick(&mut ScanCache::default()).await.unwrap(), 0);
+    assert_eq!(crate::history::read_account_history(0)[0].status, "refund_pending");
+    assert_eq!(total(), U256::from(2_000_000));
+
+    // 다음 주기에서 저장이 성공하면 환불 후 failed로 확정한다.
+    assert_eq!(tick(&mut ScanCache::default()).await.unwrap(), 1);
+    assert_eq!(total(), U256::ZERO);
+    let row = crate::history::read_account_history(0).remove(0);
+    assert_eq!(row.status, "failed");
+    assert!(row.checked);
+    assert_eq!(row.id, res.id);
 }
 
 #[tokio::test]

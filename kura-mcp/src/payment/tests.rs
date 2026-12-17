@@ -838,9 +838,10 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
     assert_eq!(jigap_dir().unwrap(), dir);
     fs::create_dir(&dir).unwrap();
     let wallet = dir.join("wallet.enc");
-    use crate::wallet::tests::{signed_wallet, SUB};
-    let signed = signed_wallet();
+    use crate::wallet::tests::{signed_wallet_with_seal, SUB};
+    let (signed, seal) = signed_wallet_with_seal();
     fs::write(&wallet, signed.to_string()).unwrap();
+    fs::write(dir.join("seal.json"), seal.to_string()).unwrap();
     let chain = crate::chain::active_chain().chain_id;
     fs::write(
         heartbeat_path().unwrap(),

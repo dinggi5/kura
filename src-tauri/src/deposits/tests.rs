@@ -1,6 +1,6 @@
 // 온체인 입금 로그 변환·중복 병합·소유자 보관/복원·ETH 이분 탐색·오류 판별 단위 테스트.
 
-use super::rpc::{is_rate_limited, DirectIn, CALL_GAP};
+use super::rpc::{is_rate_limited, verify_eth_receipt, DirectIn, CALL_GAP};
 use super::storage::{fmt_amount, merge_deposits, TRANSFER_TOPIC};
 use super::*;
 use crate::policy;
@@ -253,6 +253,7 @@ async fn live(url: &str, me: Address) -> Rpc<impl Provider> {
         provider: ProviderBuilder::new().connect(url).await.unwrap(),
         me,
         chain_id: 0,
+        policy_epoch: crate::finance::FINANCE_GATE.policy_epoch(),
         gap: CALL_GAP,
         calm: 0,
         last_call: None,
@@ -328,7 +329,13 @@ async fn deposits_scan_live_end_to_end() {
             assert!(ticks <= 40, "{} 에서 {tx} 를 못 찾았다", chain.chain_id);
             let r = with_pinned_chain(
                 chain.chain_id,
-                scan_with(chain, 0, addr.into(), chain.default_rpc.into()),
+                scan_with(
+                    chain,
+                    0,
+                    addr.into(),
+                    chain.default_rpc.into(),
+                    crate::finance::FINANCE_GATE.policy_epoch(),
+                ),
             )
             .await;
             eprintln!("[{}] tick {ticks}: {r:?}", chain.chain_id);
@@ -350,7 +357,13 @@ async fn deposits_scan_live_end_to_end() {
         for n in 1..=6 {
             let r = with_pinned_chain(
                 chain.chain_id,
-                scan_with(chain, 0, addr.into(), chain.default_rpc.into()),
+                scan_with(
+                    chain,
+                    0,
+                    addr.into(),
+                    chain.default_rpc.into(),
+                    crate::finance::FINANCE_GATE.policy_epoch(),
+                ),
             )
             .await;
             let again: ScanState = read_json(&sp);
@@ -383,4 +396,47 @@ fn range_errors_are_recognized() {
         r#"HTTP error 429 with body: {"jsonrpc":"2.0","id":10,"error":{"code":-32005,"message":"rate limit exceeded"}}"#
     ));
     assert!(!is_rate_limited("requested range too large"));
+}
+
+#[test]
+fn eth_deposit_receipt_requires_matching_transaction_hash() {
+    let expected = B256::repeat_byte(0xab);
+    let other = B256::repeat_byte(0xcd);
+    assert_eq!(
+        verify_eth_receipt(
+            expected,
+            &serde_json::json!({"transactionHash": expected.to_string(), "status": "0x1"})
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        verify_eth_receipt(
+            expected,
+            &serde_json::json!({"transactionHash": expected.to_string(), "status": "0x0"})
+        ),
+        Ok(false)
+    );
+    for bad in [
+        serde_json::json!({"status": "0x1"}),
+        serde_json::json!({"transactionHash": "0x1234", "status": "0x1"}),
+        serde_json::json!({"transactionHash": other.to_string(), "status": "0x1"}),
+        serde_json::json!({"transactionHash": other.to_string(), "status": "0x0"}),
+        serde_json::json!({"transactionHash": expected.to_string()}),
+        serde_json::Value::Null,
+    ] {
+        assert!(verify_eth_receipt(expected, &bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn deposit_scan_aborts_when_policy_epoch_advances_after_recovery() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let epoch = crate::finance::FINANCE_GATE.policy_epoch();
+    assert!(check_scan(epoch).is_ok());
+    crate::finance::FINANCE_GATE.set_seal_blocked(true);
+    assert_eq!(check_scan(epoch).unwrap_err(), crate::seal::gate::BLOCKED);
+    // 차단 후 복구가 끝나 seal_blocked가 false로 돌아와도 이전 정책 세대의 스캔은 중단된다.
+    crate::finance::FINANCE_GATE.set_seal_blocked(false);
+    assert_eq!(check_scan(epoch).unwrap_err(), crate::seal::gate::BLOCKED);
+    assert!(check_scan(crate::finance::FINANCE_GATE.policy_epoch()).is_ok());
 }

@@ -1,0 +1,281 @@
+// ~/.jigap/seal.json 읽기 전용 교차 검증.
+// 지갑 파일의 루트 주소·지갑 식별자가 서명된 봉인과 일치할 때만 입금 주소 노출을 허용한다.
+
+use crate::ts;
+use alloy::primitives::{hex, keccak256, FixedBytes, Signature, B256};
+use kura_shared::{normalize_evm_address, WalletOwner, BASE_MAINNET_ID, BASE_SEPOLIA_ID};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::fs;
+use std::io::{ErrorKind, Read};
+use std::path::Path;
+
+const MAX_SEAL_BYTES: usize = 256 * 1024;
+const CHAINS: [u64; 2] = [BASE_MAINNET_ID, BASE_SEPOLIA_ID];
+
+fn invalid() -> String {
+    ts!(
+        "지갑 보호 기록을 확인할 수 없어 입금 주소를 표시하지 않습니다. 지갑 앱에서 설정 보호 상태를 확인하세요.",
+        "Couldn't verify the wallet seal. Deposit addresses are hidden until you check settings protection in the wallet app."
+    )
+    .into()
+}
+
+fn fixed<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<FixedBytes<N>, D::Error> {
+    let raw = String::deserialize(d)?;
+    let bytes = hex::decode_to_array::<_, N>(&raw).map_err(serde::de::Error::custom)?;
+    if raw != hex::encode_prefixed(bytes) {
+        return Err(serde::de::Error::custom("noncanonical hex"));
+    }
+    Ok(bytes.into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SealV1 {
+    v: u8,
+    owner: WalletOwner,
+    #[serde(deserialize_with = "fixed")]
+    wallet_id: FixedBytes<16>,
+    seq: u64,
+    #[serde(deserialize_with = "fixed")]
+    settings_hash: B256,
+    #[serde(deserialize_with = "fixed")]
+    trusted_hash: B256,
+    #[serde(deserialize_with = "fixed")]
+    agents_hash: B256,
+    snapshot: SealSnapshot,
+    #[serde(deserialize_with = "fixed")]
+    sig: FixedBytes<65>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chains<T> {
+    #[serde(rename = "8453")]
+    main: T,
+    #[serde(rename = "84532")]
+    test: T,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SealSnapshot {
+    settings: SealedSettings,
+    trusted: Chains<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SealedSettings {
+    wallet_owner: WalletOwner,
+    chain_id: u64,
+    #[serde(deserialize_with = "fixed")]
+    rpc_hash: B256,
+    auto_lock_mins: String,
+    lock_on_blur: bool,
+    auto_trusted_only: bool,
+    agent_lookup: bool,
+    notify_auto: bool,
+    notify_hide_amount: bool,
+    limits_by_chain: Chains<Units>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Units {
+    single_usdc: String,
+    daily_usdc: String,
+    single_eth: String,
+    daily_eth: String,
+    auto_approve_usdc: String,
+}
+
+impl Units {
+    fn valid(&self) -> bool {
+        [
+            &self.single_usdc,
+            &self.daily_usdc,
+            &self.single_eth,
+            &self.daily_eth,
+            &self.auto_approve_usdc,
+        ]
+        .into_iter()
+        .all(|s| {
+            !s.is_empty()
+                && s.len() <= 77
+                && s.bytes().all(|b| b.is_ascii_digit())
+                && (s == "0" || !s.starts_with('0'))
+        })
+    }
+
+    fn tuple(&self, id: u64) -> (u64, &str, &str, &str, &str, &str) {
+        (
+            id,
+            &self.single_usdc,
+            &self.daily_usdc,
+            &self.single_eth,
+            &self.daily_eth,
+            &self.auto_approve_usdc,
+        )
+    }
+}
+
+fn json_hash(value: impl Serialize) -> B256 {
+    keccak256(serde_json::to_vec(&value).expect("serializable seal tuple"))
+}
+
+impl SealSnapshot {
+    fn validate(&self) -> Result<(), String> {
+        let s = &self.settings;
+        if !matches!(s.chain_id, BASE_MAINNET_ID | BASE_SEPOLIA_ID)
+            || s.auto_lock_mins
+                .parse::<u64>()
+                .ok()
+                .is_none_or(|n| n.to_string() != s.auto_lock_mins)
+            || !s.limits_by_chain.main.valid()
+            || !s.limits_by_chain.test.valid()
+        {
+            return Err(invalid());
+        }
+        for list in [&self.trusted.main, &self.trusted.test] {
+            if !list
+                .iter()
+                .all(|addr| normalize_evm_address(addr).as_deref() == Ok(addr.as_str()))
+                || !list.windows(2).all(|w| w[0] < w[1])
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    fn hashes(&self) -> (B256, B256, B256) {
+        let s = &self.settings;
+        let limits = &s.limits_by_chain;
+        let settings_hash = json_hash((
+            &s.wallet_owner,
+            s.chain_id,
+            s.rpc_hash,
+            &s.auto_lock_mins,
+            s.lock_on_blur,
+            s.auto_trusted_only,
+            s.agent_lookup,
+            s.notify_auto,
+            s.notify_hide_amount,
+            [limits.main.tuple(CHAINS[0]), limits.test.tuple(CHAINS[1])],
+        ));
+        let trusted_hash = json_hash([
+            (CHAINS[0], &self.trusted.main),
+            (CHAINS[1], &self.trusted.test),
+        ]);
+        (settings_hash, trusted_hash, keccak256(b""))
+    }
+}
+
+impl SealV1 {
+    fn decode(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() > MAX_SEAL_BYTES {
+            return Err(invalid());
+        }
+        let seal: Self = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        // serde 구조체는 위치 기반 배열도 읽는다. 디스크 스키마는 이름이 있는 객체만 허용한다.
+        let raw: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        let snapshot = &raw["snapshot"];
+        let settings = &snapshot["settings"];
+        let limits = &settings["limits_by_chain"];
+        if !raw.is_object()
+            || !snapshot.is_object()
+            || !settings.is_object()
+            || !snapshot["trusted"].is_object()
+            || !limits.is_object()
+            || CHAINS.iter().any(|id| !limits[id.to_string()].is_object())
+        {
+            return Err(invalid());
+        }
+        Ok(seal)
+    }
+
+    fn message(&self) -> [u8; 163] {
+        let mut m = [0; 163];
+        m[..22].copy_from_slice(b"Kura/settings-seal/v1\0");
+        m[22] = self.v;
+        m[23..43].copy_from_slice(&self.owner.as_bytes20());
+        m[43..59].copy_from_slice(self.wallet_id.as_slice());
+        m[59..67].copy_from_slice(&self.seq.to_be_bytes());
+        m[67..99].copy_from_slice(self.settings_hash.as_slice());
+        m[99..131].copy_from_slice(self.trusted_hash.as_slice());
+        m[131..].copy_from_slice(self.agents_hash.as_slice());
+        m
+    }
+
+    fn verify(&self, owner: &WalletOwner, id: [u8; 16]) -> Result<(), String> {
+        if self.v != 1
+            || self.seq == 0
+            || id == [0; 16]
+            || self.wallet_id.0 != id
+            || self.owner != *owner
+            || self.snapshot.settings.wallet_owner != *owner
+            || !matches!(self.sig[64], 27 | 28)
+        {
+            return Err(invalid());
+        }
+        self.snapshot.validate()?;
+        if self.snapshot.hashes() != (self.settings_hash, self.trusted_hash, self.agents_hash) {
+            return Err(invalid());
+        }
+        let sig = Signature::from_raw(self.sig.as_slice()).map_err(|_| invalid())?;
+        if sig.normalize_s().is_some()
+            || sig
+                .recover_address_from_msg(self.message())
+                .map_err(|_| invalid())?
+                .into_array()
+                != owner.as_bytes20()
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+fn read_seal_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => m,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        _ => return Err(invalid()),
+    };
+    if meta.len() > MAX_SEAL_BYTES as u64 {
+        return Err(invalid());
+    }
+    let mut buf = Vec::new();
+    match fs::File::open(path).and_then(|f| f.take(MAX_SEAL_BYTES as u64 + 1).read_to_end(&mut buf))
+    {
+        Ok(n) if n <= MAX_SEAL_BYTES => Ok(Some(buf)),
+        _ => Err(invalid()),
+    }
+}
+
+/// 봉인이 존재할 때 평문 지갑으로의 다운그레이드를 차단한다.
+pub(super) fn ensure_absent(dir: &Path) -> Result<(), String> {
+    match read_seal_bytes(&dir.join("seal.json"))? {
+        None => Ok(()),
+        Some(_) => Err(invalid()),
+    }
+}
+
+/// 데이터 디렉터리의 `seal.json`과 `wallet.enc` 메타데이터를 교차 검증한다.
+/// 봉인이 존재하거나 v4 지갑(`version >= 4` 또는 `wallet_id` 보유)이면 서명된 봉인 일치를 요구한다.
+pub(super) fn verify_for_wallet(
+    dir: &Path,
+    address: &str,
+    wallet_id: Option<&str>,
+    version: u8,
+) -> Result<(), String> {
+    let requires_seal = version >= 4 || wallet_id.is_some();
+    let Some(bytes) = read_seal_bytes(&dir.join("seal.json"))? else {
+        return if requires_seal { Err(invalid()) } else { Ok(()) };
+    };
+    let owner = WalletOwner::parse(address).map_err(|_| invalid())?;
+    let id = super::accounts::decode::<16>(wallet_id).map_err(|_| invalid())?;
+    let seal = SealV1::decode(&bytes)?;
+    seal.verify(&owner, id)
+}

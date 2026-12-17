@@ -54,13 +54,18 @@ pub async fn lookup_agent(id: u64) -> Result<crate::erc8004::AgentRecord, String
     crate::taint::track_rpc(&rpc, crate::erc8004::lookup(id).await)
 }
 
-/// 결제 요청에서 이미 정한 수취인과 등록 지갑을 대조한다.
+/// 결제 요청에서 이미 정한 수취인·출처와 등록 정보를 대조한다.
 async fn check_agent(
     id: u64,
     pay_to: &str,
-    resource: &str,
+    resource: Option<&reqwest::Url>,
 ) -> Result<crate::erc8004::AgentTrust, String> {
     let rpc = crate::wallet::effective_rpc();
-    let record = crate::taint::track_agent_check(&rpc, crate::erc8004::lookup(id).await, pay_to)?;
-    Ok(crate::erc8004::trust_from(&record, pay_to, resource))
+    let record =
+        crate::taint::track_agent_check(&rpc, crate::erc8004::lookup(id).await, pay_to, resource)?;
+    Ok(crate::erc8004::trust_from(
+        &record,
+        pay_to,
+        resource.map_or("", reqwest::Url::as_str),
+    ))
 }

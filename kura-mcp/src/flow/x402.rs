@@ -113,7 +113,7 @@ pub async fn run_x402(
             None
         }
         // 서버 주장 `resource`가 아닌 실제 결제 대상 `final_url`과 대조한다.
-        Some(id) => match super::check_agent(id, req.pay_to.trim(), final_url.as_str()).await {
+        Some(id) => match super::check_agent(id, req.pay_to.trim(), Some(&final_url)).await {
             Ok(trust) => Some(trust),
             Err(e) => {
                 agent_note = e;

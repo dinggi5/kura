@@ -99,6 +99,7 @@ pub(crate) async fn broadcast(
 /// 서명 직후·제출 직전에 "unknown"+해시로 선기록(`signed`)해 제출 중 앱이 종료돼도
 /// 체인 확인(`confirm`)이 해시로 최종 상태를 추적할 수 있게 한다.
 pub(crate) struct Journal<'a> {
+    from: String,
     pub(crate) token: String,
     to: String,
     amt: String,
@@ -107,8 +108,15 @@ pub(crate) struct Journal<'a> {
 }
 
 impl<'a> Journal<'a> {
-    pub(crate) fn new(token: &str, to: &str, amt: &str, reservation: &'a Reservation) -> Self {
+    pub(crate) fn new(
+        from: &str,
+        token: &str,
+        to: &str,
+        amt: &str,
+        reservation: &'a Reservation,
+    ) -> Self {
         Journal {
+            from: from.into(),
             token: token.into(),
             to: to.into(),
             amt: amt.into(),
@@ -146,6 +154,14 @@ impl<'a> Journal<'a> {
                 &self.amt,
                 status,
                 detail,
+            ),
+            None if status == "refund_pending" => crate::history::log_refund_pending(
+                &self.from,
+                &self.token,
+                &self.to,
+                &self.amt,
+                detail,
+                self.reservation,
             ),
             None => log_attempt(&self.token, &self.to, &self.amt, status, detail),
         }
@@ -258,8 +274,11 @@ pub(crate) async fn settle_broadcast(
             Ok(hash)
         }
         Err(SendError::Failed(msg)) => {
-            refund_reservation(reservation).await;
-            journal.finish("failed", "TRANSFER_FAILED");
+            let status = match refund_reservation(reservation).await {
+                Ok(_) => "failed",
+                Err(_) => "refund_pending",
+            };
+            journal.finish(status, "TRANSFER_FAILED");
             Err(SendError::Failed(msg))
         }
         Err(SendError::Unknown { hash, msg }) => {

@@ -10,7 +10,7 @@ import { t } from "@/lib/i18n";
 
 type ResultProps = {
   amount: string;
-  token: "USDC" | "ETH";
+  token: string;
   txHash: string;
   explorerName: string;
   explorerTx: string;
@@ -64,17 +64,21 @@ export function SendUnknownView({ amount, token, txHash, explorerName, explorerT
           "It may have gone through. Check History or the explorer before sending again.",
         )}
       </p>
-      <p className="mt-2 font-mono text-sm text-ink-500 break-all text-center">{txHash}</p>
+      {txHash && (
+        <p dir="ltr" className="mt-2 font-mono text-sm text-ink-500 break-all text-center select-text">{txHash}</p>
+      )}
 
-      <button
-        type="button"
-        onClick={() => openUrl(explorerTx + txHash).catch(() => {})}
-        className={cn(secondaryBtn, "mt-5 w-full bg-bg border border-line hover:not-disabled:bg-surface-hover")}
-      >
-        <ExternalLink size={14} />
-        {t(`${explorerName}에서 보기`, `View on ${explorerName}`)}
-      </button>
-      <button type="button" onClick={onSent} className={cn(primaryBtn, "mt-2.5")}>
+      {txHash && (
+        <button
+          type="button"
+          onClick={() => openUrl(explorerTx + txHash).catch(() => {})}
+          className={cn(secondaryBtn, "mt-5 w-full bg-bg border border-line hover:not-disabled:bg-surface-hover")}
+        >
+          <ExternalLink size={14} />
+          {t(`${explorerName}에서 보기`, `View on ${explorerName}`)}
+        </button>
+      )}
+      <button type="button" onClick={onSent} className={cn(primaryBtn, txHash ? "mt-2.5" : "mt-5")}>
         {t("확인", "Done")}
       </button>
     </div>

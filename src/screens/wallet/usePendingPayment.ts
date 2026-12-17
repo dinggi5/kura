@@ -8,12 +8,14 @@ import { useSealContext } from "./useSeal";
 
 const readPending = () => invoke<PaymentRequest | null>("get_pending_request");
 
-export function usePendingPayment(onPaid: () => void) {
+export function usePendingPayment(onPaid: () => void, contextKey = "") {
   const seal = useSealContext();
   const [{ pending, reviewChanged }, setReview] = useState<{
     pending: PaymentRequest | null; reviewChanged: boolean;
   }>({ pending: null, reviewChanged: false });
   const [blockedKey, setBlockedKey] = useState("");
+  const held = useRef(false);
+  const [heldKey, setHeldKey] = useState<string | null>(null);
   const autoTried = useRef(new Set<string>());
   const polling = useRef(false);
   const revision = useRef(0);
@@ -21,8 +23,18 @@ export function usePendingPayment(onPaid: () => void) {
   const autoAllowed = ready && !seal.check?.blocked && !seal.blocked;
   const afterRecovery = useRef(0);
   const wasBlocked = useRef(false);
+  const liveKey = pending ? JSON.stringify([paymentKey(pending), contextKey]) : "";
+  const liveKeyRef = useRef(liveKey);
+  liveKeyRef.current = liveKey;
+
+  const holdPending = useCallback(() => {
+    held.current = true;
+    setHeldKey(liveKeyRef.current);
+  }, []);
 
   const clearPending = useCallback(() => {
+    held.current = false;
+    setHeldKey(null);
     revision.current++;
     setReview({ pending: null, reviewChanged: false });
     setBlockedKey("");
@@ -34,7 +46,7 @@ export function usePendingPayment(onPaid: () => void) {
     wasBlocked.current = seal.blocked;
     let active = true;
     const show = (next: PaymentRequest | null, changed = false) => {
-      if (!active) return;
+      if (!active || held.current) return;
       // 수동 검토에 들어간 요청은 다음 폴링에서도 자율 승인하지 않는다.
       if (next && !isWindow) autoTried.current.add(next.id);
       setReview((prev) => {
@@ -50,7 +62,7 @@ export function usePendingPayment(onPaid: () => void) {
       const ticket = revision.current;
       try {
         const req = await readPending();
-        if (!active || ticket !== revision.current) return;
+        if (!active || ticket !== revision.current || held.current) return;
         if (!req || isWindow) return show(req);
         if (!autoAllowed || req.created <= afterRecovery.current || autoTried.current.has(req.id)) {
           return show(req);
@@ -87,12 +99,17 @@ export function usePendingPayment(onPaid: () => void) {
     return () => { active = false; clearInterval(h); };
   }, [ready, autoAllowed, seal.blocked, seal.block, onPaid]);
 
-  const pendingId = !seal.blocked && !seal.dialogOpen ? pending?.id : undefined;
+  const holding = heldKey !== null;
+  const pendingId = (!seal.blocked || holding) && !seal.dialogOpen ? pending?.id : undefined;
   useEffect(() => {
     if (!pendingId || isWindow) return;
     invoke("raise_main_window").catch(() => {});
     return () => { invoke("release_main_window").catch(() => {}); };
   }, [pendingId]);
 
-  return { pending, clearPending, reviewChanged, simulationBlocked: !!pending && paymentKey(pending) === blockedKey };
+  return {
+    pending, clearPending, holdPending, holding,
+    approvalKey: heldKey ?? liveKey,
+    reviewChanged, simulationBlocked: !!pending && paymentKey(pending) === blockedKey,
+  };
 }

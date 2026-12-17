@@ -9,35 +9,64 @@ import { primaryBtn, PwInput } from "../ui";
 import { SimilarAddressAlert } from "../SimilarAddressAlert";
 import { SimulationPreview } from "../SimulationPreview";
 
-export function SendConfirm({ intent, similar, error, onSend }: {
+export function SendConfirm({ intent, similar, error, onSealBlocked, onSend }: {
   intent: SendIntent;
   similar: ReturnType<typeof useSimilarAddress>;
   error: string | null;
-  onSend: (password: string, reviewId: string, maxFeeWei?: string) => Promise<void>;
+  onSealBlocked: () => void;
+  onSend: (password: string, reviewId: string, maxFeeWei: string) => Promise<void>;
 }) {
   const [password, setPassword] = useState("");
+  const [changedNotice, setChangedNotice] = useState(false);
   const busy = useRef(false);
   const amount = fmtExact(intent.amount);
   const { similarCheck, needsAddrConfirm, addrConfirmed, setAddrConfirmed } = similar;
-  const preview = useSimulation(similarCheck?.review_id ? intent : null);
+  const addressReviewId = similarCheck?.review_id;
+  const preview = useSimulation(
+    addressReviewId ? { ...intent, addressReviewId } : null,
+    similar.queryKey,
+  );
   const reviewId = preview.simulation?.reviewId;
+  const maxFeeWei = preview.simulation?.feeCeilingWei;
+  const previewReady = preview.canSubmit() && !!reviewId && !!maxFeeWei;
   const retried = useRef(false);
   useEffect(() => {
-    if (retried.current || !preview.error?.includes("REVIEW_CHANGED")) return;
+    setPassword("");
+  }, [addressReviewId]);
+
+  function refreshAll() {
+    setPassword("");
+    setAddrConfirmed(false);
+    similar.refresh();
+    preview.refresh();
+  }
+
+  useEffect(() => {
+    if (!preview.error) return;
+    if (!preview.error.includes("REVIEW_CHANGED") && !preview.error.includes("FEE_EXCEEDED")) return;
+    setPassword("");
+    setAddrConfirmed(false);
+    if (retried.current) return;
     retried.current = true;
-    refresh();
+    setChangedNotice(true);
+    similar.refresh();
+    preview.refresh();
   }, [preview.error]);
 
   function canSend() {
-    return !!password && !busy.current && !!similarCheck?.review_id && !!reviewId && preview.canSubmit() &&
+    return !!password && !busy.current && !!addressReviewId && previewReady &&
       (!needsAddrConfirm || addrConfirmed);
   }
 
-  function submit() {
-    if (!canSend() || !reviewId) return;
+  async function submit() {
+    if (!canSend() || !reviewId || !maxFeeWei) return;
     busy.current = true;
     setPassword("");
-    void onSend(password, reviewId, preview.simulation?.feeCeilingWei ?? undefined);
+    try {
+      await onSend(password, reviewId, maxFeeWei);
+    } finally {
+      busy.current = false;
+    }
   }
 
   function refresh() {
@@ -53,7 +82,13 @@ export function SendConfirm({ intent, similar, error, onSend }: {
         <span className="text-md font-medium text-ink-700">{intent.token}</span>
       </div>
       {error && <p role="alert" className="text-sm text-danger break-all">{error}</p>}
-      {similarCheck?.review_id ? (
+      {!error && changedNotice && !preview.error && (
+        <p role="alert" className="text-sm text-danger">
+          {t("송금 정보나 수수료가 바뀌었어요. 새 미리보기를 확인하세요.",
+            "Transfer details or fees changed. Review the new preview.")}
+        </p>
+      )}
+      {addressReviewId && similarCheck ? (
         <>
           {needsAddrConfirm ? (
             <SimilarAddressAlert address={intent.to} matches={similarCheck.matches} unreadable={similarCheck.unreadable}
@@ -65,9 +100,9 @@ export function SendConfirm({ intent, similar, error, onSend }: {
             </div>
           )}
           <div className="rounded-[var(--radius-card)] border border-line">
-            <SimulationPreview {...preview} refresh={refresh} />
+            <SimulationPreview {...preview} refresh={refresh} onReviewChanged={refreshAll} onSealBlocked={onSealBlocked} />
           </div>
-          <fieldset disabled={!preview.canSubmit()}>
+          <fieldset disabled={!previewReady}>
             <PwInput value={password} onChange={setPassword} placeholder={t("비밀번호", "Password")} onEnter={submit} />
           </fieldset>
         </>

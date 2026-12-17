@@ -117,6 +117,7 @@ fn update_accounts(password: &str, add: bool) -> Result<WalletStatus, String> {
         ensure_no_pending_payment(None)?;
     }
     write_encrypted(&w)?;
+    drop(_g);
     Ok(status_of(&w))
 }
 
@@ -138,6 +139,7 @@ pub(crate) fn switch_account(index: u32) -> Result<WalletStatus, String> {
         w.active = index;
         write_encrypted(&w)?;
     }
+    drop(_g);
     Ok(status_of(&w))
 }
 
@@ -170,5 +172,6 @@ pub(crate) fn rename_account(index: u32, label: String) -> Result<WalletStatus, 
     a.label = clean_label(&label);
     w.accounts = accounts;
     write_encrypted(&w)?;
+    drop(_g);
     Ok(status_of(&w))
 }

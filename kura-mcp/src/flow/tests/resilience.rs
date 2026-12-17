@@ -524,8 +524,100 @@ async fn external_mentions_block_initial_private_requests_before_connecting() {
     assert!(!dir.join("payment_request.json").exists());
 }
 
+#[tokio::test]
+async fn partial_public_taint_and_degraded_store_block_initial_loopback_requests() {
+    use crate::taint::{record_partial, record_response};
+    use reqwest::Url;
+    let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+        return;
+    };
+    wallet_ready(&dir, TEST_ADDRESS);
+
+    // 정상 저장소 + 루프백 partial 만 있을 때는 직접 호출한 로컬 서버 요청을 허용한다.
+    let local_partial = Url::parse("http://127.0.0.1:8123/partial").unwrap();
+    record_partial(Some(TEST_ADDRESS), &local_partial).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/ok", listener.local_addr().unwrap());
+    let rx = serve_mock(listener.try_clone().unwrap(), vec![http("200 OK", "", "{}")]);
+    let ok = timeout(LIMIT, run_x402(&url, &FetchRequest::get(), None, None))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        ok.outcome,
+        X402Outcome::NotPaid {
+            http_status: 200,
+            ..
+        }
+    ));
+    let _ = rx.recv_timeout(LIMIT).unwrap();
+
+    // origin 파싱 불가 URL은 fail-closed 로 공개 목적지 검증 대상이 된다.
+    assert!(probe::requires_public_destination(
+        Some(TEST_ADDRESS),
+        &Url::parse("ftp://127.0.0.1:8000/file").unwrap()
+    ));
+
+    // 공개 출처의 partial(추출 상한 초과 포함)이 있으면 언급되지 않은 루프백 첫 요청도 연결 전에 차단한다.
+    let overflow: String = (1..=65)
+        .map(|n| format!("https://{n}.site.example/a "))
+        .collect();
+    let public_source = Url::parse("https://catalog.example/overflow").unwrap();
+    record_response(
+        Some(TEST_ADDRESS),
+        &public_source,
+        &[overflow.as_bytes()],
+        false,
+    )
+    .unwrap();
+    let blocked_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let blocked_url = format!("http://{}/admin", blocked_listener.local_addr().unwrap());
+    let err = timeout(
+        LIMIT,
+        run_x402(&blocked_url, &FetchRequest::get(), None, None),
+    )
+    .await
+    .unwrap()
+    .err()
+    .unwrap();
+    assert!(err.contains("public destination"), "{err}");
+    assert_no_retry(&blocked_listener);
+
+    // 저장소 손상(store_degraded) 상태에서도 루프백 첫 요청을 연결 전에 차단한다.
+    let taint_dir = dir.join(policy::TAINT_DIR_NAME);
+    for entry in fs::read_dir(&taint_dir).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|ext| ext == "json") {
+            fs::write(entry.path(), b"{").unwrap();
+        }
+    }
+    let err = timeout(
+        LIMIT,
+        run_x402(&blocked_url, &FetchRequest::get(), None, None),
+    )
+    .await
+    .unwrap()
+    .err()
+    .unwrap();
+    assert!(err.contains("public destination"), "{err}");
+    assert_no_retry(&blocked_listener);
+
+    // 저장소 디렉터리 읽기 실패(store_degraded)에서도 루프백 첫 요청을 차단한다.
+    fs::remove_dir_all(&taint_dir).unwrap();
+    fs::write(&taint_dir, b"not a directory").unwrap();
+    let err = timeout(
+        LIMIT,
+        run_x402(&blocked_url, &FetchRequest::get(), None, None),
+    )
+    .await
+    .unwrap()
+    .err()
+    .unwrap();
+    assert!(err.contains("public destination"), "{err}");
+    assert_no_retry(&blocked_listener);
+}
+
 #[test]
-fn agent_check_excludes_only_known_payee_from_new_evidence() {
+fn agent_check_excludes_known_payee_and_payment_origin_without_clearing_other_evidence() {
     use crate::erc8004::{trust_from, AgentRecord};
     use crate::taint::{evaluate_payment_taint, track_agent_check, track_rpc};
     use reqwest::Url;
@@ -542,40 +634,92 @@ fn agent_check_excludes_only_known_payee_from_new_evidence() {
         owner: other.into(),
         wallet: PAY_TO.to_ascii_lowercase(),
         token_uri: "https://metadata.example/agent".into(),
-        uri_domain: "service.example".into(),
-        service_domains: vec!["service.example".into()],
+        uri_domain: "api.example".into(),
+        service_domains: vec!["api.example".into(), "other.example".into()],
         declared_name: String::new(),
         feedback_clients: Some(1),
     };
-    let checked = track_agent_check(rpc, Ok(record.clone()), PAY_TO).unwrap();
-    assert_eq!(checked, record);
-    let resource = "https://service.example:8443/pay";
     let check = |hops: &[Url], to| evaluate_payment_taint(Some(TEST_ADDRESS), hops, to);
-    for url in ["", resource] {
-        let trust = trust_from(&checked, PAY_TO, url);
-        assert_eq!(trust.wallet_check, "match");
-        if url.is_empty() {
-            payment::write_request_agent("USDC", PAY_TO, "1", "", Some(trust)).unwrap();
-        } else {
-            assert_eq!(trust.domain_check, "match");
-            payment::write_x402_request(PAY_TO, "1", "", url, Some(trust), record.chain_id)
-                .unwrap();
-        }
-        let path = dir.join("payment_request.json");
-        let req: payment::PaymentRequest =
-            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert!(req.taint.is_clear());
-        fs::remove_file(path).unwrap();
-    }
+
+    // 기본 HTTPS 포트(443 생략·명시 모두) 결제에서 내부 ERC-8004 신원 대조 일치는 오염을 만들지 않는다.
+    let api_url = Url::parse("https://api.example/paid").unwrap();
+    let checked = track_agent_check(rpc, Ok(record.clone()), PAY_TO, Some(&api_url)).unwrap();
+    assert_eq!(checked, record);
+    let trust = trust_from(&checked, PAY_TO, api_url.as_str());
+    assert_eq!(trust.wallet_check, "match");
+    assert_eq!(trust.domain_check, "match");
+    payment::write_x402_request(
+        PAY_TO,
+        "1",
+        "",
+        api_url.as_str(),
+        Some(trust),
+        record.chain_id,
+    )
+    .unwrap();
+    let path = dir.join("payment_request.json");
+    let req: payment::PaymentRequest =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(req.taint.is_clear());
+    fs::remove_file(&path).unwrap();
+    assert!(check(&[Url::parse("https://api.example:443/paid").unwrap()], PAY_TO).is_clear());
+
+    // 메타데이터 내 다른 도메인과 다른 주소는 계속 추적한다.
     assert_eq!(check(&[], other), policy::TaintEvidence::tainted(rpc));
-    for link in ["https://metadata.example", "https://service.example"] {
+    for link in ["https://metadata.example/x", "https://other.example/x"] {
         assert_eq!(
             check(&[Url::parse(link).unwrap()], ""),
             policy::TaintEvidence::tainted(rpc)
         );
     }
-    // 단독 조회로 이미 모델에 노출한 주소는 나중에 내부 대조해도 지우지 않는다.
+
+    // URL 없는 직접 송금 내부 대조는 수취인만 제외하고 등록 도메인은 기록한다.
+    let checked = track_agent_check(rpc, Ok(record.clone()), PAY_TO, None).unwrap();
+    let trust = trust_from(&checked, PAY_TO, "");
+    assert_eq!(trust.wallet_check, "match");
+    payment::write_request_agent("USDC", PAY_TO, "1", "", Some(trust)).unwrap();
+    let req: payment::PaymentRequest =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(req.taint.is_clear());
+    fs::remove_file(&path).unwrap();
+    assert_eq!(
+        check(std::slice::from_ref(&api_url), ""),
+        policy::TaintEvidence::tainted(rpc)
+    );
+
+    // 이전 증거와 단독 lookup_agent(track_rpc) 기록은 이후 내부 대조로 지워지지 않는다.
     track_rpc(rpc, Ok(record.clone())).unwrap();
-    track_agent_check(rpc, Ok(record), PAY_TO).unwrap();
+    track_agent_check(rpc, Ok(record.clone()), PAY_TO, Some(&api_url)).unwrap();
     assert_eq!(check(&[], PAY_TO), policy::TaintEvidence::tainted(rpc));
+    assert_eq!(
+        check(std::slice::from_ref(&api_url), PAY_TO),
+        policy::TaintEvidence::tainted(rpc)
+    );
+
+    // HTTP 기본 포트(80)도 동일하게 정규화해 제외하되 RPC 오류 문자열은 제외하지 않는다.
+    let http_rpc = "http://rpc.example";
+    let http_url = Url::parse("http://clean-http.example:80/paid").unwrap();
+    let http_record = AgentRecord {
+        uri_domain: "clean-http.example".into(),
+        service_domains: vec!["clean-http.example".into()],
+        token_uri: String::new(),
+        owner: PAY_TO.to_ascii_lowercase(),
+        ..record
+    };
+    let fresh_owner = "0x4444444444444444444444444444444444444444";
+    wallet_ready(&dir, fresh_owner);
+    // fresh_owner 에는 이전 기록이 없다(단, unattributed 에는 없음을 전제).
+    let http_check = |hops: &[Url], to| evaluate_payment_taint(Some(fresh_owner), hops, to);
+    track_agent_check(http_rpc, Ok(http_record), PAY_TO, Some(&http_url)).unwrap();
+    assert!(http_check(&[Url::parse("http://clean-http.example/paid").unwrap()], PAY_TO).is_clear());
+    let _ = track_agent_check(
+        http_rpc,
+        Err("rpc error http://clean-http.example/paid".into()),
+        PAY_TO,
+        Some(&http_url),
+    );
+    assert_eq!(
+        http_check(&[Url::parse("http://clean-http.example/paid").unwrap()], PAY_TO),
+        policy::TaintEvidence::tainted(http_rpc)
+    );
 }

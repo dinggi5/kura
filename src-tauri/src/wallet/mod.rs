@@ -74,9 +74,7 @@ pub(crate) struct WalletStatus {
 
 /// 암호화 지갑 설정이 필요한지 반환한다. 읽기 실패 시 안내 화면을 띄우도록 보수적으로 true.
 pub(crate) fn needs_setup() -> bool {
-    get_wallet_status()
-        .map(|s| s.state != "encrypted")
-        .unwrap_or(true)
+    enc_path().ok().is_none_or(|p| !p.exists()) || read_encrypted().is_err()
 }
 
 /// 암호화된 지갑 파일(v2/v3/v4). 주소와 계정 목록만 평문으로 두고 니모닉은 암호화한다.
@@ -138,7 +136,7 @@ fn status_of(w: &EncryptedWallet) -> WalletStatus {
     let active = w.active_account();
     WalletStatus {
         state: "encrypted".into(),
-        accounts_verified: w.accounts_verified(),
+        accounts_verified: w.accounts_verified() && crate::seal::diff::accounts_seal_verified(w),
         migration_pending: legacy_path().map_or(true, |p| p.try_exists().unwrap_or(true)),
         address: Some(active.address),
         backed_up: w.backed_up,

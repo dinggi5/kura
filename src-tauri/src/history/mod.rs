@@ -82,6 +82,26 @@ pub(crate) fn log_pending(
     )
 }
 
+/// 미전송 확정 뒤 즉시 한도 환불 저장에 실패한 시도를 예약 ID와 함께 기록한다.
+pub(crate) fn log_refund_pending(
+    from: &str,
+    token: &str,
+    to: &str,
+    amount: &str,
+    detail: &str,
+    reservation: &Reservation,
+) {
+    let _ = log_entry_with(
+        from,
+        token,
+        to,
+        amount,
+        ("refund_pending", detail),
+        Some(reservation),
+        None,
+    );
+}
+
 /// x402 서명("signed")을 예약 일자와 함께 디스크까지 동기화해 기록한다.
 /// 기록에 실패(`Err`)하면 호출자는 서명을 외부로 내보내지 않는다.
 #[cfg(test)]

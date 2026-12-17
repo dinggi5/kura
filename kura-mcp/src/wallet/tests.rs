@@ -10,7 +10,94 @@ use serde_json::{json, Value};
 
 pub(crate) const SUB: &str = "0x2222222222222222222222222222222222222222";
 
-pub(crate) fn signed_wallet() -> Value {
+pub(crate) fn seal_for(root: &PrivateKeySigner, id: [u8; 16], seq: u64) -> Value {
+    use alloy::primitives::keccak256;
+    let owner = WalletOwner::parse(&root.address().to_string()).unwrap();
+    let rpc_hash = keccak256("");
+    let units = (
+        "5000000",
+        "20000000",
+        "10000000000000000",
+        "50000000000000000",
+        "0",
+    );
+    let settings_hash = keccak256(
+        serde_json::to_vec(&(
+            &owner,
+            8453u64,
+            rpc_hash,
+            "30",
+            false,
+            true,
+            true,
+            true,
+            false,
+            [
+                (8453u64, units.0, units.1, units.2, units.3, units.4),
+                (84_532u64, units.0, units.1, units.2, units.3, units.4),
+            ],
+        ))
+        .unwrap(),
+    );
+    let trusted_hash = keccak256(
+        serde_json::to_vec(&[
+            (8453u64, Vec::<String>::new()),
+            (84_532u64, Vec::<String>::new()),
+        ])
+        .unwrap(),
+    );
+    let agents_hash = keccak256(b"");
+    let mut msg = [0u8; 163];
+    msg[..22].copy_from_slice(b"Kura/settings-seal/v1\0");
+    msg[22] = 1;
+    msg[23..43].copy_from_slice(&owner.as_bytes20());
+    msg[43..59].copy_from_slice(&id);
+    msg[59..67].copy_from_slice(&seq.to_be_bytes());
+    msg[67..99].copy_from_slice(settings_hash.as_slice());
+    msg[99..131].copy_from_slice(trusted_hash.as_slice());
+    msg[131..].copy_from_slice(agents_hash.as_slice());
+    let sig = root.sign_message_sync(&msg).unwrap();
+    let units_json = json!({
+        "single_usdc": units.0,
+        "daily_usdc": units.1,
+        "single_eth": units.2,
+        "daily_eth": units.3,
+        "auto_approve_usdc": units.4,
+    });
+    json!({
+        "v": 1,
+        "owner": owner,
+        "wallet_id": hex::encode_prefixed(id),
+        "seq": seq,
+        "settings_hash": hex::encode_prefixed(settings_hash),
+        "trusted_hash": hex::encode_prefixed(trusted_hash),
+        "agents_hash": hex::encode_prefixed(agents_hash),
+        "snapshot": {
+            "settings": {
+                "wallet_owner": owner,
+                "chain_id": 8453,
+                "rpc_hash": hex::encode_prefixed(rpc_hash),
+                "auto_lock_mins": "30",
+                "lock_on_blur": false,
+                "auto_trusted_only": true,
+                "agent_lookup": true,
+                "notify_auto": true,
+                "notify_hide_amount": false,
+                "limits_by_chain": {
+                    "8453": units_json,
+                    "84532": units_json,
+                }
+            },
+            "trusted": {
+                "8453": [],
+                "84532": []
+            }
+        },
+        "sig": hex::encode_prefixed(sig.as_bytes())
+    })
+}
+
+pub(crate) fn signed_wallet_with_seal() -> (Value, Value) {
     let root = PrivateKeySigner::random();
     let owner = WalletOwner::parse(&root.address().to_string()).unwrap();
     let id = [7u8; 16];
@@ -20,11 +107,16 @@ pub(crate) fn signed_wallet() -> Value {
     ];
     let msg = wallet_accounts_sign_message(&owner, &id, &accounts);
     let sig = root.sign_message_sync(&msg).unwrap();
-    json!({
+    let wallet = json!({
         "version": 4, "address": owner, "wallet_id": hex::encode_prefixed(id),
         "active": 2, "accounts": [{"index": 2, "address": SUB}],
         "accounts_sig": hex::encode_prefixed(sig.as_bytes())
-    })
+    });
+    (wallet, seal_for(&root, id, 1))
+}
+
+fn signed_wallet() -> Value {
+    signed_wallet_with_seal().0
 }
 
 #[test]
@@ -32,11 +124,13 @@ fn signed_accounts_bind_wallet_and_addresses_but_allow_switch_and_rename() {
     let dir = std::env::temp_dir().join(crate::payment::new_id());
     fs::create_dir(&dir).unwrap();
     let path = dir.join("wallet.enc");
+    let seal_path = dir.join("seal.json");
     let read = |value: &Value| {
         fs::write(&path, value.to_string()).unwrap();
         read_enc_meta(&path)
     };
-    let mut wallet = signed_wallet();
+    let (mut wallet, seal) = signed_wallet_with_seal();
+    fs::write(&seal_path, seal.to_string()).unwrap();
     assert_eq!(read(&wallet).unwrap().active.address, SUB);
     wallet["accounts"][0]["label"] = json!("Renamed");
     wallet["active"] = json!(0);
@@ -57,15 +151,170 @@ fn signed_accounts_bind_wallet_and_addresses_but_allow_switch_and_rename() {
             assert!(read(&bad).is_err());
         }
     }
+    // seal.json 이 남아 있으면 v3·최소 fixture로 다운그레이드해도 차단된다.
     wallet["version"] = json!(3);
     wallet["accounts_sig"] = Value::Null;
     wallet["wallet_id"] = Value::Null;
+    wallet["active"] = json!(0);
+    assert!(read(&wallet).is_err());
+    assert!(read(&json!({"address": SUB})).is_err());
+
+    fs::remove_file(&seal_path).unwrap();
+    wallet["active"] = json!(2);
     assert!(read(&wallet).is_err());
     wallet["active"] = json!(0);
     assert_eq!(read(&wallet).unwrap().accounts.len(), 1);
-    assert!(read(&json!({"address":SUB, "active":2})).is_err());
-    assert!(read(&json!({"address":SUB})).is_ok());
-    assert!(read(&json!({"version":4,"address":SUB})).is_ok());
+    assert!(read(&json!({"address": SUB, "active": 2})).is_err());
+    assert!(read(&json!({"address": SUB})).is_ok());
+    // v4 또는 wallet_id 보유 지갑은 seal.json 이 누락되면 차단된다.
+    assert!(read(&json!({"version": 4, "address": SUB})).is_err());
+    assert!(read(&json!({"address": SUB, "wallet_id": hex::encode_prefixed([7u8; 16])})).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn seal_mismatch_corruption_missing_and_invalid_active_block_deposit_address() {
+    let dir = std::env::temp_dir().join(crate::payment::new_id());
+    fs::create_dir(&dir).unwrap();
+    let enc_path = dir.join("wallet.enc");
+    let seal_path = dir.join("seal.json");
+    let (wallet, seal) = signed_wallet_with_seal();
+    fs::write(&enc_path, wallet.to_string()).unwrap();
+    fs::write(&seal_path, seal.to_string()).unwrap();
+
+    // 정상 v4 + seal.json 은 wallet_status 와 active_account 모두 통과한다.
+    let st = wallet_status_in(&dir).unwrap();
+    assert_eq!(st.address.as_deref(), Some(SUB));
+    assert_eq!(st.account, 2);
+    assert_eq!(active_account_in(&dir).unwrap().address, SUB);
+
+    // 잘못된 active 는 wallet_status 와 active_account 모두 일관되게 거부한다.
+    let mut bad_active = wallet.clone();
+    bad_active["active"] = json!(9);
+    fs::write(&enc_path, bad_active.to_string()).unwrap();
+    assert!(wallet_status_in(&dir).is_err());
+    assert!(active_account_in(&dir).is_err());
+    fs::write(&enc_path, wallet.to_string()).unwrap();
+
+    // v4 지갑에서 seal.json 이 누락되면 단일 계정(계정 0)이어도 차단한다.
+    fs::remove_file(&seal_path).unwrap();
+    assert!(wallet_status_in(&dir).is_err());
+    assert!(active_account_in(&dir).is_err());
+    let mut single_v4 = wallet.clone();
+    single_v4["active"] = json!(0);
+    single_v4["accounts"] = json!([]);
+    single_v4["accounts_sig"] = Value::Null;
+    fs::write(&enc_path, single_v4.to_string()).unwrap();
+    assert!(wallet_status_in(&dir).is_err());
+    assert!(active_account_in(&dir).is_err());
+
+    // seal.json 손상·파싱 불가·서명 무효·owner/wallet_id 불일치·snapshot 변조 모두 차단한다.
+    fs::write(&enc_path, wallet.to_string()).unwrap();
+    let other_root = PrivateKeySigner::random();
+    let other_owner_seal = seal_for(&other_root, [7u8; 16], 1);
+    let mut bad_wallet_id_seal = seal.clone();
+    bad_wallet_id_seal["wallet_id"] = json!(hex::encode_prefixed([8u8; 16]));
+    let mut bad_sig_seal = seal.clone();
+    let mut raw_sig =
+        hex::decode_to_array::<_, 65>(seal["sig"].as_str().unwrap()).unwrap();
+    raw_sig[0] ^= 0xff;
+    bad_sig_seal["sig"] = json!(hex::encode_prefixed(raw_sig));
+    let mut bad_snapshot_seal = seal.clone();
+    bad_snapshot_seal["snapshot"]["settings"]["auto_trusted_only"] = json!(false);
+    let mut bad_v_seal = seal.clone();
+    bad_v_seal["v"] = json!(2);
+    let mut bad_seq_seal = seal.clone();
+    bad_seq_seal["seq"] = json!(0);
+    for broken in [
+        "{broken".to_string(),
+        "[]".to_string(),
+        other_owner_seal.to_string(),
+        bad_wallet_id_seal.to_string(),
+        bad_sig_seal.to_string(),
+        bad_snapshot_seal.to_string(),
+        bad_v_seal.to_string(),
+        bad_seq_seal.to_string(),
+    ] {
+        fs::write(&seal_path, &broken).unwrap();
+        assert!(wallet_status_in(&dir).is_err(), "{broken}");
+        assert!(active_account_in(&dir).is_err(), "{broken}");
+    }
+
+    // seal.json 이 존재하면 wallet.enc 삭제 후 평문 wallet.json 으로의 다운그레이드도 차단한다.
+    fs::write(&seal_path, seal.to_string()).unwrap();
+    fs::remove_file(&enc_path).unwrap();
+    fs::write(dir.join("wallet.json"), json!({"address": SUB}).to_string()).unwrap();
+    assert!(wallet_status_in(&dir).is_err());
+
+    // 구형/최소 fixture(version=0, wallet_id=None, seal 없음)는 active=0 만 허용하고 잘못된 active 는 거부한다.
+    fs::remove_file(&seal_path).unwrap();
+    fs::remove_file(dir.join("wallet.json")).unwrap();
+    fs::write(&enc_path, json!({"address": SUB}).to_string()).unwrap();
+    assert_eq!(wallet_status_in(&dir).unwrap().address.as_deref(), Some(SUB));
+    assert_eq!(active_account_in(&dir).unwrap().address, SUB);
+    fs::write(&enc_path, json!({"address": SUB, "active": 3}).to_string()).unwrap();
+    assert!(wallet_status_in(&dir).is_err());
+    assert!(active_account_in(&dir).is_err());
+
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn seal_verifies_gui_eip191_golden_vector() {
+    let dir = std::env::temp_dir().join(crate::payment::new_id());
+    fs::create_dir(&dir).unwrap();
+    let owner = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266";
+    let id: [u8; 16] = std::array::from_fn(|i| i as u8);
+    let id_hex = hex::encode_prefixed(id);
+    let units = json!({
+        "single_usdc": "5000000",
+        "daily_usdc": "20000000",
+        "single_eth": "10000000000000000",
+        "daily_eth": "50000000000000000",
+        "auto_approve_usdc": "0",
+    });
+    let golden = json!({
+        "v": 1,
+        "owner": owner,
+        "wallet_id": id_hex,
+        "seq": 1,
+        "settings_hash": "0x8bd03ba7875f4685b3a5cc1a073dd10510ec151149ed0b58e9eab113b721fde9",
+        "trusted_hash": "0x760a413006c7770c016719a2ec4ca90887ea2f22df4f25256fe568b8fead55a1",
+        "agents_hash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+        "snapshot": {
+            "settings": {
+                "wallet_owner": owner,
+                "chain_id": 8453,
+                "rpc_hash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "auto_lock_mins": "30",
+                "lock_on_blur": false,
+                "auto_trusted_only": true,
+                "agent_lookup": true,
+                "notify_auto": true,
+                "notify_hide_amount": false,
+                "limits_by_chain": {
+                    "8453": units,
+                    "84532": units,
+                }
+            },
+            "trusted": {
+                "8453": [],
+                "84532": []
+            }
+        },
+        "sig": "0x3867a6ec2bb49fa25ca3d24976fa854c6e998e6d3256baf9065aefccea429f0425fd046aa25a3ba8707e6710817f154706c5f5621fd6df2e17b6d10a0b1ae67c1c"
+    });
+    fs::write(dir.join("seal.json"), golden.to_string()).unwrap();
+    let checksummed = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+    fs::write(
+        dir.join("wallet.enc"),
+        json!({"version": 4, "address": checksummed, "wallet_id": id_hex}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        wallet_status_in(&dir).unwrap().address.as_deref(),
+        Some(checksummed)
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -123,9 +372,10 @@ fn enc_meta_accounts_normalize_like_gui() {
         r#"{"version":3,"address":"0xAbc","salt":"x","nonce":"y","ciphertext":"z"}"#,
     )
     .unwrap();
-    let list = legacy.verified_accounts().unwrap();
+    let (list, active) = legacy.verified_accounts().unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].address, "0xAbc");
+    assert_eq!(active.index, 0);
 
     let mut m: EncMeta = serde_json::from_value(signed_wallet()).unwrap();
     m.accounts.push(Account {
@@ -133,10 +383,11 @@ fn enc_meta_accounts_normalize_like_gui() {
         address: "0xStale".into(),
         label: "Root".into(),
     });
-    let list = m.verified_accounts().unwrap();
+    let (list, active) = m.verified_accounts().unwrap();
     assert_eq!(list.iter().map(|a| a.index).collect::<Vec<_>>(), vec![0, 2]);
     assert_eq!(list[0].address, m.address);
     assert_eq!(list[0].label, "Root");
+    assert_eq!(active.index, 2);
     m.active = 9;
     assert!(m.verified_accounts().is_err());
 }
@@ -175,9 +426,10 @@ fn read_history_requires_verified_owner_and_filters_by_account() {
     fs::write(dir.join("wallet.enc"), "{broken").unwrap();
     assert!(read_history_in(&dir, cf, 20).is_err());
 
-    // 정상 wallet.enc 의 활성 계정(인덱스 2)만 해당 파일과 주소로 조회한다.
-    let wallet = signed_wallet();
+    // 정상 wallet.enc + seal.json 의 활성 계정(인덱스 2)만 해당 파일과 주소로 조회한다.
+    let (wallet, seal) = signed_wallet_with_seal();
     fs::write(dir.join("wallet.enc"), wallet.to_string()).unwrap();
+    fs::write(dir.join("seal.json"), seal.to_string()).unwrap();
     let history = json!([
         {"ts":3,"token":"USDC","to":"0xto","amount":"3","status":"sent","detail":"0x3","from":wallet["address"]},
         {"ts":4,"token":"USDC","to":"0xto","amount":"4","status":"sent","detail":"0x4","from":SUB}

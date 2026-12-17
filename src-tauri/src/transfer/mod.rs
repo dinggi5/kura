@@ -80,12 +80,21 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
         .parse()
         .map_err(|e| tf!("주소 파싱 실패: {e}", "Couldn't read that address: {e}"))?;
 
+    if crate::finance::FINANCE_GATE.seal_blocked() {
+        return Err(crate::seal::gate::BLOCKED.into());
+    }
+    let policy_epoch = crate::finance::FINANCE_GATE.policy_epoch();
     let chain = active_chain();
-    let rpc = if crate::finance::FINANCE_GATE.seal_blocked() {
-        chain.default_rpc.to_owned()
-    } else {
-        effective_rpc(chain).unwrap_or_else(|_| chain.default_rpc.to_owned())
+    let rpc = effective_rpc(chain)?;
+    let check_policy = || -> Result<(), String> {
+        if crate::finance::FINANCE_GATE.seal_blocked()
+            || crate::finance::FINANCE_GATE.policy_epoch() != policy_epoch
+        {
+            return Err(crate::seal::gate::BLOCKED.into());
+        }
+        Ok(())
     };
+    check_policy()?;
     let provider = ProviderBuilder::new().connect(&rpc).await.map_err(|e| {
         tf!(
             "RPC 연결 실패: {}",
@@ -93,6 +102,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
             redact_urls(&e.to_string())
         )
     })?;
+    check_policy()?;
 
     // 체인 ID 검증·ETH·USDC 잔액을 병렬 조회해 RPC 왕복을 줄이고 다른 체인 RPC 오표시를 차단한다.
     let usdc_contract = IERC20::new(chain.usdc_address, &provider);
@@ -126,6 +136,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
             })
         },
     )?;
+    check_policy()?;
 
     let eth = format_ether(wei);
     let usdc = format_units(raw, chain.usdc_decimals).map_err(|e| {

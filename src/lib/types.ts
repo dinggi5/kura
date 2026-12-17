@@ -134,6 +134,13 @@ export type PaymentRequest = {
   tainted_from?: string | null;
 };
 
+export type PaymentResult = {
+  id: string;
+  status: "approved" | "rejected" | "failed" | "unknown";
+  tx_hash: string;
+  detail: string;
+};
+
 export type AgentStatus = { connected: boolean; client: string };
 
 /** 로컬 파일 기반 AI 연결 감지 상태(실제 연결 여부는 AgentStatus 기준). */
@@ -178,6 +185,7 @@ export type SealCheck = {
   can_restore: boolean;
   can_accept: boolean;
   can_reset?: boolean;
+  reset_chain_id?: number;
 };
 
 export type AddressSource = "account" | "trusted" | "payment" | "send";

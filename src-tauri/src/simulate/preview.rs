@@ -6,13 +6,15 @@ use super::{
 };
 use crate::chain::{active_chain, ChainConfig};
 use crate::finance::FINANCE_GATE;
+use crate::history::corpus::GuardScope;
 use crate::ipc::{self, PaymentRequest};
 use crate::policy::{KIND_TRANSFER, KIND_X402};
 use crate::seal::gate::checked_settings;
 use crate::store::now_secs;
-use crate::transfer::prepare::{Asset, Intent};
+use crate::transfer::prepare::{parse_fee_wei, Asset, Intent};
 use crate::wallet::active_account;
-use alloy::primitives::{keccak256, Address};
+use alloy::primitives::Address;
+use std::time::Instant;
 
 const CHANGED: &str = "REVIEW_CHANGED";
 
@@ -97,28 +99,26 @@ impl Target {
         })
     }
 
-    fn finish(
-        &self,
-        mut preview: SimulationPreview,
-        input: impl serde::Serialize,
-    ) -> Result<SimulationPreview, String> {
+    fn verify_unchanged(&self, preview: SimulationPreview) -> Result<SimulationPreview, String> {
         if *self != Self::read(self.chain_id, self.account)? {
             return Err(CHANGED.into());
         }
-        let fields = (
-            input,
-            self.chain_id,
-            self.account,
-            self.from,
-            self.epoch,
-            self.policy_epoch,
-            keccak256(&self.rpc),
-            &preview,
-        );
-        let bytes = serde_json::to_vec(&fields).map_err(|_| CHANGED)?;
-        preview.review_id = Some(keccak256(bytes).to_string());
         Ok(preview)
     }
+}
+
+fn current_address_check(
+    to: &str,
+    target: &Target,
+) -> Result<crate::similar::SimilarCheck, String> {
+    let scope = GuardScope::active()?;
+    if scope.chain_id != target.chain_id
+        || scope.account != target.account
+        || scope.sender.as_bytes20() != target.from.into_array()
+    {
+        return Err(CHANGED.into());
+    }
+    crate::similar::check_for_scope(to, &scope)
 }
 
 #[tauri::command]
@@ -146,7 +146,22 @@ pub(crate) async fn preview_payment(
     .await
     .unwrap_or_else(|e| SimulationPreview::blocked(e, req.kind == KIND_X402));
     payment(&id, Some(&hash))?;
-    target.finish(result, hash)
+    let mut preview = target.verify_unchanged(result)?;
+    if preview.status == super::SimulationStatus::Ok {
+        let fee_ceiling_wei = parse_fee_wei(preview.fee_ceiling_wei.as_deref())?;
+        preview.review_id = Some(ipc::review::issue_payment_token(ipc::review::PaymentToken {
+            request_digest: hash,
+            chain_id: target.chain_id,
+            account: target.account,
+            fee_ceiling_wei,
+            policy_epoch: target.policy_epoch,
+            wallet_epoch: target.epoch,
+            issued_at: Instant::now(),
+        }));
+    } else {
+        preview.review_id = None;
+    }
+    Ok(preview)
 }
 
 #[tauri::command]
@@ -156,12 +171,19 @@ pub(crate) async fn preview_send(
     amount: String,
     chain_id: u64,
     account: u32,
+    address_review_id: Option<String>,
 ) -> Result<SimulationPreview, String> {
     let chain = active_chain();
     if chain.chain_id != chain_id {
         return Err(CHANGED.into());
     }
     let target = Target::read(chain_id, account)?;
+    if let Some(expected) = address_review_id.as_deref() {
+        let check = current_address_check(&to, &target).map_err(|_| CHANGED.to_string())?;
+        if check.review_id != expected {
+            return Err(CHANGED.into());
+        }
+    }
     let result = simulate(
         &target.rpc,
         target.from,
@@ -173,17 +195,39 @@ pub(crate) async fn preview_send(
     )
     .await
     .unwrap_or_else(|e| SimulationPreview::blocked(e, false));
-    let mut preview = target.finish(result, (&token, &to, &amount))?;
+    let mut preview = target.verify_unchanged(result)?;
     if preview.status == super::SimulationStatus::Ok {
-        let check = crate::similar::check_similar_address(to.clone(), chain_id, account)?;
-        preview.review_id = Some(ipc::review::compute_send_review_id(
+        let check = current_address_check(&to, &target)?;
+        if address_review_id
+            .as_deref()
+            .is_some_and(|expected| check.review_id != expected)
+        {
+            return Err(CHANGED.into());
+        }
+        if target != Target::read(target.chain_id, target.account)? {
+            return Err(CHANGED.into());
+        }
+        let fee_ceiling_wei = parse_fee_wei(preview.fee_ceiling_wei.as_deref())?;
+        preview.review_id = Some(ipc::review::issue_send_token(ipc::review::SendToken {
             chain_id,
             account,
-            &token,
-            &crate::policy::normalize_evm_address(&to)?,
-            amount.trim(),
-            &check,
-        ));
+            token,
+            normalized_to: crate::policy::normalize_evm_address(&to)?,
+            amount: amount.trim().to_string(),
+            address_review_id: check.review_id,
+            fee_ceiling_wei,
+            policy_epoch: target.policy_epoch,
+            wallet_epoch: target.epoch,
+            issued_at: Instant::now(),
+        }));
+    } else {
+        if let Some(expected) = address_review_id.as_deref() {
+            let check = current_address_check(&to, &target).map_err(|_| CHANGED.to_string())?;
+            if check.review_id != expected {
+                return Err(CHANGED.into());
+            }
+        }
+        preview.review_id = None;
     }
     Ok(preview)
 }

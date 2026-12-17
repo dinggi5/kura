@@ -17,6 +17,7 @@ use crate::chain::{active_chain, chain_file};
 use crate::policy::{self, SettingsFile};
 
 mod accounts;
+mod seal;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -33,14 +34,6 @@ pub fn jigap_dir() -> Result<PathBuf, String> {
         "Couldn't find the home folder"
     ))?;
     Ok(policy::jigap_dir_in(&home))
-}
-
-fn enc_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("wallet.enc"))
-}
-
-fn legacy_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("wallet.json"))
 }
 
 /// 계정별 데이터 파일 이름(GUI와 `kura-shared` 공유).
@@ -129,17 +122,23 @@ fn read_enc_meta(path: &Path) -> Result<VerifiedMeta, String> {
             "Couldn't parse the wallet file: {e}"
         )
     })?;
-    let accounts = meta.verified_accounts()?;
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    seal::verify_for_wallet(dir, &meta.address, meta.wallet_id.as_deref(), meta.version)?;
+    let (accounts, active) = meta.verified_accounts()?;
     Ok(VerifiedMeta {
-        active: policy::pick_active(&accounts, meta.active),
+        active,
         accounts,
         backed_up: meta.backed_up,
     })
 }
 
+fn active_account_in(dir: &Path) -> Result<Account, String> {
+    Ok(read_enc_meta(&dir.join("wallet.enc"))?.active)
+}
+
 /// 현재 활성 계정을 반환한다(암호화 지갑이 없으면 에러).
 pub fn active_account() -> Result<Account, String> {
-    Ok(read_enc_meta(&enc_path()?)?.active)
+    active_account_in(&jigap_dir()?)
 }
 
 #[derive(Deserialize)]
@@ -147,13 +146,19 @@ struct LegacyMeta {
     address: String,
 }
 
-/// 지갑 파일 상태를 반환한다(비밀번호 불필요).
-pub fn wallet_status() -> Result<WalletStatus, String> {
+fn path_present(path: &Path) -> bool {
+    !matches!(
+        fs::symlink_metadata(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
+fn wallet_status_in(dir: &Path) -> Result<WalletStatus, String> {
     let (chain, legacy_arc_fallback) = crate::chain::active_chain_state();
     let chain_id = chain.chain_id;
     let network = chain.x402_network_v1;
-    let enc = enc_path()?;
-    if enc.exists() {
+    let enc = dir.join("wallet.enc");
+    if path_present(&enc) {
         let m = read_enc_meta(&enc)?;
         return Ok(WalletStatus {
             state: "encrypted".into(),
@@ -166,8 +171,10 @@ pub fn wallet_status() -> Result<WalletStatus, String> {
             legacy_arc_fallback,
         });
     }
-    if legacy_path()?.exists() {
-        let data = fs::read_to_string(legacy_path()?).map_err(|e| {
+    let legacy = dir.join("wallet.json");
+    if path_present(&legacy) {
+        seal::ensure_absent(dir)?;
+        let data = fs::read_to_string(&legacy).map_err(|e| {
             tf!(
                 "지갑 파일 읽기 실패: {e}",
                 "Couldn't read the wallet file: {e}"
@@ -200,6 +207,11 @@ pub fn wallet_status() -> Result<WalletStatus, String> {
         network,
         legacy_arc_fallback,
     })
+}
+
+/// 지갑 파일 상태를 반환한다(비밀번호 불필요).
+pub fn wallet_status() -> Result<WalletStatus, String> {
+    wallet_status_in(&jigap_dir()?)
 }
 
 /// 네이티브 ETH(가스)와 USDC(결제) 잔액(십진수 문자열).
@@ -303,13 +315,14 @@ pub fn read_history(limit: usize) -> Result<Vec<HistoryEntry>, String> {
 /// 지정 디렉터리에서 거래 내역 소유 계정을 한 번만 확정한다(암호화 지갑 우선, 구 평문 지갑 폴백).
 fn active_history_account_in(dir: &Path) -> Result<Account, String> {
     let enc = dir.join("wallet.enc");
-    let acc = if enc.exists() {
+    let acc = if path_present(&enc) {
         read_enc_meta(&enc)?.active
     } else {
         let legacy = dir.join("wallet.json");
-        if !legacy.exists() {
+        if !path_present(&legacy) {
             return Err(ts!("지갑이 아직 설정되지 않았습니다", "No wallet is set up yet").into());
         }
+        seal::ensure_absent(dir)?;
         let data = fs::read_to_string(&legacy).map_err(|e| {
             tf!(
                 "지갑 파일 읽기 실패: {e}",

@@ -4,7 +4,7 @@ use super::storage::{fmt_amount, TRANSFER_TOPIC};
 use super::BACKFILL_SECS;
 use crate::chain::ChainConfig;
 use crate::policy::{self, Deposit};
-use alloy::primitives::{Address, U256};
+use alloy::primitives::{Address, B256, U256};
 use alloy::providers::Provider;
 use alloy::rpc::types::{Filter, Log};
 use std::collections::HashMap;
@@ -136,6 +136,7 @@ pub(super) struct Rpc<P> {
     pub(super) provider: P,
     pub(super) me: Address,
     pub(super) chain_id: u64,
+    pub(super) policy_epoch: u64,
     /// 현재 체인의 호출 간격과 연속 성공 횟수.
     pub(super) gap: Duration,
     pub(super) calm: u32,
@@ -159,6 +160,7 @@ impl<P: Provider> Rpc<P> {
     }
 
     pub(super) async fn pace(&mut self) -> Result<(), String> {
+        super::check_scan(self.policy_epoch)?;
         // 20회 연속 성공 시 백오프된 호출 간격을 점진적으로 줄인다.
         self.calm += 1;
         if self.calm >= 20 && self.gap > CALL_GAP {
@@ -173,7 +175,7 @@ impl<P: Provider> Rpc<P> {
             }
         }
         self.last_call = Some(Instant::now());
-        super::check_scan()
+        super::check_scan(self.policy_epoch)
     }
 
     async fn block_json(&mut self, n: u64, full: bool) -> Result<serde_json::Value, String> {
@@ -226,6 +228,23 @@ fn hex_u64(v: &serde_json::Value) -> Option<u64> {
 
 fn hex_u256(v: &serde_json::Value) -> Option<U256> {
     U256::from_str_radix(v.as_str()?.trim_start_matches("0x"), 16).ok()
+}
+
+/// 영수증의 `transactionHash`가 요청 해시와 일치하는지 대조하고 성공 여부(`Ok(true)`/`Ok(false)`)를 반환한다.
+pub(super) fn verify_eth_receipt(expected: B256, receipt: &serde_json::Value) -> Result<bool, String> {
+    let got = receipt
+        .get("transactionHash")
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<B256>().ok())
+        .ok_or_else(|| format!("거래 {expected} 영수증 해시 없음"))?;
+    if got != expected {
+        return Err(format!("거래 {expected} 영수증 해시 불일치"));
+    }
+    match receipt.get("status").and_then(hex_u64) {
+        Some(1) => Ok(true),
+        Some(_) => Ok(false),
+        None => Err(format!("거래 {expected} 영수증 상태를 모름")),
+    }
 }
 
 impl<P: Provider> EthView for Rpc<P> {
@@ -300,21 +319,18 @@ impl<P: Provider> EthView for Rpc<P> {
             if value.is_zero() {
                 continue;
             }
-            if hash.is_empty() {
-                return Err(format!("블록 {n} 거래 해시 없음"));
-            }
-            // 실패한 거래는 ETH가 이동하지 않으므로 영수증 상태로 걸러낸다.
+            let expected_hash: B256 = hash
+                .parse()
+                .map_err(|_| format!("블록 {n} 거래 해시가 올바르지 않음"))?;
+            // 실패한 거래는 ETH가 이동하지 않으므로 영수증 해시와 상태로 걸러낸다.
             self.pace().await?;
             let r: serde_json::Value = self
                 .provider
                 .raw_request("eth_getTransactionReceipt".into(), (hash.clone(),))
                 .await
                 .map_err(|e| e.to_string())?;
-            // 영수증 상태가 불명확하면 건너뛰지 않고 오류를 반환해 다음 회차에 재시도한다.
-            match r.get("status").and_then(hex_u64) {
-                Some(1) => {}
-                Some(_) => continue, // 실패한 거래 제외
-                None => return Err(format!("거래 {hash} 영수증 상태를 모름")),
+            if !verify_eth_receipt(expected_hash, &r)? {
+                continue;
             }
             out.push(DirectIn {
                 tx: hash,

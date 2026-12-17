@@ -123,6 +123,25 @@ pub(super) fn observe(record: &SealV1) -> Result<bool, String> {
     })
 }
 
+pub(super) fn is_rollback_readonly(record: &SealV1) -> Result<bool, String> {
+    let digest = json_hash(record);
+    let key = (jigap_dir()?, record.owner.clone(), record.wallet_id.0);
+    let all = SEEN.lock().map_err(|_| invalid())?;
+    Ok(all
+        .get(&key)
+        .is_some_and(|s| record.seq < s.seq || (s.seq == record.seq && s.digest != digest)))
+}
+
+pub(super) fn has_other_authenticated_wallet(
+    current: Option<(&WalletOwner, [u8; 16])>,
+) -> Result<bool, String> {
+    let dir = jigap_dir()?;
+    let all = SEEN.lock().map_err(|_| invalid())?;
+    Ok(all.iter().any(|((path, owner, id), seen)| {
+        *path == dir && current != Some((owner, *id)) && seen.authenticated.is_some()
+    }))
+}
+
 pub(super) fn status(
     owner: &WalletOwner,
     id: [u8; 16],
