@@ -1,6 +1,6 @@
 // HD 다중 계정 관리 — 활성 계정 조회, 계정별 파일명 규칙 및 계정 전환·추가·이름 변경 커맨드.
 
-use super::crypto::{decrypt_wallet, signer_for_account};
+use super::crypto::decrypt_protected;
 use super::storage::{read_encrypted, wallet_guard, write_encrypted};
 use super::{pinned_account_index, status_of, Account, WalletStatus};
 use crate::chain::chain_file;
@@ -65,35 +65,57 @@ pub(crate) fn add_account(password: String) -> Result<WalletStatus, String> {
     let password = Zeroizing::new(password);
     let _permit = crate::finance::wallet_mutation()?;
     ensure_no_pending_payment(None)?;
-    let original = read_encrypted()?;
-    let phrase = decrypt_wallet(&original, &password)?;
+    update_accounts(&password, true)
+}
+
+#[tauri::command]
+pub(crate) fn verify_wallet_accounts(password: String) -> Result<WalletStatus, String> {
+    let password = Zeroizing::new(password);
+    let permit = crate::finance::wallet_mutation()?;
+    let status = update_accounts(&password, false)?;
+    crate::session::clear();
+    crate::finance::FINANCE_GATE.bump_wallet_epoch(&permit);
+    Ok(status)
+}
+
+fn update_accounts(password: &str, add: bool) -> Result<WalletStatus, String> {
+    let mut original = read_encrypted()?;
+    let decrypted = decrypt_protected(&original, password)?;
+    if decrypted.protection == super::protection::WalletProtection::Legacy {
+        let prepared = original.prepare_v4(password, &decrypted)?;
+        original = crate::seal::upgrade_legacy(&original, prepared, &decrypted.phrase)?;
+    }
+    let phrase = decrypted.phrase;
     let _g = wallet_guard();
     let mut w = read_encrypted()?;
     if original.fingerprint() != w.fingerprint() {
         return Err(crate::finance::GateError::WalletChanged.user_message());
     }
-    super::identity::verify_encrypted_and_derive(&phrase, &w, 0)?;
-    let list = w.accounts();
-    let next = list
-        .iter()
-        .map(|a| a.index)
-        .max()
-        .unwrap_or(0)
-        .checked_add(1)
-        .filter(|i| *i < (1 << 31))
-        .ok_or_else(super::protection::damaged)?;
-    let address = signer_for_account(&phrase, next)?.address().to_string();
-    // 구버전 파일의 accounts 에는 계정 0 이 없을 수 있으므로 정규화 목록을 기준으로 갱신한다.
-    let mut accounts = list;
-    accounts.push(Account {
-        index: next,
-        address,
-        label: String::new(),
-    });
-    w.accounts = accounts;
-    // KDF 복호화 중 MCP 요청이 도착했을 수 있으므로 활성 전환 직전에 한 번 더 확인한다.
-    ensure_no_pending_payment(None)?;
-    w.active = next;
+    if add {
+        let list = w.accounts();
+        let next = list
+            .iter()
+            .map(|a| a.index)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .filter(|i| *i < (1 << 31))
+            .ok_or_else(super::protection::damaged)?;
+
+        // 구버전 파일의 accounts 에는 계정 0 이 없을 수 있으므로 정규화 목록을 기준으로 갱신한다.
+        let mut accounts = list;
+        accounts.push(Account {
+            index: next,
+            address: String::new(),
+            label: String::new(),
+        });
+        w.accounts = accounts;
+        w.active = next;
+    }
+    w.derive_and_sign_accounts(&phrase)?;
+    if add {
+        ensure_no_pending_payment(None)?;
+    }
     write_encrypted(&w)?;
     Ok(status_of(&w))
 }

@@ -11,10 +11,14 @@ use crate::history::log_attempt;
 use crate::i18n::{tf, ts};
 use crate::limits::{ledger::Reservation, refund_reservation};
 use crate::seal::gate::VerifiedPolicy;
-use crate::settings::redact_urls;
-use crate::simulate::{transfer::checked_transfer, SimError};
+#[cfg(test)]
+use crate::simulate::transfer::checked_transfer;
+use crate::simulate::transfer::CheckedTransfer;
+use crate::simulate::SimError;
+use alloy::network::TransactionResponse;
 #[cfg(not(test))]
 use alloy::providers::Provider;
+#[cfg(test)]
 use alloy::rpc::types::TransactionRequest;
 use alloy::signers::local::PrivateKeySigner;
 
@@ -66,27 +70,24 @@ pub(crate) async fn broadcast(
     permit: &FinancePermit<'_>,
     policy: &VerifiedPolicy,
     signer: &PrivateKeySigner,
-    tx: TransactionRequest,
+    checked: CheckedTransfer,
     journal: &Journal<'_>,
     req: Option<&crate::ipc::PaymentRequest>,
 ) -> Result<String, SendError> {
-    {
-        let chain = active_chain();
-        let approved = Intent::parse(
-            chain,
-            signer.address(),
-            &journal.token,
-            &journal.to,
-            &journal.amt,
-        )?;
-        if Intent::read(chain, signer.address(), &journal.token, tx.clone())? != approved {
-            return Err(SimError::INVALID_TX.into());
-        }
+    let chain = active_chain();
+    let intent = Intent::parse(
+        chain,
+        signer.address(),
+        &journal.token,
+        &journal.to,
+        &journal.amt,
+    )?;
+    if checked.intent != intent {
+        return Err(SimError::INVALID_TX.into());
     }
-    broadcast_via(
-        &policy.rpc_url,
+    submit(
         signer,
-        tx,
+        checked,
         &journal.token,
         || policy.validate_payment(permit, req),
         |h| journal.signed(&signer.address().to_string(), h),
@@ -153,6 +154,7 @@ impl<'a> Journal<'a> {
 
 /// `broadcast` 내부 구현(테스트에서 가짜 RPC 와 잠금 검사 함수를 주입하기 위해 분리).
 /// 채우기 완료 뒤와 재제출 직전에 `validate` 를 다시 확인해 진행 중 켠 긴급 잠금을 반영한다.
+#[cfg(test)]
 pub(super) async fn broadcast_via(
     rpc: &str,
     signer: &PrivateKeySigner,
@@ -164,11 +166,23 @@ pub(super) async fn broadcast_via(
     let chain = active_chain();
     let intent = Intent::read(chain, signer.address(), token, tx)?;
     let checked = Box::pin(checked_transfer(rpc, chain, intent, None)).await?;
+    submit(signer, checked, token, validate, on_signed).await
+}
+
+async fn submit(
+    signer: &PrivateKeySigner,
+    checked: CheckedTransfer,
+    token: &str,
+    validate: impl Fn() -> Result<(), String>,
+    on_signed: impl FnOnce(&str) -> bool,
+) -> Result<String, SendError> {
     validate()?;
     let (provider, envelope, raw) = prepare::sign(signer, checked).await?;
     let hash = envelope.tx_hash().to_string();
-    let humanize =
-        |e: &dyn std::fmt::Display| humanize_chain_error(&redact_urls(&e.to_string()), token);
+    let unknown = |why| SendError::Unknown {
+        msg: unknown_send_message(&hash, why),
+        hash: hash.clone(),
+    };
     // 제출 직전 tx 해시를 내역에 선기록한다. 기록 실패 시 크래시 유실 방지를 위해 제출하지 않는다.
     if !on_signed(&hash) {
         return Err(SendError::Failed(
@@ -182,42 +196,43 @@ pub(super) async fn broadcast_via(
     // 선기록 대기 중 켜진 긴급 잠금을 한 번 더 확인한다.
     validate()?;
 
-    // 2. 제출.
-    let why = match tokio::time::timeout(SEND_WAIT, provider.send_raw_transaction(&raw)).await {
-        Ok(Ok(_)) => return Ok(hash),
-        Ok(Err(e)) => match classify_send_error(&e) {
-            SendFault::AlreadyKnown => return Ok(hash),
-            SendFault::Rejected => return Err(SendError::Failed(humanize(&e))),
-            SendFault::Unknown => redact_urls(&e.to_string()),
-        },
-        Err(_) => ts!("제출 응답 시간 초과", "no reply to the submission").to_string(),
+    let expected = *envelope.tx_hash();
+    let send = || async {
+        let reply = provider.send_raw_transaction(&raw).await?;
+        #[cfg(not(test))]
+        let reply = *reply.tx_hash();
+        Ok::<_, alloy::providers::transport::TransportError>(reply)
     };
-
-    // 3. 불명 상태 복구: 해시 조회 후 동일 서명 바이트로 1회 멱등 재제출한다.
-    if let Ok(Ok(Some(_))) = tokio::time::timeout(
-        LOOKUP_WAIT,
-        provider.get_transaction_by_hash(envelope.tx_hash().to_owned()),
-    )
-    .await
+    match tokio::time::timeout(SEND_WAIT, send()).await {
+        Ok(Ok(received)) if received == expected => return Ok(hash),
+        Ok(Ok(_)) => return Err(unknown("HASH_MISMATCH")),
+        Ok(Err(e)) if classify_send_error(&e) == SendFault::Rejected => {
+            return Err(SendError::Failed(humanize_chain_error(
+                &e.to_string(),
+                token,
+            )));
+        }
+        _ => {}
+    }
+    // 이미 제출한 바이트만 재사용한다. 응답이 다른 거래를 가리키면 더 진행하지 않는다.
+    if validate().is_err() {
+        return Err(unknown("SUBMISSION_UNKNOWN"));
+    }
+    if let Ok(Ok(Some(tx))) =
+        tokio::time::timeout(LOOKUP_WAIT, provider.get_transaction_by_hash(expected)).await
+    {
+        if tx.tx_hash() == expected {
+            return Ok(hash);
+        }
+        return Err(unknown("HASH_MISMATCH"));
+    }
+    if validate().is_ok()
+        && matches!(tokio::time::timeout(SEND_WAIT, send()).await,
+        Ok(Ok(received)) if received == expected)
     {
         return Ok(hash);
     }
-    // 재제출 직전 긴급 잠금 확인(첫 제출 도달 여부는 불명이므로 Unknown 반환).
-    if validate().is_err() {
-        return Err(SendError::Unknown {
-            msg: unknown_send_message(&hash, &why),
-            hash,
-        });
-    }
-    match tokio::time::timeout(SEND_WAIT, provider.send_raw_transaction(&raw)).await {
-        Ok(Ok(_)) => return Ok(hash),
-        Ok(Err(e)) if classify_send_error(&e) == SendFault::AlreadyKnown => return Ok(hash),
-        _ => {}
-    }
-    Err(SendError::Unknown {
-        msg: unknown_send_message(&hash, &why),
-        hash,
-    })
+    Err(unknown("SUBMISSION_UNKNOWN"))
 }
 
 /// 불명 상태 시 사용자·AI 에 반환하는 안내 문구.
@@ -244,11 +259,12 @@ pub(crate) async fn settle_broadcast(
         }
         Err(SendError::Failed(msg)) => {
             refund_reservation(reservation).await;
-            journal.finish("failed", &msg);
+            journal.finish("failed", "TRANSFER_FAILED");
             Err(SendError::Failed(msg))
         }
         Err(SendError::Unknown { hash, msg }) => {
             journal.finish("unknown", &hash);
+            #[cfg(not(test))]
             crate::notify::show_notification(
                 ts!("전송 확인 필요", "Transfer needs checking"),
                 ts!(

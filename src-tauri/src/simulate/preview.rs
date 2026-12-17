@@ -173,5 +173,17 @@ pub(crate) async fn preview_send(
     )
     .await
     .unwrap_or_else(|e| SimulationPreview::blocked(e, false));
-    target.finish(result, (token, to, amount))
+    let mut preview = target.finish(result, (&token, &to, &amount))?;
+    if preview.status == super::SimulationStatus::Ok {
+        let check = crate::similar::check_similar_address(to.clone(), chain_id, account)?;
+        preview.review_id = Some(ipc::review::compute_send_review_id(
+            chain_id,
+            account,
+            &token,
+            &crate::policy::normalize_evm_address(&to)?,
+            amount.trim(),
+            &check,
+        ));
+    }
+    Ok(preview)
 }

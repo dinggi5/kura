@@ -14,14 +14,17 @@ import { notifySync, useSync } from "@/lib/sync";
 import { useLockToggle } from "./useLockToggle";
 
 export const HISTORY_PAGE = 200;
+const lockedSession: SessionStatus = { unlocked: false, remaining_secs: 0, auto_limit: "0" };
 
 export function useWalletState({
   address,
+  activeAccount,
   initialBackedUp,
   sendBusy,
   onResetMode,
 }: {
-  address: string;
+  address: string | null;
+  activeAccount: number;
   initialBackedUp: boolean;
   sendBusy: React.MutableRefObject<boolean>;
   onResetMode: () => void;
@@ -56,11 +59,9 @@ export function useWalletState({
     return () => clearInterval(h);
   }, [loadReady]);
 
-  const [session, setSession] = useState<SessionStatus>({
-    unlocked: false,
-    remaining_secs: 0,
-    auto_limit: "0",
-  });
+  const [session, setSession] = useState<SessionStatus>(lockedSession);
+  const canReadSession = seal.check?.state === "unverified" || (!!seal.check && !seal.blocked);
+  const sessionSeq = useRef(0);
   const chain = chainFromId(settings?.chain_id);
 
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -102,6 +103,10 @@ export function useWalletState({
   const manualBusy = useRef(0);
   const refreshBalances = useCallback(async () => {
     const req = ++balanceReq.current;
+    if (!address) {
+      setRefreshing(false);
+      return;
+    }
     manualBusy.current += 1;
     setRefreshing(true);
     setBalanceError(null);
@@ -119,7 +124,7 @@ export function useWalletState({
   // 배경 잔액 갱신은 오류 시 기존 값을 유지하며, 수동 갱신 중이거나 직전 요청이 진행 중이면 생략한다.
   const silentBusy = useRef(false);
   const refreshBalancesSilent = useCallback(async () => {
-    if (silentBusy.current || manualBusy.current > 0) return;
+    if (!address || silentBusy.current || manualBusy.current > 0) return;
     silentBusy.current = true;
     const req = ++balanceReq.current;
     try {
@@ -183,8 +188,11 @@ export function useWalletState({
     setBalances(null);
     setBalanceError(null);
     resetHistory();
+  }, [address, activeAccount, resetHistory]);
+  // 같은 계정의 주소를 복구한 뒤에는 받기 화면을 유지한다.
+  useEffect(() => {
     if (!sendBusy.current) onResetMode();
-  }, [address, sendBusy, onResetMode, resetHistory]);
+  }, [activeAccount, sendBusy, onResetMode]);
 
   // 시작 시 자동 업데이트 확인은 이 창 인스턴스 마운트당 1회만 무음 실행한다.
   const autoCheckDone = useRef(false);
@@ -210,7 +218,7 @@ export function useWalletState({
     historyChain.current = chainId;
     void refreshBalances();
     loadHistory();
-  }, [chainId, rpcUrl, refreshBalances, loadHistory, resetHistory]);
+  }, [chainId, rpcUrl, activeAccount, refreshBalances, loadHistory, resetHistory]);
 
   // 창이 보이는 동안 30초 주기로 잔액을 갱신하고, 복귀 시 설정 재조회 및 5초 스로틀 잔액 갱신을 수행한다.
   useEffect(() => {
@@ -277,24 +285,33 @@ export function useWalletState({
   // 1초 폴링: AI 연결 상태·세션 상태·x402 정산 반영.
   useEffect(() => {
     let active = true;
+    let readingSession = false;
+    const readSession = async () => {
+      if (!canReadSession || readingSession) return;
+      readingSession = true;
+      const seq = sessionSeq.current;
+      try {
+        const s = await invoke<SessionStatus>("session_status");
+        if (!active || seq !== sessionSeq.current) return;
+        setSession((prev) =>
+          prev.unlocked === s.unlocked &&
+          prev.verification_required === s.verification_required &&
+          prev.remaining_secs === s.remaining_secs &&
+          prev.auto_limit === s.auto_limit ? prev : s,
+        );
+      } catch {
+        // 다음 주기에 다시 확인한다.
+      } finally {
+        readingSession = false;
+      }
+    };
     const tick = () => {
       invoke<AgentStatus>("get_agent_status")
         .then((s) => {
           if (active) setAgent((prev) => (prev.connected === s.connected && prev.client === s.client ? prev : s));
         })
         .catch(() => {});
-      if (!seal.blocked) invoke<SessionStatus>("session_status")
-        .then((s) => {
-          if (active)
-            setSession((prev) =>
-              prev.unlocked === s.unlocked &&
-              prev.remaining_secs === s.remaining_secs &&
-              prev.auto_limit === s.auto_limit
-                ? prev
-                : s,
-            );
-        })
-        .catch(() => {});
+      void readSession();
       invoke<number>("apply_x402_settlements")
         .then((n) => {
           if (active && n > 0) {
@@ -310,17 +327,23 @@ export function useWalletState({
       active = false;
       clearInterval(h);
     };
-  }, [refreshBalances, loadHistory, seal.blocked]);
+  }, [refreshBalances, loadHistory, canReadSession, seal.check?.digest, seal.check?.state]);
 
   useEffect(() => {
-    if (seal.blocked) setSession({ unlocked: false, remaining_secs: 0, auto_limit: "0" });
-  }, [seal.blocked]);
+    if (!canReadSession) {
+      sessionSeq.current++;
+      setSession(lockedSession);
+    }
+  }, [canReadSession]);
 
   const unlockSession = useCallback(async (password: string) => {
     await invoke("unlock_session", { password });
-    const s = await invoke<SessionStatus>("session_status");
-    setSession(s);
-  }, []);
+    void seal.reload();
+    notifySync();
+    const seq = ++sessionSeq.current;
+    const next = await invoke<SessionStatus>("session_status").catch(() => null);
+    if (next && seq === sessionSeq.current) setSession(next);
+  }, [seal.reload]);
 
   const lockSession = useCallback(async () => {
     try {
@@ -328,17 +351,18 @@ export function useWalletState({
     } catch {
       /* 무시 */
     }
+    sessionSeq.current++;
     setSession((prev) => ({ ...prev, unlocked: false, remaining_secs: 0 }));
   }, []);
 
   return {
-    balances, balanceError, refreshing, refreshBalances,
+    balances: address ? balances : null, balanceError: address ? balanceError : null, refreshing, refreshBalances,
     backedUp, setBackedUp,
     settings, reloadSettings, reloadLimitsMeta, settingsBroken, spend, loadLimits,
     ...lock,
     history, historyError, historyLimit, loadHistory, retryHistory, setHistoryPage,
     update, ...payment, onPaid, agent, ready, loadReady,
-    session: seal.blocked ? { unlocked: false, remaining_secs: 0, auto_limit: "0" } : session,
+    session: canReadSession ? session : lockedSession,
     unlockSession, lockSession, chain,
   };
 }

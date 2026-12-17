@@ -1,5 +1,6 @@
 // 받기 카드 — 주소 QR + 복사 + (테스트넷) 테스트 코인 Faucet / (메인넷) 거래소 입금 안내.
 
+import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { motion } from "framer-motion";
 import { Check, Copy, Droplets, Fuel } from "lucide-react";
@@ -9,10 +10,40 @@ import { useChain } from "@/lib/chain";
 import { useCopy } from "@/lib/useCopy";
 import { cardBase, enter, secondaryBtn, CloseButton, FaucetButton } from "@/components/ui";
 import { t } from "@/lib/i18n";
+import type { WalletStatus } from "@/lib/types";
+import { WalletPasswordAction } from "./WalletPasswordAction";
 
-export function ReceiveCard({ address, onClose }: { address: string; onClose: () => void }) {
+export function ReceiveCard({ address, activeAccount, accountsVerified, onVerified, onClose }: {
+  address: string;
+  activeAccount: number;
+  accountsVerified: boolean;
+  onVerified: (status: WalletStatus) => void;
+  onClose: () => void;
+}) {
   const chain = useChain();
   const [copied, copy] = useCopy();
+
+  async function verify(password: string) {
+    const status = await invoke<WalletStatus>("verify_wallet_accounts", { password });
+    if (status.state !== "encrypted" || !status.accounts_verified || !status.address) {
+      throw t("계정 주소를 확인하지 못했어요.", "Couldn't verify the account addresses.");
+    }
+    onVerified(status);
+  }
+
+  if (activeAccount > 0 && !accountsVerified) {
+    return (
+      <motion.section {...enter} className={cn(cardBase, "relative space-y-4 p-7 win:p-9")}>
+        <CloseButton onClose={onClose} />
+        <h2 className="pr-6 text-md font-medium">{t("받는 주소 확인", "Verify receiving address")}</h2>
+        <p className="text-sm leading-relaxed text-ink-700">
+          {t("비밀번호를 입력하면 복구 문구에서 계정 주소를 다시 계산해요. 저장된 주소가 다르면 바로잡은 뒤 받는 주소를 표시해요.",
+            "Enter your password to derive account addresses from your recovery phrase. We'll correct any mismatches before showing the receiving address.")}
+        </p>
+        <WalletPasswordAction key={activeAccount} label={t("계정 주소 확인", "Verify addresses")} run={verify} />
+      </motion.section>
+    );
+  }
 
   async function openFaucet(url: string) {
     navigator.clipboard?.writeText(address).catch(() => {});

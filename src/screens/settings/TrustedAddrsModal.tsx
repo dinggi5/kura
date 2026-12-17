@@ -83,16 +83,18 @@ export function TrustedAddrsModal({
             {addrs.map((addr) => (
               <li
                 key={addr}
-                className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] px-2.5 py-2 hover:bg-surface transition-colors"
+                className={cn("flex items-center justify-between gap-2 rounded-[var(--radius-control)] px-2.5 py-2 hover:bg-surface transition-colors",
+                  confirming === addr && "flex-col items-stretch bg-surface")}
               >
-                <span className="num font-mono text-sm text-ink-700" title={addr}>
-                  {shortenAddress(addr)}
+                <span dir="ltr" className="num font-mono text-sm break-all text-ink-700 select-text" title={addr}>
+                  {confirming === addr ? addr : shortenAddress(addr)}
                 </span>
                 {confirming === addr ? (
-                  <span className="flex items-center gap-2.5 shrink-0">
+                  <span className="flex items-center justify-end gap-2.5">
                     <span className="text-sm text-ink-500">{t("철회할까요?", "Remove it?")}</span>
                     <button
                       type="button"
+                      aria-label={t(`${chainName} 신뢰 주소 ${addr} 철회 확인`, `Confirm removal of ${addr} on ${chainName}`)}
                       onClick={() => {
                         setConfirming(null);
                         void onRevoke(addr);
@@ -103,6 +105,7 @@ export function TrustedAddrsModal({
                     </button>
                     <button
                       type="button"
+                      autoFocus
                       onClick={() => setConfirming(null)}
                       className="text-sm text-ink-500 hover:underline"
                     >
@@ -113,7 +116,7 @@ export function TrustedAddrsModal({
                   <button
                     type="button"
                     onClick={() => setConfirming(addr)}
-                    aria-label={t(`${shortenAddress(addr)} 철회`, `Remove ${shortenAddress(addr)}`)}
+                    aria-label={t(`${chainName} 신뢰 주소 ${addr} 철회`, `Remove ${addr} on ${chainName}`)}
                     title={t("신뢰 주소에서 철회", "Remove from trusted addresses")}
                     className="shrink-0 p-1.5 rounded-[var(--radius-control)] text-ink-500 hover:text-danger transition-colors"
                   >

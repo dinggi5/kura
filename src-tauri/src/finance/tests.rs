@@ -187,7 +187,10 @@ fn invalidation_does_not_wait_for_the_running_permit() {
             let permit = gate.try_enter(AutoApproval).unwrap();
             let session = permit.session_epoch();
             assert_eq!(gate.validate_session(session), Ok(()));
-            assert_eq!(gate.validate_before_commit(&permit, true), Ok(()));
+            assert_eq!(
+                gate.validate_before_commit(&permit, true),
+                Err(GateError::SessionInvalidated)
+            );
             scope.spawn(|| {
                 start.wait();
                 let epoch = if emergency {
@@ -266,7 +269,7 @@ fn wallet_change_invalidates_both_epochs_and_next_permit_sees_them() {
     let next = gate.try_enter(ManualSend).unwrap();
     assert_eq!(next.wallet_epoch(), wallet);
     assert_eq!(next.session_epoch(), gate.session_epoch());
-    assert_eq!(gate.validate_before_commit(&next, true), Ok(()));
+    assert_eq!(gate.validate_before_commit(&next, false), Ok(()));
 }
 
 #[test]

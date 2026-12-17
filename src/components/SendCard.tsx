@@ -75,12 +75,11 @@ export function SendCard({
   const [amount, setAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
-  const [blocked, setBlocked] = useState(false);
   const similar = useSimilarAddress(to, chain.id, account, JSON.stringify([token, address]));
   const intent = { token, to: to.trim(), amount: amount.trim(), chainId: chain.id, account };
 
-  async function send(password: string) {
-    if (!present || busyRef.current || locked || changed || step !== "confirm" || blocked ||
+  async function send(password: string, reviewId: string, maxFeeWei?: string) {
+    if (!present || busyRef.current || locked || changed || step !== "confirm" ||
       !similar.similarCheck?.review_id || (similar.needsAddrConfirm && !similar.addrConfirmed)) return;
     busyRef.current = true;
     onBusy(true);
@@ -89,7 +88,7 @@ export function SendCard({
     try {
       const { token, ...args } = intent;
       const hash = await invoke<string>(token === "USDC" ? "send_usdc" : "send_eth", {
-        ...args, password, reviewId: similar.similarCheck.review_id, addressConfirmed: similar.addrConfirmed,
+        ...args, password, maxFeeWei, reviewId, addressConfirmed: similar.addrConfirmed,
       });
       setTxHash(hash);
       setStep("done");
@@ -108,12 +107,15 @@ export function SendCard({
         onClose();
         return;
       }
-      if (f.msg.includes("REVIEW_CHANGED")) {
+      if (f.msg.includes("REVIEW_CHANGED") || f.msg.includes("FEE_EXCEEDED") || f.msg.includes("ADDRESS_CONFIRMATION_REQUIRED")) {
         similar.refresh();
-        setError(t("주소 정보가 바뀌어 다시 조회했어요. 내용을 확인하세요.", "Address details changed. Review them again."));
+        setError(t("송금 정보나 수수료가 바뀌었어요. 새 미리보기를 확인하세요.",
+          "Transfer details or fees changed. Review the new preview."));
       } else if (f.msg.includes("SIMULATION_BLOCKED")) {
-        setBlocked(true);
+        setError(t("최종 거래 검사를 통과하지 못했어요. 새 미리보기를 확인하세요.",
+          "The final transaction check failed. Review the new preview."));
       } else setError(f.msg);
+      // 확인 화면을 다시 열 때 이전 비밀번호와 미리보기를 재사용하지 않는다.
       setStep("confirm");
     }
   }
@@ -132,7 +134,6 @@ export function SendCard({
               setStep("form");
               setError(null);
               similar.setAddrConfirmed(false);
-              setBlocked(false);
             }}
             className="text-ink-500 hover:text-ink-900 transition-colors"
             aria-label={t("뒤로", "Back")}
@@ -156,7 +157,7 @@ export function SendCard({
 
       {step === "confirm" && (
         <SendConfirm key={JSON.stringify([intent, address, similar.similarCheck?.review_id])}
-          {...{ intent, similar, error, blocked }} onRefresh={() => setBlocked(false)} onSend={send} />
+          {...{ intent, similar, error }} onSend={send} />
       )}
 
       {step === "sending" && (

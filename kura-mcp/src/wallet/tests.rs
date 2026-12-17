@@ -1,6 +1,95 @@
 // 지갑 상태·메타데이터 파싱·내역 마스킹 단위 테스트.
 
 use super::*;
+use alloy::{
+    hex,
+    signers::{local::PrivateKeySigner, SignerSync},
+};
+use kura_shared::{wallet_accounts_sign_message, WalletOwner};
+use serde_json::{json, Value};
+
+pub(crate) const SUB: &str = "0x2222222222222222222222222222222222222222";
+
+pub(crate) fn signed_wallet() -> Value {
+    let root = PrivateKeySigner::random();
+    let owner = WalletOwner::parse(&root.address().to_string()).unwrap();
+    let id = [7u8; 16];
+    let accounts = [
+        (0, owner.as_bytes20()),
+        (2, WalletOwner::parse(SUB).unwrap().as_bytes20()),
+    ];
+    let msg = wallet_accounts_sign_message(&owner, &id, &accounts);
+    let sig = root.sign_message_sync(&msg).unwrap();
+    json!({
+        "version": 4, "address": owner, "wallet_id": hex::encode_prefixed(id),
+        "active": 2, "accounts": [{"index": 2, "address": SUB}],
+        "accounts_sig": hex::encode_prefixed(sig.as_bytes())
+    })
+}
+
+#[test]
+fn signed_accounts_bind_wallet_and_addresses_but_allow_switch_and_rename() {
+    let dir = std::env::temp_dir().join(crate::payment::new_id());
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("wallet.enc");
+    let read = |value: &Value| {
+        fs::write(&path, value.to_string()).unwrap();
+        read_enc_meta(&path)
+    };
+    let mut wallet = signed_wallet();
+    assert_eq!(read(&wallet).unwrap().active.address, SUB);
+    wallet["accounts"][0]["label"] = json!("Renamed");
+    wallet["active"] = json!(0);
+    assert_eq!(read(&wallet).unwrap().accounts[1].label, "Renamed");
+    for active in [0, 2] {
+        wallet["active"] = json!(active);
+        let mut bad = wallet.clone();
+        bad["accounts"][0]["address"] = json!(hex::encode_prefixed([3u8; 20]));
+        assert!(read(&bad).is_err());
+        assert!(active_history_account_in(&dir).is_err());
+        for (key, value) in [
+            ("accounts_sig", Value::Null),
+            ("wallet_id", json!(hex::encode_prefixed([8u8; 16]))),
+            ("address", json!(SUB)),
+        ] {
+            let mut bad = wallet.clone();
+            bad[key] = value;
+            assert!(read(&bad).is_err());
+        }
+    }
+    wallet["version"] = json!(3);
+    wallet["accounts_sig"] = Value::Null;
+    wallet["wallet_id"] = Value::Null;
+    assert!(read(&wallet).is_err());
+    wallet["active"] = json!(0);
+    assert_eq!(read(&wallet).unwrap().accounts.len(), 1);
+    assert!(read(&json!({"address":SUB, "active":2})).is_err());
+    assert!(read(&json!({"address":SUB})).is_ok());
+    assert!(read(&json!({"version":4,"address":SUB})).is_ok());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn account_signature_requires_legacy_v_and_low_s() {
+    let mut wallet = signed_wallet();
+    let raw = hex::decode_to_array::<_, 65>(wallet["accounts_sig"].as_str().unwrap()).unwrap();
+    let mut parity = raw;
+    parity[64] -= 27;
+    let mut high = raw;
+    let order = U256::from_str_radix(
+        "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+        16,
+    )
+    .unwrap();
+    let s = U256::from_be_slice(&raw[32..64]);
+    high[32..64].copy_from_slice(&(order - s).to_be_bytes::<32>());
+    high[64] = 55 - raw[64];
+    for invalid in [parity, high] {
+        wallet["accounts_sig"] = json!(hex::encode_prefixed(invalid));
+        let meta: EncMeta = serde_json::from_value(wallet.clone()).unwrap();
+        assert!(meta.verified_accounts().is_err());
+    }
+}
 
 /// RPC 체인 ID가 대상 체인과 다르면 에러를 반환한다.
 #[test]
@@ -27,29 +116,29 @@ fn enc_meta_reads_address_and_ignores_secrets() {
     assert!(m.backed_up);
 }
 
-/// `EncMeta` 역직렬화와 계정 목록 정규화·활성 계정 폴백을 검증한다.
+/// 계정 0은 최상위 주소를 사용하고 목록에 없는 활성 인덱스는 거부한다.
 #[test]
 fn enc_meta_accounts_normalize_like_gui() {
     let legacy: EncMeta = serde_json::from_str(
         r#"{"version":3,"address":"0xAbc","salt":"x","nonce":"y","ciphertext":"z"}"#,
     )
     .unwrap();
-    assert_eq!(legacy.accounts().len(), 1);
-    assert_eq!(legacy.active_account().address, "0xAbc");
+    let list = legacy.verified_accounts().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].address, "0xAbc");
 
-    let m: EncMeta = serde_json::from_str(
-        r#"{"version":3,"address":"0xZero","salt":"x","nonce":"y","ciphertext":"z",
-            "accounts":[{"index":2,"address":"0xTwo","label":"AI"},{"index":0,"address":"0xStale"}],
-            "active":2}"#,
-    )
-    .unwrap();
-    let list = m.accounts();
+    let mut m: EncMeta = serde_json::from_value(signed_wallet()).unwrap();
+    m.accounts.push(Account {
+        index: 0,
+        address: "0xStale".into(),
+        label: "Root".into(),
+    });
+    let list = m.verified_accounts().unwrap();
     assert_eq!(list.iter().map(|a| a.index).collect::<Vec<_>>(), vec![0, 2]);
-    assert_eq!(list[0].address, "0xZero");
-    assert_eq!(m.active_account(), list[1]);
-    let mut gone = m;
-    gone.active = 9;
-    assert_eq!(gone.active_account().index, 0);
+    assert_eq!(list[0].address, m.address);
+    assert_eq!(list[0].label, "Root");
+    m.active = 9;
+    assert!(m.verified_accounts().is_err());
 }
 
 /// 지갑 부재·손상·빈 주소에서는 빈 소유자 폴백 없이 오류를 반환하고,
@@ -87,19 +176,13 @@ fn read_history_requires_verified_owner_and_filters_by_account() {
     assert!(read_history_in(&dir, cf, 20).is_err());
 
     // 정상 wallet.enc 의 활성 계정(인덱스 2)만 해당 파일과 주소로 조회한다.
-    fs::write(
-        dir.join("wallet.enc"),
-        r#"{"address":"0xA0","active":2,"accounts":[{"index":0,"address":"0xA0","label":""},{"index":2,"address":"0xA2","label":""}]}"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.join("history-a2.json"),
-        r#"[
-          {"ts":3,"token":"USDC","to":"0xto","amount":"3","status":"sent","detail":"0x3","from":"0xA0"},
-          {"ts":4,"token":"USDC","to":"0xto","amount":"4","status":"sent","detail":"0x4","from":"0xA2"}
-        ]"#,
-    )
-    .unwrap();
+    let wallet = signed_wallet();
+    fs::write(dir.join("wallet.enc"), wallet.to_string()).unwrap();
+    let history = json!([
+        {"ts":3,"token":"USDC","to":"0xto","amount":"3","status":"sent","detail":"0x3","from":wallet["address"]},
+        {"ts":4,"token":"USDC","to":"0xto","amount":"4","status":"sent","detail":"0x4","from":SUB}
+    ]);
+    fs::write(dir.join("history-a2.json"), history.to_string()).unwrap();
     let enc_list = read_history_in(&dir, cf, 20).unwrap();
     assert_eq!(enc_list.len(), 1);
     assert_eq!(enc_list[0].amount, "4");

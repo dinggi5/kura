@@ -9,7 +9,7 @@ type PreviewInput = { id: string; requestDigest: string } | SendIntent;
 
 export function simulationExpired(preview: SimulationPreview) {
   const age = Date.now() - preview.checkedAt * 1000;
-  return !Number.isFinite(age) || age < 0 || age >= 30_000;
+  return !Number.isFinite(age) || age < -5_000 || age >= 30_000;
 }
 
 export function useSimulation(input: PreviewInput | null, scope = "") {

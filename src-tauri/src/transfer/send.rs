@@ -25,8 +25,10 @@ struct ManualSend {
     account: u32,
     review_id: Option<String>,
     address_confirmed: Option<bool>,
+    max_fee_wei: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn send_eth(
     password: String,
@@ -36,6 +38,7 @@ pub(crate) async fn send_eth(
     account: u32,
     review_id: Option<String>,
     address_confirmed: Option<bool>,
+    max_fee_wei: Option<String>,
 ) -> Result<String, ManualSendError> {
     ManualSend {
         token: "ETH",
@@ -45,11 +48,13 @@ pub(crate) async fn send_eth(
         account,
         review_id,
         address_confirmed,
+        max_fee_wei,
     }
     .run(Zeroizing::new(password))
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn send_usdc(
     password: String,
@@ -59,6 +64,7 @@ pub(crate) async fn send_usdc(
     account: u32,
     review_id: Option<String>,
     address_confirmed: Option<bool>,
+    max_fee_wei: Option<String>,
 ) -> Result<String, ManualSendError> {
     ManualSend {
         token: "USDC",
@@ -68,6 +74,7 @@ pub(crate) async fn send_usdc(
         account,
         review_id,
         address_confirmed,
+        max_fee_wei,
     }
     .run(Zeroizing::new(password))
     .await
@@ -88,8 +95,20 @@ impl ManualSend {
             return Err("REVIEW_CHANGED".to_string().into());
         }
         let check = check_for_scope(&self.to, &scope)?;
+        let full_id = review::compute_send_review_id(
+            self.chain_id,
+            self.account,
+            self.token,
+            &crate::policy::normalize_evm_address(&self.to)?,
+            self.amount.trim(),
+            &check,
+        );
         review::verify_send_review(
-            &check.review_id,
+            if self.review_id.as_deref() == Some(&check.review_id) {
+                &check.review_id
+            } else {
+                &full_id
+            },
             &check,
             self.review_id.as_deref(),
             self.address_confirmed,
@@ -110,6 +129,7 @@ impl ManualSend {
                     &self.to,
                     &self.amount,
                     None,
+                    self.max_fee_wei.as_deref(),
                 )
                 .await?;
                 crate::trusted::after_payment(&permit, &policy, &keys, &self.to);
@@ -120,6 +140,7 @@ impl ManualSend {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn do_send(
     permit: &FinancePermit<'_>,
     policy: &VerifiedPolicy,
@@ -128,6 +149,7 @@ pub(crate) async fn do_send(
     to: &str,
     amount: &str,
     req: Option<&PaymentRequest>,
+    max_fee_wei: Option<&str>,
 ) -> Result<String, SendError> {
     let chain = active_chain();
     let to = to.trim();
@@ -148,6 +170,15 @@ pub(crate) async fn do_send(
         ),
     };
     policy.validate_payment(permit, req)?;
+    let checked = super::prepare::prepare_and_simulate(
+        policy,
+        chain,
+        intent,
+        permit.op() == FinanceOp::AutoApproval,
+        max_fee_wei,
+    )
+    .await?;
+    policy.validate_payment(permit, req)?;
     let reservation = reserve_spend(
         permit,
         &policy.owner,
@@ -160,14 +191,6 @@ pub(crate) async fn do_send(
     .await
     .inspect_err(|e| log_attempt(token, to, amt, "blocked", e))?;
     let journal = Journal::new(token, to, amt, &reservation);
-    let sent = Box::pin(broadcast(
-        permit,
-        policy,
-        signer,
-        intent.request(chain),
-        &journal,
-        req,
-    ))
-    .await;
+    let sent = Box::pin(broadcast(permit, policy, signer, checked, &journal, req)).await;
     settle_broadcast(sent, &journal, &reservation).await
 }

@@ -198,7 +198,7 @@ pub(crate) async fn serve(f: impl Fn(&Value) -> Reply + Send + Sync + 'static) -
 
 const FROM: Address = Address::repeat_byte(0x11);
 const TO: Address = Address::repeat_byte(0x22);
-const TS: u64 = 1_700_000_000;
+static BLOCK_TIME: LazyLock<u64> = LazyLock::new(now_secs);
 const ORACLE: &str = "0x420000000000000000000000000000000000000f";
 
 fn word(n: impl Into<U256>) -> Value {
@@ -206,7 +206,8 @@ fn word(n: impl Into<U256>) -> Value {
 }
 
 fn block(n: u64) -> Value {
-    json!({"number":format!("{n:#x}"), "hash":word(U256::from(n)), "timestamp":format!("{TS:#x}"),
+    let timestamp = *BLOCK_TIME;
+    json!({"number":format!("{n:#x}"), "hash":word(U256::from(n)), "timestamp":format!("{timestamp:#x}"),
         "baseFeePerGas":"0xa", "transactions":[{"type":"0x7e"}]})
 }
 
@@ -263,12 +264,9 @@ pub(crate) fn payment_rpc(
             return reply;
         }
         match req["method"].as_str().unwrap() {
-            "eth_getBlockByNumber" => {
-                let mut head = block(42);
-                head["timestamp"] = json!(format!("{:#x}", crate::store::now_secs()));
-                Reply::Ok(head)
-            }
-            "eth_sendRawTransaction" => Reply::Ok(json!(B256::repeat_byte(1))),
+            "eth_sendRawTransaction" => Reply::Ok(json!(alloy::primitives::keccak256(
+                alloy::hex::decode(req["params"][0].as_str().unwrap()).unwrap()
+            ))),
             _ => normal(req, chain),
         }
     });
@@ -299,7 +297,7 @@ fn draft() -> AuthorizationPrecheck {
         value: U256::ONE,
         nonce: B256::repeat_byte(0x42),
         valid_after: U256::ZERO,
-        valid_before: U256::from(TS + 600),
+        valid_before: U256::from(*BLOCK_TIME + 600),
     }
 }
 
@@ -310,6 +308,7 @@ async fn eth_and_usdc_project_checked_deltas_and_l1_l2_fees() {
     assert_eq!(p["status"], "ok");
     assert_eq!(p["evidence"], "rpc_simulated");
     assert_eq!(p["blockNumber"], "42");
+    assert_eq!(p["blockTimestamp"], *BLOCK_TIME);
     assert_eq!(p["gasEstimate"], "21000");
     assert_eq!(p["estimatedFeeWei"], "252017");
     assert_eq!(p["feeCeilingWei"], "462017");
@@ -535,7 +534,7 @@ async fn x402_rejects_delegation_wrong_domain_and_used_or_malformed_nonce() {
         .await;
         x402(&f.url).await.unwrap();
         assert_eq!(
-            simulate_x402_presign(&f.url, BASE_SEPOLIA, &draft(), TS)
+            simulate_x402_presign(&f.url, BASE_SEPOLIA, &draft(), *BLOCK_TIME)
                 .await
                 .unwrap_err()
                 .code,
@@ -548,16 +547,16 @@ async fn x402_rejects_delegation_wrong_domain_and_used_or_malformed_nonce() {
 async fn presign_enforces_strict_time_boundaries_and_clock_skew() {
     let f = fixture(|_| None).await;
     for (after, before, now, ok) in [
-        (TS, TS + 600, TS, false),
-        (TS + 1, TS + 600, TS, false),
-        (0, TS, TS, false),
-        (0, TS - 1, TS, false),
-        (0, TS + 59, TS, false),
-        (TS - 1, TS + 60, TS, true),
-        (0, TS + 600, TS + 60, true),
-        (0, TS + 600, TS - 60, true),
-        (0, TS + 600, TS + 61, false),
-        (0, TS + 600, TS - 61, false),
+        (*BLOCK_TIME, *BLOCK_TIME + 600, *BLOCK_TIME, false),
+        (*BLOCK_TIME + 1, *BLOCK_TIME + 600, *BLOCK_TIME, false),
+        (0, *BLOCK_TIME, *BLOCK_TIME, false),
+        (0, *BLOCK_TIME - 1, *BLOCK_TIME, false),
+        (0, *BLOCK_TIME + 59, *BLOCK_TIME, false),
+        (*BLOCK_TIME - 1, *BLOCK_TIME + 60, *BLOCK_TIME, true),
+        (0, *BLOCK_TIME + 600, *BLOCK_TIME + 60, true),
+        (0, *BLOCK_TIME + 600, *BLOCK_TIME - 60, true),
+        (0, *BLOCK_TIME + 600, *BLOCK_TIME + 61, false),
+        (0, *BLOCK_TIME + 600, *BLOCK_TIME - 61, false),
     ] {
         let draft = AuthorizationPrecheck {
             valid_after: U256::from(after),
@@ -582,7 +581,7 @@ async fn rpc_only_sees_pinned_reads_and_unsigned_proxy_calls() {
     })
     .await;
     x402(&f.url).await.unwrap();
-    simulate_x402_presign(&f.url, BASE_SEPOLIA, &draft(), TS)
+    simulate_x402_presign(&f.url, BASE_SEPOLIA, &draft(), *BLOCK_TIME)
         .await
         .unwrap();
     let requests = log.lock().unwrap();
@@ -731,7 +730,7 @@ fn verify_two_chain_fixtures_reject_malleability_and_changed_fields() {
         let to = a["to"].as_str().unwrap().parse().unwrap();
         let nonce = a["nonce"].as_str().unwrap().parse().unwrap();
         let value = U256::from(1_234_567);
-        let before = U256::from(TS + 600);
+        let before = U256::from(1_700_000_600u64);
         let sig: [u8; 65] = alloy::hex::decode_to_array(p["signature"].as_str().unwrap()).unwrap();
         let verify = |c, sender, amount, nonce, s: &[u8; 65]| {
             verify_local_x402_signature(c, sender, to, amount, U256::ZERO, before, nonce, s)
@@ -846,5 +845,22 @@ async fn invalid_rpc_fields_and_unavailable_estimates_block() {
             eth(&f.url).await.unwrap_err().status,
             SimulationStatus::Unavailable
         );
+    }
+}
+
+#[tokio::test]
+async fn stale_or_future_blocks_are_unavailable_for_both_transfers() {
+    for timestamp in [now_secs() - 121, now_secs() + 600] {
+        let server = fixture(move |r| {
+            (r["method"] == "eth_getBlockByNumber").then(|| {
+                let mut head = block(42);
+                head["timestamp"] = json!(format!("{timestamp:#x}"));
+                Reply::Ok(head)
+            })
+        })
+        .await;
+        for result in [eth(&server.url).await, usdc(&server.url).await] {
+            assert_eq!(result.unwrap_err(), SimError::unavailable("STALE_BLOCK"));
+        }
     }
 }

@@ -1,6 +1,6 @@
 // 앱 루트 — 지갑 상태에 따라 초기 설정 화면 또는 지갑 메인 화면을 렌더링한다.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { WalletStatus } from "@/lib/types";
 import { initLang, t } from "@/lib/i18n";
@@ -45,11 +45,18 @@ function ProtectedWallet({ children }: { children: React.ReactNode }) {
 function AppView() {
   const [status, setStatus] = useState<WalletStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
-  const loadStatus = useCallback(() => {
-    invoke<WalletStatus>("get_wallet_status")
-      .then(setStatus)
-      .catch((e) => setStatusError(String(e)));
+  const statusSeq = useRef(0);
+  const updateStatus = useCallback((next: WalletStatus) => {
+    statusSeq.current++;
+    setStatusError(null);
+    setStatus(next);
   }, []);
+  const loadStatus = useCallback((initial = false) => {
+    const ticket = ++statusSeq.current;
+    invoke<WalletStatus>("get_wallet_status")
+      .then((next) => { if (ticket === statusSeq.current) updateStatus(next); })
+      .catch((e) => { if (initial && ticket === statusSeq.current) setStatusError(String(e)); });
+  }, [updateStatus]);
 
   useEffect(() => {
     void initLang();
@@ -67,13 +74,11 @@ function AppView() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  useEffect(loadStatus, [loadStatus]);
+  useEffect(() => loadStatus(true), [loadStatus]);
 
   useSync(() => {
     void initLang();
-    invoke<WalletStatus>("get_wallet_status")
-      .then(setStatus)
-      .catch(() => {});
+    loadStatus(!status);
   });
 
   if (!status && !statusError) {
@@ -106,7 +111,7 @@ function AppView() {
       <SetupScreen
         status={status!}
         onDone={(address, backedUp) =>
-          setStatus({
+          updateStatus({
             state: "encrypted",
             address,
             backed_up: backedUp,
@@ -121,11 +126,8 @@ function AppView() {
   return (
     <ProtectedWallet>
       <WalletScreen
-        address={status!.address!}
-        initialBackedUp={status!.backed_up}
-        accounts={status!.accounts}
-        active={status!.active}
-        onAccountsChange={setStatus}
+        status={status!}
+        onAccountsChange={updateStatus}
       />
     </ProtectedWallet>
   );

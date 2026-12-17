@@ -50,10 +50,14 @@ pub(crate) async fn reserve_spend(
     ledger::apply_reserve(&mut file, owner, day, is_usdc, value)?;
     let json = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
     FINANCE_GATE
-        .validate_before_commit(permit, false)
+        .validate_before_commit(
+            permit,
+            permit.op() == crate::finance::FinanceOp::AutoApproval,
+        )
         .map_err(|e| e.user_message())?;
     commit_reservation(&path, &before, &json)?;
     Ok(Reservation {
+        id: crate::history::new_record_id(),
         owner: owner.clone(),
         chain_id: chain.chain_id,
         day,
@@ -76,25 +80,21 @@ fn commit_reservation(path: &PathBuf, before: &str, after: &str) -> Result<(), S
 }
 
 pub(crate) async fn refund_reservation(res: &Reservation) {
-    let _g = SPEND_LOCK.lock().await;
-    let _ = update_refund(res.chain_id, |file| {
-        ledger::apply_refund(file, &res.owner, res.day, res.is_usdc, res.amount)
-    });
+    refund_once(res, None).await;
 }
 
-pub(crate) async fn refund_once(
-    owner: &WalletOwner,
-    token: &str,
-    value: U256,
-    day: u64,
-    key: &str,
-) -> bool {
+// 확인 작업은 장부 잠금을 기다리는 동안에도 봉인 정책이 바뀔 수 있다.
+pub(crate) async fn refund_once(res: &Reservation, scan_epoch: Option<u64>) -> bool {
     let _g = SPEND_LOCK.lock().await;
-    if day != current_day() {
+    if res.day != current_day()
+        || scan_epoch.is_some_and(|epoch| {
+            FINANCE_GATE.seal_blocked() || epoch != FINANCE_GATE.policy_epoch()
+        })
+    {
         return false;
     }
-    update_refund(active_chain().chain_id, |file| {
-        ledger::apply_refund_once(file, owner, day, key, token == "USDC", value)
+    update_refund(res.chain_id, |file| {
+        ledger::apply_refund_once(file, &res.owner, res.day, &res.id, res.is_usdc, res.amount)
     })
     .unwrap_or(false)
 }

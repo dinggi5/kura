@@ -46,6 +46,7 @@ pub(crate) async fn approve_payment(
     password: String,
     review_id: Option<String>,
     address_confirmed: Option<bool>,
+    max_fee_wei: Option<String>,
 ) -> Result<PaymentResult, String> {
     let password = Zeroizing::new(password);
     let permit = FINANCE_GATE
@@ -77,11 +78,13 @@ pub(crate) async fn approve_payment(
                 Ok(pair) => pair,
                 Err(e) => return finish_approval(&permit, &req, Err(e)),
             };
-            let outcome = execute_payment(&permit, &req, &keys, &policy).await;
-            let result = finish_approval(&permit, &req, outcome)?;
+            let outcome =
+                execute_payment(&permit, &req, &keys, &policy, max_fee_wei.as_deref()).await;
+            let mut result = finish_approval(&permit, &req, outcome)?;
             if result.status == "approved" {
                 crate::trusted::after_payment(&permit, &policy, &keys, &req.to);
             }
+            result.x402 = None;
             Ok(result)
         }),
     )
@@ -110,6 +113,7 @@ pub(crate) async fn execute_payment(
     req: &PaymentRequest,
     keys: &VerifiedSigners,
     policy: &VerifiedPolicy,
+    max_fee_wei: Option<&str>,
 ) -> Result<PaymentResult, String> {
     validate_kind(req)?;
     policy.validate_payment(permit, Some(req))?;
@@ -131,6 +135,7 @@ pub(crate) async fn execute_payment(
         &req.to,
         &req.amount,
         Some(req),
+        max_fee_wei,
     )
     .await;
     result_from_send(&req.id, sent)

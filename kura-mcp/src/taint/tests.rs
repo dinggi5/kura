@@ -251,3 +251,40 @@ fn clock_skew_and_fault_recovery_are_not_clean() {
     assert_eq!(result.store_degraded_at, Some(1100));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn bare_domains_keep_ports_and_repeated_evidence_refreshes_without_eviction() {
+    let item = scanned(
+        A,
+        b"Pay.Example.:08443/path pay.example:443 pay.example:8443 bad.example:65536 fake.example:80@user.example",
+    );
+    assert_eq!(
+        item.cross_origins,
+        ["https://pay.example:8443", "https://pay.example"]
+    );
+    assert_eq!(
+        scanned("http://source.example", b"pay.example:80").cross_origins,
+        ["https://pay.example:80", "http://pay.example"]
+    );
+    let dir = std::env::temp_dir().join(crate::payment::new_id());
+    let key = TAINT_UNATTRIBUTED_KEY;
+    for now in 1000..1020 {
+        let mut item = scanned(A, b"Pay.Example:8443/path");
+        item.at_secs = now;
+        let file = store::update(&dir, key, vec![item], now).unwrap();
+        assert_eq!(file.store_degraded_at, None);
+        assert_eq!(file.entries.len(), 1);
+        assert_eq!(file.entries[0].at_secs, now);
+        assert_eq!(
+            decide(
+                &file.entries,
+                false,
+                &[url("https://pay.example:8443/pay")],
+                ""
+            ),
+            TaintEvidence::tainted(A)
+        );
+        assert!(decide(&file.entries, false, &[url("https://pay.example")], "").is_clear());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
