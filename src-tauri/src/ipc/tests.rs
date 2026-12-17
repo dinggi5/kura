@@ -3,7 +3,7 @@
 use super::approval::{
     admit_approval, approval_in_flight, dead_window_result, settled_attempt_result, ApprovalGuard,
 };
-use super::commands::{approve_kind, McpAlive};
+use super::commands::{validate_kind, McpAlive};
 use super::delivery::write_attempt;
 use super::watchdog::{
     set_aside_if_stale_unreadable, should_clear_request, supported_kinds, watch_tick, Heartbeat,
@@ -132,9 +132,11 @@ fn heartbeat_advertises_every_kind_we_handle() {
         ts: 1,
         ui_ok: true,
         kinds: supported_kinds(),
+        capabilities: vec![crate::policy::CAPABILITY_TAINT_V1.into()],
     })
     .unwrap();
     assert!(json.contains("\"x402\""), "{json}");
+    assert!(json.contains(r#""capabilities":["taint-v1"]"#));
     assert!(!json.contains("x402-direct"), "{json}");
 }
 
@@ -249,17 +251,12 @@ fn dead_window_keeps_settled_and_sending_payments() {
 }
 
 // 지원하지 않는 결제 방식은 송금으로 폴백하지 않고 즉시 거절한다.
-#[tokio::test]
-async fn unknown_kind_is_rejected() {
-    let gate = crate::finance::FinanceGate::new();
-    let permit = gate.try_enter(crate::finance::FinanceOp::ManualApproval).unwrap();
+#[test]
+fn unknown_kind_is_rejected() {
     for kind in ["x402-direct", "unknown-future-kind"] {
         let mut req = req_created(now_secs());
         req.kind = kind.into();
-        let err = approve_kind(&permit, &req, String::new())
-            .await
-            .err()
-            .expect("알 수 없는 kind 가 통과했다");
+        let err = validate_kind(&req).expect_err("알 수 없는 kind 가 통과했다");
         assert!(err.contains(kind), "{err}");
     }
 }
@@ -337,28 +334,18 @@ fn approval_guard_marks_in_flight() {
 // 진행 중 승인이 있거나 요청이 사라진 경우 중복 진입을 거절한다.
 #[test]
 fn admit_approval_refuses_overlap() {
-    assert!(
-        admit_approval(Some("A"), "A", false).is_ok(),
-        "대기 중이고 아무도 처리 안 함"
-    );
-    let same = admit_approval(Some("A"), "A", true).unwrap_err();
-    assert!(
-        same.contains("처리하는 중") || same.contains("still being processed"),
-        "{same}"
-    );
-    let other = admit_approval(Some("B"), "B", true).unwrap_err();
-    assert_eq!(other, same, "다른 요청이어도 진행 중이면 같은 이유로 거절");
-    let gone = admit_approval(None, "A", false).unwrap_err();
-    assert!(
-        gone.contains("취소됐거나") || gone.contains("cancelled"),
-        "{gone}"
-    );
-    let swapped = admit_approval(Some("B"), "A", false).unwrap_err();
-    assert_eq!(
-        swapped, gone,
-        "남의 요청이 대기 중이면 내 요청은 이미 없는 것"
-    );
-    assert_eq!(admit_approval(None, "A", true).unwrap_err(), gone);
+    let a = req_created(now_secs());
+    let mut b = a.clone();
+    b.amount = "2".into();
+    assert!(admit_approval(Some(&a), &a, false).is_ok());
+    let same = admit_approval(Some(&a), &a, true).unwrap_err();
+    assert!(same.contains("처리하는 중") || same.contains("still being processed"));
+    assert_eq!(admit_approval(Some(&b), &b, true).unwrap_err(), same);
+    for pending in [None, Some(&b)] {
+        assert_eq!(admit_approval(pending, &a, false).unwrap_err(), "REVIEW_CHANGED");
+    }
+    let expired = req_created(now_secs() - APPROVAL_WINDOW_SECS);
+    assert_eq!(admit_approval(Some(&expired), &expired, false).unwrap_err(), "REVIEW_CHANGED");
 }
 
 // 고아 요청 파일 삭제는 만료됐고 진행 중 승인이 없을 때만 수행한다(미래 시각은 삭제 제외).
@@ -786,6 +773,7 @@ fn lockless_withdrawal_during_sending_restores_previous_attempt() {
         ),
         ("13", Some(rec("13", crate::policy::ATTEMPT_HANDED, "", ""))),
         ("14", None),
+        ("15", None),
     ] {
         let mut req = req_created(now_secs());
         req.id = id.into();
@@ -801,6 +789,11 @@ fn lockless_withdrawal_during_sending_restores_previous_attempt() {
             assert_eq!(record.state, crate::policy::ATTEMPT_SENDING);
             match id {
                 "13" => put_request("99"),
+                "15" => {
+                    let mut changed = req.clone();
+                    changed.amount = "2".into();
+                    write_json(path.clone(), &changed).unwrap();
+                }
                 "14" => fs::File::options()
                     .write(true)
                     .open(&path)

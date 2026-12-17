@@ -35,6 +35,7 @@ pub(crate) enum GateError {
     Exiting,
     AppLockMissing,
     EmergencyLocked,
+    SealBlocked,
     SessionInvalidated,
     WalletChanged,
     Poisoned,
@@ -49,6 +50,7 @@ impl GateError {
             Exiting => ts!("Kura를 종료하고 있어요.", "Kura is closing."),
             AppLockMissing => ts!("지갑 폴더 잠금에 실패했어요.", "Wallet folder lock failed."),
             EmergencyLocked => ts!("긴급 잠금 상태예요.", "Emergency lock is on."),
+            SealBlocked => "SEAL_BLOCKED",
             SessionInvalidated => ts!("세션이 만료됐어요.", "Your session has expired."),
             WalletChanged => ts!("지갑이 바뀌었어요.", "The wallet has changed."),
             Poisoned => ts!("Kura를 다시 시작해 주세요.", "Please restart Kura."),
@@ -62,7 +64,9 @@ struct GateState {
     next_id: u64,
     wallet_epoch: u64,
     session_epoch: u64,
+    policy_epoch: u64,
     emergency_locked: bool,
+    seal_blocked: bool,
 }
 
 pub(crate) struct FinanceGate {
@@ -79,6 +83,7 @@ pub(crate) struct FinancePermit<'a> {
     op: FinanceOp,
     wallet_epoch: u64,
     session_epoch: u64,
+    policy_epoch: u64,
     armed: bool,
 }
 
@@ -125,6 +130,8 @@ impl FinanceGate {
                 wallet_epoch: 0,
                 session_epoch: 0,
                 emergency_locked: false,
+                policy_epoch: 0,
+                seal_blocked: false,
             }),
             #[cfg(test)]
             app_lock_ok: true,
@@ -166,6 +173,9 @@ impl FinanceGate {
         if state.emergency_locked && op.requires_unlocked() {
             return Err(GateError::EmergencyLocked);
         }
+        if state.seal_blocked && op == AutoApproval {
+            return Err(GateError::SealBlocked);
+        }
         let id = state.next_id;
         state.next_id = id.wrapping_add(1);
         state.phase = Running { op, id };
@@ -175,6 +185,7 @@ impl FinanceGate {
             op,
             wallet_epoch: state.wallet_epoch,
             session_epoch: state.session_epoch,
+            policy_epoch: state.policy_epoch,
             armed: true,
         })
     }
@@ -213,6 +224,23 @@ impl FinanceGate {
     }
     pub(crate) fn is_restarting(&self) -> bool {
         self.phase() == Ok(Restarting)
+    }
+
+    pub(crate) fn policy_epoch(&self) -> u64 {
+        self.state_for_update().policy_epoch
+    }
+
+    pub(crate) fn seal_blocked(&self) -> bool {
+        self.checked().map_or(true, |s| s.seal_blocked)
+    }
+
+    pub(crate) fn set_seal_blocked(&self, blocked: bool) {
+        let mut state = self.state_for_update();
+        state.seal_blocked = blocked;
+        state.policy_epoch = state.policy_epoch.wrapping_add(1);
+        if blocked {
+            state.session_epoch = state.session_epoch.wrapping_add(1);
+        }
     }
 
     pub(crate) fn set_emergency_locked(&self, locked: bool) -> u64 {
@@ -255,6 +283,9 @@ impl FinanceGate {
 
     pub(crate) fn validate_session(&self, expected_session_epoch: u64) -> Result<(), GateError> {
         let state = self.checked()?;
+        if state.seal_blocked {
+            return Err(GateError::SealBlocked);
+        }
         if state.emergency_locked {
             return Err(GateError::EmergencyLocked);
         }
@@ -275,6 +306,9 @@ impl FinanceGate {
         }
         if state.emergency_locked && permit.op.requires_unlocked() {
             return Err(GateError::EmergencyLocked);
+        }
+        if state.seal_blocked || state.policy_epoch != permit.policy_epoch {
+            return Err(GateError::SealBlocked);
         }
         if state.wallet_epoch != permit.wallet_epoch() {
             return Err(GateError::WalletChanged);

@@ -12,22 +12,81 @@ use crate::{
 };
 use std::sync::OnceLock;
 
-type ChangeHook = Box<dyn Fn(bool) + Send + Sync>;
+pub(crate) enum Change {
+    Quarantine,
+    Resealed,
+    Authenticated,
+}
+
+type ChangeHook = Box<dyn Fn(Change) + Send + Sync>;
 static HOOK: OnceLock<ChangeHook> = OnceLock::new();
 
 /// 앱 초기화에서 격리 상태와 seal-changed 이벤트를 연결한다. 콜백은 파일 잠금에 재진입하지 않는다.
-#[allow(dead_code)]
-pub(crate) fn on_change(hook: impl Fn(bool) + Send + Sync + 'static) -> Result<(), String> {
+pub(crate) fn on_change(hook: impl Fn(Change) + Send + Sync + 'static) -> Result<(), String> {
     HOOK.set(Box::new(hook)).map_err(|_| invalid())
 }
 
-pub(super) fn notify(blocked: bool) {
+pub(crate) const BLOCKED: &str = "SEAL_BLOCKED";
+
+pub(crate) fn apply_change(change: Change) {
+    let blocked = match change {
+        Change::Quarantine => true,
+        Change::Resealed => false,
+        // 첫 비밀번호 검증은 정책 자체를 바꾸지 않는다.
+        Change::Authenticated => return,
+    };
+    #[cfg(test)]
+    crate::store::test_dir::BLOCKED.set(blocked);
+    crate::finance::FINANCE_GATE.set_seal_blocked(blocked);
     if blocked {
         crate::session::clear();
     }
+}
+
+pub(super) fn notify(blocked: bool) {
+    dispatch(if blocked {
+        Change::Quarantine
+    } else {
+        Change::Resealed
+    });
+}
+
+fn dispatch(change: Change) {
     if let Some(hook) = HOOK.get() {
-        hook(blocked);
+        hook(change);
+    } else {
+        apply_change(change);
     }
+}
+
+// 잠긴 지갑도 공개 서명과 디스크가 일치해야 비밀번호를 받을 수 있다.
+pub(crate) fn managed_guard() -> Result<storage::SealWriteGuard, String> {
+    let guard = storage::guard();
+    if crate::settings::wallet_exists() {
+        read_checked(false)?;
+    }
+    Ok(guard)
+}
+
+pub(crate) fn checked_settings() -> Result<crate::settings::Settings, String> {
+    let _guard = storage::guard();
+    read_checked(false)
+}
+
+pub(crate) fn session_settings() -> Result<crate::settings::Settings, String> {
+    let _guard = storage::guard();
+    read_checked(true)
+}
+
+fn read_checked(require_authenticated: bool) -> Result<crate::settings::Settings, String> {
+    let view = Review::read().map_err(|_| BLOCKED)?;
+    if (require_authenticated && view.check.state != SealState::Ok)
+        || !matches!(view.check.state, SealState::Ok | SealState::Unverified)
+        || crate::finance::FINANCE_GATE.seal_blocked()
+    {
+        return Err(BLOCKED.into());
+    }
+    Ok(view.current.ok_or(BLOCKED)?.settings)
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -43,6 +102,8 @@ pub(crate) struct VerifiedPolicy {
     pub rpc_url: String,
     pub auto_lock_secs: u64,
     pub auto_trusted_only: bool,
+    pub notify_auto: bool,
+    pub notify_hide_amount: bool,
     fingerprint: [u8; 32],
     payment_address: [u8; 20],
 }
@@ -64,13 +125,56 @@ impl VerifiedPolicy {
             if !matches!(view.check.state, SealState::Ok | SealState::Unverified) {
                 return Err(invalid());
             }
+            let first = view.check.state == SealState::Unverified;
             storage::authenticate(record, keys.fingerprint, false)?;
-            Self::from_view(view, keys.account, keys.payment.address().into_array())
+            let policy = Self::from_view(view, keys.account, keys.payment.address().into_array())?;
+            if first {
+                dispatch(Change::Authenticated);
+            }
+            Ok(policy)
         })();
         if result.is_err() {
             storage::block(&keys.owner, id, SealState::Invalid);
         }
         result
+    }
+
+    pub(crate) fn block_after_write_failure(&self) {
+        let _guard = storage::guard();
+        if !crate::finance::FINANCE_GATE.seal_blocked() {
+            storage::block(&self.owner, self.wallet_id, SealState::WriteFailed);
+        }
+    }
+
+    pub(crate) fn for_payment(keys: &VerifiedSigners) -> Result<Self, String> {
+        let policy = Self::verify(keys).map_err(|_| BLOCKED)?;
+        if policy.chain_id != crate::chain::active_chain().chain_id
+            || policy.account != crate::wallet::active_account_index()
+            || crate::finance::FINANCE_GATE.seal_blocked()
+        {
+            return Err(BLOCKED.into());
+        }
+        Ok(policy)
+    }
+
+    pub(crate) fn validate_payment(
+        &self,
+        permit: &crate::finance::FinancePermit<'_>,
+        req: Option<&crate::ipc::PaymentRequest>,
+    ) -> Result<(), String> {
+        self.revalidate().map_err(|_| BLOCKED)?;
+        if let Some(req) = req {
+            crate::ipc::ensure_current(req)?;
+        }
+        if crate::lock::is_locked() {
+            return Err(crate::finance::GateError::EmergencyLocked.user_message());
+        }
+        crate::finance::FINANCE_GATE
+            .validate_before_commit(
+                permit,
+                permit.op() == crate::finance::FinanceOp::AutoApproval,
+            )
+            .map_err(|e| e.user_message())
     }
 
     fn from_view(view: Review, account: u32, payment_address: [u8; 20]) -> Result<Self, String> {
@@ -108,13 +212,14 @@ impl VerifiedPolicy {
                 .map_err(|_| invalid())?
                 .saturating_mul(60),
             auto_trusted_only: s.auto_trusted_only,
+            notify_auto: s.notify_auto,
+            notify_hide_amount: s.notify_hide_amount,
             fingerprint: view.wallet.fingerprint(),
             payment_address,
         })
     }
 
     /// 한도 예약·제출·서명 공개 직전에 같은 정책을 확인한다.
-    #[allow(dead_code)]
     pub(crate) fn revalidate(&self) -> Result<(), String> {
         let _guard = storage::guard();
         let current = Review::read().and_then(|view| {

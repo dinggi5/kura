@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  AgentStatus, Balances, HistoryEntry, PaymentRequest, SessionStatus, Settings, SpendView,
+  AgentStatus, Balances, HistoryEntry, SessionStatus, Settings, SpendView,
 } from "@/lib/types";
 import { chainFromId } from "@/lib/chain";
 import { useUpdate } from "@/lib/useUpdate";
-import { isWindow } from "@/lib/win";
+import { usePendingPayment } from "./usePendingPayment";
+import { useSealContext } from "./useSeal";
 import { notifySync, useSync } from "@/lib/sync";
 import { useLockToggle } from "./useLockToggle";
 
@@ -41,7 +42,7 @@ export function useWalletState({
   const [history, setHistory] = useState<HistoryEntry[] | null>(null);
   // 설정 화면을 여닫아도 업데이트 확인 결과·다운로드 진행을 유지하도록 상위에서 훅을 보관한다.
   const update = useUpdate();
-  const [pending, setPending] = useState<PaymentRequest | null>(null);
+  const seal = useSealContext();
   const [agent, setAgent] = useState<AgentStatus>({ connected: false, client: "" });
   const [ready, setReady] = useState<boolean | null>(null);
   const loadReady = useCallback(() => {
@@ -60,10 +61,6 @@ export function useWalletState({
     remaining_secs: 0,
     auto_limit: "0",
   });
-  // 요청별 자율 승인 1회 시도 가드(중복 시도 및 모달 깜빡임 방지).
-  const autoTried = useRef<Set<string>>(new Set());
-  const autoBusy = useRef<string | null>(null);
-
   const chain = chainFromId(settings?.chain_id);
 
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -269,16 +266,24 @@ export function useWalletState({
     };
   }, [loadHistory, loadLimits]);
 
-  // 1초 폴링: AI 연결 상태·세션 상태·x402 정산 반영·결제 요청(자율 승인 우선 시도 후 수동 모달).
+  const onPaid = useCallback(() => {
+    void refreshBalances();
+    loadLimits();
+    loadHistory();
+    notifySync();
+  }, [refreshBalances, loadLimits, loadHistory]);
+  const payment = usePendingPayment(onPaid);
+
+  // 1초 폴링: AI 연결 상태·세션 상태·x402 정산 반영.
   useEffect(() => {
     let active = true;
-    const tick = async () => {
+    const tick = () => {
       invoke<AgentStatus>("get_agent_status")
         .then((s) => {
           if (active) setAgent((prev) => (prev.connected === s.connected && prev.client === s.client ? prev : s));
         })
         .catch(() => {});
-      invoke<SessionStatus>("session_status")
+      if (!seal.blocked) invoke<SessionStatus>("session_status")
         .then((s) => {
           if (active)
             setSession((prev) =>
@@ -298,66 +303,18 @@ export function useWalletState({
           }
         })
         .catch(() => {});
-
-      let r: PaymentRequest | null = null;
-      try {
-        r = await invoke<PaymentRequest | null>("get_pending_request");
-      } catch {
-        return;
-      }
-      if (!active) return;
-      if (!r) {
-        if (autoBusy.current === null) setPending(null);
-        return;
-      }
-      // 큰 창에서는 승인 모달을 띄우지 않고 팝오버 이동 배너만 표시한다.
-      if (isWindow) {
-        const req = r;
-        setPending((prev) => (prev?.id === req.id ? prev : req));
-        return;
-      }
-      if (autoBusy.current === r.id) return;
-      if (autoTried.current.has(r.id)) {
-        const req = r;
-        setPending((prev) => (prev?.id === req.id ? prev : req));
-        return;
-      }
-      autoTried.current.add(r.id);
-      autoBusy.current = r.id;
-      const req = r;
-      try {
-        await invoke("auto_approve_payment", { id: req.id });
-        if (active) {
-          setPending(null);
-          void refreshBalances();
-          loadLimits();
-          loadHistory();
-          notifySync();
-        }
-      } catch {
-        // 자율 승인은 요청 ID당 1회만 시도해 실패 시 항상 수동 승인으로 폴백한다.
-        if (active) setPending(req);
-      } finally {
-        autoBusy.current = null;
-      }
     };
-    void tick();
-    const h = setInterval(() => void tick(), 1000);
+    tick();
+    const h = setInterval(tick, 1000);
     return () => {
       active = false;
       clearInterval(h);
     };
-  }, [refreshBalances, loadLimits, loadHistory]);
+  }, [refreshBalances, loadHistory, seal.blocked]);
 
-  // macOS 14+ 포커스 제한을 우회하기 위해 승인 대기 중 창을 최상위 고정한다.
-  const pendingId = pending?.id;
   useEffect(() => {
-    if (!pendingId || isWindow) return;
-    invoke("raise_main_window").catch(() => {});
-    return () => {
-      invoke("release_main_window").catch(() => {});
-    };
-  }, [pendingId]);
+    if (seal.blocked) setSession({ unlocked: false, remaining_secs: 0, auto_limit: "0" });
+  }, [seal.blocked]);
 
   const unlockSession = useCallback(async (password: string) => {
     await invoke("unlock_session", { password });
@@ -380,7 +337,8 @@ export function useWalletState({
     settings, reloadSettings, reloadLimitsMeta, settingsBroken, spend, loadLimits,
     ...lock,
     history, historyError, historyLimit, loadHistory, retryHistory, setHistoryPage,
-    update, pending, setPending, agent, ready, loadReady,
-    session, unlockSession, lockSession, chain,
+    update, ...payment, onPaid, agent, ready, loadReady,
+    session: seal.blocked ? { unlocked: false, remaining_secs: 0, auto_limit: "0" } : session,
+    unlockSession, lockSession, chain,
   };
 }

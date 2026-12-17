@@ -6,12 +6,12 @@ use super::{
     prepare::{self, Intent},
 };
 use crate::chain::active_chain;
-use crate::finance::{FinancePermit, FINANCE_GATE};
+use crate::finance::FinancePermit;
 use crate::history::log_attempt;
 use crate::i18n::{tf, ts};
 use crate::limits::{ledger::Reservation, refund_reservation};
-use crate::lock::is_locked;
-use crate::settings::{effective_rpc, redact_urls};
+use crate::seal::gate::VerifiedPolicy;
+use crate::settings::redact_urls;
 use crate::simulate::{transfer::checked_transfer, SimError};
 #[cfg(not(test))]
 use alloy::providers::Provider;
@@ -59,82 +59,18 @@ impl std::fmt::Display for SendError {
     }
 }
 
-/// raw tx 제출 오류 분류.
-#[derive(Debug, PartialEq)]
-pub(super) enum SendFault {
-    /// 노드가 명시적으로 거절했거나 전송 전 로컬에서 실패(미전송 확정).
-    Rejected,
-    /// 노드가 이미 동일 tx 를 보유 중(전송 성공과 동등).
-    AlreadyKnown,
-    /// 노드 도달·처리 여부를 알 수 없음(연결 끊김·5xx·중계 타임아웃 등).
-    Unknown,
-}
-
-/// 전송 오류를 `Rejected` / `AlreadyKnown` / `Unknown` 으로 분류한다.
-/// 노드의 명시적 거절과 요청 처리 전 4xx 만 `Rejected` 로 보고, 게이트웨이 5xx·중계 타임아웃·
-/// 전송 계층 오류는 보수적으로 `Unknown` 으로 분류한다.
-pub(super) fn classify_send_error(e: &alloy::providers::transport::TransportError) -> SendFault {
-    use alloy::providers::transport::{RpcError, TransportErrorKind};
-    match e {
-        RpcError::ErrorResp(p) => {
-            let m = p.message.to_lowercase();
-            // geth/reth/erigon "already known", nethermind "AlreadyKnown", besu "Known transaction".
-            if m.contains("already known") || m.contains("alreadyknown") || known_tx_word(&m) {
-                SendFault::AlreadyKnown
-            } else if p.code == -32603 || ambiguous_error_text(&m) {
-                // 중계 게이트웨이의 내부 오류(-32603)·타임아웃은 하위 노드에 tx 가 전달된 뒤일 수 있다.
-                SendFault::Unknown
-            } else {
-                SendFault::Rejected
-            }
-        }
-        RpcError::SerError(_) | RpcError::LocalUsageError(_) | RpcError::UnsupportedFeature(_) => {
-            SendFault::Rejected
-        }
-        // 408(Request Timeout)·499(Client Closed)는 하위 노드 도달 여부를 알 수 없어 Unknown 처리.
-        RpcError::Transport(TransportErrorKind::HttpError(h))
-            if (400..500).contains(&h.status) && h.status != 408 && h.status != 499 =>
-        {
-            SendFault::Rejected
-        }
-        _ => SendFault::Unknown,
-    }
-}
-
-/// "known transaction" 을 단어 경계로 매칭한다("unknown transaction" 오탐 방지).
-fn known_tx_word(m: &str) -> bool {
-    m.match_indices("known transaction").any(|(i, _)| {
-        !m[..i]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric())
-    })
-}
-
-/// 중계 타임아웃·내부 오류 등 전송 여부를 알 수 없는 에러 문구인지 검사한다.
-fn ambiguous_error_text(m: &str) -> bool {
-    [
-        "timeout",
-        "timed out",
-        "internal error",
-        "internal server",
-        "upstream",
-        "unavailable",
-        "gateway",
-    ]
-    .iter()
-    .any(|k| m.contains(k))
-}
+use super::fault::{classify_send_error, SendFault};
 
 /// 트랜잭션을 채워 서명하고 제출한다. 한도 환불과 내역 마무리는 호출자가 담당한다.
 pub(crate) async fn broadcast(
     permit: &FinancePermit<'_>,
-    require_session: bool,
+    policy: &VerifiedPolicy,
     signer: &PrivateKeySigner,
     tx: TransactionRequest,
     journal: &Journal<'_>,
+    req: Option<&crate::ipc::PaymentRequest>,
 ) -> Result<String, SendError> {
-    if journal.reservation.is_some() {
+    {
         let chain = active_chain();
         let approved = Intent::parse(
             chain,
@@ -147,15 +83,14 @@ pub(crate) async fn broadcast(
             return Err(SimError::INVALID_TX.into());
         }
     }
-    let blocked = || {
-        is_locked()
-            || FINANCE_GATE
-                .validate_before_commit(permit, require_session)
-                .is_err()
-    };
-    broadcast_via(&effective_rpc(), signer, tx, &journal.token, blocked, |h| {
-        journal.signed(&signer.address().to_string(), h)
-    })
+    broadcast_via(
+        &policy.rpc_url,
+        signer,
+        tx,
+        &journal.token,
+        || policy.validate_payment(permit, req),
+        |h| journal.signed(&signer.address().to_string(), h),
+    )
     .await
 }
 
@@ -166,7 +101,7 @@ pub(crate) struct Journal<'a> {
     pub(crate) token: String,
     to: String,
     amt: String,
-    reservation: Option<&'a Reservation>,
+    reservation: &'a Reservation,
     id: std::sync::Mutex<Option<String>>,
 }
 
@@ -176,27 +111,14 @@ impl<'a> Journal<'a> {
             token: token.into(),
             to: to.into(),
             amt: amt.into(),
-            reservation: Some(reservation),
-            id: std::sync::Mutex::new(None),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn unrecorded(token: &str) -> Self {
-        Journal {
-            token: token.into(),
-            to: String::new(),
-            amt: String::new(),
-            reservation: None,
+            reservation,
             id: std::sync::Mutex::new(None),
         }
     }
 
     /// 제출 전 선기록을 수행한다. false 를 반환하면 호출자는 제출을 중단해야 한다.
     fn signed(&self, from: &str, hash: &str) -> bool {
-        let Some(reservation) = self.reservation else {
-            return true;
-        };
+        let reservation = self.reservation;
         // 디스크 동기화 실패(InPlace)여도 파일에 기록된 id 를 보관해 `finish("failed")` 로 정리한다.
         let (id, ok) = match crate::history::log_pending(
             from,
@@ -214,9 +136,6 @@ impl<'a> Journal<'a> {
     }
 
     fn finish(&self, status: &str, detail: &str) {
-        if self.reservation.is_none() {
-            return;
-        }
         let id = self.id.lock().unwrap_or_else(|e| e.into_inner()).take();
         match id {
             Some(id) => crate::history::finish_pending(
@@ -232,33 +151,20 @@ impl<'a> Journal<'a> {
     }
 }
 
-/// 제출 직전 긴급 잠금 감지 시 반환하는 오류.
-fn locked_before_submit() -> SendError {
-    SendError::Failed(
-        ts!(
-            "잠금 또는 세션 변경으로 송금을 중단했어요. 아무것도 보내지 않았습니다.",
-            "The lock or session changed before submission. Nothing was sent."
-        )
-        .into(),
-    )
-}
-
 /// `broadcast` 내부 구현(테스트에서 가짜 RPC 와 잠금 검사 함수를 주입하기 위해 분리).
-/// 채우기 완료 뒤와 재제출 직전에 `locked` 를 다시 확인해 진행 중 켠 긴급 잠금을 반영한다.
+/// 채우기 완료 뒤와 재제출 직전에 `validate` 를 다시 확인해 진행 중 켠 긴급 잠금을 반영한다.
 pub(super) async fn broadcast_via(
     rpc: &str,
     signer: &PrivateKeySigner,
     tx: TransactionRequest,
     token: &str,
-    locked: impl Fn() -> bool,
+    validate: impl Fn() -> Result<(), String>,
     on_signed: impl FnOnce(&str) -> bool,
 ) -> Result<String, SendError> {
     let chain = active_chain();
     let intent = Intent::read(chain, signer.address(), token, tx)?;
     let checked = Box::pin(checked_transfer(rpc, chain, intent, None)).await?;
-    if locked() {
-        return Err(locked_before_submit());
-    }
+    validate()?;
     let (provider, envelope, raw) = prepare::sign(signer, checked).await?;
     let hash = envelope.tx_hash().to_string();
     let humanize =
@@ -274,9 +180,7 @@ pub(super) async fn broadcast_via(
         ));
     }
     // 선기록 대기 중 켜진 긴급 잠금을 한 번 더 확인한다.
-    if locked() {
-        return Err(locked_before_submit());
-    }
+    validate()?;
 
     // 2. 제출.
     let why = match tokio::time::timeout(SEND_WAIT, provider.send_raw_transaction(&raw)).await {
@@ -299,7 +203,7 @@ pub(super) async fn broadcast_via(
         return Ok(hash);
     }
     // 재제출 직전 긴급 잠금 확인(첫 제출 도달 여부는 불명이므로 Unknown 반환).
-    if locked() {
+    if validate().is_err() {
         return Err(SendError::Unknown {
             msg: unknown_send_message(&hash, &why),
             hash,

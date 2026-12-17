@@ -12,7 +12,9 @@ pub(crate) mod risk;
 mod tests;
 mod watchdog;
 
-pub(crate) use approval::{begin_approval, finish_approval, result_from_send};
+#[cfg(test)]
+pub(crate) use approval::result_from_send;
+pub(crate) use approval::{begin_approval, finish_approval};
 pub(crate) use commands::*;
 pub(crate) use watchdog::spawn_watchdog;
 
@@ -71,7 +73,7 @@ pub(crate) struct PaymentRequest {
 /// MCP 가 온체인 ERC-8004 레지스트리에서 대조한 사실(`kura-mcp` 의 `erc8004::AgentTrust` 와 JSON 계약 공유).
 /// `wallet_check` = match | differs | unset | unknown, `domain_check` = match | differs | unknown.
 /// 무허가 레지스트리이므로 안전 판정이 아닌 일치·불일치·미확인 사실만 전달한다.
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub(crate) struct AgentTrust {
     pub(crate) agent_id: u64,
     pub(crate) chain_id: u64,
@@ -178,6 +180,7 @@ fn read_locked(slot: &PaymentSlot) -> Option<PaymentRequest> {
         .filter(|r| !r.id.is_empty())
 }
 
+#[cfg(test)]
 pub(crate) fn read_request() -> Option<PaymentRequest> {
     read_locked(&acquire_slot().ok()?)
 }
@@ -205,6 +208,24 @@ fn secs_left(req: &PaymentRequest, now: u64) -> u64 {
 /// 현재 유효한 대기 결제 요청을 반환한다. 팝오버 고정(tray)과 승인 모달이 같은 단일 기준을 쓴다.
 pub(crate) fn live_request() -> Option<PaymentRequest> {
     live_locked(&acquire_slot().ok()?)
+}
+
+pub(crate) fn pending_for_approval(id: &str) -> Result<PaymentRequest, String> {
+    let req = live_request()
+        .filter(|r| r.id == id && secs_left(r, now_secs()) > 0)
+        .ok_or("REVIEW_CHANGED")?;
+    ensure_request_chain(&req)
+        .and_then(|_| ensure_request_account(&req))
+        .map_err(|_| "REVIEW_CHANGED")?;
+    Ok(req)
+}
+
+pub(crate) fn ensure_current(req: &PaymentRequest) -> Result<(), String> {
+    let current = pending_for_approval(&req.id)?;
+    if !review::same_pending(req, &current) {
+        return Err("REVIEW_CHANGED".into());
+    }
+    Ok(())
 }
 
 fn live_locked(slot: &PaymentSlot) -> Option<PaymentRequest> {

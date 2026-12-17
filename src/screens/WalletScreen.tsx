@@ -1,6 +1,6 @@
 // 지갑 메인 화면 — 잔액·받기·보내기 카드, 큰 창 64px 아이콘 레일 및 하위 화면 전환, 승인 모달·투어 오버레이.
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { ArrowDownLeft, ArrowUpRight, X } from "lucide-react";
 import type { Account, WalletStatus } from "@/lib/types";
@@ -26,6 +26,9 @@ import { HISTORY_PAGE, useWalletState } from "@/screens/wallet/useWalletState";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 import { notifySync } from "@/lib/sync";
+import { paymentKey } from "@/lib/payment";
+import { SealBanner } from "@/components/SealDialogs";
+import { useSealContext } from "./wallet/useSeal";
 
 type Mode = "balance" | "receive" | "send";
 
@@ -103,8 +106,13 @@ export function WalletScreen({
   const account: Account =
     accounts.find((a) => a.index === active) ?? { index: active, address, label: "" };
 
-  const approvalOpen = Boolean(state.pending && !isWindow);
-  const anyModalOpen = showTour || showAccounts || showUnlock || approvalOpen;
+  const seal = useSealContext();
+  const blocked = !seal.check || seal.blocked;
+  useEffect(() => {
+    if (blocked) setShowUnlock(false);
+  }, [blocked]);
+  const approvalOpen = Boolean(state.pending && !isWindow && !blocked && !seal.dialogOpen);
+  const anyModalOpen = showTour || showAccounts || (showUnlock && !blocked) || approvalOpen;
 
   // 모든 하위 화면 위로 모달·투어 오버레이를 공통 배치하고, 열려 있는 동안 배경·하위 모달 포커스를 차단한다.
   const withModal = (node: React.ReactNode) => (
@@ -112,7 +120,7 @@ export function WalletScreen({
       <div inert={anyModalOpen ? true : undefined}>{node}</div>
       <div inert={approvalOpen ? true : undefined}>
         <AnimatePresence>
-          {showUnlock && (
+          {showUnlock && !blocked && (
             <UnlockSessionModal
               autoLimit={state.session.auto_limit}
               onUnlock={state.unlockSession}
@@ -146,24 +154,22 @@ export function WalletScreen({
           )}
         </AnimatePresence>
       </div>
-      <AnimatePresence>
-        {approvalOpen && state.pending && (
-          <PaymentApprovalModal
-            key={state.pending.id}
-            request={state.pending}
-            locked={state.locked}
-            balances={state.balances}
-            accounts={accounts}
-            onResolved={() => {
-              state.setPending(null);
-              void state.refreshBalances();
-              state.loadLimits();
-              state.loadHistory();
-              notifySync();
-            }}
-          />
-        )}
-      </AnimatePresence>
+      {approvalOpen && state.pending && (
+        <PaymentApprovalModal
+          key={JSON.stringify([paymentKey(state.pending), active, address, state.chain.id])}
+          reviewChanged={state.reviewChanged}
+          simulationBlocked={state.simulationBlocked}
+          onSealBlocked={seal.block}
+          request={state.pending}
+          locked={state.locked}
+          balances={state.balances}
+          accounts={accounts}
+          onResolved={() => {
+            state.clearPending();
+            state.onPaid();
+          }}
+        />
+      )}
     </ChainProvider>
   );
 
@@ -262,7 +268,7 @@ export function WalletScreen({
       backedUp={state.backedUp}
       agent={state.agent}
       ready={state.ready}
-      pending={state.pending}
+      pending={blocked ? null : state.pending}
       session={state.session}
       settings={state.settings}
       settingsBroken={state.settingsBroken}
@@ -306,14 +312,14 @@ export function WalletScreen({
             settings={state.settings}
             spend={state.spend}
             account={active}
+            address={address}
+            locked={state.locked || blocked}
+            onSealBlocked={seal.block}
             onBusy={onSendBusy}
             onClose={closeSend}
             onSent={() => {
               setMode("balance");
-              void state.refreshBalances();
-              state.loadLimits();
-              state.loadHistory();
-              notifySync();
+              state.onPaid();
             }}
           />
         )}
@@ -335,7 +341,7 @@ export function WalletScreen({
         label={t("보내기", "Send")}
         onClick={() => setMode(mode === "send" ? "balance" : "send")}
         active={mode === "send"}
-        disabled={state.locked || sending}
+        disabled={blocked || state.locked || sending}
       />
     </div>
   );
@@ -354,6 +360,7 @@ export function WalletScreen({
         onSelectTab={navigate}
         onToggleLock={state.toggleLock}
       >
+        {seal.blocked && <div className="px-5 pt-12"><SealBanner /></div>}
         {lockAlert && (
           <div className="sticky top-0 z-10 flex justify-center bg-bg px-5 pt-12 min-[640px]:px-10">
             {lockAlert}
@@ -378,6 +385,7 @@ export function WalletScreen({
   return withModal(
     <main className={shell}>
       {homeHeader}
+      <SealBanner />
       {lockAlert}
       {homeMain}
       {homeActions}

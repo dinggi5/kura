@@ -60,6 +60,54 @@ pub(crate) fn bootstrap(w: &EncryptedWallet, phrase: &str) -> Result<(), String>
     result
 }
 
+/// 구형 암호문은 항상 교체한다. 권한이 남아 있으면 서명은 사용자의 검토 뒤로 미룬다.
+pub(crate) fn upgrade_legacy(
+    w: &EncryptedWallet,
+    prepared: EncryptedWallet,
+    phrase: &str,
+) -> Result<EncryptedWallet, String> {
+    let (owner, root) = wallet::identity::verify_encrypted_and_derive(phrase, w, 0)?;
+    let _guard = storage::guard();
+    let view = Review::read()?;
+    if view.wallet.fingerprint() != w.fingerprint() || w.protection()? != WalletProtection::Legacy {
+        return Err(STALE.into());
+    }
+    let upgraded = wallet::upgrade_to_v4_strict(w, prepared, phrase)?;
+    let id = upgraded.protection()?.id()?;
+    let Some(current) = view.current else {
+        storage::block(&owner, id, SealState::Invalid);
+        return Err(gate::BLOCKED.into());
+    };
+    let snapshot = current.snapshot;
+    let limits = &snapshot.settings.limits_by_chain;
+    let pending = limits.main.auto_approve_usdc != "0"
+        || limits.test.auto_approve_usdc != "0"
+        || view.disk.has_unassigned_trust()
+        || !snapshot.trusted.main.is_empty()
+        || !snapshot.trusted.test.is_empty()
+        || !matches!(view.disk.seal, storage::FileData::Missing);
+    let result = (|| {
+        if Disk::read()?.files().map(storage::FileData::evidence)
+            != view.disk.files().map(storage::FileData::evidence)
+        {
+            return Err(STALE.into());
+        }
+        write_settings(&current.settings)?;
+        view.disk.write_trusted(&owner, &snapshot.trusted)?;
+        if pending {
+            storage::block(&owner, id, SealState::Uninitialized);
+            return Err(gate::BLOCKED.into());
+        }
+        let record = SealV1::sign(snapshot, id, 1, &root)?;
+        finish(&upgraded, &record, true)?;
+        Ok(upgraded)
+    })();
+    if result.as_ref().is_err_and(|e| e != gate::BLOCKED) {
+        storage::block(&owner, id, SealState::WriteFailed);
+    }
+    result
+}
+
 fn persist(w: &EncryptedWallet, record: &SealV1, expected: &SealSnapshot) -> Result<(), String> {
     let verify_current = || {
         let disk = Disk::read()?;
@@ -100,7 +148,7 @@ fn plan(review: &Review, action: Action) -> Result<(Settings, Chains<Vec<String>
     if review.disk.agents || !review.disk.can_write_trusted() {
         return Err(invalid());
     }
-    let legacy = review.wallet.protection()? == WalletProtection::Legacy;
+    let legacy = review.check.state == SealState::Uninitialized;
     let raw = || {
         review
             .disk

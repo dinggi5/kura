@@ -665,7 +665,7 @@ async fn committed_wallet_survives_settings_write_failure() {
                 .await
                 .err()
                 .as_deref(),
-            Some(session::NEEDS_PASSWORD)
+            Some(crate::seal::gate::BLOCKED)
         );
         assert!(policy::read_attempt_at(&dir.0, "1234").unwrap().is_none());
         assert!(!dir.0.join("payment_result.json").exists());
@@ -703,10 +703,12 @@ fn same_seed_reimport_blocks_autopay_until_reset_is_saved() {
         .values()
         .all(|l| l.auto_approve_usdc == "0"));
 
-    store::fault::fail_next_atomic();
     assert!(settings::set_auto_check_update(true).is_err());
     assert!(!settings::read_settings().wallet_owner_matches(&owner));
-    settings::save_settings_edit(form, vec![], saved.chain_id).unwrap();
+    let edit = settings::SettingsEdit { form, changed: vec![], base_chain_id: saved.chain_id };
+    assert_eq!(settings::save_settings_edit(edit, Some("pw".into())).unwrap_err(), "SEAL_BLOCKED");
+    let check = crate::seal::commands::seal_check();
+    crate::seal::commands::seal_reset("pw".into(), check.digest.unwrap()).unwrap();
     let reset = settings::read_settings();
     assert!(reset.wallet_owner_matches(&owner));
     assert_eq!(reset.auto_approve_usdc, "0");
@@ -715,6 +717,9 @@ fn same_seed_reimport_blocks_autopay_until_reset_is_saved() {
     settings::save_settings(&stale).unwrap();
     store::fault::fail_next_atomic();
     assert!(settings::bind_wallet_owner_and_reset_auto(&owner).is_err());
+    assert!(settings::set_auto_check_update(true).is_err());
+    let check = crate::seal::commands::seal_check();
+    crate::seal::commands::seal_reset("pw".into(), check.digest.unwrap()).unwrap();
     settings::set_auto_check_update(true).unwrap();
     let managed = settings::read_settings();
     assert!(managed.wallet_owner_matches(&owner));
@@ -869,5 +874,48 @@ fn seal_rejects_invalid_wallet_versions_ids_and_unauthenticated_v4() {
             1
         ))
         .is_err());
+    }
+}
+
+#[test]
+fn first_unlock_upgrades_legacy_before_activating_only_empty_policies() {
+    use crate::{session, seal::{commands::*, diff::SealState}, settings, store};
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    for (version, rights) in [(2, "none"), (3, "limit"), (3, "trusted"), (3, "unassigned")] {
+        let dir = store::test_dir::use_temp("legacy-session");
+        let w = encrypt_with(HARDHAT, ROOT, "pw", version, 32, 1, 1).unwrap();
+        write_encrypted(&w).unwrap();
+        let mut s = settings::Settings { wallet_owner: Some(ROOT.into()), ..Default::default() }.hydrated();
+        if rights == "limit" {
+            s.limits_by_chain.get_mut("84532").unwrap().auto_approve_usdc = "2".into();
+        }
+        if rights == "unassigned" {
+            fs::write(dir.0.join("trusted.json"), r#"["0x1234567890123456789012345678901234567890"]"#).unwrap();
+        }
+        if rights == "trusted" {
+            crate::trusted::trust_addr_for_owner(84532, &identity::current_root_owner().unwrap(),
+                "0x1234567890123456789012345678901234567890").unwrap();
+        }
+        settings::save_settings(&s).unwrap();
+        assert_eq!(seal_check().state, SealState::Uninitialized);
+        let result = session::unlock_for_test();
+        assert_eq!(read_encrypted().unwrap().version, 4);
+        let status = serde_json::to_value(session::session_status()).unwrap();
+        if rights == "none" {
+            result.unwrap();
+            assert_eq!(seal_check().state, SealState::Ok);
+            assert_eq!(status["unlocked"], true);
+        } else {
+            assert_eq!(result.unwrap_err(), "SEAL_BLOCKED");
+            assert_eq!(status["unlocked"], false);
+            assert_eq!(status["auto_limit"], "0");
+            assert!(!dir.0.join("seal.json").exists());
+            let check = seal_check();
+            assert_eq!(check.state, SealState::Uninitialized);
+            assert!(check.can_accept);
+            let accepted = seal_initialize("pw".into(), check.digest.unwrap()).unwrap();
+            assert_eq!(accepted.state, SealState::Ok);
+        }
+        session::clear();
     }
 }

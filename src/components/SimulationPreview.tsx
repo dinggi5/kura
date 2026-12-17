@@ -1,0 +1,96 @@
+import { Loader2, RefreshCw } from "lucide-react";
+import { formatBaseUnits } from "@/lib/format";
+import { t } from "@/lib/i18n";
+import type { BalanceChange, SimulationPreview as Preview } from "@/lib/types";
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+      <dt className="text-ink-700">{label}</dt>
+      <dd className="num ml-auto min-w-0 break-all text-right text-ink-900">{children}</dd>
+    </div>
+  );
+}
+
+function Change({ change }: { change: BalanceChange }) {
+  const { token, role, before, after, decimals, delta } = change;
+  if (role === "sender") {
+    return (
+      <Row label={t(`내 ${token}`, `My ${token}`)}>
+        {formatBaseUnits(before, decimals)} → <strong className="font-semibold">{formatBaseUnits(after, decimals)}</strong>
+      </Row>
+    );
+  }
+  const value = formatBaseUnits(delta, decimals);
+  return (
+    <Row label={role === "seller" ? t("판매자", "Seller") : t("받는 사람", "Recipient")}>
+      {value.startsWith("-") || value === "—" ? value : `+${value}`} {token}
+    </Row>
+  );
+}
+
+function Changes({ preview, x402 }: { preview: Preview; x402: boolean }) {
+  const eth = preview.changes.find((c) => c.role === "sender" && c.token === "ETH");
+  const sendsEth = preview.changes.some((c) => c.role === "recipient" && c.token === "ETH");
+  return (
+    <>
+      <h3 className="font-semibold text-md text-ink-900">{t("예상 잔액 변화", "Estimated balance changes")}</h3>
+      <dl className="space-y-2">
+        {preview.changes.map((change) => <Change key={change.role + change.token} change={change} />)}
+        <Row label={t("내 네트워크 수수료", "My network fee")}>
+          {x402 ? "0" : formatBaseUnits(preview.estimatedFeeWei ?? "", 18)} ETH
+        </Row>
+        {eth && sendsEth && (
+          <Row label={t("예상 총차감액", "Estimated total debit")}>
+            {formatBaseUnits(eth.delta.replace(/^-/, ""), 18)} ETH
+          </Row>
+        )}
+      </dl>
+      {x402 && <p className="text-ink-500">{t("정산할 때 잔액이 줄고 판매자가 수수료를 부담해요.",
+        "Your balance changes at settlement. The seller pays the fee.")}</p>}
+    </>
+  );
+}
+
+export function SimulationPreview({
+  simulation, loading, simExpired, refresh, x402 = false, disabled, blocked,
+}: {
+  simulation?: Preview;
+  loading: boolean;
+  simExpired: boolean;
+  refresh: () => void;
+  x402?: boolean;
+  disabled?: boolean;
+  blocked?: boolean;
+}) {
+  const status = simulation?.status;
+  const message = blocked
+    ? t("최종 거래 검사를 통과하지 못했어요. 다시 확인하세요.", "The final transaction check failed. Check again.")
+    : simExpired
+      ? t("미리보기가 만료됐어요. 잔액과 수수료를 다시 확인하세요.", "Preview expired. Check the balance and fee again.")
+      : status === "failed"
+        ? t("거래를 실행할 수 없어요.", "This transaction would fail.")
+        : status === "mismatch"
+          ? t("예상한 금액과 실제 잔액 변화가 달라요.", "The balance changes differ from the expected amount.")
+          : t("네트워크에서 거래를 확인하지 못했어요.", "Couldn't verify the transaction on the network.");
+  return (
+    <section aria-live="polite" className="space-y-2.5 rounded-[var(--radius-card)] bg-surface px-4 py-3.5 text-sm">
+      {loading && !blocked ? (
+        <p className="flex items-center gap-2 text-ink-700">
+          <Loader2 size={14} className="animate-spin" />
+          {t("잔액 변화를 확인하고 있어요.", "Checking balance changes…")}
+        </p>
+      ) : simulation && status === "ok" && !simExpired && !blocked ? (
+        <Changes preview={simulation} x402={x402} />
+      ) : (
+        <>
+          <p className="text-danger">{message}</p>
+          <button type="button" disabled={disabled} onClick={refresh}
+            className="inline-flex items-center gap-1.5 font-medium text-ink-900">
+            <RefreshCw size={13} />{t("다시 확인", "Check again")}
+          </button>
+        </>
+      )}
+    </section>
+  );
+}

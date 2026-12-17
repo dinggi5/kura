@@ -160,10 +160,15 @@ pub(crate) mod test_dir {
         DIR.with(|d| d.borrow().clone())
     }
 
+    thread_local!(pub(crate) static BLOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
     pub(crate) struct Guard(pub(crate) PathBuf);
 
     impl Drop for Guard {
         fn drop(&mut self) {
+            if BLOCKED.replace(false) {
+                crate::finance::FINANCE_GATE.set_seal_blocked(false);
+            }
             DIR.with(|d| *d.borrow_mut() = None);
             let _ = std::fs::remove_dir_all(&self.0);
         }

@@ -7,17 +7,18 @@ use super::approval::{
 use super::delivery::{record_terminal_attempt, resolve_request};
 use super::watchdog::record_front_poll;
 use super::{
-    ensure_request_account, ensure_request_chain, live_request, read_request,
-    request_account_index, PaymentRequest, PaymentResult,
+    live_request, pending_for_approval, request_account_index, PaymentRequest, PaymentResult,
 };
 use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
+use crate::history::corpus::GuardScope;
 use crate::i18n::{tf, ts};
+use crate::seal::gate::{checked_settings, VerifiedPolicy};
 use crate::store::{jigap_dir, now_secs};
-use crate::transfer::{send_eth_approved, send_usdc_approved};
-use crate::x402::sign_x402_approved;
+use crate::wallet::protection::VerifiedSigners;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use zeroize::Zeroizing;
 
 /// 프론트 1초 폴링 커맨드. 유효한 대기 요청을 반환하고 "항상 위" 고정을 동기화한다.
 /// `LAST_POLL` 은 실제 승인을 담당하는 팝오버(`main`) 호출 시에만 갱신해,
@@ -40,88 +41,99 @@ pub(crate) fn get_pending_request(
 /// 결제 요청을 비밀번호로 승인해 송금·서명을 실행하고 결과를 기록한다.
 /// 비밀번호 오류·잠금·한도 초과 등 확실한 실패 시에는 요청 파일을 유지해 재시도·거부를 허용한다.
 #[tauri::command]
-pub(crate) async fn approve_payment(id: String, password: String) -> Result<PaymentResult, String> {
+pub(crate) async fn approve_payment(
+    id: String,
+    password: String,
+    review_id: Option<String>,
+    address_confirmed: Option<bool>,
+) -> Result<PaymentResult, String> {
+    let password = Zeroizing::new(password);
     let permit = FINANCE_GATE
         .try_enter(FinanceOp::ManualApproval)
         .map_err(|e| e.user_message())?;
-    let req = read_request().ok_or(ts!(
-        "대기 중인 결제 요청이 없습니다",
-        "There's no payment request waiting"
-    ))?;
-    if req.id != id {
-        return Err(ts!(
-            "요청 ID가 일치하지 않습니다",
-            "That request ID doesn't match"
-        )
-        .into());
-    }
-    ensure_request_chain(&req)?;
-    ensure_request_account(&req)?;
-
-    // 검증 시점의 체인과 계정을 작업 전체에 고정해 복호화·RPC 대기 중 설정 전환의 영향을 차단한다.
-    let chain = if req.chain_id != 0 {
-        req.chain_id
-    } else {
-        crate::chain::active_chain().chain_id
-    };
-    let pinned = request_account_index(&req);
+    let settings = checked_settings()?;
+    let req = pending_for_approval(&id)?;
+    validate_kind(&req)?;
+    let account = request_account_index(&req);
     crate::chain::with_pinned_chain(
-        chain,
-        crate::wallet::with_pinned_account(pinned, approve_pinned(&permit, req, password)),
+        settings.chain_id,
+        crate::wallet::with_pinned_account(account, async {
+            super::ensure_request_chain(&req)?;
+            let scope = GuardScope::active()?;
+            let report = super::risk::assess_with_policy_epoch(
+                &req,
+                &scope,
+                now_secs(),
+                FINANCE_GATE.policy_epoch(),
+            );
+            super::review::verify_payment_review(&report, review_id.as_deref(), address_confirmed)?;
+            let _guard = begin_approval(&permit, &req)?;
+            let verified = crate::wallet::unlock_verified(&password).and_then(|keys| {
+                let policy = VerifiedPolicy::for_payment(&keys)?;
+                Ok((keys, policy))
+            });
+            drop(password);
+            let (keys, policy) = match verified {
+                Ok(pair) => pair,
+                Err(e) => return finish_approval(&permit, &req, Err(e)),
+            };
+            let outcome = execute_payment(&permit, &req, &keys, &policy).await;
+            let result = finish_approval(&permit, &req, outcome)?;
+            if result.status == "approved" {
+                crate::trusted::after_payment(&permit, &policy, &keys, &req.to);
+            }
+            Ok(result)
+        }),
     )
     .await
 }
 
-/// 체인·계정이 고정된 상태에서 승인 처리 구간을 실행한다.
-async fn approve_pinned(
-    permit: &FinancePermit<'_>,
-    req: PaymentRequest,
-    password: String,
-) -> Result<PaymentResult, String> {
-    let _in_flight = begin_approval(permit, &req)?;
-    let outcome = approve_kind(permit, &req, password).await;
-    finish_approval(permit, &req, outcome)
-}
-
-/// 결제 방식(`kind`)별 승인 실행. 알 수 없는 방식은 거절한다.
-pub(super) async fn approve_kind(
-    permit: &FinancePermit<'_>,
-    req: &PaymentRequest,
-    password: String,
-) -> Result<PaymentResult, String> {
+pub(super) fn validate_kind(req: &PaymentRequest) -> Result<(), String> {
     use crate::policy::{KIND_TRANSFER, KIND_X402};
     match req.kind.as_str() {
-        KIND_X402 => {
-            let payment =
-                sign_x402_approved(permit, password, req.to.clone(), req.amount.clone()).await?;
-            Ok(PaymentResult {
-                id: req.id.clone(),
-                status: "approved".into(),
-                tx_hash: String::new(),
-                detail: String::new(),
-                x402: Some(payment),
-            })
-        }
-        KIND_TRANSFER => {
-            let sent = match req.token.as_str() {
-                "USDC" => {
-                    send_usdc_approved(permit, password, req.to.clone(), req.amount.clone()).await
-                }
-                "ETH" => {
-                    send_eth_approved(permit, password, req.to.clone(), req.amount.clone()).await
-                }
-                other => Err(crate::transfer::SendError::Failed(tf!(
-                    "지원하지 않는 토큰: {other}",
-                    "Unsupported token: {other}"
-                ))),
-            };
-            result_from_send(&req.id, sent)
-        }
+        KIND_X402 if req.token == "USDC" => Ok(()),
+        KIND_TRANSFER if matches!(req.token.as_str(), "ETH" | "USDC") => Ok(()),
+        KIND_X402 | KIND_TRANSFER => Err(tf!(
+            "지원하지 않는 토큰: {}",
+            "Unsupported token: {}",
+            req.token
+        )),
         other => Err(tf!(
             "이 앱이 모르는 결제 방식이에요({other}). 지갑 앱을 최신 버전으로 업데이트해 주세요.",
             "This app doesn't know that payment kind ({other}). Please update the wallet app."
         )),
     }
+}
+
+pub(crate) async fn execute_payment(
+    permit: &FinancePermit<'_>,
+    req: &PaymentRequest,
+    keys: &VerifiedSigners,
+    policy: &VerifiedPolicy,
+) -> Result<PaymentResult, String> {
+    validate_kind(req)?;
+    policy.validate_payment(permit, Some(req))?;
+    if req.kind == crate::policy::KIND_X402 {
+        let payment = crate::x402::do_sign_x402(permit, policy, &keys.payment, req).await?;
+        return Ok(PaymentResult {
+            id: req.id.clone(),
+            status: "approved".into(),
+            tx_hash: String::new(),
+            detail: String::new(),
+            x402: Some(payment),
+        });
+    }
+    let sent = crate::transfer::do_send(
+        permit,
+        policy,
+        &keys.payment,
+        &req.token,
+        &req.to,
+        &req.amount,
+        Some(req),
+    )
+    .await;
+    result_from_send(&req.id, sent)
 }
 
 /// 결제 요청을 거부하고 대기 요청을 제거한다.

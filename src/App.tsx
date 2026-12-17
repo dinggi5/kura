@@ -9,6 +9,8 @@ import { SetupScreen } from "@/screens/SetupScreen";
 import { WalletScreen } from "@/screens/WalletScreen";
 import { isWindow, markWindowKind } from "@/lib/win";
 import { useSync } from "@/lib/sync";
+import { SealContext, useSeal } from "@/screens/wallet/useSeal";
+import { SealDialogs } from "@/components/SealDialogs";
 import "./App.css";
 
 markWindowKind();
@@ -27,6 +29,16 @@ function App() {
     </>
   ) : (
     view
+  );
+}
+
+function ProtectedWallet({ children }: { children: React.ReactNode }) {
+  const seal = useSeal();
+  return (
+    <SealContext.Provider value={seal}>
+      <div inert={seal.dialogOpen || undefined}>{children}</div>
+      {seal.dialogOpen && <SealDialogs />}
+    </SealContext.Provider>
   );
 }
 
@@ -107,13 +119,15 @@ function AppView() {
   }
 
   return (
-    <WalletScreen
-      address={status!.address!}
-      initialBackedUp={status!.backed_up}
-      accounts={status!.accounts}
-      active={status!.active}
-      onAccountsChange={setStatus}
-    />
+    <ProtectedWallet>
+      <WalletScreen
+        address={status!.address!}
+        initialBackedUp={status!.backed_up}
+        accounts={status!.accounts}
+        active={status!.active}
+        onAccountsChange={setStatus}
+      />
+    </ProtectedWallet>
   );
 }
 

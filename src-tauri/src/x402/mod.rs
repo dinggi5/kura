@@ -1,0 +1,140 @@
+// EIP-3009 인가 원문과 서명은 로컬 검증을 마칠 때까지 공개하지 않는다.
+mod sign;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    chain::active_chain,
+    finance::{FinancePermit, FINANCE_GATE},
+    history::{guard::normalize_resource_url, log_attempt},
+    i18n::ts,
+    ipc::PaymentRequest,
+    limits::{parse_limit_usdc, parse_usdc_nonneg, refund_reservation, reserve_spend},
+    lock::is_locked,
+    seal::gate::VerifiedPolicy,
+    simulate::authorization::{simulate_x402_presign, AuthorizationPrecheck as AuthorizationDraft},
+    store::now_secs,
+    transfer::parse_to_addr,
+};
+use alloy::{
+    primitives::{B256, U256},
+    signers::local::PrivateKeySigner,
+};
+use rand::{rngs::OsRng, RngCore};
+use serde::{Deserialize, Serialize};
+
+/// x402 결제 페이로드의 EIP-3009 인가 필드.
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct X402Authorization {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    /// USDC 최소 단위(6 decimals) 정수 문자열.
+    pub(crate) value: String,
+    #[serde(rename = "validAfter")]
+    pub(crate) valid_after: String,
+    #[serde(rename = "validBefore")]
+    pub(crate) valid_before: String,
+    /// 재생 방지용 32바이트 랜덤 nonce("0x..").
+    pub(crate) nonce: String,
+}
+
+/// 지갑이 생성하는 x402 결제 페이로드(서명 + 인가).
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct X402Payment {
+    /// 65바이트 r||s||v 서명("0x..").
+    pub(crate) signature: String,
+    pub(crate) authorization: X402Authorization,
+}
+
+/// x402 인가의 고정 유효 시간(초). `confirm` 모듈이 온체인 만료 판정에 동일한 값을 사용한다.
+pub(crate) const DEFAULT_VALID_SECS: u64 = 600;
+
+fn random_nonce() -> B256 {
+    let mut nonce_bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    B256::from(nonce_bytes)
+}
+
+pub(crate) fn validate_release(
+    permit: &FinancePermit<'_>,
+    require_session: bool,
+) -> Result<(), String> {
+    crate::seal::gate::session_settings()?;
+    if is_locked() {
+        return Err(crate::finance::GateError::EmergencyLocked.user_message());
+    }
+    FINANCE_GATE
+        .validate_before_commit(permit, require_session)
+        .map_err(|e| e.user_message())
+}
+
+pub(crate) async fn do_sign_x402(
+    permit: &FinancePermit<'_>,
+    policy: &VerifiedPolicy,
+    signer: &PrivateKeySigner,
+    req: &PaymentRequest,
+) -> Result<X402Payment, String> {
+    if req.kind != crate::policy::KIND_X402 || req.token != "USDC" {
+        return Err("SIMULATION_BLOCKED: INVALID_PAYMENT".into());
+    }
+    let (origin, target_hash) = normalize_resource_url(&req.resource)?;
+    let chain = active_chain();
+    let dec = chain.usdc_decimals;
+    let amt = req.amount.trim();
+    let to = req.to.trim();
+    let value = parse_usdc_nonneg(amt, dec)?;
+    let now = now_secs();
+    let draft = AuthorizationDraft {
+        from: signer.address(),
+        to: parse_to_addr(to)?,
+        value,
+        valid_after: U256::ZERO,
+        valid_before: U256::from(now.saturating_add(DEFAULT_VALID_SECS)),
+        nonce: random_nonce(),
+    };
+    let single = parse_limit_usdc(&policy.limits.single_usdc, dec, chain.testnet)?;
+    let daily = parse_limit_usdc(&policy.limits.daily_usdc, dec, chain.testnet)?;
+    policy.validate_payment(permit, Some(req))?;
+    Box::pin(simulate_x402_presign(&policy.rpc_url, chain, &draft, now))
+        .await
+        .map_err(|e| e.to_string())?;
+    policy.validate_payment(permit, Some(req))?;
+    let reservation = reserve_spend(permit, &policy.owner, "USDC", value, single, daily, dec)
+        .await
+        .inspect_err(|e| log_attempt("USDC", to, amt, "blocked", e))?;
+    let signed = (|| {
+        policy.validate_payment(permit, Some(req))?;
+        let bytes = sign::sign(signer, &draft)?;
+        policy.validate_payment(permit, Some(req))?;
+        Ok::<_, String>(bytes)
+    })();
+    let bytes = match signed {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            refund_reservation(&reservation).await;
+            log_attempt("USDC", to, amt, "blocked", &e);
+            return Err(e);
+        }
+    };
+
+    // 디스크에 기록이 남으면 만료 확인 경로에서만 한도를 환불한다.
+    if let Err(row) = crate::history::log_signed_with_target(
+        &draft.from.to_string(),
+        "USDC",
+        to,
+        amt,
+        &draft.nonce.to_string(),
+        &reservation,
+        Some((&origin, &target_hash)),
+    ) {
+        if row.is_none() {
+            refund_reservation(&reservation).await;
+        }
+        return Err(ts!(
+            "결제 기록을 저장하지 못해 서명을 보내지 않았어요. 디스크 공간을 확인하고 다시 시도하세요.",
+            "Couldn't save the payment record, so the signature wasn't sent. Check disk space and try again."
+        ).into());
+    }
+    policy.validate_payment(permit, Some(req))?;
+    Ok(sign::payment(&draft, &bytes))
+}

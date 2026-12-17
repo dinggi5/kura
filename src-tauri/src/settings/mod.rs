@@ -263,7 +263,7 @@ impl Settings {
     }
 
     /// 기존 사용자·손상 파일용 보수적 폴백(테스트넷 및 구버전 ETH 한도 유지).
-    fn conservative() -> Self {
+    pub(crate) fn conservative() -> Self {
         Settings {
             chain_id: BASE_SEPOLIA.chain_id,
             single_eth: LEGACY_SINGLE_ETH.into(),

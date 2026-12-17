@@ -1,0 +1,243 @@
+// 자율 결제 세션 — 메모리 내 복호화 키 관리 및 소액 자동 승인.
+//
+// 보안 불변식:
+//   - 복호화된 니모닉은 `Zeroizing`으로 RAM에만 보관하며 디스크에 평문 저장하지 않는다.
+//   - 한 번 잠금 해제된 세션은 같은 지갑에서 파생되는 모든 계정에 공통 적용된다.
+//   - 앱 종료·긴급 잠금·수동 잠금 시 즉시 소멸하며, 유휴 타임아웃은 다음 `session_signer`/`session_status` 호출 시 검사해 제거한다.
+//   - 한도 초과·ETH 송금·`auto_trusted_only` 활성화 시 미신뢰 주소·반복 결제·에이전트 불일치 요청은 사람 승인으로 넘긴다.
+//   - 자율 승인도 `do_send`/`do_sign_x402`를 거쳐 긴급 잠금·단일/일일 한도·내역 기록이 동일하게 적용된다.
+
+use crate::i18n::ts;
+use alloy::primitives::U256;
+use serde::Serialize;
+use std::sync::Mutex;
+use zeroize::Zeroizing;
+
+use crate::finance::{GateError, FINANCE_GATE};
+use crate::policy::WalletOwner;
+use crate::seal::gate::{session_settings, VerifiedPolicy, BLOCKED};
+use crate::settings::Settings;
+use crate::store::now_secs;
+use crate::wallet::identity::current_root_owner;
+use crate::wallet::{
+    active_account_index, decrypt_protected,
+    protection::{VerifiedSigners, WalletProtection},
+    read_encrypted,
+};
+
+/// 자율 승인 불가 신호(프론트엔드가 사람 승인 모달로 전환한다).
+pub(crate) const NEEDS_PASSWORD: &str = "NEEDS_PASSWORD";
+
+static SESSION: Mutex<Option<SessionKey>> = Mutex::new(None);
+
+struct SessionKey {
+    root_owner: WalletOwner,
+    fingerprint: [u8; 32],
+    wallet_epoch: u64,
+    session_epoch: u64,
+    /// 복호화된 니모닉(Drop 시 메모리 zeroize).
+    mnemonic: Zeroizing<String>,
+    /// 마지막 자율 결제 시각(유닉스 초, 유휴 타임아웃 계산용).
+    last_active: u64,
+}
+
+/// 자동 잠금 시간(분)을 초로 변환한다. 0은 비활성, 파싱 실패 시 안전 측 기본값(30분)을 사용한다.
+pub(crate) fn auto_lock_secs(settings: &Settings) -> u64 {
+    settings
+        .auto_lock_mins
+        .trim()
+        .parse::<u64>()
+        .unwrap_or(30)
+        .saturating_mul(60)
+}
+
+/// USDC 결제이며 자율 한도(0 초과) 이하인지 판정한다.
+fn within_auto_limit(token: &str, amount: U256, auto_limit: U256) -> bool {
+    token == "USDC" && !auto_limit.is_zero() && amount <= auto_limit
+}
+
+impl SessionKey {
+    fn valid(&self, owner: &WalletOwner, now: u64, idle: u64) -> bool {
+        self.root_owner == *owner
+            && self.wallet_epoch == FINANCE_GATE.wallet_epoch()
+            && FINANCE_GATE.validate_session(self.session_epoch).is_ok()
+            && (idle == 0 || now.saturating_sub(self.last_active) < idle)
+    }
+}
+
+pub(crate) fn session_signer(owner: &WalletOwner, idle: u64) -> Option<VerifiedSigners> {
+    if crate::lock::is_locked() {
+        return None;
+    }
+    let w = read_encrypted().ok()?;
+    let current = crate::wallet::identity::root_owner_from_encrypted(&w).ok()?;
+    let phrase = {
+        let mut g = SESSION.lock().ok()?;
+        let inner = g.as_ref()?;
+        let now = now_secs();
+        if inner.fingerprint != w.fingerprint()
+            || current != *owner
+            || !inner.valid(&current, now, idle)
+        {
+            FINANCE_GATE.bump_session_epoch();
+            *g = None;
+            return None;
+        }
+        inner.mnemonic.clone()
+    };
+    w.signers(&phrase, active_account_index()).ok()
+}
+
+fn unlock_epochs() -> Result<(u64, u64), String> {
+    if crate::lock::is_locked() {
+        return Err(GateError::EmergencyLocked.user_message());
+    }
+    Ok((FINANCE_GATE.session_epoch(), FINANCE_GATE.wallet_epoch()))
+}
+
+fn unlock(
+    password: Zeroizing<String>,
+    (session_epoch, wallet_epoch): (u64, u64),
+) -> Result<(), String> {
+    let w = read_encrypted()?;
+    let decrypted = decrypt_protected(&w, &password)?;
+    let prepared = if decrypted.protection == WalletProtection::Legacy {
+        Some(w.prepare_v4(&password, &decrypted)?)
+    } else {
+        None
+    };
+    let permit = crate::finance::wallet_mutation()?;
+    if permit.wallet_epoch() != wallet_epoch || permit.session_epoch() != session_epoch {
+        return Err(GateError::SessionInvalidated.user_message());
+    }
+    let w = if let Some(prepared) = prepared {
+        crate::seal::upgrade_legacy(&w, prepared, &decrypted.phrase)?
+    } else {
+        w
+    };
+    let keys = w.signers(&decrypted.phrase, w.active_account().index)?;
+    VerifiedPolicy::verify(&keys).map_err(|_| BLOCKED)?;
+    store_session(SessionKey {
+        root_owner: keys.owner,
+        fingerprint: keys.fingerprint,
+        wallet_epoch,
+        session_epoch,
+        mnemonic: decrypted.phrase,
+        last_active: now_secs(),
+    })
+}
+
+fn store_session(key: SessionKey) -> Result<(), String> {
+    let mut g = SESSION
+        .lock()
+        .map_err(|_| ts!("세션 상태 잠금 실패", "Couldn't read the session state").to_string())?;
+    if FINANCE_GATE.wallet_epoch() != key.wallet_epoch
+        || read_encrypted()?.fingerprint() != key.fingerprint
+        || current_root_owner()? != key.root_owner
+    {
+        return Err(GateError::WalletChanged.user_message());
+    }
+    if crate::lock::is_locked() {
+        return Err(GateError::EmergencyLocked.user_message());
+    }
+    FINANCE_GATE
+        .validate_session(key.session_epoch)
+        .map_err(|e| e.user_message())?;
+    *g = Some(key);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn unlock_session(password: String) -> Result<(), String> {
+    let password = Zeroizing::new(password);
+    let epochs = unlock_epochs()?;
+    tokio::task::spawn_blocking(move || unlock(password, epochs))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+pub(crate) fn unlock_for_test() -> Result<(), String> {
+    unlock(Zeroizing::new("pw".into()), unlock_epochs()?)
+}
+
+fn record_activity(epoch: u64) {
+    if let Ok(mut session) = SESSION.lock() {
+        if let Some(key) = session.as_mut().filter(|key| key.session_epoch == epoch) {
+            key.last_active = now_secs();
+        }
+    }
+}
+
+pub(crate) fn clear() {
+    FINANCE_GATE.bump_session_epoch();
+    *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+#[tauri::command]
+pub(crate) fn lock_session() {
+    clear();
+}
+
+/// 프론트엔드용 자율 결제 세션 상태.
+#[derive(Serialize)]
+pub(crate) struct SessionStatus {
+    unlocked: bool,
+    /// 자동 잠금까지 남은 초(유휴 잠금 비활성 또는 잠금 상태면 0).
+    remaining_secs: u64,
+    /// 자율 결제 한도(USDC, "0"이면 비활성).
+    auto_limit: String,
+}
+
+/// 현재 세션 상태를 반환한다. 호출 시점에 유휴 타임아웃이 지났으면 세션을 제거하며, 단순 조회이므로 `last_active`는 갱신하지 않는다.
+#[tauri::command]
+pub(crate) fn session_status() -> SessionStatus {
+    let owner = current_root_owner().ok();
+    let Ok(settings) = session_settings() else {
+        return SessionStatus {
+            unlocked: false,
+            remaining_secs: 0,
+            auto_limit: "0".into(),
+        };
+    };
+    let owner_matches = owner
+        .as_ref()
+        .is_some_and(|o| settings.wallet_owner_matches(o));
+    let idle = auto_lock_secs(&settings);
+    let now = now_secs();
+    let (unlocked, remaining) = match SESSION.lock() {
+        Ok(mut g) => match g.as_ref() {
+            Some(inner)
+                if owner.as_ref().is_some_and(|o| inner.valid(o, now, idle))
+                    && !crate::lock::is_locked() =>
+            {
+                (
+                    true,
+                    idle.saturating_sub(now.saturating_sub(inner.last_active)),
+                )
+            }
+            Some(_) => {
+                FINANCE_GATE.bump_session_epoch();
+                *g = None;
+                (false, 0)
+            }
+            None => (false, 0),
+        },
+        Err(_) => (false, 0),
+    };
+    let limits = settings.limits_for(settings.chain_id);
+    SessionStatus {
+        unlocked,
+        remaining_secs: remaining,
+        auto_limit: if owner_matches {
+            limits.auto_approve_usdc
+        } else {
+            "0".into()
+        },
+    }
+}
+
+mod autopay;
+pub(crate) use autopay::*;
+#[cfg(test)]
+mod tests;

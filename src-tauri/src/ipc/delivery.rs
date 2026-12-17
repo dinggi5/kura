@@ -94,12 +94,13 @@ pub(super) fn resolve_request(req: &PaymentRequest, res: &PaymentResult) -> Resu
     release_slot(&slot, req, res)
 }
 
-fn release_slot(
+pub(super) fn release_slot(
     slot: &PaymentSlot,
     req: &PaymentRequest,
     res: &PaymentResult,
 ) -> Result<(), String> {
-    if req.id != res.id || slot.pending_id().map_err(|e| e.to_string())?.as_deref() != Some(&req.id)
+    if req.id != res.id
+        || !super::read_locked(slot).is_some_and(|live| super::review::same_pending(req, &live))
     {
         return Ok(());
     }

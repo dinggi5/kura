@@ -1,5 +1,6 @@
 use crate::i18n::ts;
 use crate::policy::{owner::deserialize_by_owner, WalletOwner};
+#[cfg(test)]
 use crate::store::DurableError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,6 +30,7 @@ pub(super) fn is_legacy(raw: &str) -> bool {
     raw.trim_start().starts_with('[')
 }
 
+#[cfg(test)]
 pub(super) fn backup_legacy(path: &std::path::Path, raw: &str) {
     let backup = path.with_extension("legacy.json");
     // 최초 원본만 보존하고 백업 실패가 새 승인 저장을 막지 않게 한다.
@@ -84,6 +86,7 @@ pub(crate) fn is_trusted_for(file: &TrustedFileV2, owner: &WalletOwner, addr: &s
         .is_some_and(|list| list.binary_search(&normalize(addr)).is_ok())
 }
 
+#[cfg(test)]
 pub(crate) fn insert_for(file: &mut TrustedFileV2, owner: &WalletOwner, addr: &str) -> bool {
     let addr = normalize(addr);
     if addr.is_empty() {
@@ -97,6 +100,7 @@ pub(crate) fn insert_for(file: &mut TrustedFileV2, owner: &WalletOwner, addr: &s
     true
 }
 
+#[cfg(test)]
 pub(crate) fn remove_for(file: &mut TrustedFileV2, owner: &WalletOwner, addr: &str) -> bool {
     let Some(list) = file.by_owner.get_mut(owner.as_str()) else {
         return false;

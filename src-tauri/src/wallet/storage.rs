@@ -1,10 +1,11 @@
 // 암호화 지갑 파일(~/.jigap/wallet.enc) 직렬화 저장·읽기, v4 보호 업그레이드 및 서명자 잠금 해제.
 
 use super::crypto::decrypt_protected;
-use super::protection::{VerifiedSigners, WalletProtection};
+use super::protection::VerifiedSigners;
 use super::{pinned_account_index, EncryptedWallet};
 use crate::i18n::tf;
 use crate::store::jigap_dir;
+#[cfg(test)]
 use alloy::signers::local::PrivateKeySigner;
 use std::fs;
 use std::path::PathBuf;
@@ -132,24 +133,6 @@ pub(super) fn carry_metadata(
     Some(nw)
 }
 
-/// 기존 세션 진입점은 반환값을 받지 않으므로 실패 시 epoch를 바꿔 키 보관을 막는다.
-/// 검토 전 구형 정책을 자동으로 서명하지 않는다.
-pub(crate) fn maybe_upgrade_kdf(w: &EncryptedWallet, phrase: &str, password: &str) {
-    let result = (|| {
-        let keys = w.signers(phrase, w.active_account().index)?;
-        if keys.protection == WalletProtection::Legacy {
-            let prepared = super::crypto::encrypt_wallet(phrase, &w.address, password)?;
-            let _guard = crate::seal::write_guard();
-            upgrade_to_v4_strict(w, prepared, phrase)?;
-            return Err(super::protection::damaged());
-        }
-        crate::seal::gate::VerifiedPolicy::verify(&keys).map(|_| ())
-    })();
-    if result.is_err() {
-        crate::session::clear();
-    }
-}
-
 pub(crate) fn unlock_verified(password: &str) -> Result<VerifiedSigners, String> {
     let w = read_encrypted()?;
     let decrypted = decrypt_protected(&w, password)?;
@@ -157,6 +140,7 @@ pub(crate) fn unlock_verified(password: &str) -> Result<VerifiedSigners, String>
     w.signers(&decrypted.phrase, index)
 }
 
+#[cfg(test)]
 pub(crate) fn unlock_signer(
     password: &str,
 ) -> Result<(crate::policy::WalletOwner, PrivateKeySigner), String> {

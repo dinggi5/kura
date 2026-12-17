@@ -5,19 +5,25 @@ use super::{
 };
 use zeroize::Zeroizing;
 
-#[allow(dead_code)]
 #[tauri::command]
 pub(crate) fn seal_check() -> SealCheck {
     let _guard = storage::guard();
-    match Review::read() {
+    let check = match Review::read() {
         Ok(r) => r.check,
         Err(_) => SealCheck::failed(SealState::Unreadable),
+    };
+    if check.blocked
+        && check.state != SealState::Unverified
+        && crate::settings::wallet_exists()
+        && !crate::finance::FINANCE_GATE.seal_blocked()
+    {
+        super::gate::notify(true);
     }
+    check
 }
 
 macro_rules! recovery_command {
     ($name:ident,$action:ident) => {
-        #[allow(dead_code)]
         #[tauri::command]
         pub(crate) fn $name(
             password: String,

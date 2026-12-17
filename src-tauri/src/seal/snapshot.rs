@@ -61,7 +61,13 @@ impl Disk {
         if self.agents {
             return Err(invalid());
         }
-        let settings = parse_settings(self.settings.bytes()?, owner, legacy)?;
+        let settings = if legacy && matches!(self.settings, FileData::Missing) {
+            let mut settings = crate::settings::Settings::conservative().hydrated();
+            settings.wallet_owner = Some(owner.to_string());
+            settings
+        } else {
+            parse_settings(self.settings.bytes()?, owner, legacy)?
+        };
         let list = |file: &FileData| {
             let trusted = parse_trusted(file, legacy)?;
             addresses(
@@ -110,6 +116,16 @@ impl Disk {
             write(&path, &file)?;
         }
         Ok(())
+    }
+
+    pub fn has_unassigned_trust(&self) -> bool {
+        self.trusted.iter().any(|raw| {
+            raw.bytes().is_ok_and(|bytes| {
+                is_array(bytes)
+                    && serde_json::from_slice::<Vec<serde::de::IgnoredAny>>(bytes)
+                        .is_ok_and(|addresses| !addresses.is_empty())
+            })
+        })
     }
 
     pub fn can_write_trusted(&self) -> bool {

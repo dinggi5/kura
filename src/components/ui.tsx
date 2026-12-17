@@ -1,57 +1,10 @@
 // 공용 UI 프리미티브 — 절제된 색면·여백 위계와 3단계 타이포(text-sm · text-md · text-lg) 토큰을 공유한다.
 
-import { useEffect, useRef } from "react";
 import { Bot, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 
-// 중첩 모달에서 최상위 모달만 Escape 키를 처리하도록 활성 모달 스택을 유지한다.
-const dialogStack: HTMLElement[] = [];
-
-/** 모달 열림 시 초기 포커스·최상위 Escape 닫기·닫힘 후 이전 포커스 복원을 처리한다. */
-export function useDialogFocus(onEscape?: () => void) {
-  const ref = useRef<HTMLElement>(null);
-  const escRef = useRef(onEscape);
-  escRef.current = onEscape;
-
-  // autoFocus 입력이 포커스를 가로채기 전(초기 렌더 시점)에 복원 대상 요소를 캡처한다.
-  const captured = useRef(false);
-  const prevRef = useRef<HTMLElement | null>(null);
-  if (!captured.current) {
-    captured.current = true;
-    prevRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  }
-
-  useEffect(() => {
-    const el = ref.current;
-    if (el) {
-      dialogStack.push(el);
-      if (!el.contains(document.activeElement)) el.focus();
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !el) return;
-      if (dialogStack[dialogStack.length - 1] !== el || el.closest("[inert]")) return;
-      if (escRef.current) {
-        e.preventDefault();
-        escRef.current();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      if (el) {
-        const idx = dialogStack.lastIndexOf(el);
-        if (idx !== -1) dialogStack.splice(idx, 1);
-      }
-      const prev = prevRef.current;
-      requestAnimationFrame(() => {
-        if (prev && prev.isConnected && !prev.closest("[inert]")) prev.focus();
-      });
-    };
-  }, []);
-
-  return ref;
-}
+export { useDialogFocus } from "@/lib/useDialogFocus";
 
 // 팝오버는 투명 창이라 셸에서 둥근 모서리 바탕을 칠하고, 큰 창 단독 화면(초기 설정 등)은 여백으로 중앙 배치한다.
 export const shell = cn(

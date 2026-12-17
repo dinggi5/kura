@@ -130,6 +130,7 @@ pub(super) fn archive_covers_window(
 }
 
 /// 자율 결제 중복 검사: 최근 동일 결제가 있거나 내역 무결성·창 전체를 확인할 수 없으면 true(사람 승인).
+#[cfg(test)]
 pub(crate) fn autopay_needs_human_for_repeat(token: &str, to: &str, amount: &str) -> bool {
     !matches!(recent_same_payment(token, to, amount), Ok(None))
 }

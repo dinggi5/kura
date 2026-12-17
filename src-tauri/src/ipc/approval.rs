@@ -68,10 +68,7 @@ pub(super) fn begin_approval_with(
     }
     // 요청 확인과 sending 기록 사이에 MCP가 취소하지 못하도록 한다.
     let slot = acquire_slot()?;
-    let verify = || {
-        let pending = live_locked(&slot).filter(|r| r.lease == req.lease);
-        admit_approval(pending.as_ref().map(|r| r.id.as_str()), &req.id, false)
-    };
+    let verify = || admit_approval(live_locked(&slot).as_ref(), req, approval_in_flight());
     verify()?;
     let Ok(prev) = read_attempt(&req.id) else {
         return Err(ts!(
@@ -131,9 +128,7 @@ pub(crate) fn finish_approval(
         Ok(r) => {
             if r.x402.is_some() {
                 // 세션이 만료되면 서명은 공개하지 않고 승인 시도만 종결한다.
-                if let Err(e) =
-                    crate::x402::validate_release(permit, permit.op() == FinanceOp::AutoApproval)
-                {
+                if let Err(e) = release_authorization(permit, req, &r) {
                     deliver_executed(
                         req,
                         &PaymentResult {
@@ -146,8 +141,9 @@ pub(crate) fn finish_approval(
                     );
                     return Err(e);
                 }
+            } else {
+                deliver_executed(req, &r);
             }
-            deliver_executed(req, &r);
             Ok(r)
         }
         Err(e) => {
@@ -273,19 +269,40 @@ fn read_attempt(id: &str) -> Result<Option<crate::policy::AttemptRecord>, ()> {
 
 /// `begin_approval` 의 진입 가능 여부 판정(`APPROVAL_ARBITER` 잠금 안에서 호출).
 pub(super) fn admit_approval(
-    pending_id: Option<&str>,
-    id: &str,
+    pending: Option<&PaymentRequest>,
+    req: &PaymentRequest,
     in_flight: bool,
 ) -> Result<(), String> {
-    if pending_id != Some(id) {
-        return Err(ts!(
-            "결제 요청이 이미 취소됐거나 시간이 지났어요.",
-            "That payment request was already cancelled or timed out."
-        )
-        .into());
+    if !pending.is_some_and(|live| {
+        super::review::same_pending(req, live) && super::secs_left(live, now_secs()) > 0
+    }) {
+        return Err("REVIEW_CHANGED".into());
     }
     if in_flight {
         return Err(in_flight_message());
+    }
+    Ok(())
+}
+
+// 서명을 담은 시도 기록도 MCP가 읽을 수 있다. 슬롯을 획득한 뒤 원문을 다시 대조하고
+// 결과 기록·회수까지 같은 슬롯을 보유한다. 봉인 잠금은 슬롯 진입 전에 해제한다.
+fn release_authorization(
+    permit: &FinancePermit<'_>,
+    req: &PaymentRequest,
+    result: &PaymentResult,
+) -> Result<(), String> {
+    let auto = permit.op() == FinanceOp::AutoApproval;
+    super::ensure_current(req)?;
+    crate::x402::validate_release(permit, auto)?;
+    let _lock = APPROVAL_ARBITER.lock().map_err(|_| in_flight_message())?;
+    let slot = acquire_slot()?;
+    admit_approval(live_locked(&slot).as_ref(), req, false)?;
+    FINANCE_GATE
+        .validate_before_commit(permit, auto)
+        .map_err(|e| e.user_message())?;
+    persist_executed(req, result);
+    if let Err(e) = super::delivery::release_slot(&slot, req, result) {
+        eprintln!("[ipc] 결제 결과 전달 실패: {e}");
     }
     Ok(())
 }

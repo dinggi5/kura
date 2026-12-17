@@ -193,23 +193,42 @@ pub(super) fn preserved_unknown_for(
     out
 }
 
-/// 설정 값을 검증한 뒤 저장한다.
-#[tauri::command]
-pub(crate) fn set_settings(settings: Settings) -> Result<(), String> {
-    let _permit = crate::finance::wallet_mutation()?;
-    let _guard = super::settings_guard();
-    set_settings_with_preserved(settings, &BTreeMap::new())
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SettingsEdit {
+    pub form: Settings,
+    pub changed: Vec<String>,
+    #[serde(alias = "base_chain_id")]
+    pub base_chain_id: u64,
 }
 
-fn set_settings_with_preserved(
-    settings: Settings,
-    preserved_unknown: &BTreeMap<String, ChainLimits>,
+#[tauri::command]
+pub(crate) fn set_settings(settings: Settings, password: Option<String>) -> Result<(), String> {
+    let permit = crate::finance::wallet_mutation()?;
+    let settings = validate_for_save(settings, &BTreeMap::new())?;
+    let change =
+        crate::seal::change::SealChange::begin(&permit).map_err(|_| crate::seal::gate::BLOCKED)?;
+    save_change(&permit, change, settings, password)
+}
+
+fn save_change(
+    permit: &crate::finance::FinancePermit<'_>,
+    mut change: crate::seal::change::SealChange,
+    mut settings: Settings,
+    password: Option<String>,
 ) -> Result<(), String> {
-    let mut settings = validate_for_save(settings, preserved_unknown)?;
-    // 프론트 폼에 없는 앱 관리 필드는 디스크 값을 보존한다.
-    preserve_managed(&mut settings, &read_settings());
+    preserve_managed(&mut settings, change.source());
     settings.stamp_owner();
-    save_settings(&settings)
+    change.settings(&settings)?;
+    let keys = change.signing_keys(password)?;
+    change.commit(permit, keys.as_ref(), || {
+        let _guard = super::settings_guard();
+        preserve_managed(
+            &mut settings,
+            &read_settings_for_update().ok_or(crate::seal::STALE)?,
+        );
+        save_settings(&settings)
+    })
 }
 
 fn is_limit_field(k: &str) -> bool {
@@ -241,27 +260,25 @@ fn apply_limit_field(dst: &mut ChainLimits, field: &str, value: &str) {
     }
 }
 
-/// 설정 화면에서 변경된 필드(`changed`)만 현재 디스크 값에 병합해 저장한다.
-/// 다중 창 동시 편집 시 수정하지 않은 필드가 덮어쓰이는 것을 막기 위해 메인 스레드 커맨드에서 병합한다.
-/// `chain_id` 를 바꾸지 않았는데 그사이 다른 창이 체인을 바꿨으면 저장을 거절하고,
-/// 기존 파일이 손상돼 읽지 못하면 폼 전체로 덮어써 복구한다.
+/// 검증된 원본에 편집한 필드만 병합한다.
 #[tauri::command]
 pub(crate) fn save_settings_edit(
-    form: Settings,
-    changed: Vec<String>,
-    base_chain_id: u64,
+    edit: SettingsEdit,
+    password: Option<String>,
 ) -> Result<(), String> {
-    let _permit = crate::finance::wallet_mutation()?;
-    let _guard = super::settings_guard();
-    let Some(mut cur) = read_settings_for_update() else {
-        let salvaged = read_settings();
-        let preserved = preserved_unknown_for(&salvaged, form.chain_id, &changed);
-        return set_settings_with_preserved(form, &preserved);
-    };
-    cur.prepare_edit(&form)?;
-    let merged = merge_edit(&cur, &form, &changed, base_chain_id)?;
-    let preserved = preserved_unknown_for(&cur, merged.chain_id, &changed);
-    set_settings_with_preserved(merged, &preserved)
+    let permit = crate::finance::wallet_mutation()?;
+    let change =
+        crate::seal::change::SealChange::begin(&permit).map_err(|_| crate::seal::gate::BLOCKED)?;
+    let mut cur = change.source().clone();
+    cur.prepare_edit(&edit.form)?;
+    let merged = merge_edit(&cur, &edit.form, &edit.changed, edit.base_chain_id)?;
+    let preserved = preserved_unknown_for(&cur, merged.chain_id, &edit.changed);
+    save_change(
+        &permit,
+        change,
+        validate_for_save(merged, &preserved)?,
+        password,
+    )
 }
 
 /// `save_settings_edit` 의 순수 병합 함수.

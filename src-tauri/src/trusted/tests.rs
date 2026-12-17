@@ -155,7 +155,7 @@ fn switching_wallets_restores_only_that_seeds_approvals() {
     record_trusted("0xBb");
     switch(A);
     assert_eq!(get_trusted_addrs().addrs, ["0xaa"]);
-    assert!(remove_trusted_addr("0xaa".into(), chain)
+    assert!(revoke_trusted_for_owner(&current_root_owner().unwrap(), "0xaa", chain)
         .unwrap()
         .addrs
         .is_empty());
@@ -167,7 +167,7 @@ fn switching_wallets_restores_only_that_seeds_approvals() {
     assert!(!is_trusted("0xbb"));
     assert!(get_trusted_addrs().addrs.is_empty());
     record_trusted("0xcc");
-    assert!(remove_trusted_addr("0xbb".into(), chain).is_err());
+    assert!(remove_trusted_addr("0xbb".into(), None).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), saved);
 }
 

@@ -5,7 +5,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { CHAINS, chainFromId, isSupportedChainId } from "@/lib/chain";
+import { chainFromId } from "@/lib/chain";
+import { cancelled, useSealContext } from "./wallet/useSeal";
+import { settingsEdit } from "./settings/settingsEdit";
 import type { Settings, SpendView, TrustedAddrs } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
 import { cardBase, enter, primaryBtn } from "@/components/ui";
@@ -21,7 +23,6 @@ import {
   RpcSection,
 } from "@/screens/settings/SettingsCards";
 import {
-  LIMIT_FIELDS,
   isLimitField,
   limitsForChain,
   normalizeForm,
@@ -48,6 +49,7 @@ export function SettingsScreen({
   onSaved?: () => Promise<Settings | null>;
   onClose: () => void;
 }) {
+  const { protectedEdit, check } = useSealContext();
   const [s, setS] = useState<Settings | null>(() => normalizeForm(current));
   // 다중 창 동시 편집 시 수정한 필드만 병합하기 위한 원본 스냅샷.
   const base = useRef<Settings | null>(current);
@@ -101,7 +103,7 @@ export function SettingsScreen({
     return () => {
       active = false;
     };
-  }, [currentChainId]);
+  }, [currentChainId, check?.digest]);
 
   // 언마운트 시 닫힘 표시와 타이머 정리(StrictMode 재마운트 시 false 로 복원).
   useEffect(() => {
@@ -127,14 +129,21 @@ export function SettingsScreen({
     if (!trusted) return;
     setTrustedError(null);
     try {
-      const updated = await invoke<TrustedAddrs>("remove_trusted_addr", {
-        to: addr,
-        chainId: trusted.chain_id,
-      });
+      const chain = chainFromId(trusted.chain_id).name;
+      const updated = await protectedEdit<TrustedAddrs>(
+        "remove_trusted_addr", { addr },
+        t(`${chain} 신뢰 주소 철회 · ${addr}`, `Remove trusted address on ${chain} · ${addr}`),
+        async () => {
+          const fresh = await invoke<TrustedAddrs>("get_trusted_addrs");
+          if (closed.current || fresh.chain_id !== trusted.chain_id || !fresh.addrs.includes(addr)) {
+            throw t("신뢰 주소 목록이 바뀌었어요. 다시 확인하세요.", "Trusted addresses changed. Check again.");
+          }
+        },
+      );
       if (!closed.current) setTrusted(updated);
     } catch (e) {
       if (closed.current) return;
-      setTrustedError(String(e));
+      if (e !== cancelled) setTrustedError(String(e));
       invoke<TrustedAddrs>("get_trusted_addrs")
         .then((fresh) => {
           if (!closed.current) setTrusted(fresh);
@@ -231,42 +240,12 @@ export function SettingsScreen({
     setBusy(true);
     setError(null);
     try {
-      const from = base.current;
-      const changed: string[] = [];
-      for (const k of Object.keys(s) as (keyof Settings)[]) {
-        if (k === "limits_by_chain" || isLimitField(k)) continue;
-        if (!from) {
-          changed.push(k);
-          continue;
-        }
-        if (k === "chain_id" && !isSupportedChainId(from.chain_id)) {
-          // 표시용 정규화만 된 상태는 네트워크 변경으로 보지 않아 백엔드 드리프트 검사를 유지한다.
-          if (chainPicked.current) changed.push(k);
-          continue;
-        }
-        if (k === "rpc_url") {
-          // 체인 전환에 따른 자동 매핑은 직접 편집으로 보지 않는다(실제 체인 변경 시 백엔드가 폼 RPC 를 반영).
-          if (rpcEdited.current && (chainPicked.current || s.rpc_url !== from.rpc_url)) {
-            changed.push(k);
-          }
-          continue;
-        }
-        if (s[k] !== from[k]) changed.push(k);
+      if (base.current) {
+        const edit = settingsEdit(s, base.current, chainPicked.current, rpcEdited.current);
+        await protectedEdit("save_settings_edit", { edit }, t("설정 변경 저장", "Save settings changes"));
+      } else {
+        await protectedEdit("set_settings", { settings: s }, t("설정 저장", "Save settings"));
       }
-      for (const c of CHAINS) {
-        const after = limitsForChain(s, c.id);
-        const before = from ? limitsForChain(from, c.id) : null;
-        for (const f of LIMIT_FIELDS) {
-          if (!before || after[f] !== before[f]) {
-            changed.push(`limits:${c.id}:${f}`);
-          }
-        }
-      }
-      await invoke("save_settings_edit", {
-        form: s,
-        changed,
-        baseChainId: from?.chain_id ?? s.chain_id,
-      });
       if (closed.current) return;
       if (isWindow) {
         const fresh = onSaved ? await onSaved() : null;
@@ -287,7 +266,7 @@ export function SettingsScreen({
       }
     } catch (e) {
       if (closed.current) return;
-      setError(String(e));
+      if (e !== cancelled) setError(String(e));
       setBusy(false);
     }
   }

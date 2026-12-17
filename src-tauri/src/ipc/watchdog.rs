@@ -25,6 +25,8 @@ pub(super) struct Heartbeat {
     /// 앱이 지원하는 결제 방식 목록(하트비트 공지와 승인 처리 분기를 `policy::kinds_supported` 로 통일).
     #[serde(default = "kinds_default")]
     pub(super) kinds: Vec<String>,
+    #[serde(default)]
+    pub(super) capabilities: Vec<String>,
 }
 
 fn ui_ok_default() -> bool {
@@ -162,6 +164,7 @@ fn watchdog(app: tauri::AppHandle) {
                     ts: now,
                     ui_ok,
                     kinds: supported_kinds(),
+                    capabilities: vec![crate::policy::CAPABILITY_TAINT_V1.into()],
                 },
             );
         }
@@ -174,9 +177,10 @@ fn watchdog(app: tauri::AppHandle) {
         if out.resolve_dead {
             if let Ok(_lock) = APPROVAL_ARBITER.lock() {
                 if !approval_in_flight() {
-                    if let Some(req) =
-                        live_request().filter(|r| live.as_ref().is_some_and(|l| l.id == r.id))
-                    {
+                    if let Some(req) = live_request().filter(|r| {
+                        live.as_ref()
+                            .is_some_and(|l| super::review::same_pending(l, r))
+                    }) {
                         if let Some((r, failed)) = dead_window_result(req.id.clone()) {
                             // 신규 무응답 실패는 종결 시도 기록을 먼저 영속화한 뒤에만 결과를 전달한다.
                             if !failed || record_terminal_attempt(&req, &r).is_ok() {

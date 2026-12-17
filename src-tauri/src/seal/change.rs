@@ -19,15 +19,17 @@ pub(crate) struct SealChange {
     owner: WalletOwner,
     wallet_id: [u8; 16],
     fingerprint: [u8; 32],
+    session_epoch: Option<u64>,
 }
 
 // 변경 후보는 검증한 원본에서만 만든다. 이 안에서 설정·신뢰 잠금을 새로 획득한다.
-#[allow(dead_code)]
 impl SealChange {
     pub(crate) fn begin(_permit: &FinancePermit<'_>) -> Result<Self, String> {
         let _guard = storage::guard();
         let view = Review::read()?;
-        if !matches!(view.check.state, SealState::Ok | SealState::Unverified) {
+        if crate::finance::FINANCE_GATE.seal_blocked()
+            || !matches!(view.check.state, SealState::Ok | SealState::Unverified)
+        {
             return Err(invalid());
         }
         let record = view.record.ok_or_else(invalid)?;
@@ -39,12 +41,34 @@ impl SealChange {
             owner: view.owner,
             wallet_id: record.wallet_id.0,
             fingerprint: view.wallet.fingerprint(),
+            session_epoch: None,
         })
     }
 
     /// merge_edit는 이 값에만 적용한다. 디스크를 다시 읽으면 외부 변경이 섞일 수 있다.
     pub(crate) fn source(&self) -> &Settings {
         &self.source
+    }
+
+    pub(crate) fn signing_keys(
+        &mut self,
+        password: Option<String>,
+    ) -> Result<Option<VerifiedSigners>, String> {
+        let password = password.map(zeroize::Zeroizing::new);
+        if self.before == self.candidate {
+            return Ok(None);
+        }
+        let epoch = crate::finance::FINANCE_GATE.session_epoch();
+        if let Some(keys) = crate::session::session_signer(
+            &self.owner,
+            crate::session::auto_lock_secs(&self.source),
+        ) {
+            self.session_epoch = Some(epoch);
+            return Ok(Some(keys));
+        }
+        password
+            .map(|p| crate::wallet::unlock_verified(&p))
+            .transpose()
     }
 
     pub(crate) fn trusted_source(&self) -> Result<&[String], String> {
@@ -94,6 +118,11 @@ impl SealChange {
         let signer = if self.before == self.candidate {
             None
         } else {
+            if let Some(epoch) = self.session_epoch {
+                crate::finance::FINANCE_GATE
+                    .validate_session(epoch)
+                    .map_err(|_| NEEDS_UNLOCK)?;
+            }
             let keys = keys.ok_or(NEEDS_UNLOCK)?;
             if keys.owner != self.owner
                 || keys.protection.id()? != self.wallet_id

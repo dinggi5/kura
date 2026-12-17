@@ -61,7 +61,6 @@ pub(crate) struct RiskReport {
     pub risks: Vec<Risk>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn holds_autopay(report: &RiskReport) -> bool {
     !report.risks.is_empty()
 }
@@ -203,8 +202,8 @@ fn matches_scope(req: &PaymentRequest, scope: &GuardScope) -> bool {
         })
 }
 
+#[cfg(test)]
 pub(crate) fn assess(req: &PaymentRequest, scope: &GuardScope, now: u64) -> RiskReport {
-    // 봉인 정책을 쓰는 호출부에서는 검증한 정책 세대를 assess_with_policy_epoch에 전달한다.
     assess_with_policy_epoch(req, scope, now, 0)
 }
 
@@ -322,10 +321,11 @@ fn pending(id: &str) -> Result<PaymentRequest, String> {
         .ok_or_else(|| "REVIEW_CHANGED".into())
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[tauri::command]
 pub(crate) fn payment_risks(id: String) -> Result<RiskReport, String> {
-    payment_risks_with(&id, assess)
+    payment_risks_with(&id, |req, scope, now| {
+        assess_with_policy_epoch(req, scope, now, FINANCE_GATE.policy_epoch())
+    })
 }
 
 pub(crate) fn payment_risks_with(
@@ -333,6 +333,7 @@ pub(crate) fn payment_risks_with(
     evaluate: impl FnOnce(&PaymentRequest, &GuardScope, u64) -> RiskReport,
 ) -> Result<RiskReport, String> {
     let req = pending(id)?;
+    let policy_epoch = FINANCE_GATE.policy_epoch();
     let epoch = FINANCE_GATE.wallet_epoch();
     let scope = GuardScope::active()?;
     if !matches_scope(&req, &scope) {
@@ -341,8 +342,9 @@ pub(crate) fn payment_risks_with(
     policy::normalize_evm_address(&req.to)?;
     let report = evaluate(&req, &scope, now_secs());
     if scope != GuardScope::active()?
+        || policy_epoch != FINANCE_GATE.policy_epoch()
         || epoch != FINANCE_GATE.wallet_epoch()
-        || !review::requests_match(&req, &pending(id)?)
+        || !review::same_pending(&req, &pending(id)?)
     {
         return Err("REVIEW_CHANGED".into());
     }

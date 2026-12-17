@@ -252,6 +252,33 @@ pub(crate) fn normal(req: &Value, chain: ChainConfig) -> Reply {
     })
 }
 
+// 실제 명령과 같은 봉인 검증을 거치되 외부 네트워크를 사용하지 않는다.
+pub(crate) fn payment_rpc(
+    change: impl Fn(&Value) -> Option<Reply> + Send + Sync + 'static,
+) -> Server {
+    let chain = crate::chain::active_chain();
+    let url = format!("https://rpc-{}.invalid", rand::random::<u64>());
+    let handler: Handler = Arc::new(move |req| {
+        if let Some(reply) = change(req) {
+            return reply;
+        }
+        match req["method"].as_str().unwrap() {
+            "eth_getBlockByNumber" => {
+                let mut head = block(42);
+                head["timestamp"] = json!(format!("{:#x}", crate::store::now_secs()));
+                Reply::Ok(head)
+            }
+            "eth_sendRawTransaction" => Reply::Ok(json!(B256::repeat_byte(1))),
+            _ => normal(req, chain),
+        }
+    });
+    HANDLERS.lock().unwrap().insert(url.clone(), handler);
+    let mut settings = crate::settings::get_settings();
+    settings.rpc_url = url.clone();
+    crate::settings::set_settings(settings, Some("pw".into())).unwrap();
+    Server { url, task: None }
+}
+
 async fn fixture(change: impl Fn(&Value) -> Option<Reply> + Send + Sync + 'static) -> Server {
     serve(move |req| change(req).unwrap_or_else(|| normal(req, BASE_SEPOLIA))).await
 }
@@ -763,7 +790,7 @@ fn verify_two_chain_fixtures_reject_malleability_and_changed_fields() {
 
 #[test]
 fn same_id_does_not_bind_a_changed_request() {
-    let test_digest = |req: &crate::ipc::PaymentRequest| super::preview::digest(req).unwrap();
+    let test_digest = crate::ipc::review::request_digest;
     let req: crate::ipc::PaymentRequest = serde_json::from_value(json!({
         "id":"id","kind":"x402","chain_id":8453,"account":0,"from":FROM,
         "token":"USDC","to":TO,"amount":"1","memo":"","resource":"https://example.org","created":1,

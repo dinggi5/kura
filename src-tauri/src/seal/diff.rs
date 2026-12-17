@@ -116,7 +116,7 @@ impl Review {
             SealState::Invalid
         } else if let Some(id) = id {
             let runtime = storage::status(&owner, id, wallet.fingerprint())?;
-            if runtime == SealState::WriteFailed {
+            if matches!(runtime, SealState::WriteFailed | SealState::Uninitialized) {
                 runtime
             } else if files.iter().any(|f| matches!(f, FileData::Missing)) {
                 SealState::Missing

@@ -126,6 +126,9 @@ export type PaymentRequest = {
   account?: number;
   from?: string;
   agent?: AgentTrust;
+  result_protocol?: number;
+  taint_checked?: boolean;
+  tainted_from?: string | null;
 };
 
 export type AgentStatus = { connected: boolean; client: string };
@@ -152,4 +155,78 @@ export type ConnectError = {
   message: string;
   /** 수동 재등록 실패 시 기존 등록 복구용 명령(기존 항목이 있었을 때만 제공). */
   restore_command: string | null;
+};
+
+export type SealState =
+  | "uninitialized" | "unverified" | "ok" | "changed" | "missing"
+  | "invalid" | "unreadable" | "rollback" | "write_failed";
+export type SealItem = {
+  field: string;
+  chain_id: number | null;
+  before: string | null;
+  after: string | null;
+};
+export type SealCheck = {
+  state: SealState;
+  blocked: boolean;
+  owner: string | null;
+  digest: string | null;
+  items: SealItem[];
+  can_restore: boolean;
+  can_accept: boolean;
+};
+
+export type AddressSource = "account" | "trusted" | "payment" | "send";
+export type SimilarMatch = {
+  address: string;
+  source: AddressSource;
+  label: string;
+  prefix_match: number;
+  suffix_match: number;
+  diff_count: number;
+};
+export type SimilarCheck = {
+  matches: SimilarMatch[];
+  unreadable: boolean;
+  review_id: string;
+};
+export type TaintReason = "body" | "redirect" | "partial" | "store";
+export type UnverifiedField = "resource" | "history" | "trusted" | "corpus" | "owner" | "taint";
+export type PaymentRisk =
+  | { kind: "repeat"; secs: number }
+  | { kind: "amount_changed"; secs: number; amount: string }
+  | { kind: "rapid"; count: number; mins: number }
+  | { kind: "pay_to_changed"; host: string; known: string[]; more: number }
+  | { kind: "similar_address"; matches: SimilarMatch[] }
+  | { kind: "tainted"; source: string; reason: TaintReason }
+  | { kind: "unverified"; what: UnverifiedField };
+export type RiskReport = {
+  review_id: string;
+  request_digest: string;
+  risks: PaymentRisk[];
+};
+
+export type SimulationStatus = "ok" | "failed" | "mismatch" | "unavailable";
+export type BalanceChange = {
+  role: "sender" | "recipient" | "seller";
+  token: "ETH" | "USDC";
+  before: string;
+  after: string;
+  delta: string;
+  decimals: number;
+  estimated: boolean;
+};
+export type SimulationPreview = {
+  status: SimulationStatus;
+  evidence: "rpc_simulated" | "precheck";
+  blockNumber: string;
+  blockHash: string;
+  checkedAt: number;
+  changes: BalanceChange[];
+  gasEstimate?: string | null;
+  estimatedFeeWei?: string | null;
+  feeCeilingWei?: string | null;
+  reviewId?: string | null;
+  errorCode?: string | null;
+  detail?: string | null;
 };

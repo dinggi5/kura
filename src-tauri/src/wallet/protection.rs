@@ -122,7 +122,7 @@ impl EncryptedWallet {
         found
     }
 
-    pub(super) fn signers(&self, phrase: &str, account: u32) -> Result<VerifiedSigners, String> {
+    pub(crate) fn signers(&self, phrase: &str, account: u32) -> Result<VerifiedSigners, String> {
         let (owner, seal) = identity::verify_encrypted_and_derive(phrase, self, 0)?;
         let payment = if account == 0 {
             seal.clone()

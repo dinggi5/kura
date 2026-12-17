@@ -15,8 +15,10 @@ pub(crate) use tests::fixture_wallet;
 pub(crate) use crate::policy::{account_file_name, Account};
 pub(crate) use accounts::*;
 pub(crate) use crypto::{decrypt_protected, decrypt_wallet};
+#[cfg(test)]
+pub(crate) use storage::unlock_signer;
 pub(crate) use storage::upgrade_to_v4_strict;
-pub(crate) use storage::{maybe_upgrade_kdf, read_encrypted, unlock_signer};
+pub(crate) use storage::{read_encrypted, unlock_verified};
 
 use crate::i18n::{tf, ts};
 use crate::policy;
