@@ -137,11 +137,27 @@ impl EncryptedWallet {
     }
 
     pub(crate) fn accounts_verified(&self) -> bool {
+        let Ok(owner) = identity::root_owner_from_encrypted(self) else {
+            return false;
+        };
+        if self.active != 0 && !self.accounts().iter().any(|a| a.index == self.active) {
+            return false;
+        }
+        let mut seen = std::collections::HashSet::new();
+        for account in &self.accounts {
+            if !seen.insert(account.index) {
+                return false;
+            }
+            if account.index == 0
+                && WalletOwner::parse(&account.address).ok().as_ref() != Some(&owner)
+            {
+                return false;
+            }
+        }
         if self.accounts.iter().all(|a| a.index == 0) {
             return true;
         }
         let verify = || -> Option<bool> {
-            let owner = identity::root_owner_from_encrypted(self).ok()?;
             let raw = self.accounts_sig.as_ref()?;
             let bytes = hex::decode_to_array::<_, 65>(raw).ok()?;
             if !matches!(bytes[64], 27 | 28) || *raw != hex::encode_prefixed(bytes) {
@@ -174,6 +190,9 @@ impl EncryptedWallet {
                 _ => return Err(damaged()),
             }
             .to_string();
+        }
+        if self.active != 0 && !self.accounts.iter().any(|a| a.index == self.active) {
+            self.active = 0;
         }
         let sig = root
             .sign_message_sync(&self.accounts_message(&owner)?)

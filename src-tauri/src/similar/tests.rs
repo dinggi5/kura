@@ -1,6 +1,12 @@
 use super::*;
 use crate::history::HistoryEntry;
-use crate::ipc::review::{compute_send_review_id, verify_send_review};
+use crate::ipc::review::{
+    clear_preview_tokens, issue_payment_token, issue_send_token, preview_token_count,
+    verify_payment_token, verify_send_token, PaymentToken, PaymentTokenExpect, SendToken,
+    SendTokenExpect, PREVIEW_TTL,
+};
+use alloy::primitives::U256;
+use std::time::{Duration, Instant};
 use crate::policy::{self, WalletOwner};
 use AddressSource::*;
 
@@ -119,17 +125,135 @@ fn command_scopes_trust_and_requires_confirmation_on_corruption() {
     std::fs::write(dir.0.join(file), "{").unwrap();
     let broken = check(&own).unwrap();
     assert!(broken.matches.is_empty() && broken.unreadable);
-    let id = compute_send_review_id(scope.chain_id, 0, "ETH", &own, "1", &broken);
+    let pe = crate::finance::FINANCE_GATE.policy_epoch();
+    let we = crate::finance::FINANCE_GATE.wallet_epoch();
+    let fee = U256::from(1000u64);
+    let id = issue_send_token(SendToken {
+        chain_id: scope.chain_id,
+        account: 0,
+        token: "ETH".into(),
+        normalized_to: own.clone(),
+        amount: "1".into(),
+        address_review_id: broken.review_id.clone(),
+        fee_ceiling_wei: fee,
+        policy_epoch: pe,
+        wallet_epoch: we,
+        issued_at: Instant::now(),
+    });
     assert_ne!(id, broken.review_id);
-    assert_ne!(
-        id,
-        compute_send_review_id(scope.chain_id, 0, "ETH", &own, "2", &broken)
+    let expect = |amount: &'static str, max_fee: U256| SendTokenExpect {
+        chain_id: scope.chain_id,
+        account: 0,
+        token: "ETH",
+        normalized_to: &own,
+        amount,
+        max_fee_wei: max_fee,
+        policy_epoch: pe,
+        wallet_epoch: we,
+    };
+    assert_eq!(
+        verify_send_token(Some(&broken.review_id), &expect("1", fee), &broken, Some(true))
+            .unwrap_err(),
+        "REVIEW_CHANGED"
     );
-    assert!(verify_send_review(&id, &broken, Some(&id), None).is_err());
-    assert!(verify_send_review(&id, &broken, Some(&id), Some(false)).is_err());
-    assert!(verify_send_review(&id, &broken, Some(&id), Some(true)).is_ok());
-    assert!(verify_send_review(&id, &broken, Some("stale"), Some(true)).is_err());
-    assert!(verify_send_review(&id, &broken, None, None).is_err());
+    assert_eq!(
+        verify_send_token(Some(&id), &expect("2", fee), &broken, Some(true)).unwrap_err(),
+        "REVIEW_CHANGED"
+    );
+    assert_eq!(
+        verify_send_token(
+            Some(&id),
+            &expect("1", U256::from(1001u64)),
+            &broken,
+            Some(true),
+        )
+        .unwrap_err(),
+        "REVIEW_CHANGED"
+    );
+    assert_eq!(
+        verify_send_token(Some(&id), &expect("1", fee), &broken, None).unwrap_err(),
+        "ADDRESS_CONFIRMATION_REQUIRED"
+    );
+    assert_eq!(
+        verify_send_token(Some(&id), &expect("1", fee), &broken, Some(false)).unwrap_err(),
+        "ADDRESS_CONFIRMATION_REQUIRED"
+    );
+    assert_eq!(
+        verify_send_token(Some(&id), &expect("1", fee), &broken, Some(true)).unwrap(),
+        fee
+    );
+    assert_eq!(
+        verify_send_token(Some("stale"), &expect("1", fee), &broken, Some(true)).unwrap_err(),
+        "REVIEW_CHANGED"
+    );
+    assert_eq!(
+        verify_send_token(None, &expect("1", fee), &broken, None).unwrap_err(),
+        "REVIEW_CHANGED"
+    );
+}
+
+#[test]
+fn preview_token_registry_enforces_ttl_fifo_and_kind_separation() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    clear_preview_tokens();
+    let now = Instant::now();
+    let expired = issue_payment_token(PaymentToken {
+        request_digest: "d1".into(),
+        chain_id: 84532,
+        account: 0,
+        fee_ceiling_wei: U256::from(500u64),
+        policy_epoch: 1,
+        wallet_epoch: 1,
+        issued_at: now - PREVIEW_TTL - Duration::from_secs(1),
+    });
+    let expect_p = PaymentTokenExpect {
+        request_digest: "d1",
+        chain_id: 84532,
+        account: 0,
+        max_fee_wei: U256::from(500u64),
+        policy_epoch: 1,
+        wallet_epoch: 1,
+    };
+    assert_eq!(
+        verify_payment_token(Some(&expired), &expect_p).unwrap_err(),
+        "REVIEW_CHANGED"
+    );
+    // 64개 상한을 넘으면 FIFO 순서로 가장 오래된 토큰부터 밀려난다.
+    let mut ids = Vec::new();
+    for i in 0..70 {
+        ids.push(issue_payment_token(PaymentToken {
+            request_digest: format!("d-{i}"),
+            chain_id: 84532,
+            account: 0,
+            fee_ceiling_wei: U256::from(500u64),
+            policy_epoch: 1,
+            wallet_epoch: 1,
+            issued_at: Instant::now(),
+        }));
+    }
+    assert_eq!(preview_token_count(), 64);
+    assert_eq!(
+        verify_payment_token(
+            Some(&ids[0]),
+            &PaymentTokenExpect {
+                request_digest: "d-0",
+                ..expect_p
+            },
+        )
+        .unwrap_err(),
+        "REVIEW_CHANGED"
+    );
+    assert_eq!(
+        verify_payment_token(
+            Some(&ids[69]),
+            &PaymentTokenExpect {
+                request_digest: "d-69",
+                ..expect_p
+            },
+        )
+        .unwrap(),
+        U256::from(500u64)
+    );
 }
 
 #[test]

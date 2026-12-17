@@ -5,18 +5,19 @@ import { Bot, FileSignature, Loader2, Lock } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useChain } from "@/lib/chain";
 import { fmtCountdown, fmtExact, parseBaseUnits, secsLeft } from "@/lib/format";
-import type { Account, Balances, PaymentRequest } from "@/lib/types";
+import type { Account, Balances, PaymentRequest, PaymentResult } from "@/lib/types";
 import { isSealBlocked } from "@/lib/seal";
-import { t } from "@/lib/i18n";
+import { holdLangReload, t } from "@/lib/i18n";
 import { modalCard, modalOverlay, primaryBtn, secondaryBtn, useDialogFocus, PwInput } from "./ui";
 import { ApprovalFacts } from "./approval/ApprovalFacts";
 import { RiskWarnings } from "./approval/RiskWarnings";
 import { useApprovalData } from "./approval/useApprovalData";
 import { SimilarAddressAlert } from "./SimilarAddressAlert";
 import { SimulationPreview } from "./SimulationPreview";
+import { SendUnknownView } from "./send/SendResultViews";
 
 export function PaymentApprovalModal({
-  request, locked, balances, accounts, onResolved, onSealBlocked, simulationBlocked, reviewChanged,
+  request, locked, balances, accounts, onResolved, onSealBlocked, onHoldUnknown, simulationBlocked, reviewChanged,
 }: {
   request: PaymentRequest;
   locked: boolean;
@@ -24,6 +25,7 @@ export function PaymentApprovalModal({
   accounts: Account[];
   onResolved: () => void;
   onSealBlocked: () => void;
+  onHoldUnknown?: () => void;
   simulationBlocked: boolean;
   reviewChanged: boolean;
 }) {
@@ -32,6 +34,13 @@ export function PaymentApprovalModal({
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unknownTx, setUnknownTx] = useState<{
+    txHash: string; explorerName: string; explorerTx: string;
+  } | null>(null);
+  useEffect(() => (unknownTx ? holdLangReload() : undefined), [unknownTx]);
+  useEffect(() => {
+    if (unknownTx) dialogRef.current?.focus();
+  }, [unknownTx, dialogRef]);
   const [remaining, setRemaining] = useState(() => secsLeft(request.created));
   useEffect(() => {
     const h = setInterval(() => setRemaining(secsLeft(request.created)), 1000);
@@ -39,6 +48,7 @@ export function PaymentApprovalModal({
   }, [request.created]);
 
   const isX402 = request.kind === "x402";
+  const isTransfer = !isX402;
   const chainMismatch = !!request.chain_id && request.chain_id !== chain.id;
   const tokenOk = isX402 ? request.token === "USDC" :
     (!request.kind || request.kind === "transfer") && ["USDC", "ETH"].includes(request.token);
@@ -47,12 +57,26 @@ export function PaymentApprovalModal({
   const have = parseBaseUnits(request.token === "ETH" ? balances?.eth : balances?.usdc, decimals);
   const insufficient = !chainMismatch && need != null && have != null && need > have;
   const valid = tokenOk && !chainMismatch && remaining > 0;
-  const data = useApprovalData(request, valid);
+  const data = useApprovalData(request, valid && !unknownTx);
   const { password, setPassword, report, riskReady, needsAddrConfirm, addrConfirmed, preview } = data;
+  const previewReviewId = preview.simulation?.reviewId ?? undefined;
+  const maxFeeWei = preview.simulation?.feeCeilingWei ?? undefined;
+  const previewReady = preview.canSubmit() && (!isTransfer || (Boolean(previewReviewId) && Boolean(maxFeeWei)));
+  const notifiedSeal = useRef<string | null>(null);
+  useEffect(() => {
+    const err = data.riskError;
+    if (!err || !isSealBlocked(err)) {
+      notifiedSeal.current = null;
+      return;
+    }
+    if (notifiedSeal.current === err) return;
+    notifiedSeal.current = err;
+    onSealBlocked();
+  }, [data.riskError, onSealBlocked]);
 
   function canApprove() {
     return Boolean(password) && !busy && !busyRef.current && !locked && valid && !insufficient &&
-      secsLeft(request.created) > 0 && riskReady && preview.canSubmit() &&
+      secsLeft(request.created) > 0 && riskReady && previewReady &&
       (!needsAddrConfirm || addrConfirmed);
   }
 
@@ -64,10 +88,25 @@ export function PaymentApprovalModal({
     setPassword("");
     try {
       if (approve) {
-        await invoke("approve_payment", {
-          id: request.id, password, reviewId: report!.review_id, addressConfirmed: addrConfirmed,
-          maxFeeWei: isX402 ? undefined : preview.simulation?.feeCeilingWei ?? undefined,
+        const result = await invoke<PaymentResult>("approve_payment", {
+          id: request.id,
+          password,
+          reviewId: report!.review_id,
+          addressConfirmed: addrConfirmed,
+          maxFeeWei: isTransfer ? maxFeeWei : undefined,
+          previewReviewId: isTransfer ? previewReviewId : undefined,
         });
+        if (result?.status === "unknown") {
+          setUnknownTx({
+            txHash: result.tx_hash ?? "",
+            explorerName: chain.explorerName,
+            explorerTx: chain.explorerTx,
+          });
+          onHoldUnknown?.();
+          busyRef.current = false;
+          setBusy(false);
+          return;
+        }
       } else {
         await invoke("reject_payment", {
           id: request.id, reason: t("사용자가 거부함", "Rejected by the user"),
@@ -85,6 +124,31 @@ export function PaymentApprovalModal({
       busyRef.current = false;
       setBusy(false);
     }
+  }
+
+  if (unknownTx) {
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className={modalOverlay}>
+        <motion.section ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true"
+          aria-label={t("결제 결과 확인 필요", "Payment outcome unconfirmed")}
+          className={cn(modalCard, "p-6 outline-none")}>
+          <header className="flex items-center justify-between text-sm">
+            <span className="flex items-center gap-1.5 font-medium text-danger">
+              <Bot size={14} />
+              {t("AI 결제 확인 필요", "AI payment unconfirmed")}
+            </span>
+          </header>
+          <SendUnknownView
+            amount={request.amount}
+            token={request.token}
+            txHash={unknownTx.txHash}
+            explorerName={unknownTx.explorerName}
+            explorerTx={unknownTx.explorerTx}
+            onSent={onResolved}
+          />
+        </motion.section>
+      </motion.div>
+    );
   }
 
   const amount = fmtExact(request.amount);
@@ -125,9 +189,15 @@ export function PaymentApprovalModal({
           <RiskWarnings risks={data.risks} request={request} />
           <SimilarAddressAlert address={request.to.trim()} matches={data.matches} unreadable={data.unreadable}
             confirmed={addrConfirmed} onConfirm={data.setAddrConfirmed} disabled={busy} />
-          <SimulationPreview {...preview} x402={isX402} disabled={busy} />
+          <SimulationPreview
+            {...preview}
+            onReviewChanged={() => data.refreshReview()}
+            onSealBlocked={onSealBlocked}
+            x402={isX402}
+            disabled={busy}
+          />
         </>}
-        <fieldset disabled={busy || locked || !valid || !riskReady || !preview.canSubmit()}>
+        <fieldset disabled={busy || locked || !valid || !riskReady || !previewReady}>
           <PwInput value={password} onChange={setPassword}
             placeholder={isX402 ? t("비밀번호로 서명 승인", "Password to approve signing") : t("비밀번호로 승인", "Password to approve")}
             onEnter={() => void resolve(true)} />

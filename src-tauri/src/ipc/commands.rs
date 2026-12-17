@@ -40,6 +40,7 @@ pub(crate) fn get_pending_request(
 
 /// 결제 요청을 비밀번호로 승인해 송금·서명을 실행하고 결과를 기록한다.
 /// 비밀번호 오류·잠금·한도 초과 등 확실한 실패 시에는 요청 파일을 유지해 재시도·거부를 허용한다.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn approve_payment(
     id: String,
@@ -47,6 +48,7 @@ pub(crate) async fn approve_payment(
     review_id: Option<String>,
     address_confirmed: Option<bool>,
     max_fee_wei: Option<String>,
+    preview_review_id: Option<String>,
 ) -> Result<PaymentResult, String> {
     let password = Zeroizing::new(password);
     let permit = FINANCE_GATE
@@ -61,13 +63,31 @@ pub(crate) async fn approve_payment(
         crate::wallet::with_pinned_account(account, async {
             super::ensure_request_chain(&req)?;
             let scope = GuardScope::active()?;
+            let policy_epoch = FINANCE_GATE.policy_epoch();
+            let wallet_epoch = FINANCE_GATE.wallet_epoch();
             let report = super::risk::assess_with_policy_epoch(
                 &req,
                 &scope,
                 now_secs(),
-                FINANCE_GATE.policy_epoch(),
+                policy_epoch,
             );
             super::review::verify_payment_review(&report, review_id.as_deref(), address_confirmed)?;
+            let bound_fee = if req.kind == crate::policy::KIND_TRANSFER {
+                let max_fee = crate::transfer::prepare::parse_fee_wei(max_fee_wei.as_deref())?;
+                Some(super::review::verify_payment_token(
+                    preview_review_id.as_deref(),
+                    &super::review::PaymentTokenExpect {
+                        request_digest: &report.request_digest,
+                        chain_id: settings.chain_id,
+                        account,
+                        max_fee_wei: max_fee,
+                        policy_epoch,
+                        wallet_epoch,
+                    },
+                )?)
+            } else {
+                None
+            };
             let _guard = begin_approval(&permit, &req)?;
             let verified = crate::wallet::unlock_verified(&password).and_then(|keys| {
                 let policy = VerifiedPolicy::for_payment(&keys)?;
@@ -78,9 +98,11 @@ pub(crate) async fn approve_payment(
                 Ok(pair) => pair,
                 Err(e) => return finish_approval(&permit, &req, Err(e)),
             };
-            let outcome =
-                execute_payment(&permit, &req, &keys, &policy, max_fee_wei.as_deref()).await;
+            let outcome = execute_payment(&permit, &req, &keys, &policy, bound_fee).await;
             let mut result = finish_approval(&permit, &req, outcome)?;
+            if let Some(token_id) = preview_review_id.as_deref() {
+                super::review::consume_preview_token(token_id);
+            }
             if result.status == "approved" {
                 crate::trusted::after_payment(&permit, &policy, &keys, &req.to);
             }
@@ -113,7 +135,7 @@ pub(crate) async fn execute_payment(
     req: &PaymentRequest,
     keys: &VerifiedSigners,
     policy: &VerifiedPolicy,
-    max_fee_wei: Option<&str>,
+    max_fee_wei: Option<alloy::primitives::U256>,
 ) -> Result<PaymentResult, String> {
     validate_kind(req)?;
     policy.validate_payment(permit, Some(req))?;

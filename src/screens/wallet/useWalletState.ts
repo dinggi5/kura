@@ -7,6 +7,7 @@ import type {
   AgentStatus, Balances, HistoryEntry, SessionStatus, Settings, SpendView,
 } from "@/lib/types";
 import { chainFromId } from "@/lib/chain";
+import { isSealBlocked } from "@/lib/seal";
 import { useUpdate } from "@/lib/useUpdate";
 import { usePendingPayment } from "./usePendingPayment";
 import { useSealContext } from "./useSeal";
@@ -61,6 +62,7 @@ export function useWalletState({
 
   const [session, setSession] = useState<SessionStatus>(lockedSession);
   const canReadSession = seal.check?.state === "unverified" || (!!seal.check && !seal.blocked);
+  const canPollBalances = canReadSession;
   const sessionSeq = useRef(0);
   const chain = chainFromId(settings?.chain_id);
 
@@ -101,9 +103,10 @@ export function useWalletState({
   // 수동·배경 잔액 조회를 공통 세대 번호로 직렬화해 체인 전환 직후 옛 응답 덮어쓰기를 막는다.
   const balanceReq = useRef(0);
   const manualBusy = useRef(0);
+  const { block: blockSeal } = seal;
   const refreshBalances = useCallback(async () => {
     const req = ++balanceReq.current;
-    if (!address) {
+    if (!address || !canPollBalances) {
       setRefreshing(false);
       return;
     }
@@ -114,17 +117,21 @@ export function useWalletState({
       const b = await invoke<Balances>("get_balances", { addrHex: address });
       if (balanceReq.current === req) setBalances(b);
     } catch (e) {
+      if (isSealBlocked(e)) {
+        blockSeal();
+        return;
+      }
       if (balanceReq.current === req) setBalanceError(String(e));
     } finally {
       manualBusy.current -= 1;
       if (balanceReq.current === req) setRefreshing(false);
     }
-  }, [address]);
+  }, [address, canPollBalances, blockSeal]);
 
   // 배경 잔액 갱신은 오류 시 기존 값을 유지하며, 수동 갱신 중이거나 직전 요청이 진행 중이면 생략한다.
   const silentBusy = useRef(false);
   const refreshBalancesSilent = useCallback(async () => {
-    if (!address || silentBusy.current || manualBusy.current > 0) return;
+    if (!address || !canPollBalances || silentBusy.current || manualBusy.current > 0) return;
     silentBusy.current = true;
     const req = ++balanceReq.current;
     try {
@@ -133,12 +140,20 @@ export function useWalletState({
         setBalances(b);
         setBalanceError(null);
       }
-    } catch {
+    } catch (e) {
+      if (isSealBlocked(e)) blockSeal();
       /* 다음 주기에 재시도 */
     } finally {
       silentBusy.current = false;
     }
-  }, [address]);
+  }, [address, canPollBalances, blockSeal]);
+
+  useEffect(() => {
+    if (!canPollBalances) {
+      balanceReq.current += 1;
+      setRefreshing(false);
+    }
+  }, [canPollBalances]);
 
   const settingsSeq = useRef(0);
   const settingsShown = useRef(0);
@@ -224,26 +239,26 @@ export function useWalletState({
   useEffect(() => {
     let last = 0;
     const tick = () => {
-      if (document.hidden) return;
+      if (document.hidden || !canPollBalances) return;
       last = Date.now();
       void refreshBalancesSilent();
     };
-    const h = setInterval(tick, 30_000);
+    const h = canPollBalances ? setInterval(tick, 30_000) : undefined;
     const onReturn = () => {
       if (document.hidden) return;
       loadLimits();
-      if (Date.now() - last < 5_000) return;
+      if (!canPollBalances || Date.now() - last < 5_000) return;
       last = Date.now();
       void refreshBalancesSilent();
     };
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("focus", onReturn);
     return () => {
-      clearInterval(h);
+      if (h) clearInterval(h);
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
     };
-  }, [refreshBalancesSilent, loadLimits]);
+  }, [refreshBalancesSilent, loadLimits, canPollBalances]);
 
   useEffect(() => {
     const off = listen<number>("deposits-changed", () => {
@@ -280,7 +295,7 @@ export function useWalletState({
     loadHistory();
     notifySync();
   }, [refreshBalances, loadLimits, loadHistory]);
-  const payment = usePendingPayment(onPaid);
+  const payment = usePendingPayment(onPaid, JSON.stringify([activeAccount, address, chain.id]));
 
   // 1초 폴링: AI 연결 상태·세션 상태·x402 정산 반영.
   useEffect(() => {

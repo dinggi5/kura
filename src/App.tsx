@@ -8,7 +8,7 @@ import { shell } from "@/components/ui";
 import { SetupScreen } from "@/screens/SetupScreen";
 import { WalletScreen } from "@/screens/WalletScreen";
 import { isWindow, markWindowKind } from "@/lib/win";
-import { useSync } from "@/lib/sync";
+import { useSealChanged, useSync } from "@/lib/sync";
 import { SealContext, useSeal } from "@/screens/wallet/useSeal";
 import { SealDialogs } from "@/components/SealDialogs";
 import "./App.css";
@@ -80,6 +80,7 @@ function AppView() {
     void initLang();
     loadStatus(!status);
   });
+  useSealChanged(() => loadStatus(false));
 
   if (!status && !statusError) {
     return (
@@ -110,15 +111,17 @@ function AppView() {
     return (
       <SetupScreen
         status={status!}
-        onDone={(address, backedUp) =>
+        onDone={(address, backedUp) => {
           updateStatus({
             state: "encrypted",
             address,
             backed_up: backedUp,
             accounts: [{ index: 0, address, label: "" }],
             active: 0,
-          })
-        }
+            accounts_verified: false,
+          });
+          loadStatus(false);
+        }}
       />
     );
   }

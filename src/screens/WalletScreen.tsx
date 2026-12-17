@@ -27,7 +27,6 @@ import { HISTORY_PAGE, useWalletState } from "@/screens/wallet/useWalletState";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 import { notifySync } from "@/lib/sync";
-import { paymentKey } from "@/lib/payment";
 import { SealBanner } from "@/components/SealDialogs";
 import { useSealContext } from "./wallet/useSeal";
 
@@ -46,7 +45,7 @@ export function WalletScreen({
   const { accounts, active, backed_up: initialBackedUp } = status;
   const address = status.address!;
   const accountsVerified = status.accounts_verified === true;
-  const receivingAddress = active === 0 || accountsVerified ? address : null;
+  const receivingAddress = accountsVerified ? address : null;
   function updateWallet(next: WalletStatus) {
     onAccountsChange(next);
     notifySync();
@@ -116,7 +115,7 @@ export function WalletScreen({
   useEffect(() => {
     if (!canUnlock) setShowUnlock(false);
   }, [canUnlock]);
-  const approvalOpen = Boolean(state.pending && !isWindow && !blocked && !seal.dialogOpen);
+  const approvalOpen = Boolean(state.pending && !isWindow && (state.holding || !blocked) && !seal.dialogOpen);
   const anyModalOpen = showTour || showAccounts || (showUnlock && canUnlock) || approvalOpen;
 
   // 모든 하위 화면 위로 모달·투어 오버레이를 공통 배치하고, 열려 있는 동안 배경·하위 모달 포커스를 차단한다.
@@ -158,10 +157,11 @@ export function WalletScreen({
       </div>
       {approvalOpen && state.pending && (
         <PaymentApprovalModal
-          key={JSON.stringify([paymentKey(state.pending), active, address, state.chain.id])}
+          key={state.approvalKey}
           reviewChanged={state.reviewChanged}
           simulationBlocked={state.simulationBlocked}
           onSealBlocked={seal.block}
+          onHoldUnknown={state.holdPending}
           request={state.pending}
           locked={state.locked}
           balances={state.balances}
@@ -298,6 +298,7 @@ export function WalletScreen({
             address={receivingAddress}
             copied={copied}
             onCopy={() => { if (receivingAddress) copy(receivingAddress); }}
+            onVerify={sending ? undefined : () => setMode("receive")}
             balances={state.balances}
             balanceError={state.balanceError}
             refreshing={state.refreshing}
@@ -305,7 +306,7 @@ export function WalletScreen({
           />
         )}
         {mode === "receive" && (
-          <ReceiveCard key="receive" address={address} activeAccount={active}
+          <ReceiveCard key="receive" address={receivingAddress} activeAccount={active}
             accountsVerified={accountsVerified} onVerified={updateWallet} onClose={closeSend} />
         )}
         {mode === "send" && (

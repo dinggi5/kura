@@ -14,6 +14,7 @@ use crate::{
     similar::check_for_scope,
     wallet::{unlock_verified, with_pinned_account},
 };
+use alloy::primitives::U256;
 use alloy::signers::local::PrivateKeySigner;
 use zeroize::Zeroizing;
 
@@ -95,24 +96,24 @@ impl ManualSend {
             return Err("REVIEW_CHANGED".to_string().into());
         }
         let check = check_for_scope(&self.to, &scope)?;
-        let full_id = review::compute_send_review_id(
-            self.chain_id,
-            self.account,
-            self.token,
-            &crate::policy::normalize_evm_address(&self.to)?,
-            self.amount.trim(),
-            &check,
-        );
-        review::verify_send_review(
-            if self.review_id.as_deref() == Some(&check.review_id) {
-                &check.review_id
-            } else {
-                &full_id
+        let normalized_to = crate::policy::normalize_evm_address(&self.to)?;
+        let max_fee_wei = super::prepare::parse_fee_wei(self.max_fee_wei.as_deref())?;
+        let bound_fee = review::verify_send_token(
+            self.review_id.as_deref(),
+            &review::SendTokenExpect {
+                chain_id: self.chain_id,
+                account: self.account,
+                token: self.token,
+                normalized_to: &normalized_to,
+                amount: self.amount.trim(),
+                max_fee_wei,
+                policy_epoch: FINANCE_GATE.policy_epoch(),
+                wallet_epoch: FINANCE_GATE.wallet_epoch(),
             },
             &check,
-            self.review_id.as_deref(),
             self.address_confirmed,
         )?;
+        let token_id = self.review_id.clone();
         with_pinned_chain(
             self.chain_id,
             with_pinned_account(self.account, async {
@@ -121,7 +122,7 @@ impl ManualSend {
                 })?;
                 drop(password);
                 let policy = VerifiedPolicy::for_payment(&keys)?;
-                let hash = do_send(
+                let sent = do_send(
                     &permit,
                     &policy,
                     &keys.payment,
@@ -129,9 +130,15 @@ impl ManualSend {
                     &self.to,
                     &self.amount,
                     None,
-                    self.max_fee_wei.as_deref(),
+                    Some(bound_fee),
                 )
-                .await?;
+                .await;
+                if matches!(sent, Ok(_) | Err(SendError::Unknown { .. })) {
+                    if let Some(id) = token_id.as_deref() {
+                        review::consume_preview_token(id);
+                    }
+                }
+                let hash = sent?;
                 crate::trusted::after_payment(&permit, &policy, &keys, &self.to);
                 Ok(hash)
             }),
@@ -149,7 +156,7 @@ pub(crate) async fn do_send(
     to: &str,
     amount: &str,
     req: Option<&PaymentRequest>,
-    max_fee_wei: Option<&str>,
+    max_fee_wei: Option<U256>,
 ) -> Result<String, SendError> {
     let chain = active_chain();
     let to = to.trim();
@@ -190,7 +197,7 @@ pub(crate) async fn do_send(
     )
     .await
     .inspect_err(|e| log_attempt(token, to, amt, "blocked", e))?;
-    let journal = Journal::new(token, to, amt, &reservation);
+    let journal = Journal::new(&signer.address().to_string(), token, to, amt, &reservation);
     let sent = Box::pin(broadcast(permit, policy, signer, checked, &journal, req)).await;
     settle_broadcast(sent, &journal, &reservation).await
 }

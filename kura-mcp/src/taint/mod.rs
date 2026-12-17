@@ -87,21 +87,23 @@ pub(crate) fn record_redirect_hops(owner: Option<&str>, hops: &[Url]) -> Result<
 
 // RPC 오류와 레지스트리 메타데이터에도 서버가 제어하는 문자열이 포함될 수 있다.
 pub fn track_rpc<T: serde::Serialize>(rpc: &str, result: Result<T, String>) -> Result<T, String> {
-    track_rpc_result(rpc, result, None)
+    track_rpc_result(rpc, result, None, None)
 }
 
 pub(crate) fn track_agent_check(
     rpc: &str,
     result: Result<crate::erc8004::AgentRecord, String>,
     pay_to: &str,
+    resource: Option<&Url>,
 ) -> Result<crate::erc8004::AgentRecord, String> {
-    track_rpc_result(rpc, result, Some(pay_to))
+    track_rpc_result(rpc, result, Some(pay_to), resource)
 }
 
 fn track_rpc_result<T: serde::Serialize>(
     rpc: &str,
     result: Result<T, String>,
     known_payee: Option<&str>,
+    known_url: Option<&Url>,
 ) -> Result<T, String> {
     let url = Url::parse(rpc).map_err(|_| unavailable())?;
     let bytes = match &result {
@@ -110,10 +112,13 @@ fn track_rpc_result<T: serde::Serialize>(
     };
     let mut item = entry(source(&url)?, now_secs());
     scan(&mut item, &bytes);
-    // 내부 대조에서만 이미 요청에 있던 주소를 제외한다. 기존 기록과 RPC 오류는 그대로 둔다.
+    // 내부 대조에서만 이미 요청에 있던 수취인과 결제 출처를 제외한다. 기존 기록과 RPC 오류는 그대로 둔다.
     if result.is_ok() {
         if let Some(payee) = known_payee.and_then(|s| normalize_evm_address(s).ok()) {
             item.addresses.retain(|a| a != &payee);
+        }
+        if let Some(known_origin) = known_url.and_then(origin) {
+            item.cross_origins.retain(|o| o != &known_origin);
         }
     }
     save_response(current_owner().as_deref(), item)?;
@@ -142,14 +147,31 @@ fn recent(owner: Option<&str>) -> (Vec<ResponseTaint>, bool) {
     (entries, degraded)
 }
 
-/// 결제 전이라도 응답 본문이나 Location에 이 출처가 등장했는지 확인한다.
-pub(crate) fn referring_origins(owner: Option<&str>, url: &Url) -> impl Iterator<Item = Url> {
-    let target = origin(url);
-    recent(owner)
-        .0
-        .into_iter()
-        .filter(move |e| target.as_ref().is_some_and(|s| e.cross_origins.contains(s)))
-        .filter_map(|e| Url::parse(&e.source_origin).ok())
+pub(crate) struct ReferralCheck {
+    pub sources: Vec<Url>,
+    pub uncertain: bool,
+}
+
+/// 결제 전이라도 응답 본문·Location의 출처 참조, 불완전 기록, 저장소 장애를 함께 확인한다.
+pub(crate) fn referring_origins(owner: Option<&str>, url: &Url) -> ReferralCheck {
+    let Some(target) = origin(url) else {
+        return ReferralCheck {
+            sources: Vec::new(),
+            uncertain: true,
+        };
+    };
+    let (entries, degraded) = recent(owner);
+    let mut sources = Vec::new();
+    let mut uncertain = degraded;
+    for e in entries {
+        if e.partial || e.cross_origins.contains(&target) {
+            match Url::parse(&e.source_origin) {
+                Ok(source) => sources.push(source),
+                Err(_) => uncertain = true,
+            }
+        }
+    }
+    ReferralCheck { sources, uncertain }
 }
 
 pub(crate) fn evaluate_payment_taint(owner: Option<&str>, hops: &[Url], to: &str) -> TaintEvidence {

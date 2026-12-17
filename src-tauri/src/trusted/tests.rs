@@ -247,3 +247,29 @@ fn failed_legacy_backup_does_not_block_approval() {
     assert!(!path.with_extension("legacy.json").exists());
     assert_eq!(get_trusted_addrs_for_owner(chain, &a).addrs, [B]);
 }
+
+#[test]
+fn remove_trusted_addr_requires_matching_expected_chain_id() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let _dir = test_dir::use_temp("trusted-expected-chain");
+    crate::wallet::fixture_wallet();
+    let chain = active_chain().chain_id;
+    let owner = current_root_owner().unwrap();
+    trust_addr_for_owner(chain, &owner, B).unwrap();
+    let check = crate::seal::commands::seal_check();
+    crate::seal::commands::seal_accept("pw".into(), check.digest.unwrap()).unwrap();
+    assert_eq!(
+        remove_trusted_addr(B.into(), Some("pw".into()), None).err().as_deref(),
+        Some(crate::seal::STALE)
+    );
+    let other = if chain == 8453 { 84532 } else { 8453 };
+    assert_eq!(
+        remove_trusted_addr(B.into(), Some("pw".into()), Some(other))
+            .err()
+            .as_deref(),
+        Some(crate::seal::STALE)
+    );
+    assert!(is_trusted(B));
+    remove_trusted_addr(B.into(), Some("pw".into()), Some(chain)).unwrap();
+    assert!(!is_trusted(B));
+}

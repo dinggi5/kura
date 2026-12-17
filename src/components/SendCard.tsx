@@ -75,12 +75,17 @@ export function SendCard({
   const [amount, setAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
+  const [confirmSeq, setConfirmSeq] = useState(0);
   const similar = useSimilarAddress(to, chain.id, account, JSON.stringify([token, address]));
   const intent = { token, to: to.trim(), amount: amount.trim(), chainId: chain.id, account };
+  useEffect(() => {
+    if (similar.error && isSealBlocked(similar.error)) onSealBlocked();
+  }, [similar.error, onSealBlocked]);
 
-  async function send(password: string, reviewId: string, maxFeeWei?: string) {
+  async function send(password: string, reviewId: string, maxFeeWei: string) {
     if (!present || busyRef.current || locked || changed || step !== "confirm" ||
-      !similar.similarCheck?.review_id || (similar.needsAddrConfirm && !similar.addrConfirmed)) return;
+      !reviewId || !maxFeeWei || !similar.similarCheck?.review_id ||
+      (similar.needsAddrConfirm && !similar.addrConfirmed)) return;
     busyRef.current = true;
     onBusy(true);
     setStep("sending");
@@ -116,6 +121,7 @@ export function SendCard({
           "The final transaction check failed. Review the new preview."));
       } else setError(f.msg);
       // 확인 화면을 다시 열 때 이전 비밀번호와 미리보기를 재사용하지 않는다.
+      setConfirmSeq((n) => n + 1);
       setStep("confirm");
     }
   }
@@ -156,8 +162,8 @@ export function SendCard({
       )}
 
       {step === "confirm" && (
-        <SendConfirm key={JSON.stringify([intent, address, similar.similarCheck?.review_id])}
-          {...{ intent, similar, error }} onSend={send} />
+        <SendConfirm key={JSON.stringify([intent, address, confirmSeq])}
+          {...{ intent, similar, error, onSealBlocked }} onSend={send} />
       )}
 
       {step === "sending" && (

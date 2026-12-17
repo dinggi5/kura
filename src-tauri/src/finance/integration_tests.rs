@@ -115,7 +115,7 @@ async fn accounts_share_policy_but_seeds_keep_separate_ledgers_and_trust() {
     assert_ne!(chain, BASE_MAINNET.chain_id);
     with_pinned_chain(BASE_MAINNET.chain_id, async {
         assert_eq!(today(), U256::ZERO);
-        limits::refund_reservation(&first).await;
+        limits::refund_reservation(&first).await.unwrap();
     })
     .await;
     assert_eq!(today(), second.amount);
@@ -159,7 +159,7 @@ async fn operations_exclude_commands_and_exit_but_allow_managed_preferences() {
             Err(busy.clone())
         );
         assert_eq!(
-            crate::ipc::approve_payment("1".into(), "pw".into(), None, None, None)
+            crate::ipc::approve_payment("1".into(), "pw".into(), None, None, None, None)
                 .await
                 .err(),
             Some(busy.clone())
@@ -326,6 +326,7 @@ async fn manual_x402_binds_preview_review_history_and_trust_to_account_zero() {
             Some(report.review_id.clone()),
             confirmed,
             None,
+            None,
         )
     };
     assert_eq!(
@@ -354,7 +355,13 @@ async fn manual_x402_binds_preview_review_history_and_trust_to_account_zero() {
     assert!(!seal_check().blocked);
     crate::session::clear();
     assert_eq!(
-        trusted::remove_trusted_addr(to.clone(), None, None)
+        trusted::remove_trusted_addr(to.clone(), Some("pw".into()), None)
+            .err()
+            .unwrap(),
+        crate::seal::STALE
+    );
+    assert_eq!(
+        trusted::remove_trusted_addr(to.clone(), None, Some(chain))
             .err()
             .unwrap(),
         "SEAL_NEEDS_UNLOCK"
@@ -396,6 +403,20 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
     let chain = active_chain().chain_id;
     let to = "0xe843f67ab33ab2625ad3e2143929aba8574c5861";
     let check = crate::similar::check_similar_address(to.into(), chain, 0).unwrap();
+    let issue_tok = |token: &str, amount: &str, fee: u64| {
+        ipc::review::issue_send_token(ipc::review::SendToken {
+            chain_id: chain,
+            account: 0,
+            token: token.into(),
+            normalized_to: to.to_ascii_lowercase(),
+            amount: amount.into(),
+            address_review_id: check.review_id.clone(),
+            fee_ceiling_wei: U256::from(fee),
+            policy_epoch: FINANCE_GATE.policy_epoch(),
+            wallet_epoch: FINANCE_GATE.wallet_epoch(),
+            issued_at: std::time::Instant::now(),
+        })
+    };
     let stale = transfer::send_eth(
         "pw".into(),
         to.into(),
@@ -409,13 +430,29 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
     .await
     .unwrap_err();
     assert_eq!(stale.msg, "REVIEW_CHANGED");
-    let eth = transfer::send_eth(
+    // 주소 검사 ID만으로는 송금 검증을 통과할 수 없다.
+    let addr_only = transfer::send_eth(
         "pw".into(),
         to.into(),
         "0.001".into(),
         chain,
         0,
         Some(check.review_id.clone()),
+        Some(true),
+        Some("1000000".into()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(addr_only.msg, "REVIEW_CHANGED");
+    let eth_tok = issue_tok("ETH", "0.001", 1_000_000);
+    let usdc_tok = issue_tok("USDC", "1", 1_000_000);
+    let eth = transfer::send_eth(
+        "pw".into(),
+        to.into(),
+        "0.001".into(),
+        chain,
+        0,
+        Some(eth_tok),
         None,
         Some("1000000".into()),
     )
@@ -427,7 +464,7 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
         "1".into(),
         chain,
         0,
-        Some(check.review_id),
+        Some(usdc_tok),
         None,
         Some("1000000".into()),
     )
@@ -447,6 +484,7 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
         "pw".into(),
         Some(report.review_id),
         Some(true),
+        None,
         None,
     )
     .await
@@ -482,15 +520,25 @@ async fn confirmed_transfer_survives_a_post_submit_seal_failure() {
     let chain = active_chain().chain_id;
     let to = "0x6d0d156b637f602e04ebb8da964eefd1cfa04c9a";
     let check = crate::similar::check_similar_address(to.into(), chain, 0).unwrap();
+    let preview = crate::simulate::preview::preview_send(
+        "USDC".into(),
+        to.into(),
+        "0.5".into(),
+        chain,
+        0,
+        Some(check.review_id),
+    )
+    .await
+    .unwrap();
     let hash = transfer::send_usdc(
         "pw".into(),
         to.into(),
         "0.5".into(),
         chain,
         0,
-        Some(check.review_id),
+        preview.review_id,
         Some(true),
-        Some("1000000".into()),
+        preview.fee_ceiling_wei,
     )
     .await
     .unwrap();
@@ -524,13 +572,25 @@ async fn tampering_during_preflight_stops_signing_and_submission() {
     let chain = active_chain().chain_id;
     let to = "0x6e06bd966a174b42e710b563faded4bc648debb9";
     let check = crate::similar::check_similar_address(to.into(), chain, 0).unwrap();
+    let token = crate::ipc::review::issue_send_token(crate::ipc::review::SendToken {
+        chain_id: chain,
+        account: 0,
+        token: "USDC".into(),
+        normalized_to: to.to_ascii_lowercase(),
+        amount: "0.1".into(),
+        address_review_id: check.review_id,
+        fee_ceiling_wei: U256::from(1_000_000u64),
+        policy_epoch: FINANCE_GATE.policy_epoch(),
+        wallet_epoch: FINANCE_GATE.wallet_epoch(),
+        issued_at: std::time::Instant::now(),
+    });
     let err = transfer::send_usdc(
         "pw".into(),
         to.into(),
         "0.1".into(),
         chain,
         0,
-        Some(check.review_id),
+        Some(token),
         Some(true),
         Some("1000000".into()),
     )
@@ -571,10 +631,18 @@ async fn final_fee_must_fit_the_preview_before_any_reservation() {
         None
     });
     let chain = active_chain().chain_id;
-    let preview = preview::preview_send("USDC".into(), PAYEE.into(), "0.5".into(), chain, 0)
-        .await
-        .unwrap();
-    let send = |amount: &str| {
+    let check = crate::similar::check_similar_address(PAYEE.into(), chain, 0).unwrap();
+    let preview = preview::preview_send(
+        "USDC".into(),
+        PAYEE.into(),
+        "0.5".into(),
+        chain,
+        0,
+        Some(check.review_id),
+    )
+    .await
+    .unwrap();
+    let send = |amount: &str, cap: Option<String>| {
         crate::transfer::send_usdc(
             "pw".into(),
             PAYEE.into(),
@@ -583,12 +651,29 @@ async fn final_fee_must_fit_the_preview_before_any_reservation() {
             0,
             preview.review_id.clone(),
             Some(true),
-            preview.fee_ceiling_wei.clone(),
+            cap,
         )
     };
-    assert_eq!(send("0.6").await.unwrap_err().msg, "REVIEW_CHANGED");
+    // 동일 검토 ID로 더 높은 maxFeeWei를 제출해도 거부된다.
+    assert_eq!(
+        send("0.5", Some("999999999".into())).await.unwrap_err().msg,
+        "REVIEW_CHANGED"
+    );
+    assert_eq!(
+        send("0.6", preview.fee_ceiling_wei.clone())
+            .await
+            .unwrap_err()
+            .msg,
+        "REVIEW_CHANGED"
+    );
     expensive.store(true, Ordering::Relaxed);
-    assert_eq!(send("0.5").await.unwrap_err().msg, "REVIEW_CHANGED");
+    assert_eq!(
+        send("0.5", preview.fee_ceiling_wei.clone())
+            .await
+            .unwrap_err()
+            .msg,
+        "REVIEW_CHANGED"
+    );
     assert!(!dir.0.join(crate::chain::chain_file("spend")).exists());
     assert!(crate::history::get_history(None).unwrap().is_empty());
 }
@@ -605,15 +690,25 @@ async fn unexpected_submission_hash_is_unknown_and_keeps_the_reservation() {
     });
     let chain = active_chain().chain_id;
     let check = crate::similar::check_similar_address(PAYEE.into(), chain, 0).unwrap();
+    let preview = crate::simulate::preview::preview_send(
+        "USDC".into(),
+        PAYEE.into(),
+        "0.5".into(),
+        chain,
+        0,
+        Some(check.review_id),
+    )
+    .await
+    .unwrap();
     let err = crate::transfer::send_usdc(
         "pw".into(),
         PAYEE.into(),
         "0.5".into(),
         chain,
         0,
-        Some(check.review_id),
+        preview.review_id,
         Some(true),
-        Some("462017".into()),
+        preview.fee_ceiling_wei,
     )
     .await
     .unwrap_err();
@@ -646,23 +741,148 @@ async fn approval_checks_fees_and_does_not_persist_rpc_rejection_text() {
         "taint_checked":true, "tainted_from":""
     });
     store::write_json(dir.0.join("payment_request.json"), &req).unwrap();
-    let review = ipc::risk::payment_risks(id.into()).unwrap().review_id;
-    let approve = |cap: &str| {
+    let report = ipc::risk::payment_risks(id.into()).unwrap();
+    let review = report.review_id.clone();
+    let preview = crate::simulate::preview::preview_payment(
+        id.into(),
+        Some(report.request_digest.clone()),
+    )
+    .await
+    .unwrap();
+    let preview_id = preview.review_id.clone().unwrap();
+    let bound_cap = preview.fee_ceiling_wei.clone().unwrap();
+    let approve = |cap: &str, pid: Option<String>| {
         ipc::approve_payment(
             id.into(),
             "pw".into(),
             Some(review.clone()),
             Some(true),
             Some(cap.into()),
+            pid,
         )
     };
-    assert_eq!(approve("462016").await.err().unwrap(), "REVIEW_CHANGED");
+    assert_eq!(approve(&bound_cap, None).await.err().unwrap(), "REVIEW_CHANGED");
+    assert_eq!(
+        approve("462016", Some(preview_id.clone())).await.err().unwrap(),
+        "REVIEW_CHANGED"
+    );
+    assert_eq!(
+        approve("999999", Some(preview_id.clone())).await.err().unwrap(),
+        "REVIEW_CHANGED"
+    );
     assert!(crate::history::get_history(None).unwrap().is_empty());
-    let error = approve("462017").await.err().unwrap();
+    let error = approve(&bound_cap, Some(preview_id)).await.err().unwrap();
     assert!(!error.contains("private-relay-detail"));
     let row = crate::history::get_history(None).unwrap().remove(0);
     assert_eq!(row.detail, "TRANSFER_FAILED");
     let attempt = crate::policy::read_attempt_at(&dir.0, id).unwrap().unwrap();
     assert_eq!(attempt.detail, "APPROVAL_FAILED");
+    assert_eq!(today(), U256::ZERO);
+}
+
+#[tokio::test]
+async fn preview_send_rejects_stale_address_review_id_changed_during_simulation() {
+    use crate::simulate::{preview, tests::payment_rpc};
+    let _serial = TEST_GATE.lock().await;
+    let dir = test_dir::use_temp("preview-addr-race");
+    let w = wallet::fixture_wallet();
+    let chain = active_chain().chain_id;
+    let owner = current_root_owner().unwrap();
+    let to = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab";
+    let similar = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac";
+    let check = crate::similar::check_similar_address(to.into(), chain, 0).unwrap();
+    assert!(check.matches.is_empty());
+    // 시뮬레이션 도중 거래 내역이 바뀌어 주소 검사 결과가 달라지면 REVIEW_CHANGED를 반환한다.
+    let hist_path = dir.0.join(crate::chain::chain_file("history"));
+    let from = w.address.clone();
+    let owner_s = owner.to_string();
+    let _rpc = payment_rpc(move |r| {
+        if r["method"] == "eth_estimateGas" {
+            let entry = crate::history::HistoryEntry {
+                ts: crate::store::now_secs(),
+                token: "USDC".into(),
+                to: similar.into(),
+                amount: "1".into(),
+                status: "sent".into(),
+                detail: "0x1234".into(),
+                id: "hist-race-1".into(),
+                from: from.clone(),
+                spend_owner: Some(owner_s.clone()),
+                ..Default::default()
+            };
+            let _ = crate::store::write_json(hist_path.clone(), &[entry]);
+        }
+        None
+    });
+    let err = preview::preview_send(
+        "USDC".into(),
+        to.into(),
+        "0.5".into(),
+        chain,
+        0,
+        Some(check.review_id),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, "REVIEW_CHANGED");
+}
+
+#[tokio::test]
+async fn rejected_send_with_refund_write_failure_recovers_via_refund_pending() {
+    use crate::simulate::{
+        preview,
+        tests::{payment_rpc, Reply},
+    };
+    let _serial = TEST_GATE.lock().await;
+    let _dir = test_dir::use_temp("refund-pending-recovery");
+    wallet::fixture_wallet();
+    let _rpc = payment_rpc(|r| {
+        if r["method"] == "eth_sendRawTransaction" {
+            crate::store::fault::fail_next_atomic();
+            return Some(Reply::Error("execution reverted: bad"));
+        }
+        None
+    });
+    let chain = active_chain().chain_id;
+    let check = crate::similar::check_similar_address(PAYEE.into(), chain, 0).unwrap();
+    let preview = preview::preview_send(
+        "USDC".into(),
+        PAYEE.into(),
+        "0.5".into(),
+        chain,
+        0,
+        Some(check.review_id),
+    )
+    .await
+    .unwrap();
+    let err = crate::transfer::send_usdc(
+        "pw".into(),
+        PAYEE.into(),
+        "0.5".into(),
+        chain,
+        0,
+        preview.review_id,
+        Some(true),
+        preview.fee_ceiling_wei,
+    )
+    .await
+    .unwrap_err();
+    assert!(!err.msg.is_empty());
+    // 즉시 환불 쓰기 실패 시 failed 대신 refund_pending으로 남고 한도는 아직 차감 상태다.
+    let row = crate::history::get_history(None).unwrap().remove(0);
+    assert_eq!(row.status, "refund_pending");
+    assert_eq!(row.detail, "TRANSFER_FAILED");
+    assert!(!row.checked);
+    assert_eq!(today(), U256::from(500_000));
+    // 후속 확인 작업이 같은 예약 ID로 환불을 재시도하고 failed로 확정한다.
+    let fixed = crate::confirm::tick_for_test().await.unwrap();
+    assert_eq!(fixed, 1);
+    assert_eq!(today(), U256::ZERO);
+    let settled = crate::history::get_history(None).unwrap().remove(0);
+    assert_eq!(settled.status, "failed");
+    assert!(settled.checked);
+    assert_eq!(settled.id, row.id);
+    // 재실행해도 이중 환불이나 재변경을 일으키지 않는다.
+    assert_eq!(crate::confirm::tick_for_test().await.unwrap(), 0);
     assert_eq!(today(), U256::ZERO);
 }

@@ -11,8 +11,10 @@ export function useSimilarAddress(address: string, chainId: number, account: num
   const key = JSON.stringify([query.key, address, similarCheck?.review_id]);
   useEffect(() => setKey(""), [key]);
   return {
+    queryKey: query.key,
     similarCheck,
     loading: query.loading,
+    error: query.error,
     failed: !!query.error || (!!similarCheck && !similarCheck.review_id),
     needsAddrConfirm: !!(similarCheck?.matches.length || similarCheck?.unreadable),
     addrConfirmed: !!similarCheck && confirmedKey === key,
