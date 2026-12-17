@@ -136,7 +136,8 @@ pub(super) fn encrypt_with(
         )
         .map_err(|e| tf!("암호화 실패: {e}", "Encryption failed: {e}"))?;
 
-    Ok(EncryptedWallet {
+    let mut wallet = EncryptedWallet {
+        accounts_sig: None,
         version,
         wallet_id: protection
             .id()
@@ -152,7 +153,11 @@ pub(super) fn encrypt_with(
         kdf_p: p,
         accounts: Vec::new(),
         active: 0,
-    })
+    };
+    if version == WALLET_VERSION_SEALED {
+        wallet.derive_and_sign_accounts(phrase)?;
+    }
+    Ok(wallet)
 }
 
 /// 니모닉을 최신 형식(v4, AAD)으로 암호화한다.

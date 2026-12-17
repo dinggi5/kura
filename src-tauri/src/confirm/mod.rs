@@ -9,6 +9,7 @@ use scan::ScanCache;
 use std::time::Duration;
 
 use crate::chain::{chain_by_id, with_pinned_chain};
+use crate::finance::FINANCE_GATE;
 use crate::history::HistoryEntry;
 use crate::settings::effective_rpc;
 use crate::store::now_secs;
@@ -150,12 +151,20 @@ fn auth_settled_by(block_ts: u64, e: &HistoryEntry) -> bool {
 /// 활성 체인의 모든 계정 내역에서 미확정 거래를 확인하고 환불을 처리한다.
 async fn tick(cache: &mut ScanCache) -> Result<usize, String> {
     cache.prune(now_secs());
-    if crate::wallet::needs_setup() {
+    if FINANCE_GATE.seal_blocked() || crate::wallet::needs_setup() {
         return Ok(0);
     }
     let chain = crate::chain::active_chain();
-    let url = effective_rpc();
+    let url = effective_rpc(chain)?;
     with_pinned_chain(chain.chain_id, tick_with(chain.chain_id, url, cache)).await
+}
+
+fn receipt_verdict(expected: B256, received: B256, success: bool) -> Option<Verdict> {
+    (expected == received).then_some(if success {
+        Verdict::Mined
+    } else {
+        Verdict::Reverted
+    })
 }
 
 struct Job {
@@ -166,6 +175,8 @@ struct Job {
 }
 
 async fn tick_with(chain_id: u64, url: String, cache: &mut ScanCache) -> Result<usize, String> {
+    let epoch = FINANCE_GATE.policy_epoch();
+    let changed = || FINANCE_GATE.seal_blocked() || FINANCE_GATE.policy_epoch() != epoch;
     let now = now_secs();
     let wallet = crate::wallet::read_encrypted()?;
     let root_owner = crate::wallet::identity::root_owner_from_encrypted(&wallet)?;
@@ -194,7 +205,7 @@ async fn tick_with(chain_id: u64, url: String, cache: &mut ScanCache) -> Result<
     let jobs = rotate_take(jobs, offset, MAX_PER_TICK);
     // RPC 없이 장부 기반으로 환불 가능한 확정 항목을 먼저 처리한다.
     let refunded = refund_pass(&root_owner, &accounts, now).await;
-    if jobs.is_empty() {
+    if jobs.is_empty() || changed() {
         return Ok(refunded);
     }
     let provider = ProviderBuilder::new()
@@ -202,12 +213,18 @@ async fn tick_with(chain_id: u64, url: String, cache: &mut ScanCache) -> Result<
         .await
         .map_err(|e| crate::settings::redact_urls(&e.to_string()))?;
     // RPC 체인 ID를 검증해 타 체인 데이터로 내역이 갱신되는 것을 막는다.
+    if changed() {
+        return Ok(refunded);
+    }
     let got = tokio::time::timeout(CALL_WAIT, provider.get_chain_id())
         .await
         .map_err(|_| "RPC 시간 초과".to_string())?
         .map_err(|e| crate::settings::redact_urls(&e.to_string()))?;
     if chain_by_id(got).map(|c| c.chain_id) != Some(chain_id) {
         return Err(format!("RPC 체인 {got} ≠ {chain_id}"));
+    }
+    if changed() {
+        return Ok(refunded);
     }
     let usdc = crate::chain::active_chain().usdc_address;
     // 인가 상태는 시각을 읽은 동일 블록에 고정해 조회한다.
@@ -217,18 +234,21 @@ async fn tick_with(chain_id: u64, url: String, cache: &mut ScanCache) -> Result<
         None
     };
     let mut budget = cache.budget(chain_id, &url);
+    budget.policy_epoch = Some(epoch);
     let mut fixed = 0usize;
     for job in jobs {
+        if changed() {
+            return Ok(refunded + fixed);
+        }
         let verdict = match job.ask {
             Ask::Receipt(hash) => {
                 match tokio::time::timeout(CALL_WAIT, provider.get_transaction_receipt(hash)).await
                 {
                     Ok(Ok(Some(r))) => {
-                        if r.status() {
-                            Verdict::Mined
-                        } else {
-                            Verdict::Reverted
-                        }
+                        let Some(v) = receipt_verdict(hash, r.transaction_hash, r.status()) else {
+                            continue;
+                        };
+                        v
                     }
                     Ok(Err(e)) => {
                         budget.note_error(&e.to_string());
@@ -256,6 +276,9 @@ async fn tick_with(chain_id: u64, url: String, cache: &mut ScanCache) -> Result<
             }
         };
         // 환불은 아래 refund_pass에서 장부 기준 1회로 처리한다.
+        if changed() || effective_rpc(crate::chain::active_chain())? != url {
+            return Ok(refunded + fixed);
+        }
         match crate::history::apply_confirmation(job.index, &job.entry, verdict) {
             Ok(true) => fixed += 1,
             Ok(false) => {}
@@ -297,6 +320,7 @@ async fn refund_pass(
     now: u64,
 ) -> usize {
     let mut n = 0;
+    let epoch = FINANCE_GATE.policy_epoch();
     for a in accounts {
         for e in crate::history::read_account_history(a.index) {
             // 구버전 사용액은 당일 공통 한도에만 반영되어 소유자별 환불 대상이 아니다.
@@ -313,7 +337,18 @@ async fn refund_pass(
             let (Some(day), Some(value)) = (refund_due(&e, now), refund_value(&e)) else {
                 continue;
             };
-            if crate::limits::refund_once(root_owner, &e.token, value, day, &refund_key(&e)).await {
+            if FINANCE_GATE.seal_blocked() {
+                return n;
+            }
+            let reservation = crate::limits::ledger::Reservation {
+                chain_id: crate::chain::active_chain().chain_id,
+                owner: root_owner.clone(),
+                is_usdc: e.token == "USDC",
+                amount: value,
+                day,
+                id: refund_key(&e),
+            };
+            if crate::limits::refund_once(&reservation, Some(epoch)).await {
                 n += 1;
             }
         }
@@ -322,6 +357,9 @@ async fn refund_pass(
 }
 
 fn refund_value(e: &HistoryEntry) -> Option<alloy::primitives::U256> {
+    if !matches!(e.token.as_str(), "ETH" | "USDC") {
+        return None;
+    }
     if e.token == "ETH" {
         crate::limits::parse_eth_nonneg(&e.amount).ok()
     } else {

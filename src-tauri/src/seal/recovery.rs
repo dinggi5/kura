@@ -145,7 +145,7 @@ pub(super) fn finish(
 }
 
 fn plan(review: &Review, action: Action) -> Result<(Settings, Chains<Vec<String>>), String> {
-    if review.disk.agents || !review.disk.can_write_trusted() {
+    if review.disk.agents || (action != Action::Reset && !review.disk.can_write_trusted()) {
         return Err(invalid());
     }
     let legacy = review.check.state == SealState::Uninitialized;
@@ -167,14 +167,31 @@ fn plan(review: &Review, action: Action) -> Result<(Settings, Chains<Vec<String>
             Ok((current.settings.clone(), current.snapshot.trusted.clone()))
         }
         Action::Restore => {
+            if !review.check.can_restore {
+                return Err(invalid());
+            }
             let snapshot = &review.record.as_ref().ok_or_else(invalid)?.snapshot;
             // RPC는 해시만 보관한다. 이전 URL이 없으면 공식 RPC로 복귀하고 새로 서명한다.
             Ok((snapshot.settings.restore(raw())?, snapshot.trusted.clone()))
         }
         Action::Reset => {
+            if !review.check.can_reset {
+                return Err(invalid());
+            }
             let old = raw();
+            let chain_id = review
+                .disk
+                .settings
+                .bytes()
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+                .and_then(|v| v["chain_id"].as_u64())
+                .filter(|id| super::CHAINS.contains(id))
+                .or_else(|| review.record.as_ref().map(|r| r.snapshot.settings.chain_id))
+                .unwrap_or(crate::policy::BASE_SEPOLIA_ID);
             let s = Settings {
                 wallet_owner: Some(review.owner.to_string()),
+                chain_id,
                 lang: old.lang,
                 autostart: old.autostart,
                 auto_check_update: old.auto_check_update,
@@ -239,9 +256,13 @@ pub(super) fn run(action: Action, password: &str, expected: &str) -> Result<Seal
             latest.wallet
         };
         write_settings(&settings)?;
-        latest
-            .disk
-            .write_trusted(&reviewed.owner, &record.snapshot.trusted)?;
+        if action == Action::Reset {
+            latest.disk.reset_trusted(&reviewed.owner)?;
+        } else {
+            latest
+                .disk
+                .write_trusted(&reviewed.owner, &record.snapshot.trusted)?;
+        }
         finish(&target, &record, true)
     })();
     if result.is_err() {

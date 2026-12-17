@@ -50,6 +50,32 @@ impl SealChange {
         &self.source
     }
 
+    pub(crate) fn relaxes_policy(&self) -> bool {
+        let old = &self.before.settings;
+        let new = &self.candidate.settings;
+        // 봉인에는 소수점과 선행 0이 없는 최소 단위 정수만 들어간다.
+        let raised = |a: &str, b: &str| (a.len(), a) < (b.len(), b);
+        let extended = |a: &str, b: &str| a != "0" && (b == "0" || raised(a, b));
+        old.chain_id != new.chain_id
+            || old.rpc_hash != new.rpc_hash
+            || (old.auto_trusted_only && !new.auto_trusted_only)
+            || (old.lock_on_blur && !new.lock_on_blur)
+            || extended(&old.auto_lock_mins, &new.auto_lock_mins)
+            || super::CHAINS.into_iter().any(|id| {
+                let (Ok(a), Ok(b)) = (old.limits_by_chain.get(id), new.limits_by_chain.get(id))
+                else {
+                    return true;
+                };
+                raised(&a.auto_approve_usdc, &b.auto_approve_usdc)
+                    || extended(&a.single_usdc, &b.single_usdc)
+                    || extended(&a.daily_usdc, &b.daily_usdc)
+                    || extended(&a.single_eth, &b.single_eth)
+                    // Sepolia에서 무제한을 해제할 때도 자율 가스비 상한은 높아질 수 있다.
+                    || (a.single_eth == "0" && raised(&crate::transfer::prepare::DEFAULT_AUTO_FEE_WEI.to_string(), &b.single_eth))
+                    || extended(&a.daily_eth, &b.daily_eth)
+            })
+    }
+
     pub(crate) fn signing_keys(
         &mut self,
         password: Option<String>,
@@ -57,6 +83,10 @@ impl SealChange {
         let password = password.map(zeroize::Zeroizing::new);
         if self.before == self.candidate {
             return Ok(None);
+        }
+        if self.relaxes_policy() {
+            let password = password.ok_or(NEEDS_UNLOCK)?;
+            return crate::wallet::unlock_verified(&password).map(Some);
         }
         let epoch = crate::finance::FINANCE_GATE.session_epoch();
         if let Some(keys) = crate::session::session_signer(
@@ -119,6 +149,9 @@ impl SealChange {
             None
         } else {
             if let Some(epoch) = self.session_epoch {
+                if self.relaxes_policy() || !crate::session::is_live(epoch) {
+                    return Err(NEEDS_UNLOCK.into());
+                }
                 crate::finance::FINANCE_GATE
                     .validate_session(epoch)
                     .map_err(|_| NEEDS_UNLOCK)?;

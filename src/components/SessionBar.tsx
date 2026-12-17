@@ -76,7 +76,10 @@ export function SessionBar({
     >
       <Zap size={16} className="shrink-0 text-ink-300" />
       <p className="flex-1 min-w-0 text-sm leading-snug text-ink-500">
-        {t(
+        {session.verification_required ? t(
+          "지갑을 확인하면 설정한 한도 내에서 자율 결제를 시작해요.",
+          "Verify your wallet to start autopay within your saved limit.",
+        ) : t(
           <>
             자율 결제 잠김 — 해제하면 <span className="num">{limit}</span> USDC까지 AI가 비번 없이
             결제해요.
@@ -97,21 +100,22 @@ export function SessionBar({
         )}
       >
         <Unlock size={12} />
-        {t("잠금 해제", "Unlock")}
+        {session.verification_required ? t("지갑 확인", "Verify wallet") : t("잠금 해제", "Unlock")}
       </button>
     </motion.div>
   );
 }
 
 export function UnlockSessionModal({
-  autoLimit,
+  session,
   onUnlock,
   onClose,
 }: {
-  autoLimit: string;
+  session: SessionStatus;
   onUnlock: (password: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const { auto_limit: autoLimit, verification_required: verify } = session;
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -123,12 +127,12 @@ export function UnlockSessionModal({
     if (!pw || busy) return;
     setBusy(true);
     setError(null);
+    setPw("");
     try {
       await onUnlock(pw);
       onClose();
     } catch (e) {
       setError(String(e));
-      setPw("");
       setBusy(false);
     }
   }
@@ -158,7 +162,10 @@ export function UnlockSessionModal({
           {t("자율 결제 잠금 해제", "Unlock autopay")}
         </span>
         <p className="mt-4 text-md leading-relaxed text-ink-700">
-          {t(
+          {verify ? t(
+            "비밀번호로 지갑과 저장된 설정을 확인하고 자율 결제를 시작해요. 이후 AI는 설정한 한도까지 비밀번호 없이 결제할 수 있어요.",
+            "Your password verifies your wallet and saved settings, then unlocks autopay. AI can pay up to your saved limit without asking again.",
+          ) : t(
             <>
               비밀번호를 한 번 입력하면, <span className="num font-medium text-ink-900">{fmtExact(autoLimit)}</span>{" "}
               USDC 이하의 AI 결제는 비번 없이 자동 승인돼요.
@@ -178,7 +185,7 @@ export function UnlockSessionModal({
           )}
         </p>
 
-        <div className="mt-5">
+        <fieldset disabled={busy} className="mt-5">
           <PwInput
             value={pw}
             onChange={setPw}
@@ -186,7 +193,7 @@ export function UnlockSessionModal({
             autoFocus
             onEnter={submit}
           />
-        </div>
+        </fieldset>
 
         {error && <p className="mt-3 text-sm text-danger font-mono break-all">{error}</p>}
 
@@ -196,7 +203,7 @@ export function UnlockSessionModal({
           </button>
           <button type="button" onClick={submit} disabled={!pw || busy} className={primaryBtn}>
             {busy ? <Loader2 size={15} className="animate-spin" /> : <Unlock size={15} />}
-            {t("잠금 해제", "Unlock")}
+            {verify ? t("확인하고 잠금 해제", "Verify and unlock") : t("잠금 해제", "Unlock")}
           </button>
         </div>
       </motion.section>

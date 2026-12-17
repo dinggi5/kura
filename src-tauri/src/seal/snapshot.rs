@@ -88,17 +88,52 @@ impl Disk {
         Ok(Current { snapshot, settings })
     }
 
+    pub fn reset_trusted(&self, owner: &WalletOwner) -> Result<(), String> {
+        self.save_trusted(owner, &Chains::default(), true)
+    }
+
     // 다른 지갑 버킷은 정규화하거나 삭제하지 않는다.
     pub fn write_trusted(
         &self,
         owner: &WalletOwner,
         lists: &Chains<Vec<String>>,
     ) -> Result<(), String> {
+        self.save_trusted(owner, lists, false)
+    }
+
+    fn save_trusted(
+        &self,
+        owner: &WalletOwner,
+        lists: &Chains<Vec<String>>,
+        reset: bool,
+    ) -> Result<(), String> {
         for (id, raw) in CHAINS.into_iter().zip(&self.trusted) {
             let path = trusted_path(id)?;
-            let mut file = parse_trusted(raw, true)?;
+            let mut file = match parse_trusted(raw, true) {
+                Ok(file) => file,
+                Err(_) if reset => {
+                    let backup =
+                        path.with_extension(format!("json.broken.{}", crate::store::now_secs()));
+                    if matches!(raw, FileData::Oversize(_)) {
+                        // 크기 제한을 넘은 원본은 메모리에 올리지 않고 교체 전에 보존한다.
+                        if read(&path, MAX_POLICY).evidence() != raw.evidence() {
+                            return Err(STALE.into());
+                        }
+                        std::fs::hard_link(&path, &backup).map_err(|_| invalid())?;
+                        std::fs::File::open(jigap_dir()?)
+                            .and_then(|f| f.sync_all())
+                            .map_err(|_| invalid())?;
+                        TrustedFileV2::default()
+                    } else {
+                        let bytes = raw.bytes()?;
+                        super::durable(create_durable(&backup, bytes))?;
+                        salvage_buckets(bytes)
+                    }
+                }
+                Err(e) => return Err(e),
+            };
             if let FileData::Bytes(bytes) = raw {
-                if is_array(bytes) {
+                if is_array(bytes) && parse_trusted(raw, true).is_ok() {
                     let backup = path.with_extension("legacy.json");
                     if !backup.try_exists().map_err(|_| invalid())? {
                         create_durable(&backup, bytes).map_err(|_| invalid())?;
@@ -131,6 +166,24 @@ impl Disk {
     pub fn can_write_trusted(&self) -> bool {
         self.trusted.iter().all(|f| parse_trusted(f, true).is_ok())
     }
+}
+
+fn salvage_buckets(bytes: &[u8]) -> TrustedFileV2 {
+    #[derive(Deserialize)]
+    struct Buckets {
+        v: u8,
+        #[serde(deserialize_with = "crate::policy::owner::deserialize_by_owner")]
+        by_owner: std::collections::BTreeMap<String, serde_json::Value>,
+    }
+    let mut file = TrustedFileV2::default();
+    if let Ok(Buckets { v: 2, by_owner }) = serde_json::from_slice(bytes) {
+        for (owner, raw) in by_owner {
+            if let Ok(list) = serde_json::from_value(raw) {
+                file.by_owner.insert(owner, list);
+            }
+        }
+    }
+    file
 }
 
 fn is_array(bytes: &[u8]) -> bool {

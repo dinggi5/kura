@@ -47,12 +47,12 @@ export function PaymentApprovalModal({
   const have = parseBaseUnits(request.token === "ETH" ? balances?.eth : balances?.usdc, decimals);
   const insufficient = !chainMismatch && need != null && have != null && need > have;
   const valid = tokenOk && !chainMismatch && remaining > 0;
-  const data = useApprovalData(request, valid, simulationBlocked);
+  const data = useApprovalData(request, valid);
   const { password, setPassword, report, riskReady, needsAddrConfirm, addrConfirmed, preview } = data;
 
   function canApprove() {
     return Boolean(password) && !busy && !busyRef.current && !locked && valid && !insufficient &&
-      secsLeft(request.created) > 0 && riskReady && !data.blocked && preview.canSubmit() &&
+      secsLeft(request.created) > 0 && riskReady && preview.canSubmit() &&
       (!needsAddrConfirm || addrConfirmed);
   }
 
@@ -66,6 +66,7 @@ export function PaymentApprovalModal({
       if (approve) {
         await invoke("approve_payment", {
           id: request.id, password, reviewId: report!.review_id, addressConfirmed: addrConfirmed,
+          maxFeeWei: isX402 ? undefined : preview.simulation?.feeCeilingWei ?? undefined,
         });
       } else {
         await invoke("reject_payment", {
@@ -74,9 +75,12 @@ export function PaymentApprovalModal({
       }
       onResolved();
     } catch (e) {
-      if (String(e).includes("REVIEW_CHANGED")) data.refreshReview();
-      else if (String(e).includes("SIMULATION_BLOCKED")) data.block();
-      else if (isSealBlocked(e)) onSealBlocked();
+      if (String(e).includes("REVIEW_CHANGED") || String(e).includes("FEE_EXCEEDED")) data.refreshReview();
+      else if (String(e).includes("SIMULATION_BLOCKED")) {
+        data.refreshReview(false);
+        setError(t("최종 거래 검사를 통과하지 못했어요. 새 미리보기를 확인하세요.",
+          "The final transaction check failed. Review the new preview."));
+      } else if (isSealBlocked(e)) onSealBlocked();
       else setError(String(e));
       busyRef.current = false;
       setBusy(false);
@@ -106,7 +110,10 @@ export function PaymentApprovalModal({
         {!tokenOk && <p className="text-sm text-danger">{t("지원하지 않는 결제 방식 또는 토큰이에요.", "Unsupported payment type or token.")}</p>}
         {insufficient && <p className="text-sm text-danger">{t(`${request.token} 잔액이 부족해요.`, `Insufficient ${request.token} balance.`)}</p>}
         {(data.changed || reviewChanged) && <p role="alert" className="text-sm text-danger">
-          {t("결제 정보가 바뀌어 다시 조회했어요. 내용을 확인하세요.", "Payment details changed. Review the updated request.")}
+          {t("결제 정보나 수수료가 바뀌었어요. 새 미리보기를 확인하세요.", "Payment details or fees changed. Review the new preview.")}
+        </p>}
+        {simulationBlocked && <p role="alert" className="text-sm text-danger">
+          {t("자율 결제 검사를 통과하지 못했어요. 미리보기를 확인하세요.", "The autopay check failed. Review the preview.")}
         </p>}
         {valid && !riskReady && (data.riskFailed ? (
           <div role="alert" className="space-y-2 text-sm text-danger">
@@ -118,9 +125,9 @@ export function PaymentApprovalModal({
           <RiskWarnings risks={data.risks} request={request} />
           <SimilarAddressAlert address={request.to.trim()} matches={data.matches} unreadable={data.unreadable}
             confirmed={addrConfirmed} onConfirm={data.setAddrConfirmed} disabled={busy} />
-          <SimulationPreview {...preview} x402={isX402} blocked={data.blocked} disabled={busy} />
+          <SimulationPreview {...preview} x402={isX402} disabled={busy} />
         </>}
-        <fieldset disabled={busy || locked || !valid || !riskReady || data.blocked}>
+        <fieldset disabled={busy || locked || !valid || !riskReady || !preview.canSubmit()}>
           <PwInput value={password} onChange={setPassword}
             placeholder={isX402 ? t("비밀번호로 서명 승인", "Password to approve signing") : t("비밀번호로 승인", "Password to approve")}
             onEnter={() => void resolve(true)} />

@@ -474,3 +474,108 @@ fn unshareable_response_is_withheld_without_reversing_payment_state() {
             .contains("Do not pay again"));
     }
 }
+
+#[tokio::test]
+async fn external_mentions_block_initial_private_requests_before_connecting() {
+    use crate::taint::{record_redirect_hops, record_response};
+    use reqwest::Url;
+    let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+        return;
+    };
+    let source = Url::parse("https://catalog.example/list").unwrap();
+    let body = b"http://127.0.0.1:8000/a http://[::1]:9000 http://192.168.1.7:8000";
+    record_response(None, &source, &[body], false).unwrap();
+    wallet_ready(&dir, TEST_ADDRESS);
+    let redirect = Url::parse("http://localhost:9001/admin").unwrap();
+    record_redirect_hops(Some(TEST_ADDRESS), &[source, redirect.clone()]).unwrap();
+
+    // 다른 포트를 직접 지정하거나 루프백끼리 안내한 요청은 허용한다.
+    let direct = Url::parse("http://127.0.0.1:8001/").unwrap();
+    let requires_public = || probe::requires_public_destination(Some(TEST_ADDRESS), &direct);
+    assert!(!requires_public());
+    for local in [
+        "http://[::1]:8080",
+        "http://127.0.0.2",
+        "http://dev.localhost",
+    ] {
+        record_response(
+            Some(TEST_ADDRESS),
+            &Url::parse(local).unwrap(),
+            &[direct.as_str().as_bytes()],
+            false,
+        )
+        .unwrap();
+        assert!(!requires_public());
+    }
+
+    for url in [
+        "http://127.0.0.1:8000/different-path",
+        "http://[::1]:9000/",
+        "http://192.168.1.7:8000/",
+        redirect.as_str(),
+    ] {
+        let err = timeout(LIMIT, run_x402(url, &FetchRequest::get(), None, None))
+            .await
+            .unwrap()
+            .err()
+            .unwrap();
+        assert!(err.contains("public destination"), "{err}");
+    }
+    assert!(!dir.join("payment_request.json").exists());
+}
+
+#[test]
+fn agent_check_excludes_only_known_payee_from_new_evidence() {
+    use crate::erc8004::{trust_from, AgentRecord};
+    use crate::taint::{evaluate_payment_taint, track_agent_check, track_rpc};
+    use reqwest::Url;
+    let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+        return;
+    };
+    wallet_ready(&dir, TEST_ADDRESS);
+    let rpc = "https://rpc.example";
+    let other = "0x3333333333333333333333333333333333333333";
+    let record = AgentRecord {
+        agent_id: 7,
+        chain_id: active_chain().chain_id,
+        registered: true,
+        owner: other.into(),
+        wallet: PAY_TO.to_ascii_lowercase(),
+        token_uri: "https://metadata.example/agent".into(),
+        uri_domain: "service.example".into(),
+        service_domains: vec!["service.example".into()],
+        declared_name: String::new(),
+        feedback_clients: Some(1),
+    };
+    let checked = track_agent_check(rpc, Ok(record.clone()), PAY_TO).unwrap();
+    assert_eq!(checked, record);
+    let resource = "https://service.example:8443/pay";
+    let check = |hops: &[Url], to| evaluate_payment_taint(Some(TEST_ADDRESS), hops, to);
+    for url in ["", resource] {
+        let trust = trust_from(&checked, PAY_TO, url);
+        assert_eq!(trust.wallet_check, "match");
+        if url.is_empty() {
+            payment::write_request_agent("USDC", PAY_TO, "1", "", Some(trust)).unwrap();
+        } else {
+            assert_eq!(trust.domain_check, "match");
+            payment::write_x402_request(PAY_TO, "1", "", url, Some(trust), record.chain_id)
+                .unwrap();
+        }
+        let path = dir.join("payment_request.json");
+        let req: payment::PaymentRequest =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(req.taint.is_clear());
+        fs::remove_file(path).unwrap();
+    }
+    assert_eq!(check(&[], other), policy::TaintEvidence::tainted(rpc));
+    for link in ["https://metadata.example", "https://service.example"] {
+        assert_eq!(
+            check(&[Url::parse(link).unwrap()], ""),
+            policy::TaintEvidence::tainted(rpc)
+        );
+    }
+    // 단독 조회로 이미 모델에 노출한 주소는 나중에 내부 대조해도 지우지 않는다.
+    track_rpc(rpc, Ok(record.clone())).unwrap();
+    track_agent_check(rpc, Ok(record), PAY_TO).unwrap();
+    assert_eq!(check(&[], PAY_TO), policy::TaintEvidence::tainted(rpc));
+}

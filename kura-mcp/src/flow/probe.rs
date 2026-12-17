@@ -14,6 +14,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) struct ProbeResult {
     pub response: Response,
     pub hops: Vec<Url>,
+    pub pin_peer: bool,
 }
 
 fn timed_out() -> String {
@@ -26,8 +27,8 @@ fn timed_out() -> String {
 
 fn blocked() -> String {
     ts!(
-        "안전한 리다이렉트 대상인지 확인하지 못해 요청을 중단했어요.",
-        "Stopped the request because the redirect destination could not be verified."
+        "외부 응답이 안내한 주소가 안전한 공개 서버인지 확인하지 못해 요청을 중단했어요.",
+        "Stopped the request because the external response did not point to a verified public destination."
     )
     .into()
 }
@@ -56,14 +57,27 @@ pub(super) fn local(ip: IpAddr) -> bool {
     }
 }
 
-fn local_host(host: &str) -> bool {
+fn host_matches(host: &str, check_ip: impl FnOnce(IpAddr) -> bool) -> bool {
     let host = host.trim_end_matches('.');
     host == "localhost"
         || host.ends_with(".localhost")
         || host
             .trim_matches(['[', ']'])
             .parse::<IpAddr>()
-            .is_ok_and(local)
+            .is_ok_and(check_ip)
+}
+
+fn local_host(host: &str) -> bool {
+    host_matches(host, local)
+}
+
+// 새 도구 호출도 외부 응답에서 유도됐으면 첫 연결부터 DNS를 검사하고 고정한다.
+pub(super) fn requires_public_destination(owner: Option<&str>, url: &Url) -> bool {
+    taint::referring_origins(owner, url).any(|source| {
+        !source
+            .host_str()
+            .is_some_and(|host| host_matches(host, |ip| ip.to_canonical().is_loopback()))
+    })
 }
 
 // 검사한 DNS 응답을 연결에도 사용한다. 프록시의 별도 DNS 조회를 거치지 않는다.
@@ -97,7 +111,7 @@ pub(super) async fn probe(
     let deadline = Instant::now() + TIMEOUT;
     let mut current = Url::parse(url).map_err(|_| ts!("URL을 확인하세요.", "Check the URL."))?;
     let mut hops = vec![current.clone()];
-    let mut public = false;
+    let mut public = requires_public_destination(owner, &current);
     loop {
         let client = client_for(&current, public, deadline).await?;
         let remaining = deadline
@@ -116,7 +130,11 @@ pub(super) async fn probe(
             })?;
         let http_status = response.status().as_u16();
         if !fetch::redirect_status(http_status) {
-            return Ok(ProbeResult { response, hops });
+            return Ok(ProbeResult {
+                response,
+                pin_peer: public || hops.len() > 1,
+                hops,
+            });
         }
         public |= !current.host_str().is_some_and(local_host)
             || response.remote_addr().is_none_or(|a| !local(a.ip()));

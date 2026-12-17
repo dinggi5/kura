@@ -182,10 +182,16 @@ fn written_result() -> Option<PaymentResult> {
 #[test]
 fn settled_attempt_result_reads_the_record() {
     let _d = crate::store::test_dir::use_temp("settled");
-    assert!(matches!(settled_attempt_result("11"), Ok(None)), "기록 없음");
+    assert!(
+        matches!(settled_attempt_result("11"), Ok(None)),
+        "기록 없음"
+    );
     for st in [crate::policy::ATTEMPT_FAILED, crate::policy::ATTEMPT_HANDED] {
         write_attempt(&rec("11", st, "", "")).unwrap();
-        assert!(matches!(settled_attempt_result("11"), Ok(None)), "{st} 는 다시 승인·거부해도 된다");
+        assert!(
+            matches!(settled_attempt_result("11"), Ok(None)),
+            "{st} 는 다시 승인·거부해도 된다"
+        );
     }
     write_attempt(&rec("11", crate::policy::ATTEMPT_SENDING, "", "")).unwrap();
     assert!(matches!(settled_attempt_result("11"), Err(())), "나가는 중");
@@ -193,7 +199,9 @@ fn settled_attempt_result_reads_the_record() {
     let r = settled_attempt_result("11").unwrap().expect("끝난 결제");
     assert_eq!((r.status.as_str(), r.tx_hash.as_str()), ("approved", "0xA"));
     write_attempt(&rec("11", crate::policy::ATTEMPT_UNKNOWN, "unknown", "0xB")).unwrap();
-    let r = settled_attempt_result("11").unwrap().expect("나갔을 수 있는 결제");
+    let r = settled_attempt_result("11")
+        .unwrap()
+        .expect("나갔을 수 있는 결제");
     assert_eq!((r.status.as_str(), r.tx_hash.as_str()), ("unknown", "0xB"));
     let p = crate::policy::attempt_path(&jigap_dir().unwrap(), "11").unwrap();
     fs::write(&p, "{\"v\":").unwrap();
@@ -209,23 +217,42 @@ fn reject_never_overwrites_a_settled_payment() {
     put_request("21");
     write_attempt(&rec("21", crate::policy::ATTEMPT_DONE, "approved", "0xA")).unwrap();
     let e = reject_payment("21".into(), None).unwrap_err();
-    assert!(e.contains("이미 처리") || e.contains("already processed"), "{e}");
+    assert!(
+        e.contains("이미 처리") || e.contains("already processed"),
+        "{e}"
+    );
     let r = written_result().expect("진짜 결과를 다시 전한다");
-    assert_eq!((r.id.as_str(), r.status.as_str(), r.tx_hash.as_str()), ("21", "approved", "0xA"));
+    assert_eq!(
+        (r.id.as_str(), r.status.as_str(), r.tx_hash.as_str()),
+        ("21", "approved", "0xA")
+    );
     assert!(read_request().is_none(), "결과를 전했으니 요청은 치운다");
 
     let _ = fs::remove_file(result_path().unwrap());
     put_request("22");
     write_attempt(&rec("22", crate::policy::ATTEMPT_SENDING, "", "")).unwrap();
     let e = reject_payment("22".into(), None).unwrap_err();
-    assert!(e.contains("확인하지 못한") || e.contains("couldn't be confirmed"), "{e}");
-    assert!(written_result().is_none(), "나가는 중이면 결과 칸을 안 쓴다");
-    assert_eq!(read_request().map(|r| r.id).as_deref(), Some("22"), "요청도 그대로");
+    assert!(
+        e.contains("확인하지 못한") || e.contains("couldn't be confirmed"),
+        "{e}"
+    );
+    assert!(
+        written_result().is_none(),
+        "나가는 중이면 결과 칸을 안 쓴다"
+    );
+    assert_eq!(
+        read_request().map(|r| r.id).as_deref(),
+        Some("22"),
+        "요청도 그대로"
+    );
 
     put_request("23");
     reject_payment("23".into(), Some("싫어요".into())).unwrap();
     let r = written_result().expect("거부됨");
-    assert_eq!((r.id.as_str(), r.status.as_str(), r.detail.as_str()), ("23", "rejected", "싫어요"));
+    assert_eq!(
+        (r.id.as_str(), r.status.as_str(), r.detail.as_str()),
+        ("23", "rejected", "싫어요")
+    );
     assert!(read_request().is_none());
 
     put_request("24");
@@ -245,9 +272,15 @@ fn dead_window_keeps_settled_and_sending_payments() {
     assert_eq!((r.status.as_str(), notify), ("failed", true));
     write_attempt(&rec("32", crate::policy::ATTEMPT_UNKNOWN, "unknown", "0xC")).unwrap();
     let (r, notify) = dead_window_result("32".into()).expect("불명 → 그 결과");
-    assert_eq!((r.status.as_str(), r.tx_hash.as_str(), notify), ("unknown", "0xC", false));
+    assert_eq!(
+        (r.status.as_str(), r.tx_hash.as_str(), notify),
+        ("unknown", "0xC", false)
+    );
     write_attempt(&rec("33", crate::policy::ATTEMPT_SENDING, "", "")).unwrap();
-    assert!(dead_window_result("33".into()).is_none(), "나가는 중 → 손대지 않는다");
+    assert!(
+        dead_window_result("33".into()).is_none(),
+        "나가는 중 → 손대지 않는다"
+    );
 }
 
 // 지원하지 않는 결제 방식은 송금으로 폴백하지 않고 즉시 거절한다.
@@ -304,7 +337,7 @@ fn send_outcomes_map_to_results() {
             unk.tx_hash.as_str(),
             unk.detail.as_str()
         ),
-        ("unknown", "0xB", "m")
+        ("unknown", "0xB", "SUBMISSION_UNKNOWN")
     );
     assert_eq!(
         result_from_send("1", Err(SendError::Failed("no".into())))
@@ -342,10 +375,16 @@ fn admit_approval_refuses_overlap() {
     assert!(same.contains("처리하는 중") || same.contains("still being processed"));
     assert_eq!(admit_approval(Some(&b), &b, true).unwrap_err(), same);
     for pending in [None, Some(&b)] {
-        assert_eq!(admit_approval(pending, &a, false).unwrap_err(), "REVIEW_CHANGED");
+        assert_eq!(
+            admit_approval(pending, &a, false).unwrap_err(),
+            "REVIEW_CHANGED"
+        );
     }
     let expired = req_created(now_secs() - APPROVAL_WINDOW_SECS);
-    assert_eq!(admit_approval(Some(&expired), &expired, false).unwrap_err(), "REVIEW_CHANGED");
+    assert_eq!(
+        admit_approval(Some(&expired), &expired, false).unwrap_err(),
+        "REVIEW_CHANGED"
+    );
 }
 
 // 고아 요청 파일 삭제는 만료됐고 진행 중 승인이 없을 때만 수행한다(미래 시각은 삭제 제외).
@@ -522,8 +561,7 @@ async fn request_account_index_stamp_or_zero() {
     assert_eq!(request_account_index(&r), 3);
     let legacy = req_created(1);
     assert_eq!(request_account_index(&legacy), 0);
-    let got =
-        crate::wallet::with_pinned_account(7, async { request_account_index(&legacy) }).await;
+    let got = crate::wallet::with_pinned_account(7, async { request_account_index(&legacy) }).await;
     assert_eq!(got, 0);
 }
 
@@ -576,8 +614,7 @@ fn x402_payment_result_roundtrip() {
 // MCP 하트비트 JSON 파싱 시 client 필드 유무 모두 처리된다.
 #[test]
 fn mcp_alive_parses() {
-    let a: McpAlive =
-        serde_json::from_str(r#"{"ts":1780775675,"client":"claude-code"}"#).unwrap();
+    let a: McpAlive = serde_json::from_str(r#"{"ts":1780775675,"client":"claude-code"}"#).unwrap();
     assert_eq!(a.ts, 1780775675);
     assert_eq!(a.client, "claude-code");
     let b: McpAlive = serde_json::from_str(r#"{"ts":1}"#).unwrap();
@@ -819,4 +856,15 @@ fn lockless_withdrawal_during_sending_restores_previous_attempt() {
             assert_eq!(read_request().unwrap().id, "99");
         }
     }
+}
+
+#[test]
+fn review_digest_includes_displayed_agent_identity() {
+    let mut req = req_created(now_secs());
+    let unsigned = review::request_digest(&req);
+    req.agent = Some(trust(true, "match", "match"));
+    let checked = review::request_digest(&req);
+    assert_ne!(checked, unsigned);
+    req.agent.as_mut().unwrap().feedback_clients = Some(12);
+    assert_ne!(review::request_digest(&req), checked);
 }

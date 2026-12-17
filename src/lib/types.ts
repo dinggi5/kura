@@ -12,6 +12,8 @@ export type WalletStatus = {
   backed_up: boolean;
   accounts: Account[];
   active: number;
+  accounts_verified?: boolean;
+  migration_pending?: boolean;
 };
 
 export type Balances = { eth: string; usdc: string };
@@ -66,6 +68,7 @@ export type UpdateProgress = {
 
 export type SessionStatus = {
   unlocked: boolean;
+  verification_required?: boolean;
   remaining_secs: number;
   auto_limit: string;
 };
@@ -174,6 +177,7 @@ export type SealCheck = {
   items: SealItem[];
   can_restore: boolean;
   can_accept: boolean;
+  can_reset?: boolean;
 };
 
 export type AddressSource = "account" | "trusted" | "payment" | "send";
@@ -221,6 +225,7 @@ export type SimulationPreview = {
   evidence: "rpc_simulated" | "precheck";
   blockNumber: string;
   blockHash: string;
+  blockTimestamp?: number;
   checkedAt: number;
   changes: BalanceChange[];
   gasEstimate?: string | null;

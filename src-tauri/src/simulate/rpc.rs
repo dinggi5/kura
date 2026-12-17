@@ -96,10 +96,14 @@ async fn block(provider: &Rpc, tag: &str) -> Result<BlockHead, SimError> {
     if hash.is_zero() {
         return Err(MALFORMED);
     }
+    let timestamp = number(&v["timestamp"]).map_err(|_| STALE)?;
+    if timestamp.abs_diff(crate::store::now_secs()) > 120 {
+        return Err(STALE);
+    }
     Ok(BlockHead {
         number: number(&v["number"])?,
         hash,
-        timestamp: number(&v["timestamp"])?,
+        timestamp,
         base_fee_per_gas: quantity(&v["baseFeePerGas"])?,
     })
 }

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Lock } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmtExact } from "@/lib/format";
@@ -9,36 +9,40 @@ import { primaryBtn, PwInput } from "../ui";
 import { SimilarAddressAlert } from "../SimilarAddressAlert";
 import { SimulationPreview } from "../SimulationPreview";
 
-export function SendConfirm({ intent, similar, error, blocked, onRefresh, onSend }: {
+export function SendConfirm({ intent, similar, error, onSend }: {
   intent: SendIntent;
   similar: ReturnType<typeof useSimilarAddress>;
   error: string | null;
-  blocked: boolean;
-  onRefresh: () => void;
-  onSend: (password: string) => Promise<void>;
+  onSend: (password: string, reviewId: string, maxFeeWei?: string) => Promise<void>;
 }) {
   const [password, setPassword] = useState("");
   const busy = useRef(false);
   const amount = fmtExact(intent.amount);
   const { similarCheck, needsAddrConfirm, addrConfirmed, setAddrConfirmed } = similar;
-  const preview = useSimulation(similarCheck?.review_id && !blocked ? intent : null);
+  const preview = useSimulation(similarCheck?.review_id ? intent : null);
+  const reviewId = preview.simulation?.reviewId;
+  const retried = useRef(false);
+  useEffect(() => {
+    if (retried.current || !preview.error?.includes("REVIEW_CHANGED")) return;
+    retried.current = true;
+    refresh();
+  }, [preview.error]);
+
   function canSend() {
-    return !!password && !busy.current && !blocked && !!similarCheck?.review_id && preview.canSubmit() &&
+    return !!password && !busy.current && !!similarCheck?.review_id && !!reviewId && preview.canSubmit() &&
       (!needsAddrConfirm || addrConfirmed);
   }
 
   function submit() {
-    if (!canSend()) return;
+    if (!canSend() || !reviewId) return;
     busy.current = true;
     setPassword("");
-    void onSend(password);
+    void onSend(password, reviewId, preview.simulation?.feeCeilingWei ?? undefined);
   }
 
   function refresh() {
     setPassword("");
     setAddrConfirmed(false);
-    onRefresh();
-    if (preview.error?.includes("REVIEW_CHANGED")) similar.refresh();
     preview.refresh();
   }
 
@@ -61,9 +65,9 @@ export function SendConfirm({ intent, similar, error, blocked, onRefresh, onSend
             </div>
           )}
           <div className="rounded-[var(--radius-card)] border border-line">
-            <SimulationPreview {...preview} refresh={refresh} blocked={blocked} />
+            <SimulationPreview {...preview} refresh={refresh} />
           </div>
-          <fieldset disabled={blocked}>
+          <fieldset disabled={!preview.canSubmit()}>
             <PwInput value={password} onChange={setPassword} placeholder={t("비밀번호", "Password")} onEnter={submit} />
           </fieldset>
         </>

@@ -55,38 +55,11 @@ pub(crate) fn humanize_chain_error(raw: &str, token: &str) -> String {
             "Not enough {token}. Top up and try again."
         );
     }
-    // execution reverted 사유만 추출하고 뒤의 hex data 는 제거한다.
-    if let Some(idx) = raw.find("execution reverted:") {
-        let after = &raw[idx + "execution reverted:".len()..];
-        let reason = after.split(", data:").next().unwrap_or(after).trim();
-        if !reason.is_empty() {
-            return tf!(
-                "전송이 거부됐어요: {reason}",
-                "The transfer was rejected: {reason}"
-            );
-        }
-        return ts!(
-            "전송이 체인에서 거부됐어요.",
-            "The chain rejected the transfer."
-        )
-        .into();
-    }
-    // 그 외 에러는 서버 프리픽스와 hex data 를 정리해 반환한다.
-    let cleaned = raw
-        .split(", data:")
-        .next()
-        .unwrap_or(raw)
-        .replace("server returned an error response: ", "")
-        .trim()
-        .to_string();
-    if cleaned.is_empty() {
-        ts!("전송에 실패했어요.", "The transfer failed.").into()
-    } else {
-        tf!(
-            "전송에 실패했어요: {cleaned}",
-            "The transfer failed: {cleaned}"
-        )
-    }
+    ts!(
+        "전송이 체인에서 거부됐어요.",
+        "The chain rejected the transfer."
+    )
+    .into()
 }
 
 /// RPC 가 반환한 체인 ID 가 선택된 체인과 일치하는지 검증한다.
@@ -107,19 +80,21 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
         .parse()
         .map_err(|e| tf!("주소 파싱 실패: {e}", "Couldn't read that address: {e}"))?;
 
-    let provider = ProviderBuilder::new()
-        .connect(&effective_rpc())
-        .await
-        .map_err(|e| {
-            tf!(
-                "RPC 연결 실패: {}",
-                "Couldn't reach the RPC server: {}",
-                redact_urls(&e.to_string())
-            )
-        })?;
+    let chain = active_chain();
+    let rpc = if crate::finance::FINANCE_GATE.seal_blocked() {
+        chain.default_rpc.to_owned()
+    } else {
+        effective_rpc(chain).unwrap_or_else(|_| chain.default_rpc.to_owned())
+    };
+    let provider = ProviderBuilder::new().connect(&rpc).await.map_err(|e| {
+        tf!(
+            "RPC 연결 실패: {}",
+            "Couldn't reach the RPC server: {}",
+            redact_urls(&e.to_string())
+        )
+    })?;
 
     // 체인 ID 검증·ETH·USDC 잔액을 병렬 조회해 RPC 왕복을 줄이고 다른 체인 RPC 오표시를 차단한다.
-    let chain = active_chain();
     let usdc_contract = IERC20::new(chain.usdc_address, &provider);
     let (_, wei, raw): ((), U256, U256) = tokio::try_join!(
         async {

@@ -73,6 +73,21 @@ pub(crate) fn checked_settings() -> Result<crate::settings::Settings, String> {
     read_checked(false)
 }
 
+pub(crate) fn verification_required() -> bool {
+    let _guard = storage::guard();
+    let Ok(view) = Review::read() else {
+        return false;
+    };
+    view.check.state == SealState::Unverified
+        && view.record.is_some_and(|record| {
+            let settings = record.snapshot.settings;
+            settings
+                .limits_by_chain
+                .get(settings.chain_id)
+                .is_ok_and(|limits| limits.auto_approve_usdc != "0")
+        })
+}
+
 pub(crate) fn session_settings() -> Result<crate::settings::Settings, String> {
     let _guard = storage::guard();
     read_checked(true)
