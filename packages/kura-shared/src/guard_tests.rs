@@ -1,0 +1,141 @@
+use super::*;
+use std::path::PathBuf;
+
+#[test]
+fn normalize_evm_address_handles_case_whitespace_and_rejects_zero() {
+    assert_eq!(
+        normalize_evm_address("  0xAbCdEF0123456789aBcDeF0123456789AbCdEf01 ").unwrap(),
+        "0xabcdef0123456789abcdef0123456789abcdef01"
+    );
+    assert!(normalize_evm_address("0x0000000000000000000000000000000000000000").is_err());
+    assert!(normalize_evm_address("0x1234").is_err());
+    assert!(!is_valid_evm_address("not-an-address"));
+}
+
+#[test]
+fn normalize_origin_and_target_parts_match_canonical_rules() {
+    let origin = normalize_origin_parts("HTTPS", "Pay.Example.", Some(443), false).unwrap();
+    assert_eq!(origin, "https://pay.example");
+    assert_eq!(
+        normalize_target_parts(&origin, "/report///"),
+        "https://pay.example/report"
+    );
+    assert_eq!(normalize_target_parts(&origin, "/"), "https://pay.example");
+    assert_eq!(
+        normalize_origin_parts("http", "localhost", Some(80), false).unwrap(),
+        "http://localhost"
+    );
+    assert_eq!(
+        normalize_origin_parts("https", "pay.example", Some(8443), false).unwrap(),
+        "https://pay.example:8443"
+    );
+    assert_eq!(
+        normalize_origin_parts("http", "::1", Some(8080), false).unwrap(),
+        "http://[::1]:8080"
+    );
+    assert!(normalize_origin_parts("https", "pay.example", None, true).is_err());
+    assert!(normalize_origin_parts("ftp", "pay.example", None, false).is_err());
+}
+
+#[test]
+fn taint_evidence_distinguishes_clean_missing_and_invalid() {
+    let clean = TaintEvidence::clean();
+    assert!(clean.is_clear());
+    let json = serde_json::to_string(&clean).unwrap();
+    assert!(json.contains("\"tainted_from\":\"\""));
+    let back: TaintEvidence = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, clean);
+
+    let legacy: TaintEvidence = serde_json::from_str("{}").unwrap();
+    assert!(!legacy.is_clear());
+    assert!(!legacy.taint_checked);
+    assert_eq!(legacy.tainted_from, None);
+
+    let missing_from = TaintEvidence {
+        taint_checked: true,
+        tainted_from: None,
+    };
+    assert!(!missing_from.is_clear());
+
+    assert_eq!(
+        parse_tainted_from("redirect:https://a.example"),
+        Ok(Some(("https://a.example".into(), TaintReason::Redirect)))
+    );
+    assert_eq!(
+        parse_tainted_from("partial:store"),
+        Ok(Some((String::new(), TaintReason::Store)))
+    );
+    assert!(parse_tainted_from("https://a.example/path").is_err());
+    assert!(parse_tainted_from("https://a.example\u{202E}").is_err());
+}
+
+#[test]
+fn prune_taint_store_handles_ttl_eviction_and_future_clock() {
+    let mut store = TaintStoreFile::default();
+    for i in 0..18 {
+        store.entries.push(ResponseTaint {
+            source_origin: format!("https://s{i}.example"),
+            at_secs: 1000 + i as u64,
+            cross_origins: vec![],
+            addresses: vec![],
+            from_redirect: false,
+            partial: false,
+        });
+    }
+    // 900초 초과 만료 항목 1개 추가
+    store.entries.push(ResponseTaint {
+        source_origin: "https://old.example".into(),
+        at_secs: 50,
+        cross_origins: vec![],
+        addresses: vec![],
+        from_redirect: false,
+        partial: false,
+    });
+    prune_taint_store(&mut store, 1100);
+    assert_eq!(store.entries.len(), TAINT_MAX_ENTRIES);
+    // 유효 항목 2건이 상한 때문에 밀려났으므로 store_degraded_at이 설정돼야 한다.
+    assert!(store.store_degraded_at.is_some());
+    // 901초 뒤에는 만료되어 정리된다.
+    prune_taint_store(&mut store, 1100 + TAINT_TTL_SECS + 100);
+    assert!(store.entries.is_empty());
+    assert_eq!(store.store_degraded_at, None);
+
+    // 60초 초과 미래 항목은 폐기 + 장애 표식 설정
+    store.entries.push(ResponseTaint {
+        source_origin: "https://future.example".into(),
+        at_secs: 5000,
+        cross_origins: vec![],
+        addresses: vec![],
+        from_redirect: false,
+        partial: false,
+    });
+    prune_taint_store(&mut store, 4000);
+    assert!(store.entries.is_empty());
+    assert_eq!(store.store_degraded_at, Some(4000));
+}
+
+#[test]
+fn taint_store_paths_and_strict_history_ownership() {
+    let base = PathBuf::from("/tmp/jigap");
+    assert!(taint_store_paths(&base, "unattributed").is_some());
+    assert!(taint_store_paths(&base, &"a".repeat(64)).is_some());
+    assert!(taint_store_paths(&base, "../escape").is_none());
+
+    let mut e = HistoryEntry {
+        ts: 100,
+        token: "USDC".into(),
+        to: "0x1111111111111111111111111111111111111111".into(),
+        amount: "1".into(),
+        status: "signed".into(),
+        detail: "0x01".into(),
+        ..Default::default()
+    };
+    assert!(!history_strictly_owned_by(&e, "0xaaa", "0xbbb"));
+    e.from = "0xAAA".into();
+    e.spend_owner = Some("0xBBB".into());
+    assert!(history_strictly_owned_by(&e, "0xaaa", "0xbbb"));
+    assert!(!history_strictly_owned_by(&e, "", "0xbbb"));
+    assert!(!history_strictly_owned_by(&e, "0xaaa", ""));
+    assert!(is_active_payment_status("settle_failed"));
+    assert!(!is_active_payment_status("expired"));
+}

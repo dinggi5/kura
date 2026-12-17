@@ -3,10 +3,12 @@
 // 체인·RPC·계정·거래 내역·승인 시도 기록을 같은 규칙으로 해석한다.
 
 pub mod approval;
+pub mod guard;
 mod history;
 pub mod owner;
 pub mod payment_slot;
 mod settings;
+pub mod taint;
 
 pub use approval::{
     after_timeout, attempt_allows_retry, attempt_id_ok, attempt_path, attempt_prunable,
@@ -17,10 +19,18 @@ pub use approval::{
     ATTEMPT_UNKNOWN, ATTEMPT_VERSION, KIND_TRANSFER, KIND_X402, LEASE_TOUCH_SECS,
     REQUEST_LEASE_SECS,
 };
+pub use guard::{
+    has_unsafe_control_chars, is_valid_evm_address, normalize_evm_address, normalize_origin_parts,
+    normalize_target_parts, origin_host, sanitize_display_label, RAPID_MAX, REPEAT_WINDOW_SECS,
+    SIMILAR_MAX_MATCHES, SIMILAR_MAX_TYPO_DIFF, SIMILAR_MIN_EDGE, SIMILAR_VANITY_EDGE,
+    TAINT_FUTURE_TOLERANCE_SECS, TAINT_MAX_ENTRIES, TAINT_MAX_ITEMS_PER_ENTRY,
+    TAINT_MAX_SCAN_BYTES, TAINT_MAX_STR_CHARS, TAINT_TTL_SECS,
+};
 pub use history::{
-    deposit_as_history, deposits_of, history_archive_path, history_owned_by, merge_received,
-    read_deposit_log, read_history_archive, read_sent_history, redact_urls, Deposit, DepositLog,
-    HistoryEntry, HISTORY_HOT_CAP,
+    deposit_as_history, deposits_of, history_archive_path, history_owned_by,
+    history_strictly_owned_by, is_active_payment_status, merge_received, read_deposit_log,
+    read_history_archive, read_sent_history, redact_urls, Deposit, DepositLog, HistoryEntry,
+    HISTORY_HOT_CAP,
 };
 pub use owner::WalletOwner;
 pub use payment_slot::{PaymentSlot, SlotError};
@@ -30,6 +40,13 @@ pub use settings::{
     rpc_url_for, rpc_url_in, wallet_exists_in, Account, SettingsFile, BASE_MAINNET_ID,
     BASE_SEPOLIA_ID, JIGAP_DIR_NAME, SUPPORTED_CHAIN_IDS,
 };
+pub use taint::{
+    parse_tainted_from, prune_taint_store, taint_key_ok, taint_store_paths, ResponseTaint,
+    TaintEvidence, TaintReason, TaintStoreFile, CAPABILITY_TAINT_V1, TAINT_DIR_NAME,
+    TAINT_STORE_VERSION, TAINT_UNATTRIBUTED_KEY,
+};
 
+#[cfg(test)]
+mod guard_tests;
 #[cfg(test)]
 mod tests;

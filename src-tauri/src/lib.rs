@@ -17,8 +17,11 @@ mod lock;
 mod notify;
 /// ~/.jigap 파일 해석 규칙 정본(공유 크레이트 `kura-shared`).
 pub(crate) use kura_shared as policy;
+pub(crate) mod seal;
 mod session;
 mod settings;
+pub(crate) mod similar;
+pub(crate) mod simulate;
 mod store;
 mod transfer;
 mod tray;
