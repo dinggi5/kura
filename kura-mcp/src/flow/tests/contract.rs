@@ -211,6 +211,7 @@ fn shared_gui_payments_match_both_wire_formats() {
             );
             let required = parse(&case.required);
             let req = x402::pick_requirement_for(&required, &chain).unwrap();
+            x402::verify_authorization(&req, &payment, &case.signer.to_string(), &chain).unwrap();
             let sub = required.build_submission(&req, &payment).unwrap();
             assert_eq!(sub.header_name, case.header);
             assert_eq!(sub.response_header, case.response);
@@ -232,6 +233,7 @@ fn signed_base_requests_match_both_wire_formats() {
             assert_eq!(req.pay_to, PAY_TO);
             assert_eq!(req.amount, "1234567");
             let payment = serde_json::from_value(case.payload.clone()).unwrap();
+            x402::verify_authorization(&req, &payment, &case.signer.to_string(), &chain).unwrap();
             let sub = required.build_submission(&req, &payment).unwrap();
             assert_eq!(
                 (sub.header_name, sub.response_header),
@@ -288,4 +290,47 @@ fn retired_offers_never_win_even_when_listed_first() {
             );
         }
     }
+}
+
+#[test]
+fn preflight_rejects_substituted_signer_terms_domain_and_signature() {
+    let case = Contract::new(BASE_SEPOLIA, 2, "https://pay.example");
+    let required = parse(&case.required);
+    let mut req = x402::pick_requirement_for(&required, &BASE_SEPOLIA).unwrap();
+    let payment: x402::X402Payment = serde_json::from_value(case.payload).unwrap();
+    let signer = case.signer.to_string();
+    let verify =
+        |p: &x402::X402Payment| x402::verify_authorization(&req, p, &signer, &BASE_SEPOLIA);
+    verify(&payment).unwrap();
+    for field in [
+        "from",
+        "to",
+        "value",
+        "validAfter",
+        "validBefore",
+        "nonce",
+        "signature",
+    ] {
+        let mut v = serde_json::to_value(&payment).unwrap();
+        match field {
+            "signature" => v[field] = json!(format!("0x{}1b", "00".repeat(64))),
+            "from" => v["authorization"][field] = json!(PAY_TO),
+            "to" => v["authorization"][field] = json!(signer),
+            "nonce" => v["authorization"][field] = json!(format!("0x{}", "11".repeat(32))),
+            _ => v["authorization"][field] = json!("19"),
+        }
+        assert!(
+            verify(&serde_json::from_value(v).unwrap()).is_err(),
+            "{field}"
+        );
+    }
+    assert!(x402::verify_authorization(&req, &payment, PAY_TO, &BASE_SEPOLIA).is_err());
+    let mut chain = BASE_SEPOLIA;
+    chain.chain_id = BASE_MAINNET.chain_id;
+    assert!(x402::verify_authorization(&req, &payment, &signer, &chain).is_err());
+    req.raw["extra"]["chainId"] = json!(BASE_MAINNET.chain_id);
+    assert!(x402::verify_authorization(&req, &payment, &signer, &BASE_SEPOLIA).is_err());
+    req.raw["extra"]["chainId"] = json!(BASE_SEPOLIA.chain_id);
+    req.raw["asset"] = json!(BASE_MAINNET.usdc_address);
+    assert!(x402::verify_authorization(&req, &payment, &signer, &BASE_SEPOLIA).is_err());
 }

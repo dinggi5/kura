@@ -2,14 +2,26 @@
 
 use super::accounts::{clean_label, LABEL_MAX_CHARS};
 use super::crypto::{
-    signer_for_account, derive_key, encrypt_with, normalize_mnemonic, signer_from_phrase, KDF_M_V2, KDF_M_V3, KDF_P_V2,
-    KDF_P_V3, KDF_T_V2, KDF_T_V3,
+    derive_key, encrypt_with, normalize_mnemonic, signer_for_account, signer_from_phrase, KDF_M_V2,
+    KDF_M_V3, KDF_P_V2, KDF_P_V3, KDF_T_V2, KDF_T_V3,
 };
-use super::storage::{carry_metadata, upgraded_wallet};
+use super::storage::carry_metadata;
 use super::*;
 use crate::store::jigap_dir;
 use std::path::PathBuf;
 
+fn upgraded_wallet(w: &EncryptedWallet, phrase: &str, password: &str) -> Option<EncryptedWallet> {
+    if w.protection().ok()? != protection::WalletProtection::Legacy {
+        return None;
+    }
+    let new = w
+        .prepare_v4(password, &decrypt_protected(w, password).ok()?)
+        .ok()?;
+    assert_eq!(derive_address(phrase).unwrap(), w.address);
+    carry_metadata(new, w, w)
+}
+
+const ROOT: &str = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 // 표준 BIP-39 테스트 벡터의 0번 계정 주소 파생을 검증한다.
 #[test]
 fn derive_known_vector() {
@@ -67,7 +79,7 @@ fn reveal_splits_into_twelve_words() {
 // 새로 생성한 지갑의 backed_up 기본값은 false 다.
 #[test]
 fn new_wallet_is_not_backed_up() {
-    let w = encrypt_wallet("a b c", "0x0", "pw").unwrap();
+    let w = encrypt_wallet(HARDHAT, ROOT, "pw").unwrap();
     assert!(!w.backed_up);
 }
 
@@ -81,11 +93,11 @@ fn legacy_v2_without_backed_up_field_loads() {
     assert_eq!((w.kdf_m, w.kdf_t, w.kdf_p), (KDF_M_V2, KDF_T_V2, KDF_P_V2));
 }
 
-// 새 지갑은 v3 와 강화 KDF 파라미터로 암호화된다.
+// 새 지갑은 v4 와 강화 KDF 파라미터로 암호화된다.
 #[test]
 fn new_wallet_uses_strengthened_kdf() {
-    let w = encrypt_wallet("a b c", "0x0", "pw").unwrap();
-    assert_eq!(w.version, 3);
+    let w = encrypt_wallet(HARDHAT, ROOT, "pw").unwrap();
+    assert_eq!(w.version, 4);
     assert_eq!((w.kdf_m, w.kdf_t, w.kdf_p), (KDF_M_V3, KDF_T_V3, KDF_P_V3));
 }
 
@@ -103,38 +115,38 @@ fn real_v2_file_without_kdf_fields_decrypts() {
     assert_eq!(decrypt_wallet(&w, "pw").unwrap().as_str(), phrase);
 }
 
-// v2→v3 업그레이드는 내용과 backed_up 을 보존하고, 이미 v3 이면 None 을 반환한다.
+// v2→v4 업그레이드는 내용과 backed_up 을 보존하고, 이미 v4 이면 None 을 반환한다.
 #[test]
-fn upgrade_v2_to_v3_preserves_contents() {
+fn upgrade_v2_to_v4_preserves_contents() {
     let phrase = "test test test test test test test test test test test junk";
-    let mut v2 = encrypt_with(phrase, "0xAddr", "pw", 2, KDF_M_V2, KDF_T_V2, KDF_P_V2).unwrap();
+    let mut v2 = encrypt_with(phrase, ROOT, "pw", 2, KDF_M_V2, KDF_T_V2, KDF_P_V2).unwrap();
     v2.backed_up = true;
 
-    let v3 = upgraded_wallet(&v2, phrase, "pw").expect("v2는 업그레이드 대상");
-    assert_eq!(v3.version, 3);
+    let v4 = upgraded_wallet(&v2, phrase, "pw").expect("v2는 업그레이드 대상");
+    assert_eq!(v4.version, 4);
     assert_eq!(
-        (v3.kdf_m, v3.kdf_t, v3.kdf_p),
+        (v4.kdf_m, v4.kdf_t, v4.kdf_p),
         (KDF_M_V3, KDF_T_V3, KDF_P_V3)
     );
-    assert_eq!(v3.address, "0xAddr");
-    assert!(v3.backed_up);
-    assert_eq!(decrypt_wallet(&v3, "pw").unwrap().as_str(), phrase);
+    assert_eq!(v4.address, ROOT);
+    assert!(v4.backed_up);
+    assert_eq!(decrypt_wallet(&v4, "pw").unwrap().as_str(), phrase);
 
-    assert!(upgraded_wallet(&v3, phrase, "pw").is_none());
+    assert!(upgraded_wallet(&v4, phrase, "pw").is_none());
 }
 
-// KDF 업그레이드 중 변경된 최신 메타데이터를 병합하고, 암호문이 다르거나 이미 v3 이면 건너뛴다.
+// KDF 업그레이드 중 변경된 최신 메타데이터를 병합하고, 암호문이 다르거나 이미 v4 이면 건너뛴다.
 #[test]
 fn upgrade_carries_latest_metadata_or_skips() {
     let phrase = "test test test test test test test test test test test junk";
-    let v2 = encrypt_with(phrase, "0xAddr", "pw", 2, KDF_M_V2, KDF_T_V2, KDF_P_V2).unwrap();
+    let v2 = encrypt_with(phrase, ROOT, "pw", 2, KDF_M_V2, KDF_T_V2, KDF_P_V2).unwrap();
     let nw = upgraded_wallet(&v2, phrase, "pw").unwrap();
 
     let mut latest = v2.clone();
     latest.accounts = vec![
         Account {
             index: 0,
-            address: "0xAddr".into(),
+            address: ROOT.into(),
             label: String::new(),
         },
         Account {
@@ -146,29 +158,28 @@ fn upgrade_carries_latest_metadata_or_skips() {
     latest.active = 1;
     latest.backed_up = true;
     let out = carry_metadata(nw.clone(), &v2, &latest).expect("같은 지갑이면 쓴다");
-    assert_eq!(out.version, 3);
+    assert_eq!(out.version, 4);
     assert_eq!(
         (out.accounts.len(), out.active, out.backed_up),
         (2, 1, true)
     );
 
-    let other = encrypt_with(phrase, "0xAddr", "pw", 2, KDF_M_V2, KDF_T_V2, KDF_P_V2).unwrap();
+    let other = encrypt_with(phrase, ROOT, "pw", 2, KDF_M_V2, KDF_T_V2, KDF_P_V2).unwrap();
     assert!(
         carry_metadata(nw.clone(), &v2, &other).is_none(),
         "암호문이 다르면 안 쓴다"
     );
     assert!(
         carry_metadata(nw.clone(), &v2, &nw).is_none(),
-        "이미 v3 면 안 쓴다"
+        "이미 v4 면 안 쓴다"
     );
 }
 
 // 복구 문구 정규화가 공백·줄바꿈·대문자를 정리한다.
 #[test]
 fn normalize_collapses_whitespace_and_lowercases() {
-    let out = normalize_mnemonic(
-        "  TEST   test\ntest\ttest test test test test test test test JUNK ",
-    );
+    let out =
+        normalize_mnemonic("  TEST   test\ntest\ttest test test test test test test test JUNK ");
     assert_eq!(out.split_whitespace().count(), 12);
     assert_eq!(
         &*out,
@@ -176,15 +187,15 @@ fn normalize_collapses_whitespace_and_lowercases() {
     );
 }
 
-// 비정규 복구 문구 가져오기 시 v3 암호화와 backed_up=true 가 적용된다.
+// 비정규 복구 문구 가져오기 시 v4 암호화와 backed_up=true 가 적용된다.
 #[test]
-fn import_builds_backed_up_v3_from_messy_phrase() {
+fn import_builds_backed_up_v4_from_messy_phrase() {
     let w = build_imported_wallet(
         "  TEST test\ntest test test test test test test test test junk ",
         "pw",
     )
     .expect("정상 문구");
-    assert_eq!(w.version, 3);
+    assert_eq!(w.version, 4);
     assert_eq!((w.kdf_m, w.kdf_t, w.kdf_p), (KDF_M_V3, KDF_T_V3, KDF_P_V3));
     assert!(w.backed_up);
     assert_eq!(w.address, "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266");
@@ -297,20 +308,20 @@ fn clean_label_trims_and_caps() {
     assert_eq!(clean_label(&long).chars().count(), LABEL_MAX_CHARS);
 }
 
-// v2→v3 업그레이드가 계정 목록과 활성 계정을 보존한다.
+// v2→v4 업그레이드가 계정 목록과 활성 계정을 보존한다.
 #[test]
 fn upgrade_preserves_accounts() {
     let phrase = "test test test test test test test test test test test junk";
-    let mut v2 = encrypt_with(phrase, "0xAddr", "pw", 2, KDF_M_V2, KDF_T_V2, KDF_P_V2).unwrap();
+    let mut v2 = encrypt_with(phrase, ROOT, "pw", 2, KDF_M_V2, KDF_T_V2, KDF_P_V2).unwrap();
     v2.accounts = vec![Account {
         index: 1,
         address: "0xOne".into(),
         label: "둘째".into(),
     }];
     v2.active = 1;
-    let v3 = upgraded_wallet(&v2, phrase, "pw").unwrap();
-    assert_eq!(v3.accounts, v2.accounts);
-    assert_eq!(v3.active_account().address, "0xOne");
+    let v4 = upgraded_wallet(&v2, phrase, "pw").unwrap();
+    assert_eq!(v4.accounts, v2.accounts);
+    assert_eq!(v4.active_account().address, "0xOne");
 }
 
 // 임시 HOME 에서 계정 추가·전환·요청 대조·계정별 내역·정산 교차 반영·대기 중 전환 차단을 통합 검증한다.
@@ -418,8 +429,10 @@ async fn account_flow_in_temp_home() {
     assert!(dir.join("history-a1.json").exists());
     assert!(dir.join("history.json").exists());
     assert_eq!(crate::history::get_history(None).unwrap().len(), 1);
-    let seen =
-        with_pinned_account(1, async { crate::history::get_history(None).unwrap().len() }).await;
+    let seen = with_pinned_account(1, async {
+        crate::history::get_history(None).unwrap().len()
+    })
+    .await;
     assert_eq!(seen, 1);
 
     // 비활성 계정 서명 건에 대한 x402 정산 교차 반영.
@@ -487,8 +500,17 @@ fn wallet_enc_rewrite_failures() {
     crate::store::fault::next(crate::store::fault::Fail::NotDurable);
     let st = rename_account(0, "새 이름".into()).expect("동기화만 실패 → 성공");
     assert_eq!(st.accounts[0].label, "새 이름");
-    assert_eq!(read_encrypted().unwrap().accounts()[0].label, "새 이름", "제자리에 갔다");
-    assert_eq!(decrypt_wallet(&read_encrypted().unwrap(), "pw").unwrap().as_str(), HARDHAT);
+    assert_eq!(
+        read_encrypted().unwrap().accounts()[0].label,
+        "새 이름",
+        "제자리에 갔다"
+    );
+    assert_eq!(
+        decrypt_wallet(&read_encrypted().unwrap(), "pw")
+            .unwrap()
+            .as_str(),
+        HARDHAT
+    );
 }
 
 // 새 지갑 생성은 기존 wallet.enc 를 덮어쓰지 않는다.
@@ -504,7 +526,10 @@ fn new_wallet_never_overwrites_wallet_enc() {
     assert!(import_wallet("other".into(), HARDHAT.into()).is_err());
     let other = build_imported_wallet(HARDHAT, "other").unwrap();
     let e = create_encrypted(&other).expect_err("확인 뒤 끼어든 경우 — 파일 단계에서 막힌다");
-    assert!(e.contains("이미 파일") || e.contains("already exists"), "{e}");
+    assert!(
+        e.contains("이미 파일") || e.contains("already exists"),
+        "{e}"
+    );
     assert_eq!(enc_bytes(), first, "첫 지갑 그대로");
     assert!(decrypt_wallet(&read_encrypted().unwrap(), "pw").is_ok());
 }
@@ -524,7 +549,10 @@ fn migrate_keeps_plaintext_unless_encrypted_copy_is_durable() {
         fs::write(legacy_path().unwrap(), &legacy).unwrap();
         crate::store::fault::next(fail);
         assert!(migrate_wallet("pw".into()).is_err(), "{fail:?}");
-        assert!(legacy_path().unwrap().exists(), "{fail:?}: 평문 원본을 남긴다");
+        assert!(
+            legacy_path().unwrap().exists(),
+            "{fail:?}: 평문 원본을 남긴다"
+        );
         assert_eq!(enc_path().unwrap().exists(), enc_left, "{fail:?}");
     }
     let _d = crate::store::test_dir::use_temp("wallet-migrate");
@@ -532,15 +560,20 @@ fn migrate_keeps_plaintext_unless_encrypted_copy_is_durable() {
     let info = migrate_wallet("pw".into()).unwrap();
     assert_eq!(info.address, "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266");
     assert!(!legacy_path().unwrap().exists(), "확인 뒤에만 지운다");
-    assert_eq!(decrypt_wallet(&read_encrypted().unwrap(), "pw").unwrap().as_str(), HARDHAT);
+    assert_eq!(
+        decrypt_wallet(&read_encrypted().unwrap(), "pw")
+            .unwrap()
+            .as_str(),
+        HARDHAT
+    );
 }
 
 // 같은 입력이라도 솔트·논스가 매번 달라 암호문이 달라진다.
 #[test]
 fn ciphertext_is_randomized() {
     let phrase = "test test test test test test test test test test test junk";
-    let a = encrypt_wallet(phrase, "0x0", "pw").unwrap();
-    let b = encrypt_wallet(phrase, "0x0", "pw").unwrap();
+    let a = encrypt_wallet(phrase, ROOT, "pw").unwrap();
+    let b = encrypt_wallet(phrase, ROOT, "pw").unwrap();
     assert_ne!(a.ciphertext, b.ciphertext);
     assert_ne!(a.salt, b.salt);
 }
@@ -556,8 +589,10 @@ fn absurd_kdf_cost_is_refused_before_allocating() {
 
 pub(crate) fn fixture_wallet() -> EncryptedWallet {
     let address = derive_address(HARDHAT).unwrap();
-    let w = encrypt_with(HARDHAT, &address, "pw", 3, 32, 1, 1).unwrap();
+    let w = encrypt_with(HARDHAT, &address, "pw", 4, 32, 1, 1).unwrap();
     write_encrypted(&w).unwrap();
+    let _guard = crate::seal::write_guard();
+    crate::seal::bootstrap(&w, HARDHAT).unwrap();
     w
 }
 
@@ -585,16 +620,27 @@ async fn committed_wallet_survives_settings_write_failure() {
         }
 
         store::fault::fail_next_atomic();
-        let info = match command {
+        let result = match command {
             "create" => create_wallet("pw".into()),
             "import" => import_wallet("pw".into(), HARDHAT.into()),
             "migrate" => migrate_wallet("pw".into()),
             _ => unreachable!(),
-        }
-        .unwrap();
-        assert!(!legacy_path().unwrap().exists());
+        };
+        // 봉인까지 검증할 수 없는 마이그레이션은 평문 원본을 유지한다.
+        assert_eq!(legacy_path().unwrap().exists(), command == "migrate");
         let (owner, _) = unlock_signer("pw").unwrap();
-        assert_eq!(owner, policy::WalletOwner::parse(&info.address).unwrap());
+        let address = if command == "migrate" {
+            assert!(result.is_err());
+            assert_eq!(read_encrypted().unwrap().address, ROOT);
+            ROOT.to_string()
+        } else {
+            result.unwrap().address
+        };
+        assert_eq!(owner, policy::WalletOwner::parse(&address).unwrap());
+        assert_eq!(
+            crate::seal::commands::seal_check().state,
+            crate::seal::diff::SealState::WriteFailed
+        );
         assert_eq!(fs::read(path).unwrap(), before);
         let saved = settings::read_settings();
         assert!(!saved.wallet_owner_matches(&owner));
@@ -610,7 +656,7 @@ async fn committed_wallet_survives_settings_write_failure() {
 
         let req = json!({
             "id":"1234", "token":"USDC", "amount":"1", "kind":"x402", "memo":"",
-            "to":"0x2222222222222222222222222222222222222222", "from":info.address,
+            "to":"0x2222222222222222222222222222222222222222", "from":address,
             "created":store::now_secs(), "chain_id":saved.chain_id
         });
         store::write_json(dir.0.join("payment_request.json"), &req).unwrap();
@@ -675,4 +721,153 @@ fn same_seed_reimport_blocks_autopay_until_reset_is_saved() {
     assert!(managed.auto_check_update);
     assert_eq!(managed.auto_approve_usdc, "0");
     assert!(managed.auto_trusted_only);
+}
+
+#[test]
+fn seal_aes_v4_golden_and_downgrade() {
+    let mut w:EncryptedWallet=serde_json::from_value(serde_json::json!({
+        "version":4,"address":format!("  {ROOT} "),
+        "wallet_id":"0x000102030405060708090a0b0c0d0e0f",
+        "kdf_m":65536,"kdf_t":3,"kdf_p":1,
+        "salt":"EBESExQVFhcYGRobHB0eHw==","nonce":"ICEiIyQlJicoKSor",
+        "ciphertext":"LjuFBaCaWKdc3ChQd2Y8cUASM0g/rrT5xyA+8mKJyX8ovgS4BKiYpGjduOmEkuqM21/9LJDeoKCETA9VpJUk5GprotSK9/zPM1py"
+    })).unwrap();
+    let password = "Kura-Vector-01";
+    let aad = w.protection().unwrap().aad(&w.address).unwrap();
+    assert_eq!(aad.len(), 65);
+    assert_eq!(
+        alloy::primitives::keccak256(aad).to_string(),
+        "0x5a56f923f604da10dcf5881f8e748491e44de2dd75c1bdb86e1275d22cbe0d32"
+    );
+    assert_eq!(decrypt_wallet(&w, password).unwrap().as_str(), HARDHAT);
+    w.address = "0x1111111111111111111111111111111111111111".into();
+    assert!(decrypt_wallet(&w, password).is_err());
+    w.address = ROOT.into();
+    w.wallet_id = Some("0x100102030405060708090a0b0c0d0e0f".into());
+    assert!(decrypt_wallet(&w, password).is_err());
+    w.version = 3;
+    assert!(decrypt_wallet(&w, password).is_err());
+    w.wallet_id = None;
+    assert!(decrypt_wallet(&w, password).is_err());
+    w.version = 4;
+    assert!(decrypt_wallet(&w, password).is_err());
+}
+
+#[test]
+fn seal_legacy_initialize_reviews_rights_and_uses_root_while_account_one_is_active() {
+    use crate::seal::{
+        commands::{seal_check, seal_initialize},
+        diff::SealState,
+    };
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let dir = crate::store::test_dir::use_temp("wallet-seal-init");
+    let mut w = encrypt_with(HARDHAT, ROOT, "pw", 3, 32, 1, 1).unwrap();
+    w.active = 1;
+    w.accounts.push(Account {
+        index: 1,
+        address: signer_for_account(HARDHAT, 1)
+            .unwrap()
+            .address()
+            .to_string(),
+        label: "account".into(),
+    });
+    write_encrypted(&w).unwrap();
+    let s = crate::settings::Settings {
+        auto_approve_usdc: "1".into(),
+        ..Default::default()
+    };
+    crate::settings::save_settings(&s).unwrap();
+    fs::write(dir.0.join("trusted.json"), r#"["legacy"]"#).unwrap();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Uninitialized);
+    assert!(check.can_accept && check.blocked);
+    assert!(check
+        .items
+        .iter()
+        .any(|item| item.field == "auto_approve_usdc" && item.after.as_deref() == Some("1")));
+    let check = seal_initialize("pw".into(), check.digest.unwrap()).unwrap();
+    assert_eq!(check.state, SealState::Ok);
+    assert!(dir.0.join("trusted.legacy.json").exists());
+    let after = read_encrypted().unwrap();
+    assert_eq!(after.active, 1);
+    assert_eq!(after.accounts, w.accounts);
+    let keys = storage::unlock_verified("pw").unwrap();
+    assert_eq!(keys.seal.address().to_string(), ROOT);
+    assert_ne!(keys.seal.address(), keys.payment.address());
+    let pinned = crate::seal::gate::VerifiedPolicy::verify(&keys).unwrap();
+    assert_eq!(pinned.limits.auto_approve_usdc, "1");
+    assert!(pinned.trusted.is_empty());
+}
+
+#[test]
+fn seal_strict_upgrade_carries_latest_metadata_and_propagates_durability_errors() {
+    use crate::store::fault;
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let _dir = crate::store::test_dir::use_temp("wallet-seal-strict");
+    let old = encrypt_with(HARDHAT, ROOT, "pw", 2, 32, 1, 1).unwrap();
+    let prepared = encrypt_with(HARDHAT, ROOT, "pw", 4, 32, 1, 1).unwrap();
+    let mut latest = old.clone();
+    latest.backed_up = true;
+    latest.active = 1;
+    latest.accounts = vec![Account {
+        index: 1,
+        address: signer_for_account(HARDHAT, 1)
+            .unwrap()
+            .address()
+            .to_string(),
+        label: "new".into(),
+    }];
+    for failure in [
+        fault::Fail::NotWritten,
+        fault::Fail::NotDurable,
+        fault::Fail::None,
+    ] {
+        write_encrypted(&latest).unwrap();
+        fault::next(failure);
+        let result = upgrade_to_v4_strict(&old, prepared.clone(), HARDHAT);
+        assert_eq!(result.is_ok(), failure == fault::Fail::None);
+        let back = read_encrypted().unwrap();
+        assert_eq!(back.accounts, latest.accounts);
+        assert_eq!(back.active, latest.active);
+        assert!(back.backed_up);
+        assert_eq!(
+            back.version,
+            if failure == fault::Fail::NotWritten {
+                2
+            } else {
+                4
+            }
+        );
+    }
+    assert!(upgrade_to_v4_strict(&old, prepared, HARDHAT).is_err());
+}
+
+#[test]
+fn seal_rejects_invalid_wallet_versions_ids_and_unauthenticated_v4() {
+    let mut w = encrypt_with(HARDHAT, ROOT, "pw", 3, 32, 1, 1).unwrap();
+    let id = "0x000102030405060708090a0b0c0d0e0f";
+    for v in [1, 2, 3, 4, 5] {
+        w.version = v;
+        w.wallet_id = Some(id.into());
+        assert!(decrypt_wallet(&w, "pw").is_err());
+    }
+    w.version = 4;
+    for bad in [
+        "0x",
+        "000102030405060708090a0b0c0d0e0f",
+        "0x000102030405060708090a0b0c0d0e0F",
+        "0x00000000000000000000000000000000",
+    ] {
+        w.wallet_id = Some(bad.into());
+        assert!(w.protection().is_err());
+    }
+    let raw = serde_json::to_string(&w).unwrap();
+    for extra in [r#""wallet_id":null,"#, r#""wallet_id":"x","#] {
+        assert!(serde_json::from_str::<EncryptedWallet>(&raw.replacen(
+            '{',
+            &format!("{{{extra}"),
+            1
+        ))
+        .is_err());
+    }
 }

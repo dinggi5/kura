@@ -26,6 +26,15 @@ pub(super) fn is_textual(mime: &str) -> bool {
         || mime == "application/x-www-form-urlencoded"
 }
 
+/// MIME이 없으면 UTF-8 유효성으로 판별한다.
+pub(super) fn textual_bytes(mime: &str, bytes: &[u8]) -> bool {
+    if mime.is_empty() {
+        std::str::from_utf8(bytes).is_ok()
+    } else {
+        is_textual(mime)
+    }
+}
+
 /// MCP image content로 첨부할 수 있는 이미지 MIME인지 판별한다.
 pub(super) fn inline_image_mime(mime: &str) -> bool {
     matches!(

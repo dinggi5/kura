@@ -6,6 +6,7 @@ use crate::{payment, ts};
 
 mod deliver;
 mod outcome;
+mod probe;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -45,4 +46,10 @@ fn app_unavailable() -> String {
         )
         .to_string(),
     }
+}
+
+/// 모델과 승인 창에 전달할 레지스트리 응답·오류를 같은 경로로 검사한다.
+pub async fn lookup_agent(id: u64) -> Result<crate::erc8004::AgentRecord, String> {
+    let rpc = crate::wallet::effective_rpc();
+    crate::taint::track_rpc(&rpc, crate::erc8004::lookup(id).await)
 }

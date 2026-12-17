@@ -73,6 +73,8 @@ pub struct PaymentRequest {
     pub lease: bool,
     #[serde(default)]
     pub result_protocol: u8,
+    #[serde(flatten, default)]
+    pub taint: kura_shared::TaintEvidence,
 }
 
 fn default_kind() -> String {
