@@ -280,6 +280,7 @@ fn req_created(created: u64) -> PaymentRequest {
         agent: None,
         lease: false,
         result_protocol: 0,
+        taint: Default::default(),
     }
 }
 
@@ -500,6 +501,7 @@ fn payment_request_roundtrip() {
         agent: None,
         lease: false,
         result_protocol: 0,
+        taint: Default::default(),
     };
     let json = serde_json::to_string(&r).unwrap();
     let back: PaymentRequest = serde_json::from_str(&json).unwrap();

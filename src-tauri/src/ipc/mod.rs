@@ -6,6 +6,8 @@
 mod approval;
 mod commands;
 mod delivery;
+pub(crate) mod review;
+pub(crate) mod risk;
 #[cfg(test)]
 mod tests;
 mod watchdog;
@@ -61,6 +63,9 @@ pub(crate) struct PaymentRequest {
     pub(crate) lease: bool,
     #[serde(default)]
     pub result_protocol: u8,
+    /// 외부 응답 출처 추적 검사 증거(kura-shared 공용 계약).
+    #[serde(flatten, default)]
+    pub(crate) taint: crate::policy::TaintEvidence,
 }
 
 /// MCP 가 온체인 ERC-8004 레지스트리에서 대조한 사실(`kura-mcp` 의 `erc8004::AgentTrust` 와 JSON 계약 공유).

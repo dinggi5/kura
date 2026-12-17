@@ -44,15 +44,49 @@ pub struct HistoryEntry {
     /// 구버전 사용액을 소유자별 예약에서 환불하지 않도록 예약한 루트 주소를 구분한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_owner: Option<String>,
+    /// x402 결제 대상의 정규화된 판매자 origin(`scheme://host[:port]`). 직접 송금·구버전은 빈 문자열.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
+    /// x402 결제 대상(origin + path)의 도메인 분리 해시(64자리 소문자 hex). 쿼리·인증정보 미포함.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub target_hash: String,
 }
 
 fn is_zero_u64(v: &u64) -> bool {
     *v == 0
 }
 
-/// 항목이 `owner` 소유인지 판별한다(항목의 `from` 또는 `owner`가 비어 있으면 참).
+/// 항목이 `owner` 소유인지 판별한다(항목의 `from` 또는 `owner`가 비어 있으면 참, 화면 표시용).
 pub fn history_owned_by(e: &HistoryEntry, owner: &str) -> bool {
     e.from.is_empty() || owner.is_empty() || e.from.eq_ignore_ascii_case(owner)
+}
+
+/// 보안 판정용 엄격한 소유자 검증(빈 문자열 와일드카드 금지).
+/// `sender`와 `root_owner`가 모두 비어 있지 않아야 하며, 항목에 존재하는 소유자 필드가 정확히 일치해야 한다.
+pub fn history_strictly_owned_by(e: &HistoryEntry, sender: &str, root_owner: &str) -> bool {
+    if sender.is_empty() || root_owner.is_empty() {
+        return false;
+    }
+    if e.from.is_empty() && e.spend_owner.is_none() {
+        return false;
+    }
+    if let Some(ref so) = e.spend_owner {
+        if !so.eq_ignore_ascii_case(root_owner) {
+            return false;
+        }
+    }
+    if !e.from.is_empty() && !e.from.eq_ignore_ascii_case(sender) {
+        return false;
+    }
+    true
+}
+
+/// 연타·금액 변조·판매자 주소 고정 등 보안 검사에 포함할 유효 결제 상태인지 판별한다.
+pub fn is_active_payment_status(status: &str) -> bool {
+    matches!(
+        status,
+        "sent" | "signed" | "settled" | "unknown" | "settle_failed"
+    )
 }
 
 /// 본 내역 파일이 유지하는 최신 기록 상한. 초과분은 보관 파일로 이동한다.
