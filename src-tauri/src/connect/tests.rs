@@ -1,11 +1,10 @@
-// AI 연결 로컬 감지·임시 위치 판정·Claude Code 등록 및 자가 복구 단위 테스트.
+// AI 연결 로컬 감지·임시 위치 판정·Claude 데스크톱 확장·자가 복구 판정 단위 테스트.
 
-use super::detect::{
-    claude_json_kura_command, claude_json_kura_entry, claude_support_dir, classify_temp_location,
-    ext_settings_disabled, kura_ext_dir, manifest_is_kura, registered_cli_entry,
-    volume_is_read_only,
+use super::claude_code::{claude_json_kura_command, claude_json_kura_entry};
+use super::common::{
+    classify_temp_location, is_app_bundle_exe, shell_single_quote, should_heal, volume_is_read_only,
 };
-use super::register::{is_app_bundle_exe, shell_single_quote, should_heal};
+use super::desktop::{claude_support_dir, ext_settings_disabled, kura_ext_dir, manifest_is_kura};
 use super::*;
 
 // manifest의 name이 정확히 "kura"일 때만 일치한다.
@@ -33,9 +32,7 @@ fn claude_json_detection() {
         None
     );
     assert_eq!(
-        claude_json_kura_command(
-            r#"{"projects":{"/a":{"mcpServers":{"kura":{"command":"x"}}}}}"#
-        ),
+        claude_json_kura_command(r#"{"projects":{"/a":{"mcpServers":{"kura":{"command":"x"}}}}}"#),
         None
     );
     assert_eq!(claude_json_kura_command("{}"), None);
@@ -166,44 +163,43 @@ fn heal_only_dead_temp_or_other_bundle() {
     let temp = |_: &Path| true;
 
     assert!(!should_heal(ours.to_str().unwrap(), ours, alive, not_temp));
-    assert!(should_heal("/Users/a/Desktop/Kura.app/Contents/MacOS/kura-mcp", ours, dead, not_temp));
-    assert!(should_heal("/Users/a/old/target/release/kura-mcp", ours, dead, not_temp));
-    assert!(should_heal("/Volumes/Kura 0.4.3/Kura.app/Contents/MacOS/kura-mcp", ours, alive, temp));
-    assert!(should_heal("/Users/a/Applications/Kura.app/Contents/MacOS/kura-mcp", ours, alive, not_temp));
-    assert!(!should_heal("/Users/a/src/kura/target/debug/kura-mcp", ours, alive, not_temp));
-    assert!(!should_heal("/usr/local/bin/my-kura-wrapper", ours, dead, not_temp));
+    assert!(should_heal(
+        "/Users/a/Desktop/Kura.app/Contents/MacOS/kura-mcp",
+        ours,
+        dead,
+        not_temp
+    ));
+    assert!(should_heal(
+        "/Users/a/old/target/release/kura-mcp",
+        ours,
+        dead,
+        not_temp
+    ));
+    assert!(should_heal(
+        "/Volumes/Kura 0.4.3/Kura.app/Contents/MacOS/kura-mcp",
+        ours,
+        alive,
+        temp
+    ));
+    assert!(should_heal(
+        "/Users/a/Applications/Kura.app/Contents/MacOS/kura-mcp",
+        ours,
+        alive,
+        not_temp
+    ));
+    assert!(!should_heal(
+        "/Users/a/src/kura/target/debug/kura-mcp",
+        ours,
+        alive,
+        not_temp
+    ));
+    assert!(!should_heal(
+        "/usr/local/bin/my-kura-wrapper",
+        ours,
+        dead,
+        not_temp
+    ));
     assert!(!should_heal("", ours, dead, not_temp));
-}
-
-// 실제 claude CLI의 add-json 재등록 시 args·env 보존을 검증한다(CLAUDE_CONFIG_DIR 격리, --test-threads=1 필요).
-#[test]
-#[ignore]
-fn reregister_json_real() {
-    let Some(cli) = find_claude_cli() else {
-        eprintln!("claude CLI 없음 — 건너뜀");
-        return;
-    };
-    let dir = std::env::temp_dir().join(format!("kura-heal-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::env::set_var("CLAUDE_CONFIG_DIR", &dir);
-    let old = r#"{"type":"stdio","command":"/gone/Kura.app/Contents/MacOS/kura-mcp","args":["--x"],"env":{"KURA_X":"1"}}"#;
-    let seeded = Command::new(&cli)
-        .args(["mcp", "add-json", "--scope", "user", "kura", old])
-        .output()
-        .unwrap();
-    assert!(seeded.status.success(), "{}", String::from_utf8_lossy(&seeded.stderr));
-    let entry = registered_cli_entry().expect("심은 항목이 읽혀야 한다");
-    let mut next = entry.clone();
-    next["command"] = serde_json::Value::String("/Applications/Kura.app/Contents/MacOS/kura-mcp".into());
-    if let Err(e) = reregister(&cli, AddWith::Json(next.to_string())) {
-        panic!("{}", e.message);
-    }
-    let after = registered_cli_entry().expect("다시 등록된 항목");
-    assert_eq!(after["command"], "/Applications/Kura.app/Contents/MacOS/kura-mcp");
-    assert_eq!(after["env"]["KURA_X"], "1");
-    assert_eq!(after["args"][0], "--x");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // 로컬 Claude 확장 디렉터리·설정 감지 스모크 테스트.
@@ -228,9 +224,13 @@ fn desktop_ext_smoke() {
 #[test]
 fn app_bundle_exe_detection() {
     use std::path::Path;
-    assert!(is_app_bundle_exe(Path::new("/Applications/Kura.app/Contents/MacOS/kura")));
+    assert!(is_app_bundle_exe(Path::new(
+        "/Applications/Kura.app/Contents/MacOS/kura"
+    )));
     assert!(!is_app_bundle_exe(Path::new("/a/target/debug/kura")));
-    assert!(!is_app_bundle_exe(Path::new("/Applications/Kura.app/Contents/Resources/kura")));
+    assert!(!is_app_bundle_exe(Path::new(
+        "/Applications/Kura.app/Contents/Resources/kura"
+    )));
     assert!(!is_app_bundle_exe(Path::new("/kura")));
 }
 

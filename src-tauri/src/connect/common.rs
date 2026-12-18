@@ -1,0 +1,244 @@
+// AI 연결 공통 — 임시 실행 위치·설치본 경로·버전 판정, 자가 복구 판정, 버전 폴더 정렬, 공통 안내 문구.
+
+use super::ConnectError;
+use crate::i18n::{tf, ts};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// 실행 파일 옆 MCP 사이드카 이름.
+pub(super) const MCP_BIN_NAME: &str = "kura-mcp";
+
+/// 복구 명령에 값을 그대로 보여도 되는 환경변수(비밀이 아닌 설정).
+const PUBLIC_ENV: [&str; 3] = [kura_shared::agent::AGENT_ENV, "KURA_CHAIN_ID", "KURA_LANG"];
+
+pub(super) fn env_is_public(key: &str) -> bool {
+    PUBLIC_ENV.contains(&key)
+}
+
+/// 경로의 파일 이름이 우리 사이드카인지 확인한다(래퍼 스크립트는 우리 것인지 알 수 없어 제외).
+pub(super) fn is_mcp_bin_name(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n == MCP_BIN_NAME)
+}
+
+/// 임시 실행 위치(App Translocation 또는 읽기 전용 /Volumes 마운트)인지 판정한다.
+/// 외장 디스크의 정상 설치를 배제하지 않도록 /Volumes는 읽기 전용 볼륨만 임시로 간주한다.
+pub(super) fn classify_temp_location(
+    p: &Path,
+    volume_is_read_only: impl Fn(&Path) -> bool,
+) -> bool {
+    // /var는 /private/var의 심볼릭 링크이므로 둘 다 검사한다.
+    let s = p.to_string_lossy();
+    if s.starts_with("/private/var/folders/") || s.starts_with("/var/folders/") {
+        return true;
+    }
+    s.starts_with("/Volumes/") && volume_is_read_only(p)
+}
+
+/// 경로가 속한 파일시스템이 읽기 전용 마운트(MNT_RDONLY)인지 확인한다(조회 실패 시 false).
+pub(super) fn volume_is_read_only(p: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statfs(c.as_ptr(), &mut fs) };
+    rc == 0 && (fs.f_flags & libc::MNT_RDONLY as u32) != 0
+}
+
+pub(super) fn path_is_temp_location(p: &Path) -> bool {
+    classify_temp_location(p, volume_is_read_only)
+}
+
+/// 설치된 Kura.app 내 kura-mcp 경로를 `/Applications` → `~/Applications` 순으로 찾는다.
+fn installed_mcp_path() -> Option<PathBuf> {
+    let mut apps = vec![PathBuf::from("/Applications/Kura.app")];
+    if let Some(h) = dirs::home_dir() {
+        apps.push(h.join("Applications/Kura.app"));
+    }
+    apps.into_iter()
+        .map(|a| a.join("Contents/MacOS").join(MCP_BIN_NAME))
+        .find(|p| p.is_file())
+}
+
+/// 등록 가능한 kura-mcp 절대 경로와 임시 위치 실행 여부를 반환한다.
+/// 임시 위치에서 실행 중이면 사라질 경로 대신 설치본 경로로 해석한다.
+pub(super) fn registerable_mcp_path() -> (Option<PathBuf>, bool) {
+    let Ok(exe) = std::env::current_exe() else {
+        return (None, false);
+    };
+    if path_is_temp_location(&exe) {
+        return (installed_mcp_path(), true);
+    }
+    let p = exe.parent().map(|d| d.join(MCP_BIN_NAME));
+    (p.filter(|p| p.is_file()), false)
+}
+
+/// `/usr/bin/plutil`로 앱 번들의 `CFBundleShortVersionString`을 읽는다(PATH 오염 방지 및 바이너리 plist 지원).
+pub(super) fn bundle_short_version(app: &Path) -> Option<String> {
+    let out = Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
+        .arg(app.join("Contents/Info.plist"))
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!v.is_empty()).then_some(v)
+}
+
+/// 임시 위치 실행 중 해석된 설치본의 버전이 현재 실행 버전과 다르면 설치본 버전을 반환한다.
+pub(super) fn classify_installed_mismatch(
+    temp_location: bool,
+    mcp_path: Option<&Path>,
+    running_version: &str,
+    read_version: impl Fn(&Path) -> Option<String>,
+) -> Option<String> {
+    if !temp_location {
+        return None;
+    }
+    let app = mcp_path?.parent()?.parent()?.parent()?;
+    let installed = read_version(app)?;
+    (installed != running_version).then_some(installed)
+}
+
+/// 실행 파일이 `.app/Contents/MacOS/` 번들 내부인지 확인한다.
+pub(super) fn is_app_bundle_exe(exe: &Path) -> bool {
+    let Some(macos) = exe.parent() else {
+        return false;
+    };
+    let Some(contents) = macos.parent() else {
+        return false;
+    };
+    let Some(app) = contents.parent() else {
+        return false;
+    };
+    macos.file_name().is_some_and(|n| n == "MacOS")
+        && contents.file_name().is_some_and(|n| n == "Contents")
+        && app.extension().is_some_and(|e| e == "app")
+}
+
+/// 기존 등록을 현재 설치본으로 자가 복구할지 판정한다.
+/// 파일명이 `kura-mcp`이면서 존재하지 않거나, 임시 위치이거나, 다른 `.app` 번들을 가리킬 때만 복구한다
+/// (살아 있는 번들 외 개발 경로·래퍼 스크립트는 사람이 고른 것이라 건드리지 않는다).
+pub(super) fn should_heal(
+    old: &str,
+    ours: &Path,
+    exists: impl Fn(&Path) -> bool,
+    is_temp: impl Fn(&Path) -> bool,
+) -> bool {
+    let old = Path::new(old);
+    if old == ours || !is_mcp_bin_name(old) {
+        return false;
+    }
+    !exists(old) || is_temp(old) || is_app_bundle_exe(old)
+}
+
+/// 자가 복구가 고칠 현재 번들의 kura-mcp 경로(정식 `.app` 번들·비임시 위치에서만).
+/// 개발 빌드가 켜질 때마다 사용자의 등록을 `target/debug`로 끌고 가지 않게 한다.
+pub(super) fn heal_target() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    if !is_app_bundle_exe(&exe) || path_is_temp_location(&exe) {
+        return None;
+    }
+    Some(exe.parent()?.join(MCP_BIN_NAME)).filter(|p| p.is_file())
+}
+
+/// `dir` 바로 아래 폴더를 버전 숫자 내림차순으로 정렬한다(글자 순이면 2.1.9가 2.1.334보다 앞선다).
+/// 앞의 `v`는 떼고 보며(nvm의 `v22.1.0`), 숫자가 아닌 조각은 0으로 본다.
+pub(super) fn dirs_by_version_desc(dir: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut vers: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    vers.sort_by_key(|p| std::cmp::Reverse(version_key(p)));
+    vers
+}
+
+pub(super) fn version_key(p: &Path) -> Vec<u64> {
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| {
+            n.trim_start_matches('v')
+                .split('.')
+                .map(|x| x.parse().unwrap_or(0))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// JSON 등록 항목의 env에 `KURA_AGENT=<id>`가 있는지 확인한다.
+pub(super) fn entry_has_agent(entry: &serde_json::Value, id: &str) -> bool {
+    entry
+        .get("env")
+        .and_then(|e| e.get(kura_shared::agent::AGENT_ENV))
+        .and_then(|v| v.as_str())
+        == Some(id)
+}
+
+/// 셸 인자용 작은따옴표 이스케이프(내부 `'`를 `'\''`로 치환).
+pub(super) fn shell_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+pub(super) fn bare(message: String) -> ConnectError {
+    ConnectError {
+        message,
+        restore_command: None,
+    }
+}
+
+/// 같은 AI 등록이 겹치면 기다리지 않고 바로 알린다(CLI가 걸리면 수십 초를 쥘 수 있다).
+pub(super) fn try_guard(
+    lock: &'static std::sync::Mutex<()>,
+) -> Result<std::sync::MutexGuard<'static, ()>, ConnectError> {
+    match lock.try_lock() {
+        Ok(g) => Ok(g),
+        // 앞선 등록이 패닉했어도 보호 대상은 외부 파일이라 잠금만 되찾는다.
+        Err(std::sync::TryLockError::Poisoned(e)) => Ok(e.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => Err(bare(
+            ts!(
+                "다른 등록 작업이 진행 중이에요. 잠시 뒤 다시 눌러 주세요.",
+                "Another registration is in progress. Try again in a moment."
+            )
+            .into(),
+        )),
+    }
+}
+
+/// 등록할 kura-mcp 경로가 없을 때의 안내.
+pub(super) fn missing_mcp_message(temp: bool) -> String {
+    if temp {
+        // 마운트 해제·재실행 시 무효화되는 임시 경로 등록을 차단한다.
+        return ts!(
+            "앱이 임시 위치(디스크 이미지 등)에서 실행 중이라 등록할 경로가 없어요. \
+             Kura 를 응용 프로그램 폴더로 옮겨서 실행한 뒤 다시 연결하세요.",
+            "The app is running from a temporary location (a disk image, for example), so \
+             there's no path worth registering. Move Kura to your Applications folder, \
+             open it from there, and connect again."
+        )
+        .into();
+    }
+    ts!(
+        "이 빌드에 kura-mcp 가 없어요. 앱을 다시 설치해 보세요.",
+        "This build has no kura-mcp. Try reinstalling the app."
+    )
+    .into()
+}
+
+/// CLI를 찾지 못했을 때의 안내.
+pub(super) fn missing_cli_message(name: &str) -> String {
+    tf!(
+        "{name} 명령을 찾지 못했어요. 아래 수동 등록 명령을 터미널에서 실행하세요.",
+        "Couldn't find the {name} command. Run the manual command below in a terminal."
+    )
+}
+
+/// 등록 경로를 확정한다(없으면 임시 위치 여부에 맞는 안내).
+pub(super) fn require_mcp() -> Result<PathBuf, ConnectError> {
+    let (mcp, temp) = registerable_mcp_path();
+    mcp.ok_or_else(|| bare(missing_mcp_message(temp)))
+}
