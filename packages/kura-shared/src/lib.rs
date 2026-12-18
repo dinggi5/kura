@@ -2,14 +2,24 @@
 // GUI(src-tauri)와 MCP·CLI(kura-mcp)가 동일한 크레이트를 의존해
 // 체인·RPC·계정·거래 내역·승인 시도 기록을 같은 규칙으로 해석한다.
 
+pub mod agent;
 pub mod approval;
 pub mod guard;
 mod history;
 pub mod owner;
 pub mod payment_slot;
+pub mod saving;
 mod settings;
 pub mod taint;
 
+pub use agent::{
+    agent_id_ok, agent_key_path, agents_hash_preimage, mandate_signing_bytes, normalize_seller,
+    project_ok, receipt_signing_bytes, request_message, AgentKeyFile, AgentSig, AgentsFile,
+    MandateBody, ReceiptBody, RegisteredAgent, RequestFields, SignedNote, AGENTS_DIR, AGENTS_FILE,
+    AGENTS_FILE_MAX_BYTES, AGENTS_FILE_VERSION, AGENT_ENV, AGENT_IDS, AGENT_KEY_MAX_BYTES,
+    AGENT_KEY_VERSION, MANDATE_KIND, MANDATE_MAX_DAYS, MANDATE_MAX_SELLERS, PROJECT_MAX_CHARS,
+    RECEIPT_KIND,
+};
 pub use approval::{
     after_timeout, attempt_allows_retry, attempt_id_ok, attempt_path, attempt_prunable,
     attempt_status_for_wait, kinds_legacy, kinds_supported, lease_lapsed,
@@ -34,6 +44,11 @@ pub use history::{
 };
 pub use owner::{wallet_accounts_sign_message, WalletOwner};
 pub use payment_slot::{PaymentSlot, SlotError};
+pub use saving::{
+    savings_file_name, seller_payments_within, seller_rate_exceeded, SavingEntry, CACHE_DIR,
+    CACHE_ENTRY_MAX_BYTES, CACHE_MAX_ENTRIES, CACHE_MAX_TTL_SECS, CACHE_TOTAL_MAX_BYTES,
+    SAVINGS_KEEP_SECS, SAVINGS_MAX_BYTES, SELLER_PER_MIN, SELLER_WINDOW_SECS,
+};
 pub use settings::{
     account_file_name, agent_lookup_for, agent_lookup_in, chain_file_name, chain_id_for,
     chain_id_in, is_legacy_arc_chain, jigap_dir_in, normalize_accounts, pick_active, pick_rpc,
@@ -46,6 +61,8 @@ pub use taint::{
     TAINT_STORE_VERSION, TAINT_UNATTRIBUTED_KEY,
 };
 
+#[cfg(test)]
+mod agent_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
