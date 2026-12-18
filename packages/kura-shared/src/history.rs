@@ -50,6 +50,18 @@ pub struct HistoryEntry {
     /// x402 결제 대상(origin + path)의 도메인 분리 해시(64자리 소문자 hex). 쿼리·인증정보 미포함.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub target_hash: String,
+    /// 요청에 서명한 등록 에이전트 id(키 없는 연결·직접 송금은 빈 문자열).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent: String,
+    /// 에이전트가 붙인 프로젝트 이름.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project: String,
+    /// 이 결제를 덮은 위임장 판 id.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mandate: String,
+    /// 에이전트 키로 서명된 조달 영수증(`ReceiptBody`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<crate::SignedNote>,
 }
 
 fn is_zero_u64(v: &u64) -> bool {
