@@ -144,7 +144,7 @@ export function useSeal() {
   const key = JSON.stringify([check?.state, check?.digest]);
   const recoveryOpen = isWindow && blocked && dismissed !== key;
   return {
-    check, reload, block, blocked, recovered, show, openError, recoveryOpen, protectedEdit,
+    check, reload, block, blocked, recovered, show, openError, recoveryOpen, protectedEdit, ask,
     prompt, answer, dismiss: () => setDismissed(key), dialogOpen: recoveryOpen || !!prompt,
   };
 }

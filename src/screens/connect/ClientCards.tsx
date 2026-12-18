@@ -1,11 +1,11 @@
-// AI 연결 화면의 클라이언트별 섹션(Claude 데스크톱, Claude Code, 기타 MCP 앱).
+// AI 연결 화면 «다른 앱» 안의 키 없는 연결(Claude 데스크톱 확장, 기타 MCP 앱).
 
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Bot, Check, Copy, ExternalLink, Loader2, MessageSquare, Terminal } from "lucide-react";
+import { Bot, Check, Copy, ExternalLink, Loader2, MessageSquare } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { GITHUB_URL } from "@/lib/helpContent";
 import { useCopy } from "@/lib/useCopy";
-import type { ConnectError, ConnectStatus } from "@/lib/types";
+import type { ConnectStatus } from "@/lib/types";
 import { primaryBtn, secondaryBtn } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
@@ -89,146 +89,6 @@ export function ClaudeDesktopCard({
               {msg.text}
             </p>
           )}
-        </div>
-      )}
-    </ClientCard>
-  );
-}
-
-export function ClaudeCodeCard({
-  status,
-  tempNoPath,
-  cliCommand,
-  reRegisterCommand,
-  busy,
-  cliError,
-  onConnect,
-}: {
-  status: ConnectStatus | null;
-  tempNoPath: boolean;
-  cliCommand: string;
-  reRegisterCommand: string;
-  busy: boolean;
-  cliError: ConnectError | null;
-  onConnect: () => void;
-}) {
-  const [copied, copy] = useCopy();
-  const [restoreCopied, copyRestore] = useCopy();
-  const restoreCmd = cliError?.restore_command ?? null;
-
-  return (
-    <ClientCard
-      icon={<Terminal size={15} />}
-      title="Claude Code"
-      tag={
-        status &&
-        (status.cli_registered ? (
-          <StateTag ok label={t("등록됨", "Registered")} />
-        ) : status.cli_registered_other ? (
-          <StateTag label={t("다른 경로 등록됨", "Points elsewhere")} />
-        ) : status.cli_path ? undefined : (
-          <StateTag label={t("CLI 못 찾음", "CLI not found")} />
-        ))
-      }
-    >
-      {status?.cli_registered ? (
-        <p>
-          {t(
-            <>
-              등록돼 있어요. 아무 폴더에서나 <b className={em}>claude</b>를 실행하면 자동으로
-              연결돼요.
-            </>,
-            <>
-              Registered. Run <b className={em}>claude</b> in any folder and it connects on its own.
-            </>,
-          )}
-        </p>
-      ) : tempNoPath ? (
-        <p>
-          {t(
-            <>
-              앱이 임시 위치(디스크 이미지 등)에서 실행 중이에요. Kura를{" "}
-              <b className={em}>응용 프로그램</b> 폴더로 옮겨서 실행한 뒤 다시 연결하세요.
-            </>,
-            <>
-              The app is running from a temporary location (a disk image, for example). Move Kura to{" "}
-              <b className={em}>Applications</b>, open it from there, and connect again.
-            </>,
-          )}
-        </p>
-      ) : status?.cli_path ? (
-        <div className="space-y-3">
-          <p>
-            {status.cli_registered_other
-              ? t(
-                  "kura 등록이 있지만 다른 경로(옛 설치 등)를 가리키고 있어요. 다시 등록하면 이 앱으로 바로잡아요.",
-                  "A kura entry exists, but it points somewhere else (an older install). Registering again points it at this app.",
-                )
-              : t(
-                  "버튼 한 번으로 등록돼요. 다음 claude 실행부터 어느 폴더에서든 연결돼요.",
-                  "One button registers it. From the next claude run on, it works in any folder.",
-                )}
-          </p>
-          <button type="button" onClick={onConnect} disabled={busy} className={cn(primaryBtn, "w-full")}>
-            {busy ? (
-              <Loader2 size={15} className="animate-spin" />
-            ) : status.cli_registered_other ? (
-              t("이 앱으로 다시 등록", "Point it at this app")
-            ) : (
-              t("Claude Code에 연결", "Connect Claude Code")
-            )}
-          </button>
-          {cliError && (
-            <div className="space-y-2.5">
-              <p className="text-sm leading-relaxed text-danger">{cliError.message}</p>
-              <CodeBox text={reRegisterCommand} />
-              <button
-                type="button"
-                onClick={() => copy(reRegisterCommand)}
-                className={nestedSecondaryBtn}
-              >
-                {copied ? <Check size={14} /> : <Copy size={14} />} {t("명령 복사", "Copy command")}
-              </button>
-              {restoreCmd && (
-                <div className="space-y-2.5 pt-1">
-                  <p className="text-sm leading-relaxed text-danger">
-                    {t(
-                      <>
-                        위 명령의 <b>remove</b>는 되돌려 둔 기존 kura 등록도 지워요. 뒤의 add가 또
-                        실패하면 아래 명령으로 원래대로 되돌릴 수 있어요.
-                      </>,
-                      <>
-                        The <b>remove</b> above also deletes the kura entry we put back. If the add
-                        after it fails again, this command restores it.
-                      </>,
-                    )}
-                  </p>
-                  <CodeBox text={restoreCmd} />
-                  <button
-                    type="button"
-                    onClick={() => copyRestore(restoreCmd)}
-                    className={nestedSecondaryBtn}
-                  >
-                    {restoreCopied ? <Check size={14} /> : <Copy size={14} />}{" "}
-                    {t("되돌리기 명령 복사", "Copy restore command")}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          <p>
-            {t(
-              "claude 명령을 찾지 못했어요. Claude Code를 쓰고 있다면 터미널에서 직접 등록하세요:",
-              "Couldn't find the claude command. If you use Claude Code, register it yourself in a terminal:",
-            )}
-          </p>
-          <CodeBox text={cliCommand} />
-          <button type="button" onClick={() => copy(cliCommand)} className={nestedSecondaryBtn}>
-            {copied ? <Check size={14} /> : <Copy size={14} />} {t("명령 복사", "Copy command")}
-          </button>
         </div>
       )}
     </ClientCard>

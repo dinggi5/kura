@@ -3,6 +3,7 @@
 
 import { ArrowDownLeft, Bot, Compass, KeyRound, Plug, ShieldCheck, Stamp } from "lucide-react";
 
+import { AGENT_HELP } from "./helpAgents";
 import { t } from "./i18n";
 import { isWindow } from "./win";
 
@@ -17,7 +18,7 @@ export type HelpSection = {
 
 const em = "font-semibold text-ink-900";
 
-export const HELP_SECTIONS: HelpSection[] = [
+const BASE_SECTIONS: HelpSection[] = [
   {
     id: "what",
     icon: <Bot size={22} />,
@@ -105,7 +106,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   {
     id: "connect",
     icon: <Plug size={22} />,
-    title: t("AI(Claude 등)랑 연결하기", "Connecting an AI"),
+    title: t("AI랑 연결하기", "Connecting an AI"),
     body: t(
       <div className="space-y-2.5">
         <p>
@@ -120,19 +121,18 @@ export const HELP_SECTIONS: HelpSection[] = [
         </p>
         <ul className="space-y-1.5">
           <li>
-            <b className={em}>Claude 데스크톱</b> — "연결" 버튼을 누르면 Claude에 확장 설치
-            창이 떠요. '설치'만 누르면 끝.
+            <b className={em}>Antigravity · Claude Code · Codex</b> — "연결" 한 번이면 등록되고,
+            AI마다 따로 키를 받아요. 그래서 어느 AI가 결제를 요청했는지 알 수 있어요.
           </li>
           <li>
-            <b className={em}>Claude Code</b> — 버튼 한 번으로 등록돼요. 다음 claude 실행부터
-            어느 폴더에서든 연결돼요.
+            <b className={em}>Claude 데스크톱</b> — 연결 화면의 "다른 앱"에서 확장을 설치해요.
           </li>
         </ul>
         <p>
           <b className={em}>한 번 연결하면 끝이에요.</b> 배지가{" "}
-          <b className={em}>"준비됨"</b>이면 할 일이 없어요 — Claude를 켜면 알아서 붙고(그땐{" "}
-          <b className={em}>"Claude 쓰는 중"</b>), Kura가 꺼져 있어도 결제를 요청할 때 Claude가
-          깨워요. 앱을 옮기거나 업데이트해도 Kura가 등록을 스스로 바로잡아요.
+          <b className={em}>"준비됨"</b>이면 할 일이 없어요 — AI를 켜면 알아서 붙고, Kura가 꺼져
+          있어도 결제를 요청할 때 AI가 깨워요. 앱을 옮기거나 업데이트해도 Kura가 등록을 스스로
+          바로잡아요.
         </p>
         <p className="text-ink-500">
           Cursor 같은 다른 앱도 연결 화면의 서버 경로로 붙일 수 있어요. 자세한 건 GitHub 문서에.
@@ -151,20 +151,19 @@ export const HELP_SECTIONS: HelpSection[] = [
         </p>
         <ul className="space-y-1.5">
           <li>
-            <b className={em}>Claude desktop</b> — press "Connect" and Claude opens its extension
-            installer. Press Install and you're done.
+            <b className={em}>Antigravity · Claude Code · Codex</b> — one press of "Connect"
+            registers it and gives each AI a key of its own, so you know which AI asked to pay.
           </li>
           <li>
-            <b className={em}>Claude Code</b> — one button registers it. From the next{" "}
-            <code>claude</code> run on, it's available in any folder.
+            <b className={em}>Claude desktop</b> — install the extension from "Other apps" on the
+            connect screen.
           </li>
         </ul>
         <p>
           <b className={em}>Connect once and you're done.</b> When the badge says{" "}
-          <b className={em}>"Ready"</b> there's nothing to do — open Claude and it attaches (the
-          badge then reads <b className={em}>"Claude in use"</b>), and if Kura isn't running when
-          Claude needs to pay, Claude wakes it. Move or update the app and Kura fixes the entry
-          itself.
+          <b className={em}>"Ready"</b> there's nothing to do — open your AI and it attaches, and
+          if Kura isn't running when it needs to pay, the AI wakes it. Move or update the app and
+          Kura fixes the entry itself.
         </p>
         <p className="text-ink-500">
           Other apps like Cursor can use the server path shown on the connect screen. The GitHub
@@ -369,3 +368,7 @@ export const HELP_SECTIONS: HelpSection[] = [
     ),
   },
 ];
+
+// AI 예산·프로젝트 예산·캐시 설명은 연결 설명 바로 뒤에 둔다.
+const at = BASE_SECTIONS.findIndex((s) => s.id === "connect") + 1;
+export const HELP_SECTIONS: HelpSection[] = [...BASE_SECTIONS.slice(0, at), ...AGENT_HELP, ...BASE_SECTIONS.slice(at)];

@@ -12,7 +12,7 @@ export function CodeBox({ text }: { text: string }) {
   return (
     <div
       className={cn(
-        "px-3.5 py-2.5 rounded-[var(--radius-control)] font-mono text-sm leading-relaxed text-ink-900 select-all break-all",
+        "px-3.5 py-2.5 rounded-[var(--radius-control)] font-mono text-sm leading-relaxed text-ink-900 select-all break-all whitespace-pre-wrap",
         isWindow ? "bg-surface" : "bg-bg border border-line",
       )}
     >

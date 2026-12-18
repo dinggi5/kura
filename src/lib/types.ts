@@ -94,7 +94,17 @@ export type HistoryEntry = {
   checked?: boolean;
   /** 확인 전에는 판매자가 보고한 정산 해시다. 해시를 모르면 비워 둔다. */
   settle_tx?: string;
+  /** 요청에 서명한 등록 에이전트 id. */
+  agent?: string;
+  project?: string;
+  /** 이 결제를 덮은 AI 예산 판 id. */
+  mandate?: string;
+  /** 에이전트 키로 서명된 조달 영수증. */
+  receipt?: SignedNote | null;
 };
+
+/** 서명된 문서(AI 예산·영수증). `message`는 서명 원문 JSON이다. */
+export type SignedNote = { message: string; signer: string; sig: string };
 
 /** 온체인 대조 결과(판정이 아닌 비교 사실). */
 export type CheckResult = "match" | "differs" | "unset" | "unknown";
@@ -132,6 +142,10 @@ export type PaymentRequest = {
   result_protocol?: number;
   taint_checked?: boolean;
   tainted_from?: string | null;
+  /** 에이전트가 붙인 프로젝트 이름. */
+  project?: string;
+  /** 요청 전체에 대한 에이전트 키 서명. */
+  agent_sig?: { id: string; address: string; sig: string } | null;
 };
 
 export type PaymentResult = {
@@ -159,6 +173,17 @@ export type ConnectStatus = {
   app_version: string;
   /** 임시 위치 실행 시 설치본 버전이 현재 앱과 다르면 해당 버전, 아니면 null. */
   installed_version_mismatch: string | null;
+  ag_installed: boolean;
+  ag_config_path: string | null;
+  ag_registered: boolean;
+  ag_registered_other: boolean;
+  ag_keyed: boolean;
+  /** Claude Code 등록에 에이전트 키 환경변수가 실려 있는지. */
+  cli_keyed: boolean;
+  codex_path: string | null;
+  codex_registered: boolean;
+  codex_registered_other: boolean;
+  codex_keyed: boolean;
 };
 
 export type ConnectError = {

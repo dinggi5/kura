@@ -10,8 +10,10 @@ import { isSealBlocked } from "@/lib/seal";
 import { holdLangReload, t } from "@/lib/i18n";
 import { modalCard, modalOverlay, primaryBtn, secondaryBtn, useDialogFocus, PwInput } from "./ui";
 import { ApprovalFacts } from "./approval/ApprovalFacts";
+import { ProjectBudgetPicker, useProjectBudget } from "./approval/ProjectBudgetPicker";
 import { RiskWarnings } from "./approval/RiskWarnings";
 import { useApprovalData } from "./approval/useApprovalData";
+import { useRequestAgent } from "./approval/useRequestAgent";
 import { SimilarAddressAlert } from "./SimilarAddressAlert";
 import { SimulationPreview } from "./SimulationPreview";
 import { SendUnknownView } from "./send/SendResultViews";
@@ -59,6 +61,8 @@ export function PaymentApprovalModal({
   const valid = tokenOk && !chainMismatch && remaining > 0;
   const data = useApprovalData(request, valid && !unknownTx);
   const { password, setPassword, report, riskReady, needsAddrConfirm, addrConfirmed, preview } = data;
+  const { who, withProject, open } = useRequestAgent(request, valid && !unknownTx);
+  const budget = useProjectBudget(request.amount, open, () => setPassword(""));
   const previewReviewId = preview.simulation?.reviewId ?? undefined;
   const maxFeeWei = preview.simulation?.feeCeilingWei ?? undefined;
   const previewReady = preview.canSubmit() && (!isTransfer || (Boolean(previewReviewId) && Boolean(maxFeeWei)));
@@ -77,7 +81,7 @@ export function PaymentApprovalModal({
   function canApprove() {
     return Boolean(password) && !busy && !busyRef.current && !locked && valid && !insufficient &&
       secsLeft(request.created) > 0 && riskReady && previewReady &&
-      (!needsAddrConfirm || addrConfirmed);
+      (!needsAddrConfirm || addrConfirmed) && !(withProject && budget.bad);
   }
 
   async function resolve(approve: boolean) {
@@ -95,6 +99,7 @@ export function PaymentApprovalModal({
           addressConfirmed: addrConfirmed,
           maxFeeWei: isTransfer ? maxFeeWei : undefined,
           previewReviewId: isTransfer ? previewReviewId : undefined,
+          projectBudget: withProject ? budget.value : undefined,
         });
         if (result?.status === "unknown") {
           setUnknownTx({
@@ -168,7 +173,7 @@ export function PaymentApprovalModal({
           <span className={cn("balance num text-ink-900", amount.length > 7 ? "text-lg" : "text-hero")}>{amount}</span>
           <span className="text-md font-medium text-ink-700">{request.token}</span>
         </div>
-        <ApprovalFacts request={request} accounts={accounts} chainMismatch={chainMismatch}
+        <ApprovalFacts request={request} who={who} accounts={accounts} chainMismatch={chainMismatch}
           showTrust={riskReady && !data.unreadable && !data.risks.some((r) => r.kind === "pay_to_changed")} />
         {locked && <p className="text-sm text-danger">{t("긴급 잠금을 먼저 해제하세요.", "Turn off emergency lock first.")}</p>}
         {!tokenOk && <p className="text-sm text-danger">{t("지원하지 않는 결제 방식 또는 토큰이에요.", "Unsupported payment type or token.")}</p>}
@@ -196,6 +201,7 @@ export function PaymentApprovalModal({
             x402={isX402}
             disabled={busy}
           />
+          {withProject && who && <ProjectBudgetPicker project={who.project} open={open} state={budget} busy={busy} />}
         </>}
         <fieldset disabled={busy || locked || !valid || !riskReady || !previewReady}>
           <PwInput value={password} onChange={setPassword}
