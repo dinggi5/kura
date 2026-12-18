@@ -45,7 +45,7 @@
     },
     {
       "name": "x402_fetch",
-      "description": "Fetch a URL or API that may charge over x402. If it asks for payment, the same approval rules apply"
+      "description": "Fetch a URL or API that may charge over x402. If it asks for payment, the same approval rules apply. Cacheable paid GET responses are reused without paying again"
     },
     {
       "name": "lookup_agent",
