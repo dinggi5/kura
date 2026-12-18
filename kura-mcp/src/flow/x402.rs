@@ -17,6 +17,17 @@ pub async fn run_x402(
     memo: Option<&str>,
     agent_id: Option<u64>,
 ) -> Result<X402Result, String> {
+    run_x402_with(url, request, memo, agent_id, &super::X402Options::default()).await
+}
+
+/// 프로젝트·캐시 우회 선택지를 받는 x402 요청.
+pub async fn run_x402_with(
+    url: &str,
+    request: &FetchRequest,
+    memo: Option<&str>,
+    agent_id: Option<u64>,
+    opts: &super::X402Options,
+) -> Result<X402Result, String> {
     let owner = crate::taint::current_owner();
     let super::probe::ProbeResult {
         response: resp,
@@ -213,6 +224,7 @@ pub async fn run_x402(
             amount: amount_usdc,
             pay_to: req.pay_to,
             resource,
+            opts,
         },
         pin,
     )

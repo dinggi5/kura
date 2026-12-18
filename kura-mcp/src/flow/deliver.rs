@@ -82,6 +82,8 @@ pub(super) struct Delivery<'a> {
     pub(super) amount: String,
     pub(super) pay_to: String,
     pub(super) resource: String,
+    /// 영수증에 넣을 프로젝트 등 부가 선택지.
+    pub(super) opts: &'a super::X402Options,
 }
 
 /// 결제 헤더를 붙여 재요청하고 응답을 `X402Outcome`으로 변환한다.
@@ -105,6 +107,7 @@ pub(super) async fn deliver_pinned(
         amount,
         pay_to,
         resource,
+        opts: _opts,
     } = d;
     let pay_client = payment_client(pin)?;
     let paid_resp = match request

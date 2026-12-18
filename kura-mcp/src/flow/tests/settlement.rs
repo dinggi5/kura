@@ -167,6 +167,7 @@ mod isolated {
                 amount: "0.01".into(),
                 pay_to: "0xabc".into(),
                 resource: base.clone(),
+                opts: &crate::flow::X402Options::default(),
             })
             .await
             .unwrap();
@@ -233,6 +234,7 @@ mod isolated {
                 amount: "0.01".into(),
                 pay_to: "0xabc".into(),
                 resource: url.clone(),
+                opts: &crate::flow::X402Options::default(),
             })
             .await
             .unwrap();

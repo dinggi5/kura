@@ -75,6 +75,12 @@ pub struct PaymentRequest {
     pub result_protocol: u8,
     #[serde(flatten, default)]
     pub taint: kura_shared::TaintEvidence,
+    /// 에이전트가 붙인 프로젝트 이름(서명 범위 포함, 없으면 빈 문자열).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project: String,
+    /// 등록 에이전트 키 서명(`KURA_AGENT` 키가 없으면 None).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_sig: Option<kura_shared::AgentSig>,
 }
 
 fn default_kind() -> String {

@@ -404,6 +404,8 @@ async fn account_flow_in_temp_home() {
         lease: false,
         result_protocol: 0,
         taint: Default::default(),
+        project: String::new(),
+        agent_sig: None,
     };
     assert!(crate::ipc::ensure_request_account(&req).is_err());
     switch_account(1).unwrap();
