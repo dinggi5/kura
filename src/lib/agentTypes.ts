@@ -1,0 +1,85 @@
+// AI 연결·에이전트 키·AI 예산·프로젝트 예산·응답 캐시 절약 기록 타입. Rust 구조체와 필드가 일치해야 한다.
+
+/** 화면·문서 표기 순서와 같다. */
+export const AGENT_IDS = ["antigravity", "claude-code", "codex"] as const;
+export type AgentId = (typeof AGENT_IDS)[number];
+
+/** USDC 금액은 모두 십진 문자열이다. */
+export type MandateView = {
+  id: string;
+  /** 해지 이후 처음 발급된 판 id(사용액을 세는 단위). */
+  stem: string;
+  budget: string;
+  /** "0"이면 하루 한도 없음. */
+  daily: string;
+  /** 정규화 origin 또는 소문자 주소. 비면 판매자 제한 없음. */
+  sellers: string[];
+  /** 0이면 기한 없음. */
+  expires_at: number;
+  issued_at: number;
+  /** 등록 키가 바뀌어 더 이상 쓸 수 없는 판. */
+  stale: boolean;
+};
+
+export type AgentView = {
+  id: AgentId;
+  /** 봉인된 등록부에 키 주소가 올라 있는지. */
+  registered: boolean;
+  address: string | null;
+  /** 이 맥에 키 파일이 있는지. */
+  key_file: boolean;
+  /** MCP 하트비트가 최근에 들어왔는지. */
+  alive: boolean;
+  /** 실행 중인 MCP가 키를 읽었는지. */
+  keyed: boolean;
+  mandate: MandateView | null;
+};
+
+export type AgentUsage = {
+  agent: string;
+  mandate_id: string;
+  used: string;
+  used_today: string;
+};
+
+export type RequestVerdict = "keyless" | "registered" | "unregistered" | "bad";
+
+export type RequestAgentView = {
+  verdict: RequestVerdict;
+  agent: string;
+  project: string;
+  project_open: boolean;
+  project_left: string | null;
+  mandate_left: string | null;
+};
+
+export type ProjectView = {
+  project: string;
+  agent: string;
+  chain_id: number;
+  budget: string;
+  spent: string;
+  sellers: string[];
+  opened_at: number;
+  last_active: number;
+};
+
+export type SavingEntry = {
+  ts: number;
+  owner: string;
+  from: string;
+  url: string;
+  origin: string;
+  amount: string;
+  pay_to?: string;
+  project?: string;
+  agent?: string;
+};
+
+export type SavingsSummary = {
+  today: string;
+  /** 보관 기간(7일) 안의 합계. */
+  total: string;
+  count: number;
+  recent: SavingEntry[];
+};

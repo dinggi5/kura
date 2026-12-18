@@ -27,6 +27,7 @@ import {
   SettingsBrokenBanner,
   UpdateBanner,
 } from "@/components/banners";
+import { ProjectBar } from "@/components/ProjectBar";
 import { SessionBar } from "@/components/SessionBar";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
@@ -168,6 +169,7 @@ export function WalletHeader({
       {!locked && (session.verification_required || Number(session.auto_limit) > 0 || session.unlocked) && (
         <SessionBar session={session} onUnlock={onOpenUnlock} onLock={onLockSession} />
       )}
+      <ProjectBar chainId={chain.id} />
       {!backedUp && <BackupNag onBackup={unlessSending(onOpenBackup)} />}
       {isLegacyArcChain(settings?.chain_id) && (
         <LegacyArcBanner onOpenSettings={unlessSending(onOpenSettings)} />

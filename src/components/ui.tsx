@@ -233,7 +233,10 @@ export function FaucetButton({
 function prettyClient(c: string): string {
   if (!c) return "AI";
   const l = c.toLowerCase();
+  if (l.includes("antigravity") || l.includes("gemini")) return "Antigravity";
+  if (l.includes("claude-code") || l.includes("claude code")) return "Claude Code";
   if (l.includes("claude")) return "Claude";
+  if (l.includes("codex")) return "Codex";
   if (l.includes("cursor")) return "Cursor";
   if (l.includes("cline")) return "Cline";
   if (l.includes("windsurf")) return "Windsurf";
@@ -263,8 +266,8 @@ export function AgentBadge({
         )
       : state === "ready"
         ? t(
-            "연결은 끝나 있어요. Claude를 켜면 알아서 붙고, Kura가 꺼져 있어도 결제를 요청할 때 깨워요.",
-            "You're connected. Open Claude and it attaches on its own — it even wakes Kura when it needs to pay.",
+            "연결은 끝나 있어요. AI를 켜면 알아서 붙고, Kura가 꺼져 있어도 결제를 요청할 때 깨워요.",
+            "You're connected. Open your AI and it attaches on its own — it even wakes Kura when it needs to pay.",
           )
         : t(
             "아직 이 앱과 연결된 AI가 없어요. 누르면 한 번에 연결할 수 있어요.",
@@ -294,7 +297,7 @@ export function AgentBadge({
         <>
           <span className="inline-flex w-1.5 h-1.5 shrink-0 rounded-full bg-ok opacity-75" aria-hidden />
           <span className="truncate">
-            {t("준비됨 · Claude를 켜면 자동으로 붙어요", "Ready · attaches when you open Claude")}
+            {t("준비됨 · AI를 켜면 자동으로 붙어요", "Ready · attaches when you open your AI")}
           </span>
         </>
       ) : (

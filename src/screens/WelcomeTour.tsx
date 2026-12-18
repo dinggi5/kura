@@ -133,7 +133,7 @@ export function WelcomeTour({
             {page.kind === "connect" && (
               <div>
                 <h1 className="text-center text-lg font-semibold tracking-tight text-ink-900">
-                  {t("Claude와 연결할까요?", "Connect Claude?")}
+                  {t("AI와 연결할까요?", "Connect your AI?")}
                 </h1>
                 <div className="mt-4 text-sm leading-relaxed text-ink-500">
                   <ConnectStep onSettled={() => setConnectSettled(true)} />

@@ -1,12 +1,15 @@
+import type { RequestAgentView } from "@/lib/agentTypes";
+import { agentName } from "@/lib/agents";
 import { useChain, isLegacyArcChain } from "@/lib/chain";
-import { accountName } from "@/lib/format";
+import { accountName, fmtExact } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { Account, PaymentRequest } from "@/lib/types";
 import { useReviewQuery } from "@/lib/useReviewQuery";
 import { AgentTrustLines } from "./AgentTrustLines";
 
-export function ApprovalFacts({ request, accounts, chainMismatch, showTrust }: {
+export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, who }: {
   request: PaymentRequest;
+  who: RequestAgentView | null;
   accounts: Account[];
   chainMismatch: boolean;
   showTrust: boolean;
@@ -34,6 +37,14 @@ export function ApprovalFacts({ request, accounts, chainMismatch, showTrust }: {
           <dt className="text-ink-500">{t("결제 대상", "Resource")}</dt>
           <dd className="font-mono break-all"><bdi>{request.resource}</bdi></dd>
         </>}
+        {who && <>
+          <dt className="text-ink-500">AI</dt>
+          <dd><RequestAgent who={who} /></dd>
+        </>}
+        {who?.project && <>
+          <dt className="text-ink-500">{t("프로젝트", "Project")}</dt>
+          <dd><bdi>{who.project}</bdi></dd>
+        </>}
         <dt className="text-ink-500">{t("결제 사유", "Reason")}</dt>
         <dd><bdi>{request.memo || t("사유 없음", "No reason given")}</bdi></dd>
         <dt className="text-ink-500">{t("받는 주소", "Recipient")}</dt>
@@ -47,4 +58,16 @@ export function ApprovalFacts({ request, accounts, chainMismatch, showTrust }: {
       {request.agent && <AgentTrustLines agent={request.agent} />}
     </section>
   );
+}
+
+function RequestAgent({ who }: { who: RequestAgentView }) {
+  if (who.verdict === "registered") {
+    return <>{agentName(who.agent)}{who.mandate_left != null && (
+      <span className="text-ink-500">{t(` · AI 예산 ${fmtExact(who.mandate_left)} 남음`, ` · ${fmtExact(who.mandate_left)} left in AI budget`)}</span>
+    )}</>;
+  }
+  if (who.verdict === "keyless") return <span className="text-ink-500">{t("키 없는 연결", "Keyless connection")}</span>;
+  return <span className="text-danger">{who.verdict === "unregistered"
+    ? t("등록되지 않은 키예요", "Key isn't registered")
+    : t("서명이 맞지 않아요", "Signature doesn't match")}</span>;
 }

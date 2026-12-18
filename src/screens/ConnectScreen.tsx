@@ -1,184 +1,101 @@
-// AI 연결 화면 — Claude 데스크톱(.mcpb)·Claude Code 원클릭 연결 및 3초 상태 폴링.
+// AI 연결 화면 — Antigravity · Claude Code · Codex 를 AI마다 따로 키를 주어 등록하고, AI 예산을 본다.
+// 감지는 전부 로컬 파일 읽기라 3초 폴링으로 터미널에서 직접 등록하고 돌아와도 화면이 따라잡는다.
 
-import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Plug } from "lucide-react";
 import { cn } from "@/lib/cn";
-import type { AgentStatus, ConnectError, ConnectStatus } from "@/lib/types";
+import { AGENT_IDS, type AgentId, type AgentUsage, type AgentView } from "@/lib/agentTypes";
+import { agentState, FALLBACK_MCP_PATH, registration, type AgentState } from "@/lib/agents";
+import type { ConnectStatus } from "@/lib/types";
+import { usePoll } from "@/lib/usePoll";
 import { enter } from "@/components/ui";
 import { SubPageShell } from "@/components/WindowShell";
 import { t } from "@/lib/i18n";
-import { isWindow } from "@/lib/win";
-import { ClaudeCodeCard, ClaudeDesktopCard, OtherClientsCard } from "@/screens/connect/ClientCards";
-import { connectEm as em, StaleInstallNote } from "@/screens/connect/ConnectPrimitives";
+import { isWindow, useWide } from "@/lib/win";
+import { AgentDetail } from "@/screens/connect/AgentDetail";
+import { AgentList } from "@/screens/connect/AgentList";
+import { StaleInstallNote } from "@/screens/connect/ConnectPrimitives";
+import { OtherApps } from "@/screens/connect/OtherApps";
+import { useConnectRunners } from "@/screens/connect/useConnectRunner";
 
-export function ConnectScreen({
-  agent,
-  ready,
-  onClose,
-}: {
-  agent: AgentStatus;
-  ready: boolean | null;
-  onClose: () => void;
-}) {
-  const [status, setStatus] = useState<ConnectStatus | null>(null);
-  const [desktopBusy, setDesktopBusy] = useState(false);
-  const [desktopMsg, setDesktopMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [cliBusy, setCliBusy] = useState(false);
-  const [cliError, setCliError] = useState<ConnectError | null>(null);
+export function ConnectScreen({ onClose }: { onClose: () => void }) {
+  const wide = useWide() && isWindow;
+  const connect = usePoll<ConnectStatus>("get_connect_status");
+  const agents = usePoll<AgentView[]>("get_agents");
+  const usage = usePoll<AgentUsage[]>("get_agent_usage");
+  const status = connect.data;
 
-  const refresh = useCallback(() => {
-    invoke<ConnectStatus>("get_connect_status").then(setStatus).catch(() => {});
-  }, []);
+  const refreshAll = useCallback(() => {
+    connect.refresh();
+    agents.refresh();
+    usage.refresh();
+  }, [connect.refresh, agents.refresh, usage.refresh]);
+  const runner = useConnectRunners(refreshAll);
 
+  // 등록 상태가 바뀌면 키 목록도 바로 다시 읽어 막 등록한 AI가 «키 없음» 으로 머물지 않게 한다.
+  const regSig = status
+    ? AGENT_IDS.map((id) => Object.values(registration(status, id)).join()).join("|")
+    : "";
   useEffect(() => {
-    refresh();
-    const h = setInterval(refresh, 3000);
-    return () => clearInterval(h);
-  }, [refresh]);
+    if (regSig) agents.refresh();
+  }, [regSig, agents.refresh]);
 
-  const connectDesktop = async () => {
-    setDesktopBusy(true);
-    setDesktopMsg(null);
-    try {
-      await invoke("connect_claude_desktop");
-      setDesktopMsg({
-        ok: true,
-        text: t(
-          "Claude 데스크톱에 설치 창이 떴어요 — 거기서 '설치'를 누르면 끝나요.",
-          "Claude desktop opened its installer — press Install there and you're done.",
-        ),
-      });
-    } catch (e) {
-      setDesktopMsg({ ok: false, text: String(e) });
-    } finally {
-      setDesktopBusy(false);
-    }
-  };
+  const view = (id: AgentId) => agents.data?.find((a) => a.id === id) ?? null;
+  const states = useMemo(() => {
+    // 키 목록을 못 읽었어도 등록은 할 수 있게 한다(오류는 위에 따로 보인다).
+    if (!status || (!agents.data && !agents.error)) return null;
+    const out = {} as Record<AgentId, AgentState>;
+    for (const id of AGENT_IDS) out[id] = agentState(registration(status, id), agents.data?.find((a) => a.id === id) ?? null);
+    return out;
+  }, [status, agents.data, agents.error]);
 
-  const connectCode = async () => {
-    setCliBusy(true);
-    setCliError(null);
-    try {
-      await invoke("connect_claude_code");
-      refresh();
-    } catch (e) {
-      // ConnectError 객체 또는 일반 문자열 에러를 모두 처리한다.
-      const err = e as Partial<ConnectError> | undefined;
-      setCliError(
-        typeof err?.message === "string"
-          ? { message: err.message, restore_command: err.restore_command ?? null }
-          : { message: String(e), restore_command: null },
-      );
-    } finally {
-      setCliBusy(false);
-    }
-  };
+  // 처음엔 이미 등록됐거나 이 맥에 있는 첫 AI를 고른다.
+  const [pick, setPick] = useState<AgentId | null>(null);
+  const chosen: AgentId =
+    pick ?? AGENT_IDS.find((id) => registration(status, id).on) ?? AGENT_IDS.find((id) => registration(status, id).tool) ?? AGENT_IDS[0];
 
-  // 공백이 포함된 앱 경로가 셸에서 분리되지 않도록 단일 인용 처리한다.
-  const mcpPath = status?.mcp_path ?? "/Applications/Kura.app/Contents/MacOS/kura-mcp";
-  const shellQuoted = `'${mcpPath.replace(/'/g, `'\\''`)}'`;
-  const cliCommand = `claude mcp add --scope user kura -- ${shellQuoted}`;
-  // 자동 등록 실패 시 기존 항목이 남아 있을 수 있어 remove 후 add 하는 수동 명령을 안내한다.
-  const reRegisterCommand = `claude mcp remove --scope user kura; ${cliCommand}`;
+  const mcpPath = status?.mcp_path ?? FALLBACK_MCP_PATH;
   const tempNoPath = !!status?.temp_location && !status.mcp_path;
   const staleInstall = status?.installed_version_mismatch ?? null;
-  const isReady =
-    !!ready ||
-    !!status?.cli_registered ||
-    (!!status?.desktop_ext_installed && !status.desktop_ext_disabled);
+
+  const detail = (
+    <AgentDetail
+      key={chosen}
+      id={chosen}
+      state={states?.[chosen] ?? null}
+      reg={registration(status, chosen)}
+      view={view(chosen)}
+      usage={usage.data}
+      mcpPath={mcpPath}
+      tempNoPath={tempNoPath}
+      runner={runner(chosen)}
+      onChanged={refreshAll}
+    />
+  );
 
   return (
-    <SubPageShell
-      icon={<Plug size={isWindow ? 18 : 13} />}
-      title={t("AI 연결", "Connect an AI")}
-      onClose={isWindow ? undefined : onClose}
-    >
-      <motion.div {...enter} className={cn("w-full flex flex-col", isWindow ? "gap-9" : "gap-3.5")}>
-        <section
-          className={cn(
-            "px-5 py-4 rounded-[var(--radius-card)]",
-            agent.connected ? "bg-ok-tint" : "bg-surface",
-          )}
-        >
-          {agent.connected ? (
-            <div className="flex items-center gap-2.5">
-              <span className="relative flex w-2 h-2 shrink-0" aria-hidden>
-                <span className="absolute inline-flex w-full h-full rounded-full bg-ok opacity-60 animate-ping" />
-                <span className="relative inline-flex w-2 h-2 rounded-full bg-ok" />
-              </span>
-              <p className="text-md text-ink-900">
-                {t(
-                  <>
-                    <b className={em}>연결돼 있어요.</b> AI가 결제를 요청하면 승인 팝업이 떠요.
-                  </>,
-                  <>
-                    <b className={em}>Connected.</b> When the AI asks to pay, an approval window
-                    opens.
-                  </>,
-                )}
-              </p>
-            </div>
-          ) : isReady ? (
-            <div className="flex items-start gap-2.5">
-              <span
-                className="mt-1.5 inline-flex w-2 h-2 shrink-0 rounded-full bg-ok opacity-75"
-                aria-hidden
-              />
-              <p className="text-sm leading-relaxed text-ink-700">
-                {t(
-                  <>
-                    <b className={em}>준비돼 있어요.</b> 다시 누를 건 없어요 — Claude를 켜면 알아서
-                    붙고, Kura가 꺼져 있어도 결제를 요청할 때 깨워요.
-                  </>,
-                  <>
-                    <b className={em}>You're set.</b> Nothing to press again — open Claude and it
-                    attaches on its own, and it wakes Kura when it needs to pay.
-                  </>,
-                )}
-              </p>
-            </div>
-          ) : (
-            <p className="text-sm leading-relaxed text-ink-700">
-              {t(
-                <>
-                  <b className={em}>아직 연결된 AI가 없어요.</b> 아래에서 쓰는 앱을 골라 연결하면,
-                  AI가 잔액을 읽고 결제를 <b className={em}>요청</b>할 수 있어요. 승인은 언제나 이
-                  앱에서 해요.
-                </>,
-                <>
-                  <b className={em}>No AI is connected yet.</b> Pick the app you use below, and it
-                  can read your balance and <b className={em}>ask</b> to pay. Approving always
-                  happens here.
-                </>,
-              )}
-            </p>
-          )}
-        </section>
-
-        {staleInstall && status && (
-          <StaleInstallNote installed={staleInstall} running={status.app_version} />
+    <SubPageShell icon={<Plug size={isWindow ? 18 : 13} />} title={t("AI 연결", "Connect an AI")} onClose={isWindow ? undefined : onClose} wide={wide}>
+      <motion.div {...enter} className={cn("w-full flex flex-col", isWindow ? "gap-10" : "gap-5")}>
+        {staleInstall && status && <StaleInstallNote installed={staleInstall} running={status.app_version} />}
+        {agents.error && (
+          <p role="alert" className="text-sm text-danger break-words">
+            {t("에이전트 키 상태를 읽지 못했어요. ", "Couldn't read agent key status. ")}
+            {agents.error}
+          </p>
         )}
-
-        <ClaudeDesktopCard
-          status={status}
-          busy={desktopBusy}
-          msg={desktopMsg}
-          onConnect={() => void connectDesktop()}
-        />
-
-        <ClaudeCodeCard
-          status={status}
-          tempNoPath={tempNoPath}
-          cliCommand={cliCommand}
-          reRegisterCommand={reRegisterCommand}
-          busy={cliBusy}
-          cliError={cliError}
-          onConnect={() => void connectCode()}
-        />
-
-        <OtherClientsCard tempNoPath={tempNoPath} mcpPath={mcpPath} />
+        {wide ? (
+          <div className="grid grid-cols-[180px_minmax(0,1fr)] gap-10">
+            <AgentList pick={chosen} onPick={setPick} states={states} compact={false} />
+            {detail}
+          </div>
+        ) : (
+          <>
+            <AgentList pick={chosen} onPick={setPick} states={states} compact />
+            {detail}
+          </>
+        )}
+        <OtherApps status={status} mcpPath={mcpPath} tempNoPath={tempNoPath} />
       </motion.div>
     </SubPageShell>
   );
