@@ -54,7 +54,7 @@ fn agents_preimage_keeps_legacy_seal_and_separates_empty_registry() {
         RegisteredAgent {
             address: "0x3333333333333333333333333333333333333333".into(),
             registered_at: 1,
-            mandate_head: String::new(),
+            mandate_heads: BTreeMap::new(),
         },
     );
     let bytes = agents_hash_preimage(Some(&one));
