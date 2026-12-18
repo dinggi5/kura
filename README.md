@@ -50,7 +50,7 @@ Kura는 macOS에서 **AI 에이전트에게 유료 API 호출을 맡기면서도
     </tr>
     <tr>
       <td nowrap><strong>자동화 · CLI</strong></td>
-      <td>Claude 데스크톱(<code>.mcpb</code>) · Claude Code 원클릭 연결 · 터미널 <code>kura</code> CLI 동봉</td>
+      <td>Antigravity · Claude Code · Codex 원클릭 연결(에이전트별 서명 키) · Claude 데스크톱(<code>.mcpb</code>) · 터미널 <code>kura</code> CLI 동봉</td>
     </tr>
     <tr>
       <td nowrap><strong>공식 문서 · 위키</strong></td>
@@ -87,7 +87,7 @@ brew install --cask dinggi5/tap/kura
 Homebrew를 쓰지 않는다면 [Releases](https://github.com/dinggi5/kura/releases/latest)에서 `Kura_<버전>_aarch64.dmg`를 받아 연 뒤 Kura 앱을 응용 프로그램 폴더로 옮기면 됩니다. 배포본 서명·공증 확인 명령은 [SECURITY.md](SECURITY.md#배포본이-진짜인지-확인)에 있습니다.
 
 1. **비밀번호와 12단어 백업**: 처음 실행 시 8자 이상 비밀번호를 정하고 BIP-39 복구 단어 12개를 보관합니다. 키는 암호화되어 `~/.jigap/wallet.enc`에만 저장됩니다.
-2. **AI 연결**: 둘러보기에서 Claude 데스크톱과 Claude Code를 한 번에 연결할 수 있습니다.
+2. **AI 연결**: 둘러보기에서 설치된 Antigravity · Claude Code · Codex를 한 번에 연결할 수 있습니다.
 3. **자금 채우기**: 받기 화면의 Base 주소로 필요한 만큼만 USDC를 입금합니다. Base의 `x402` 결제는 ETH 가스비 없이 동작하며, 직접 송금할 때만 소량의 ETH가 필요합니다. 먼저 연습하려면 설정에서 테스트넷(Base Sepolia)으로 전환하세요.
 
 터미널에서도 앱에 동봉된 `kura` CLI를 심링크해 같은 지갑을 조회·요청할 수 있습니다(`kura status`, `kura balance`, `kura history`, `kura pay`, `kura fetch`).
@@ -106,13 +106,18 @@ kura status
 
 ### AI 에이전트 연결
 
-앱 상단 배지 또는 설정에서 원클릭으로 연결할 수 있으며, 수동 등록도 지원합니다.
+AI 연결 화면에서 설치된 앱을 찾아 원클릭으로 등록합니다. 등록할 때 에이전트마다 따로 서명 키를 만들어 결제 요청이 어느 에이전트에서 왔는지 앱이 확인합니다. 앱을 옮기거나 업데이트해 등록 경로가 어긋나면 다음 실행 때 스스로 고칩니다.
 
-- **Claude 데스크톱**: [Releases](https://github.com/dinggi5/kura/releases/latest)의 `kura-<버전>.mcpb`를 더블클릭하면 Claude가 확장 설치 확인 창을 띄우며, 승인하면 설치됩니다. 이 확장에는 별도의 Mach-O 바이너리가 없으며, 설치된 `Kura.app`의 Developer ID 서명을 검증한 뒤 내부 `kura-mcp`를 실행하는 셸 런처만 담겨 있습니다.
+- **Antigravity**: `~/.gemini/config/mcp_config.json`에 `kura` 항목을 등록합니다.
 - **Claude Code**:
   ```bash
-  claude mcp add --scope user kura -- /Applications/Kura.app/Contents/MacOS/kura-mcp
+  claude mcp add --scope user kura -e KURA_AGENT=claude-code -- /Applications/Kura.app/Contents/MacOS/kura-mcp
   ```
+- **Codex**:
+  ```bash
+  codex mcp add kura --env KURA_AGENT=codex -- /Applications/Kura.app/Contents/MacOS/kura-mcp
+  ```
+- **Claude 데스크톱**: [Releases](https://github.com/dinggi5/kura/releases/latest)의 `kura-<버전>.mcpb`를 더블클릭하면 Claude가 확장 설치 확인 창을 띄우며, 승인하면 설치됩니다. 이 확장에는 별도의 Mach-O 바이너리가 없으며, 설치된 `Kura.app`의 Developer ID 서명을 검증한 뒤 내부 `kura-mcp`를 실행하는 셸 런처만 담겨 있습니다.
 - **기타 MCP 앱**:
   ```json
   {
@@ -123,6 +128,14 @@ kura status
     }
   }
   ```
+
+수동으로 `KURA_AGENT`를 붙일 때는 먼저 AI 연결 화면에서 해당 에이전트의 키를 만들어 두세요. 키 없이 연결한 앱도 결제는 할 수 있지만, AI 예산과 프로젝트 예산은 쓸 수 없습니다.
+
+#### AI 예산 · 프로젝트 예산
+
+- **AI 예산**: 에이전트마다 총액 · 하루 한도 · 허용 판매자 · 기간을 정해 두면, 그 밖의 결제는 승인 창을 띄우지 않고 거절합니다. 계정 0 키로 서명해 설정 보호 기록에 묶으므로 파일을 지우거나 예전 판으로 되돌려도 통하지 않습니다.
+- **프로젝트 예산**: 에이전트가 같은 `project` 이름을 붙인 결제를 승인 창에서 «프로젝트 전체»로 승인하면, 잠금이 풀려 있는 동안 같은 프로젝트 · 이미 승인한 판매자 · 남은 예산 안의 다음 결제는 자동으로 승인됩니다.
+- **조달 영수증**: 정산된 결제마다 응답 본문의 SHA-256을 담은 영수증을 에이전트 키로 서명해 내역에 남깁니다.
 
 <br />
 
@@ -136,8 +149,10 @@ AI 에이전트가 호출할 수 있는 MCP 도구 6종입니다. 읽기 전용 
 | `get_balances` | 현재 계정의 USDC 및 가스 잔액을 조회합니다 |
 | `get_history` | 결제·송금·차단 내역을 조회합니다 |
 | `request_payment` | 지정 주소로 송금을 요청합니다(앱 승인 필요) |
-| `x402_fetch` | 유료 URL·API를 호출하고 402 응답 시 결제를 요청합니다(GET·POST JSON 및 이미지 등 파일 저장 지원) |
+| `x402_fetch` | 유료 URL·API를 호출하고 402 응답 시 결제를 요청합니다(GET·POST JSON 및 이미지 등 파일 저장 지원, `project`로 프로젝트 묶기, `fresh`로 캐시 건너뛰기) |
 | `lookup_agent` | 온체인 ERC-8004 에이전트 등록 정보를 조회합니다 |
+
+판매자가 `Cache-Control: max-age`로 허락한 GET 응답은 최대 24시간 로컬에 보관해, 같은 요청을 다시 사면 결제 없이 돌려주고 아낀 금액을 내역 위에 보여 줍니다. 같은 판매자에게 1분에 10건을 넘는 결제는 반복 구매로 보고 막습니다.
 
 예시로 [Exa](https://exa.ai/docs/reference/x402-guide) 검색이나 [AiSpace](https://x402.aispace.bot/) 이미지 생성 같은 Base `x402` 서비스를 가입·API 키 없이 건당 결제해 쓸 수 있습니다(이미지 결과는 `~/Downloads/Kura/`에 저장).
 
