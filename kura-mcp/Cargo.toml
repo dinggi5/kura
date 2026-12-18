@@ -24,7 +24,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 schemars = "1"
 # 잔액 조회 (Base RPC + ERC20 balanceOf). src-tauri와 동일 버전.
-alloy = { version = "2.0.5", features = ["network", "rpc-types"] }
+alloy = { version = "2.0.5", features = ["network", "rpc-types", "signer-local"] }
 # 홈 디렉터리(~/.jigap) 탐색.
 dirs = "6.0.0"
 anyhow = "1"
@@ -33,6 +33,7 @@ anyhow = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 # X-PAYMENT 헤더 base64 인코딩 (src-tauri와 동일 버전).
 base64 = "0.22"
+sha2 = "0.10"
 
 [dev-dependencies]
 # 목 x402 서버 검증: 받은 X-PAYMENT의 EIP-3009 서명을 만들고/복구해 라운드트립 검증.
