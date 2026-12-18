@@ -32,7 +32,7 @@ pub(crate) struct ActiveMandate {
     pub(crate) stale: bool,
 }
 
-/// 봉인된 등록부의 `mandate_head`와 맞는 최신 판을 돌려준다(해지·없음은 None).
+/// 봉인된 등록부의 `mandate_heads[chain_id]`와 맞는 최신 판을 돌려준다(해지·없음은 None).
 pub(crate) fn mandate_for(
     _agent: &str,
     _chain_id: u64,
