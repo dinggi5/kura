@@ -68,6 +68,12 @@ pub(crate) struct PaymentRequest {
     /// 외부 응답 출처 추적 검사 증거(kura-shared 공용 계약).
     #[serde(flatten, default)]
     pub(crate) taint: crate::policy::TaintEvidence,
+    /// 에이전트가 붙인 프로젝트 이름(서명 범위 포함, 없으면 빈 문자열).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) project: String,
+    /// 등록 에이전트 키 서명. 없으면 키 없는 연결로 취급한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) agent_sig: Option<crate::policy::AgentSig>,
 }
 
 /// MCP 가 온체인 ERC-8004 레지스트리에서 대조한 사실(`kura-mcp` 의 `erc8004::AgentTrust` 와 JSON 계약 공유).

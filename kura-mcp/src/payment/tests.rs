@@ -80,6 +80,8 @@ fn payment_request_roundtrip() {
         lease: false,
         result_protocol: 0,
         taint: Default::default(),
+        project: String::new(),
+        agent_sig: None,
     };
     let json = serde_json::to_string(&r).unwrap();
     let back: PaymentRequest = serde_json::from_str(&json).unwrap();
@@ -134,6 +136,8 @@ fn agent_field_is_omitted_when_absent() {
         lease: false,
         result_protocol: 0,
         taint: Default::default(),
+        project: String::new(),
+        agent_sig: None,
     };
     let json = serde_json::to_string(&r).unwrap();
     assert!(!json.contains("agent"), "{json}");
@@ -245,6 +249,8 @@ fn write_req_kind(path: &Path, id: &str, kind: &str) {
         lease: false,
         result_protocol: 0,
         taint: Default::default(),
+        project: String::new(),
+        agent_sig: None,
     };
     fs::write(path, serde_json::to_string(&r).unwrap()).unwrap();
 }

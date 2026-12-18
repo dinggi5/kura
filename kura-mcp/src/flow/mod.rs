@@ -14,7 +14,16 @@ mod x402;
 
 pub use outcome::{X402Outcome, X402Result, PAYMENT_CONFIRMED, PAYMENT_NONE, PAYMENT_UNKNOWN};
 pub use transfer::{run_payment, PayOutcome};
-pub use x402::run_x402;
+pub use x402::{run_x402, run_x402_with};
+
+/// `x402_fetch` 부가 선택지.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct X402Options {
+    /// 여러 결제를 한 작업으로 묶는 프로젝트 이름(빈 문자열은 없음).
+    pub project: String,
+    /// 참이면 캐시를 건너뛰고 새로 산다(새 응답은 다시 저장한다).
+    pub fresh: bool,
+}
 
 /// 승인 불가 사유 안내 메시지를 반환한다.
 /// GUI는 지갑 미생성·평문 상태에서는 하트비트를 기록하지 않으므로,

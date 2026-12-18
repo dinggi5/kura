@@ -170,6 +170,8 @@ pub(super) fn write_request_kind(
         lease: true,
         result_protocol: 2,
         taint,
+        project: String::new(),
+        agent_sig: None,
     };
     let json = serde_json::to_string_pretty(&req)
         .map_err(|e| tf!("직렬화 실패: {e}", "Couldn't serialize the request: {e}"))?;

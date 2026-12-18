@@ -1,5 +1,7 @@
 // Kura 코어 — 로컬 전용 AI 에이전트 지갑의 앱 셸(창 제어 커맨드 및 Tauri 런타임 초기화).
 
+mod agent_spend;
+mod agents;
 mod app_lock;
 mod app_menu;
 mod appwin;
@@ -15,6 +17,7 @@ mod ipc;
 mod limits;
 mod lock;
 mod notify;
+mod project;
 /// ~/.jigap 파일 해석 규칙 정본(공유 크레이트 `kura-shared`).
 pub(crate) use kura_shared as policy;
 pub(crate) mod seal;

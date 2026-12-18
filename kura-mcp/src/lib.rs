@@ -1,5 +1,8 @@
 // Kura MCP 라이브러리 모듈. 바이너리(src/main.rs·src/bin/kura/main.rs)와 통합 테스트가 공유한다.
-// 어느 모듈도 비밀(니모닉·개인키)을 다루지 않으며 파일 읽기·RPC·HTTP만 수행한다.
+// 어느 모듈도 지갑 비밀(니모닉·지갑 개인키)을 다루지 않는다. 에이전트 키는 요청 출처 서명에만 쓴다.
+
+pub mod agent;
+pub mod cache;
 
 pub mod chain;
 pub mod erc8004;
