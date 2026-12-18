@@ -230,13 +230,7 @@ export function WalletScreen({
     }
 
     if (tab === "connect") {
-      return (
-        <ConnectScreen
-          agent={state.agent}
-          ready={state.ready}
-          onClose={() => navigate("home")}
-        />
-      );
+      return <ConnectScreen onClose={() => navigate("home")} />;
     }
 
     return null;

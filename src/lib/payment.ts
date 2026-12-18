@@ -4,6 +4,6 @@ import type { PaymentRequest } from "./types";
 export function paymentKey(r: PaymentRequest) {
   return JSON.stringify([
     r.id, r.kind, r.chain_id, r.account, r.from, r.token, r.to, r.amount, r.memo,
-    r.resource, r.created, r.result_protocol, r.taint_checked, r.tainted_from, r.agent,
+    r.resource, r.created, r.result_protocol, r.taint_checked, r.tainted_from, r.agent, r.project, r.agent_sig,
   ]);
 }

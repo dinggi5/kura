@@ -23,6 +23,7 @@ import { cardBase, enter } from "@/components/ui";
 import { SubPageShell } from "@/components/WindowShell";
 import { locale, t } from "@/lib/i18n";
 import { isWindow, useWide } from "@/lib/win";
+import { EntryMeta, SavingsLine } from "@/screens/history/HistoryExtras";
 
 export function HistoryScreen({
   entries,
@@ -47,6 +48,7 @@ export function HistoryScreen({
       onClose={isWindow ? undefined : onClose}
       wide
     >
+      <SavingsLine />
       <motion.section
         {...enter}
         className={cn(!isWindow && cn(cardBase, "px-4 py-3"))}
@@ -304,6 +306,7 @@ function HistoryTableRow({ entry }: { entry: HistoryEntry }) {
           </span>
         </p>
         {showReason && <p className="mt-0.5 pl-[19px] text-sm text-ink-500 truncate">{entry.detail}</p>}
+        <div className="pl-[19px]"><EntryMeta entry={entry} /></div>
       </td>
       <td className="py-3.5 pr-6 text-right whitespace-nowrap">
         <span className="num text-md font-medium tracking-tight text-ink-900">
@@ -344,6 +347,7 @@ function HistoryRow({ entry }: { entry: HistoryEntry }) {
           {entry.to ? shortenAddress(entry.to) : t("컨트랙트에서", "From a contract")}
         </p>
         {showReason && <p className="mt-0.5 text-sm text-ink-500 truncate">{entry.detail}</p>}
+        <EntryMeta entry={entry} />
       </div>
 
       <div className="shrink-0 flex flex-col items-end gap-0.5">
