@@ -50,7 +50,7 @@ Kura is a non-custodial macOS desktop wallet that lets **AI agents pay for APIs 
     </tr>
     <tr>
       <td nowrap><strong>AI &amp; CLI</strong></td>
-      <td>One-click Claude desktop (<code>.mcpb</code>) &amp; Claude Code setup · bundled <code>kura</code> terminal CLI</td>
+      <td>One-click Antigravity · Claude Code · Codex setup (a signing key per agent) · Claude desktop (<code>.mcpb</code>) · bundled <code>kura</code> terminal CLI</td>
     </tr>
     <tr>
       <td nowrap><strong>Documentation</strong></td>
@@ -87,7 +87,7 @@ brew install --cask dinggi5/tap/kura
 Or download `Kura_<version>_aarch64.dmg` from [Releases](https://github.com/dinggi5/kura/releases/latest) and drag Kura into Applications. See [SECURITY.md](SECURITY.md#verify-a-build) to verify the code signature and Apple notarization.
 
 1. **Password & 12-word backup**: Set a password (8+ characters) and write down your 12 BIP-39 recovery words. The key stays encrypted in `~/.jigap/wallet.enc`.
-2. **Connect your AI**: Connect Claude desktop and Claude Code in one click during onboarding or from the status badge.
+2. **Connect your AI**: Connect the Antigravity, Claude Code and Codex installs Kura finds, in one click during onboarding or from the status badge.
 3. **Fund with USDC on Base**: Send only what you want your AI to spend to your Base address. `x402` payments on Base require no ETH for gas; a small amount of ETH is only needed for manual transfers. Switch to Base Sepolia in Settings to test first.
 
 You can also link the bundled CLI for terminal use (`kura status`, `kura balance`, `kura history`, `kura pay`, `kura fetch`):
@@ -106,11 +106,18 @@ Removing the app (`brew uninstall --cask dinggi5/tap/kura` or dragging Kura to t
 
 ### Connecting AI Clients
 
-- **Claude desktop**: Double-click `kura-<version>.mcpb` from [Releases](https://github.com/dinggi5/kura/releases/latest) and confirm the install prompt in Claude. The bundle contains no Mach-O executable — only a shell launcher that verifies the Apple Developer ID signature of your installed `Kura.app` and launches its embedded `kura-mcp`.
+The AI connection screen finds installed apps and registers Kura in one click. Each agent gets its own signing key, so the app can tell which agent a payment request came from. If an update or a move leaves a registration pointing at an old path, Kura fixes it on the next launch.
+
+- **Antigravity**: adds a `kura` entry to `~/.gemini/config/mcp_config.json`.
 - **Claude Code**:
   ```bash
-  claude mcp add --scope user kura -- /Applications/Kura.app/Contents/MacOS/kura-mcp
+  claude mcp add --scope user kura -e KURA_AGENT=claude-code -- /Applications/Kura.app/Contents/MacOS/kura-mcp
   ```
+- **Codex**:
+  ```bash
+  codex mcp add kura --env KURA_AGENT=codex -- /Applications/Kura.app/Contents/MacOS/kura-mcp
+  ```
+- **Claude desktop**: Double-click `kura-<version>.mcpb` from [Releases](https://github.com/dinggi5/kura/releases/latest) and confirm the install prompt in Claude. The bundle contains no Mach-O executable — only a shell launcher that verifies the Apple Developer ID signature of your installed `Kura.app` and launches its embedded `kura-mcp`.
 - **Other MCP clients**:
   ```json
   {
@@ -121,6 +128,14 @@ Removing the app (`brew uninstall --cask dinggi5/tap/kura` or dragging Kura to t
     }
   }
   ```
+
+If you add `KURA_AGENT` by hand, create that agent's key on the AI connection screen first. Apps connected without a key can still pay, but can't use AI budgets or project budgets.
+
+#### AI budgets & project budgets
+
+- **AI budget**: Give each agent a total, a daily limit, allowed sellers and a period. Payments outside it are refused without opening the approval window. The budget is signed with account 0's key and tied to the settings seal, so deleting the file or rolling it back to an older version doesn't work.
+- **Project budget**: When an agent tags payments with the same `project` name and you approve one with «Whole project», later payments in that project — to sellers you've already approved, within what's left — go through on their own while the wallet is unlocked.
+- **Procurement receipts**: Each settled payment gets a receipt with the SHA-256 of the response body, signed by the agent's key and kept in the history.
 
 <br />
 
@@ -134,8 +149,10 @@ The AI gets six MCP tools. Read-only tools never move money and need no approval
 | `get_balances` | Reads USDC and gas balances for the active account |
 | `get_history` | Reads payment, transfer, and blocked attempt history |
 | `request_payment` | Requests a transfer to an address (requires app approval) |
-| `x402_fetch` | Calls a URL or API and requests payment on HTTP 402 (supports GET, POST JSON, and saving binary files such as images) |
+| `x402_fetch` | Calls a URL or API and requests payment on HTTP 402 (supports GET, POST JSON, and saving binary files such as images; `project` groups payments, `fresh` skips the cache) |
 | `lookup_agent` | Reads an on-chain ERC-8004 agent record |
+
+GET responses a seller allows with `Cache-Control: max-age` are kept locally for up to 24 hours, so buying the same thing again returns it without paying, and the amount saved shows above the history. More than 10 payments to the same seller within a minute are treated as a loop and refused.
 
 Works out of the box with Base `x402` services such as [Exa](https://exa.ai/docs/reference/x402-guide) search and [AiSpace](https://x402.aispace.bot/) image generation (saved to `~/Downloads/Kura/`).
 
