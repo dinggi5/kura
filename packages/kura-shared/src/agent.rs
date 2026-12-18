@@ -59,9 +59,10 @@ pub struct RegisteredAgent {
     /// 소문자 `0x` EVM 주소.
     pub address: String,
     pub registered_at: u64,
-    /// 현재 위임장 판의 `keccak256(mandate_signing_bytes(message))`(소문자 hex 64자). 없으면 빈 문자열.
+    /// 체인 ID → 현재 위임장 판의 `keccak256(mandate_signing_bytes(message))`(소문자 hex 64자).
+    /// 위임장이 없는 체인은 항목이 없다. 봉인되므로 판을 지우거나 되감으면 검증에서 드러난다.
     #[serde(default)]
-    pub mandate_head: String,
+    pub mandate_heads: BTreeMap<u64, String>,
 }
 
 /// 봉인 `agents_hash`의 원상(preimage). 등록부 부재는 빈 바이트(`keccak256("")`)로 기존 봉인과 호환된다.
