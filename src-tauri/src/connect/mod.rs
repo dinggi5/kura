@@ -183,7 +183,6 @@ pub(crate) fn get_connect_status() -> ConnectStatus {
 
 /// Antigravity 설정 파일에 kura를 등록한다(실행 중인 Antigravity는 다시 시작해야 읽는다).
 #[tauri::command]
-#[allow(dead_code)] // 커맨드 등록(lib.rs) 전 단계라 호출자가 아직 없다.
 pub(crate) async fn connect_antigravity(password: Option<String>) -> Result<(), ConnectError> {
     register_in_background(antigravity::ID, password).await
 }
@@ -197,7 +196,6 @@ pub(crate) async fn connect_claude_code(password: Option<String>) -> Result<(), 
 
 /// codex CLI에 kura를 등록한다.
 #[tauri::command]
-#[allow(dead_code)] // 커맨드 등록(lib.rs) 전 단계라 호출자가 아직 없다.
 pub(crate) async fn connect_codex(password: Option<String>) -> Result<(), ConnectError> {
     register_in_background(codex::ID, password).await
 }
