@@ -31,6 +31,9 @@ const fields: Record<string, string> = {
   agent_lookup: t("에이전트 신원 대조", "Agent identity lookup"),
   rpc_hash: t("RPC 지문", "RPC fingerprint"),
   rpc_url: t("RPC 주소", "RPC endpoint"),
+  agent: t("AI 서명 키", "AI signing key"),
+  mandate: t("AI 예산", "AI budget"),
+  agents: t("AI 등록부", "AI registry"),
 };
 
 function network(id: number) {
@@ -62,7 +65,7 @@ function Item({ item, diff }: { item: SealItem; diff: boolean }) {
   return (
     <div className="space-y-1">
       <dt className="text-ink-500">{chain_id && <>{network(chain_id)} · </>}{label}</dt>
-      <dd className={cn("num break-all select-text text-ink-900", (trusted || field.startsWith("rpc")) && "font-mono")}>
+      <dd className={cn("num break-all select-text text-ink-900", (trusted || field.startsWith("rpc") || field === "agent" || field === "mandate") && "font-mono")}>
         {diff && !trusted && <><span className="text-ink-700">{display(field, before)}</span> → </>}
         {display(field, trusted ? after ?? before : after)}
       </dd>
