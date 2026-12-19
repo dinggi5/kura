@@ -146,8 +146,10 @@ pub(super) fn revoke(id: &str, password: Option<String>) -> Result<(), String> {
     let permit = crate::finance::wallet_mutation()?;
     let mut change = SealChange::begin(&permit).map_err(|_| BLOCKED)?;
     let mut agents = change.agents_source().cloned().unwrap_or_default();
-    if agents.remove(id).is_some() {
-        change.agents(Some(agents), false)?;
+    if let Some(entry) = agents.remove(id) {
+        // 위임장 머리를 지우면 그 AI의 울타리가 사라지므로 비밀번호를 받는다.
+        let relaxes = !entry.mandate_heads.is_empty();
+        change.agents(Some(agents), relaxes)?;
         let keys = change.signing_keys(password)?.ok_or(NEEDS_UNLOCK)?;
         change.commit(&permit, Some(&keys), || Ok(()))?;
     }
