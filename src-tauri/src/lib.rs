@@ -237,7 +237,9 @@ pub fn run() {
             connect::get_connect_status,
             connect::get_connect_ready,
             connect::connect_claude_desktop,
-            connect::connect_claude_code
+            connect::connect_antigravity,
+            connect::connect_claude_code,
+            connect::connect_codex,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
