@@ -259,7 +259,9 @@ fn remove_trusted_addr_requires_matching_expected_chain_id() {
     let check = crate::seal::commands::seal_check();
     crate::seal::commands::seal_accept("pw".into(), check.digest.unwrap()).unwrap();
     assert_eq!(
-        remove_trusted_addr(B.into(), Some("pw".into()), None).err().as_deref(),
+        remove_trusted_addr(B.into(), Some("pw".into()), None)
+            .err()
+            .as_deref(),
         Some(crate::seal::STALE)
     );
     let other = if chain == 8453 { 84532 } else { 8453 };

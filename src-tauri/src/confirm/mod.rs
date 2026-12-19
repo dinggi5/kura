@@ -6,9 +6,9 @@ mod scan;
 
 use alloy::primitives::{Address, B256};
 use alloy::providers::{Provider, ProviderBuilder};
+use refund::refund_pass;
 #[cfg(test)]
 use refund::{refund_day, refund_due, refund_key};
-use refund::refund_pass;
 use scan::ScanCache;
 use std::time::Duration;
 

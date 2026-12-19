@@ -15,7 +15,8 @@ export function useRequestAgent(request: PaymentRequest, enabled: boolean) {
   const { data: current } = usePoll<ProjectView | null>("project_status", 3000, withProject);
   const open = withProject && who.project_open && current &&
     current.project === who.project && current.agent === who.agent &&
-    (!request.chain_id || current.chain_id === request.chain_id)
+    (!request.chain_id || current.chain_id === request.chain_id) &&
+    (!request.from || current.from === request.from.toLowerCase())
     ? current
     : null;
   return { who, withProject, open };
