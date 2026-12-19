@@ -7,14 +7,18 @@ mod archive;
 pub(crate) mod corpus;
 pub(crate) mod guard;
 mod pending;
+mod receipt;
 mod repeat;
+pub(crate) mod savings;
 mod settle;
+mod signed;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use crate::policy::HistoryEntry;
 pub(crate) use repeat::*;
 pub(crate) use settle::*;
+pub(crate) use signed::*;
 
 use archive::{
     append_archive, read_archive_rows, read_history_at, read_history_checked, with_entry,
@@ -79,6 +83,7 @@ pub(crate) fn log_pending(
         ("unknown", hash),
         Some(reservation),
         None,
+        None,
     )
 }
 
@@ -99,50 +104,8 @@ pub(crate) fn log_refund_pending(
         ("refund_pending", detail),
         Some(reservation),
         None,
+        None,
     );
-}
-
-/// x402 서명("signed")을 예약 일자와 함께 디스크까지 동기화해 기록한다.
-/// 기록에 실패(`Err`)하면 호출자는 서명을 외부로 내보내지 않는다.
-#[cfg(test)]
-pub(crate) fn log_signed(
-    from: &str,
-    token: &str,
-    to: &str,
-    amount: &str,
-    nonce: &str,
-    reservation: &Reservation,
-) -> Result<String, Option<String>> {
-    log_signed_with_target(from, token, to, amount, nonce, reservation, None)
-}
-
-/// 원문 URL 대신 정규화된 origin과 경로 해시만 서명 이력에 남긴다.
-pub(crate) fn log_signed_with_target(
-    from: &str,
-    token: &str,
-    to: &str,
-    amount: &str,
-    nonce: &str,
-    reservation: &Reservation,
-    target: Option<(&str, &str)>,
-) -> Result<String, Option<String>> {
-    if let Some((origin, hash)) = target {
-        if !guard::is_normalized_origin(origin)
-            || hash.len() != 64
-            || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        {
-            return Err(None);
-        }
-    }
-    log_entry_with(
-        from,
-        token,
-        to,
-        amount,
-        ("signed", nonce),
-        Some(reservation),
-        target,
-    )
 }
 
 /// `log_pending` 으로 선기록한 줄을 최종 상태로 갱신한다(아직 "unknown" 인 경우에만).
@@ -230,10 +193,11 @@ fn log_entry(token: &str, to: &str, amount: &str, status: &str, detail: &str) ->
     let from = crate::wallet::active_account()
         .map(|a| a.address)
         .unwrap_or_default();
-    log_entry_with(&from, token, to, amount, (status, detail), None, None).ok()
+    log_entry_with(&from, token, to, amount, (status, detail), None, None, None).ok()
 }
 
 /// 예약한 거래는 제출 전에 내역과 중복 검사 기록을 디스크에 동기화한다.
+#[allow(clippy::too_many_arguments)]
 fn log_entry_with(
     from: &str,
     token: &str,
@@ -242,6 +206,7 @@ fn log_entry_with(
     (status, detail): (&str, &str),
     reservation: Option<&Reservation>,
     target: Option<(&str, &str)>,
+    tag: Option<&AgentTag>,
 ) -> Result<String, Option<String>> {
     // 보낸 계정이 없으면 미지출을 확인해도 예약액을 환급할 수 없다.
     if reservation.is_some() && from.trim().is_empty() {
@@ -261,6 +226,9 @@ fn log_entry_with(
         from: from.into(),
         reserved_day: reservation.map_or(0, |r| r.day),
         spend_owner: reservation.map(|r| r.owner.to_string()),
+        agent: tag.map(|t| t.agent.clone()).unwrap_or_default(),
+        project: tag.map(|t| t.project.clone()).unwrap_or_default(),
+        mandate: tag.map(|t| t.mandate.clone()).unwrap_or_default(),
         ..Default::default()
     };
     // 디스크 저장 실패 시에도 10분 중복 검사가 동작하도록 메모리에 기록한다.
