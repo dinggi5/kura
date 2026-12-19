@@ -240,6 +240,11 @@ pub fn run() {
             connect::connect_antigravity,
             connect::connect_claude_code,
             connect::connect_codex,
+            agents::view::get_agents,
+            agents::keys::prepare_agent_key,
+            agents::keys::revoke_agent_key,
+            agents::view::set_mandate,
+            agents::view::end_mandate,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

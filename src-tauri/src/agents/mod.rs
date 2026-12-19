@@ -6,18 +6,18 @@
 #![allow(dead_code)] // 커맨드 등록·승인 경로 배선 전이라 호출자가 아직 없다.
 
 mod issue;
-mod keys;
+pub(crate) mod keys;
 mod mandate;
 #[cfg(test)]
 mod tests;
-mod view;
+pub(crate) mod view;
 
 #[allow(unused_imports)] // 커맨드 등록 전에는 일부 경로가 쓰이지 않는다.
-pub(crate) use keys::{ensure_key, prepare_agent_key, revoke_agent_key};
+pub(crate) use keys::ensure_key;
 #[allow(unused_imports)] // 커맨드 등록 전에는 일부 경로가 쓰이지 않는다.
 pub(crate) use mandate::mandate_for;
 #[allow(unused_imports)] // 커맨드 등록 전에는 일부 경로가 쓰이지 않는다.
-pub(crate) use view::{end_mandate, get_agents, set_mandate, AgentView, MandateView};
+pub(crate) use view::{AgentView, MandateView};
 
 use crate::i18n::tf;
 use crate::ipc::PaymentRequest;
