@@ -1,4 +1,9 @@
-use super::{issue::widens, *};
+use super::{
+    issue::widens,
+    keys::revoke_agent_key,
+    view::{end_mandate, get_agents, set_mandate},
+    *,
+};
 use crate::{
     finance,
     policy::{chain_file_name, AgentSig, MandateBody, WalletOwner, AGENT_KEY_VERSION},
@@ -436,5 +441,8 @@ fn new_wallet_does_not_inherit_the_previous_registry() {
     assert!(registered_address("codex").is_none());
     // 남은 키 파일은 다시 연결할 때 같은 주소로 재등록한다.
     assert_eq!(ensure_key("codex", Some("pw".into())).unwrap(), address);
-    assert_eq!(registered_address("codex").as_deref(), Some(address.as_str()));
+    assert_eq!(
+        registered_address("codex").as_deref(),
+        Some(address.as_str())
+    );
 }
