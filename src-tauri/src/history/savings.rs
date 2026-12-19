@@ -1,5 +1,4 @@
 // 응답 캐시 절약 요약 — MCP가 쓰는 절약 기록에서 활성 소유자의 오늘·7일 합계와 최근 기록을 읽는다.
-#![allow(dead_code)] // 커맨드 등록 전 호출자가 없다.
 
 use crate::agent_spend::usdc_text;
 use crate::policy::{savings_file_name, SavingEntry, SAVINGS_KEEP_SECS, SAVINGS_MAX_BYTES};

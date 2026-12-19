@@ -31,7 +31,10 @@ fn dismissal_ignores_other_requests() {
 #[test]
 fn dismissed_holds_until_deadline_nears() {
     assert_eq!(dismissal(Some("a"), None, "a", 299), Dismissal::Hold);
-    assert_eq!(dismissal(Some("a"), None, "a", REMIND_SECS + 1), Dismissal::Hold);
+    assert_eq!(
+        dismissal(Some("a"), None, "a", REMIND_SECS + 1),
+        Dismissal::Hold
+    );
 }
 
 // 만료 REMIND_SECS 이내에 한 번만 되살린다(상수 드리프트 방지를 위해 리터럴 사용).
@@ -261,7 +264,9 @@ fn additional_watch_folders_exist() {
         .as_array()
         .expect("additionalWatchFolders 배열이 있어야 한다");
     assert!(
-        folders.iter().any(|f| f.as_str() == Some("../packages/kura-shared")),
+        folders
+            .iter()
+            .any(|f| f.as_str() == Some("../packages/kura-shared")),
         "공유 크레이트(../packages/kura-shared)가 additionalWatchFolders에 있어야 한다"
     );
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

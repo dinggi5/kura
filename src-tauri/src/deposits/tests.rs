@@ -35,8 +35,7 @@ fn transfer_log(from: Address, to: Address, value: u64, tx: u8, idx: u64) -> Log
 // 본인 수신 Transfer만 변환하고 0 금액·자가 전송·타인 전송을 제외한다.
 #[test]
 fn log_to_deposit_filters_and_scales() {
-    let d =
-        deposit_from_log(&transfer_log(other(), me(), 1_500_000, 1, 0), me(), 6, 7).unwrap();
+    let d = deposit_from_log(&transfer_log(other(), me(), 1_500_000, 1, 0), me(), 6, 7).unwrap();
     assert_eq!(d.amount, "1.5");
     assert_eq!(d.from, other().to_checksum(None));
     assert_eq!(d.ts, 7);
@@ -307,15 +306,13 @@ async fn deposits_scan_live_end_to_end() {
     assert!(jigap_dir().unwrap().starts_with(&home));
 
     use crate::chain::BASE_MAINNET;
-    let cases = [
-        (
-            BASE_MAINNET,
-            "0x3e578d1b67ed1cca5e827db5aaf8fb4b1c39c7f3",
-            "0x7c69a26b",
-            "0.0220587",
-            "ETH",
-        ),
-    ];
+    let cases = [(
+        BASE_MAINNET,
+        "0x3e578d1b67ed1cca5e827db5aaf8fb4b1c39c7f3",
+        "0x7c69a26b",
+        "0.0220587",
+        "ETH",
+    )];
     for (chain, addr, tx, amount, token) in cases {
         let dp = deposits_path(chain.chain_id, 0).unwrap();
         let find = || -> Option<Deposit> {

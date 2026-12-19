@@ -1,5 +1,4 @@
 // 승인 창·AI 연결 화면용 에이전트 판정·AI 예산 사용액 조회.
-#![allow(dead_code)] // 커맨드 등록 전 호출자가 없다.
 
 use super::agent_gate::AgentContext;
 use super::PaymentRequest;

@@ -3,7 +3,6 @@
 // 위임장은 울타리다. 위임장이 있는 에이전트의 결제가 그 밖이면 창 없이 거절하고,
 // 안이면 기존 규칙(승인 창·프로젝트 예산·자율 결제)을 그대로 따른다.
 // 등록부와 위임장 머리는 설정 봉인에 묶여 있어 파일을 지우거나 되감으면 닫힌 쪽으로 판정한다.
-#![allow(dead_code)] // 커맨드 등록·승인 경로 배선 전이라 호출자가 아직 없다.
 
 mod issue;
 pub(crate) mod keys;
@@ -12,12 +11,8 @@ mod mandate;
 mod tests;
 pub(crate) mod view;
 
-#[allow(unused_imports)] // 커맨드 등록 전에는 일부 경로가 쓰이지 않는다.
 pub(crate) use keys::ensure_key;
-#[allow(unused_imports)] // 커맨드 등록 전에는 일부 경로가 쓰이지 않는다.
 pub(crate) use mandate::mandate_for;
-#[allow(unused_imports)] // 커맨드 등록 전에는 일부 경로가 쓰이지 않는다.
-pub(crate) use view::{AgentView, MandateView};
 
 use crate::i18n::tf;
 use crate::ipc::PaymentRequest;

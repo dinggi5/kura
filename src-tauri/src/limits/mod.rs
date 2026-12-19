@@ -89,9 +89,9 @@ pub(crate) async fn refund_once(
     scan_epoch: Option<u64>,
 ) -> Result<bool, String> {
     let _g = SPEND_LOCK.lock().await;
-    if scan_epoch.is_some_and(|epoch| {
-        FINANCE_GATE.seal_blocked() || epoch != FINANCE_GATE.policy_epoch()
-    }) {
+    if scan_epoch
+        .is_some_and(|epoch| FINANCE_GATE.seal_blocked() || epoch != FINANCE_GATE.policy_epoch())
+    {
         return Err(crate::seal::gate::BLOCKED.into());
     }
     if res.day != current_day() {

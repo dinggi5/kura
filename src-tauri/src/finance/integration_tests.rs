@@ -159,7 +159,7 @@ async fn operations_exclude_commands_and_exit_but_allow_managed_preferences() {
             Err(busy.clone())
         );
         assert_eq!(
-            crate::ipc::approve_payment("1".into(), "pw".into(), None, None, None, None)
+            crate::ipc::approve_payment("1".into(), "pw".into(), None, None, None, None, None)
                 .await
                 .err(),
             Some(busy.clone())
@@ -327,6 +327,7 @@ async fn manual_x402_binds_preview_review_history_and_trust_to_account_zero() {
             confirmed,
             None,
             None,
+            None,
         )
     };
     assert_eq!(
@@ -484,6 +485,7 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
         "pw".into(),
         Some(report.review_id),
         Some(true),
+        None,
         None,
         None,
     )
@@ -743,12 +745,10 @@ async fn approval_checks_fees_and_does_not_persist_rpc_rejection_text() {
     store::write_json(dir.0.join("payment_request.json"), &req).unwrap();
     let report = ipc::risk::payment_risks(id.into()).unwrap();
     let review = report.review_id.clone();
-    let preview = crate::simulate::preview::preview_payment(
-        id.into(),
-        Some(report.request_digest.clone()),
-    )
-    .await
-    .unwrap();
+    let preview =
+        crate::simulate::preview::preview_payment(id.into(), Some(report.request_digest.clone()))
+            .await
+            .unwrap();
     let preview_id = preview.review_id.clone().unwrap();
     let bound_cap = preview.fee_ceiling_wei.clone().unwrap();
     let approve = |cap: &str, pid: Option<String>| {
@@ -759,15 +759,25 @@ async fn approval_checks_fees_and_does_not_persist_rpc_rejection_text() {
             Some(true),
             Some(cap.into()),
             pid,
+            None,
         )
     };
-    assert_eq!(approve(&bound_cap, None).await.err().unwrap(), "REVIEW_CHANGED");
     assert_eq!(
-        approve("462016", Some(preview_id.clone())).await.err().unwrap(),
+        approve(&bound_cap, None).await.err().unwrap(),
         "REVIEW_CHANGED"
     );
     assert_eq!(
-        approve("999999", Some(preview_id.clone())).await.err().unwrap(),
+        approve("462016", Some(preview_id.clone()))
+            .await
+            .err()
+            .unwrap(),
+        "REVIEW_CHANGED"
+    );
+    assert_eq!(
+        approve("999999", Some(preview_id.clone()))
+            .await
+            .err()
+            .unwrap(),
         "REVIEW_CHANGED"
     );
     assert!(crate::history::get_history(None).unwrap().is_empty());

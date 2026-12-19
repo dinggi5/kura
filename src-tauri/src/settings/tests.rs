@@ -10,11 +10,21 @@ use crate::policy::SettingsFile;
 // 변경된 필드만 반영하고 미수정 필드와 알 수 없는 키를 안전하게 처리한다.
 #[test]
 fn edit_merge_keeps_untouched_fields() {
-    let cur = Settings { auto_approve_usdc: "0".into(), ..Default::default() };
-    let form = Settings { auto_approve_usdc: "3".into(), daily_usdc: "7".into(), ..Default::default() };
+    let cur = Settings {
+        auto_approve_usdc: "0".into(),
+        ..Default::default()
+    };
+    let form = Settings {
+        auto_approve_usdc: "3".into(),
+        daily_usdc: "7".into(),
+        ..Default::default()
+    };
     let out = merge_edit(&cur, &form, &["daily_usdc".into()], cur.chain_id).unwrap();
     assert_eq!(out.daily_usdc, "7");
-    assert_eq!(out.auto_approve_usdc, "0", "손대지 않은 칸이 옛 값으로 되돌아가면 안 된다");
+    assert_eq!(
+        out.auto_approve_usdc, "0",
+        "손대지 않은 칸이 옛 값으로 되돌아가면 안 된다"
+    );
     assert!(merge_edit(&cur, &form, &["nope".into()], cur.chain_id).is_ok());
 }
 
@@ -25,7 +35,10 @@ fn edit_merge_rejects_chain_drift() {
     let form = Settings::default();
     let other = cur.chain_id + 1;
     assert!(merge_edit(&cur, &form, &["daily_usdc".into()], other).is_err());
-    let pick = Settings { chain_id: 84532, ..Default::default() };
+    let pick = Settings {
+        chain_id: 84532,
+        ..Default::default()
+    };
     let out = merge_edit(&cur, &pick, &["chain_id".into()], other).unwrap();
     assert_eq!(out.chain_id, 84532);
 }
@@ -59,7 +72,10 @@ fn edit_merge_migrates_legacy_arc_safely() {
     };
     let out = merge_edit(&cur, &form_mainnet, &["chain_id".into()], 5042).unwrap();
     assert_eq!(out.chain_id, BASE_MAINNET.chain_id);
-    assert!(out.rpc_url.is_empty(), "Base 메인넷에 옛 Arc RPC 가 남으면 안 된다");
+    assert!(
+        out.rpc_url.is_empty(),
+        "Base 메인넷에 옛 Arc RPC 가 남으면 안 된다"
+    );
 
     // Base 메인넷 + 새 RPC 명시: 새 RPC 유지.
     let form_custom = Settings {
@@ -98,7 +114,10 @@ fn edit_merge_migrates_legacy_arc_safely() {
     };
     let out = merge_edit(&moved_sepolia, &form_mainnet, &["chain_id".into()], 5042).unwrap();
     assert_eq!(out.chain_id, BASE_MAINNET.chain_id);
-    assert!(out.rpc_url.is_empty(), "다른 창의 Sepolia RPC 가 메인넷에 남으면 안 된다");
+    assert!(
+        out.rpc_url.is_empty(),
+        "다른 창의 Sepolia RPC 가 메인넷에 남으면 안 된다"
+    );
 
     // 다른 창이 메인넷+RPC 저장 후 이 창이 Sepolia+공식 RPC 로 체인 전환: 메인넷 RPC 제거.
     let moved_mainnet = Settings {
@@ -114,7 +133,10 @@ fn edit_merge_migrates_legacy_arc_safely() {
     )
     .unwrap();
     assert_eq!(out.chain_id, BASE_SEPOLIA.chain_id);
-    assert!(out.rpc_url.is_empty(), "다른 창의 메인넷 RPC 가 Sepolia 에 남으면 안 된다");
+    assert!(
+        out.rpc_url.is_empty(),
+        "다른 창의 메인넷 RPC 가 Sepolia 에 남으면 안 된다"
+    );
 
     // 이미 같은 체인(Sepolia)인 경우 RPC 미편집 저장은 기존 같은 체인 RPC 유지.
     let out = merge_edit(&moved_sepolia, &form_limit, &["chain_id".into()], 5042).unwrap();
@@ -435,7 +457,9 @@ fn set_settings_rejects_unknown_chain() {
         };
         let err = set_settings(bad, None).unwrap_err();
         assert!(
-            err.contains("지원하지 않는 체인") || err.contains("not supported") || err.contains("isn't supported"),
+            err.contains("지원하지 않는 체인")
+                || err.contains("not supported")
+                || err.contains("isn't supported"),
             "체인 {unsupported} 검증 메시지가 아님: {err}"
         );
     }
@@ -465,7 +489,10 @@ fn legacy_testnet_unlimited_does_not_leak_to_mainnet() {
     );
     let s_arc = settings_for_read(&legacy_arc, true);
     assert_eq!(s_arc.limits_for(BASE_SEPOLIA.chain_id).single_usdc, "0");
-    assert_eq!(s_arc.limits_for(BASE_MAINNET.chain_id), ChainLimits::default());
+    assert_eq!(
+        s_arc.limits_for(BASE_MAINNET.chain_id),
+        ChainLimits::default()
+    );
 }
 
 // Base 메인넷에서는 4개 결제 한도의 0(무제한) 저장을 거부하고 자율 한도 0(비활성)과 테스트넷 0은 허용한다.
@@ -476,11 +503,26 @@ fn mainnet_rejects_zero_spend_caps_but_allows_zero_autopay_and_testnet_zero() {
     assert!(validate_chain_limits(BASE_MAINNET.chain_id, &ChainLimits::default()).is_ok());
 
     for mut bad in [
-        ChainLimits { single_usdc: "0".into(), ..Default::default() },
-        ChainLimits { single_usdc: "0.00".into(), ..Default::default() },
-        ChainLimits { daily_usdc: "0".into(), ..Default::default() },
-        ChainLimits { single_eth: "0".into(), ..Default::default() },
-        ChainLimits { daily_eth: "0.0".into(), ..Default::default() },
+        ChainLimits {
+            single_usdc: "0".into(),
+            ..Default::default()
+        },
+        ChainLimits {
+            single_usdc: "0.00".into(),
+            ..Default::default()
+        },
+        ChainLimits {
+            daily_usdc: "0".into(),
+            ..Default::default()
+        },
+        ChainLimits {
+            single_eth: "0".into(),
+            ..Default::default()
+        },
+        ChainLimits {
+            daily_eth: "0.0".into(),
+            ..Default::default()
+        },
     ] {
         assert!(validate_chain_limits(BASE_MAINNET.chain_id, &bad).is_err());
         let s = Settings {
@@ -550,7 +592,13 @@ fn edit_merge_isolates_per_chain_limits_across_switches() {
         chain_id: BASE_MAINNET.chain_id,
         ..cur.clone()
     };
-    let out = merge_edit(&cur, &form_switch, &["chain_id".into()], BASE_SEPOLIA.chain_id).unwrap();
+    let out = merge_edit(
+        &cur,
+        &form_switch,
+        &["chain_id".into()],
+        BASE_SEPOLIA.chain_id,
+    )
+    .unwrap();
     assert_eq!(out.chain_id, BASE_MAINNET.chain_id);
     assert_eq!(out.single_usdc, "8");
     assert_eq!(out.daily_usdc, "40");
@@ -639,8 +687,14 @@ fn unreadable_and_partial_corrupt_files_keep_other_chains_unknown() {
             .into(),
     );
     let s = settings_for_read(&bad_map, true);
-    assert_eq!(s.limits_for(BASE_MAINNET.chain_id).single_usdc, crate::limits::LIMIT_UNKNOWN);
-    assert_eq!(s.limits_for(BASE_SEPOLIA.chain_id).single_usdc, crate::limits::LIMIT_UNKNOWN);
+    assert_eq!(
+        s.limits_for(BASE_MAINNET.chain_id).single_usdc,
+        crate::limits::LIMIT_UNKNOWN
+    );
+    assert_eq!(
+        s.limits_for(BASE_SEPOLIA.chain_id).single_usdc,
+        crate::limits::LIMIT_UNKNOWN
+    );
 }
 
 // 비활성 체인의 미확인 한도는 다른 체인을 저장해도 기본값으로 완화되지 않고 차단 상태를 유지한다.
@@ -723,7 +777,13 @@ fn saving_one_chain_never_relaxes_other_chain_unknown_limits_to_defaults() {
         format!("limits:{}:single_eth", BASE_MAINNET.chain_id),
         format!("limits:{}:daily_eth", BASE_MAINNET.chain_id),
     ];
-    let merged2 = merge_edit(&saved, &confirm_main, &confirm_changed, BASE_SEPOLIA.chain_id).unwrap();
+    let merged2 = merge_edit(
+        &saved,
+        &confirm_main,
+        &confirm_changed,
+        BASE_SEPOLIA.chain_id,
+    )
+    .unwrap();
     let preserved2 = preserved_unknown_for(&saved, merged2.chain_id, &confirm_changed);
     let saved2 = validate_for_save(merged2, &preserved2).unwrap();
     assert_eq!(saved2.limits_for(BASE_MAINNET.chain_id).single_usdc, "2");

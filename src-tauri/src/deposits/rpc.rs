@@ -231,7 +231,10 @@ fn hex_u256(v: &serde_json::Value) -> Option<U256> {
 }
 
 /// 영수증의 `transactionHash`가 요청 해시와 일치하는지 대조하고 성공 여부(`Ok(true)`/`Ok(false)`)를 반환한다.
-pub(super) fn verify_eth_receipt(expected: B256, receipt: &serde_json::Value) -> Result<bool, String> {
+pub(super) fn verify_eth_receipt(
+    expected: B256,
+    receipt: &serde_json::Value,
+) -> Result<bool, String> {
     let got = receipt
         .get("transactionHash")
         .and_then(|v| v.as_str())

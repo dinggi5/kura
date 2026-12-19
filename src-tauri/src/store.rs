@@ -288,7 +288,10 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("wallet.enc");
         create_durable(&path, b"first").unwrap();
-        assert!(matches!(create_durable(&path, b"second"), Err(DurableError::NotWritten(_))));
+        assert!(matches!(
+            create_durable(&path, b"second"),
+            Err(DurableError::NotWritten(_))
+        ));
         assert_eq!(fs::read(&path).unwrap(), b"first");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         let _ = fs::remove_dir_all(&dir);

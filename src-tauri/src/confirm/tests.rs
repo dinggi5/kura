@@ -1029,13 +1029,19 @@ async fn refund_pending_retries_until_saved_and_never_settles_while_blocked() {
     assert!(limits::refund_once(&res, Some(epoch)).await.is_err());
     assert_eq!(tick(&mut ScanCache::default()).await.unwrap(), 0);
     FINANCE_GATE.set_seal_blocked(false);
-    assert_eq!(crate::history::read_account_history(0)[0].status, "refund_pending");
+    assert_eq!(
+        crate::history::read_account_history(0)[0].status,
+        "refund_pending"
+    );
     assert_eq!(total(), U256::from(2_000_000));
 
     // 환불 저장이 다시 실패하면 refund_pending 상태를 유지한다.
     crate::store::fault::fail_next_atomic();
     assert_eq!(tick(&mut ScanCache::default()).await.unwrap(), 0);
-    assert_eq!(crate::history::read_account_history(0)[0].status, "refund_pending");
+    assert_eq!(
+        crate::history::read_account_history(0)[0].status,
+        "refund_pending"
+    );
     assert_eq!(total(), U256::from(2_000_000));
 
     // 다음 주기에서 저장이 성공하면 환불 후 failed로 확정한다.

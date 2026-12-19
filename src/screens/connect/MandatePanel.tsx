@@ -53,8 +53,9 @@ export function MandatePanel({
         <MandateFacts m={m} usage={usageFor(usage, id, m)} onEdit={() => setMode("edit")} onEnd={() => setMode("end")} />
       ) : (
         <>
-          <p className="text-sm leading-relaxed text-ink-500">
-            {t("정해 두면 그 밖의 결제는 묻지 않고 막아요.", "Set one and anything outside it is refused without asking.")}
+          <p className={cn("text-sm leading-relaxed", view.mandate_error ? "text-danger" : "text-ink-500")}>
+            {view.mandate_error ??
+              t("정해 두면 그 밖의 결제는 묻지 않고 막아요.", "Set one and anything outside it is refused without asking.")}
           </p>
           <button type="button" onClick={() => setMode("edit")} className={pill}>
             {t("AI 예산 정하기", "Set an AI budget")}

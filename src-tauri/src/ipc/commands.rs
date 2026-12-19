@@ -43,7 +43,6 @@ pub(crate) fn get_pending_request(
 
 /// 결제 요청을 비밀번호로 승인해 송금·서명을 실행하고 결과를 기록한다.
 /// `project_budget`(USDC 십진)이 있으면 이 프로젝트 전체의 예산을 연다.
-#[cfg(not(test))]
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn approve_payment(
@@ -57,21 +56,6 @@ pub(crate) async fn approve_payment(
 ) -> Result<PaymentResult, String> {
     let review = (review_id, address_confirmed, max_fee_wei, preview_review_id);
     approve_with_budget(id, password, review, project_budget).await
-}
-
-/// 기존 테스트가 쓰는 인자 순서를 유지한다(프로젝트 예산 없음).
-#[cfg(test)]
-#[tauri::command]
-pub(crate) async fn approve_payment(
-    id: String,
-    password: String,
-    review_id: Option<String>,
-    address_confirmed: Option<bool>,
-    max_fee_wei: Option<String>,
-    preview_review_id: Option<String>,
-) -> Result<PaymentResult, String> {
-    let review = (review_id, address_confirmed, max_fee_wei, preview_review_id);
-    approve_with_budget(id, password, review, None).await
 }
 
 type ReviewArgs = (Option<String>, Option<bool>, Option<String>, Option<String>);
