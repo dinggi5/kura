@@ -66,7 +66,9 @@ pub(crate) fn reconcile(app: &AppHandle) {
     };
 
     // 설정 파일이 손상돼 파싱할 수 없으면 덮어쓰지 않고 종료해 기존 한도·RPC·chain_id 유실을 막는다.
-    let Ok(_seal) = crate::seal::gate::managed_guard() else { return };
+    let Ok(_seal) = crate::seal::gate::managed_guard() else {
+        return;
+    };
     let _guard = crate::settings::settings_guard();
     let Some(mut s) = read_settings_for_update() else {
         return;

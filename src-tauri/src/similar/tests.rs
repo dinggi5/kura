@@ -5,9 +5,9 @@ use crate::ipc::review::{
     verify_payment_token, verify_send_token, PaymentToken, PaymentTokenExpect, SendToken,
     SendTokenExpect, PREVIEW_TTL,
 };
+use crate::policy::{self, WalletOwner};
 use alloy::primitives::U256;
 use std::time::{Duration, Instant};
-use crate::policy::{self, WalletOwner};
 use AddressSource::*;
 
 fn addr(prefix: &str, body: &str, suffix: &str) -> String {
@@ -152,8 +152,13 @@ fn command_scopes_trust_and_requires_confirmation_on_corruption() {
         wallet_epoch: we,
     };
     assert_eq!(
-        verify_send_token(Some(&broken.review_id), &expect("1", fee), &broken, Some(true))
-            .unwrap_err(),
+        verify_send_token(
+            Some(&broken.review_id),
+            &expect("1", fee),
+            &broken,
+            Some(true)
+        )
+        .unwrap_err(),
         "REVIEW_CHANGED"
     );
     assert_eq!(

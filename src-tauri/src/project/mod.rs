@@ -74,7 +74,6 @@ pub(crate) fn open_for(
         .cloned()
 }
 
-#[allow(dead_code)] // 커맨드 등록 전 호출자가 없다.
 #[tauri::command]
 pub(crate) async fn project_status() -> Option<ProjectView> {
     let owner = crate::wallet::identity::current_root_owner().ok()?;
@@ -88,7 +87,6 @@ pub(crate) async fn project_status() -> Option<ProjectView> {
 }
 
 /// 열린 프로젝트 예산을 모두 닫는다(사용액 기록은 남긴다).
-#[allow(dead_code)] // 커맨드 등록 전 호출자가 없다.
 #[tauri::command]
 pub(crate) async fn end_project() -> Result<(), String> {
     let owner = crate::wallet::identity::current_root_owner()?;

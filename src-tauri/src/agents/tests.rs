@@ -1,7 +1,7 @@
 use super::{
     issue::widens,
     keys::revoke_agent_key,
-    view::{end_mandate, get_agents, set_mandate},
+    view::{end_mandate, get_agents, set_mandate, MandateView},
     *,
 };
 use crate::{

@@ -33,6 +33,8 @@ export type AgentView = {
   /** 실행 중인 MCP가 키를 읽었는지. */
   keyed: boolean;
   mandate: MandateView | null;
+  /** 위임장을 확인하지 못해 이 AI의 결제를 막고 있으면 그 이유. */
+  mandate_error: string | null;
 };
 
 export type AgentUsage = {
@@ -57,6 +59,8 @@ export type ProjectView = {
   project: string;
   agent: string;
   chain_id: number;
+  /** 예산이 열린 계정(소문자 주소). */
+  from: string;
   budget: string;
   spent: string;
   sellers: string[];

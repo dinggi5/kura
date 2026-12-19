@@ -149,15 +149,17 @@ pub(crate) async fn preview_payment(
     let mut preview = target.verify_unchanged(result)?;
     if preview.status == super::SimulationStatus::Ok {
         let fee_ceiling_wei = parse_fee_wei(preview.fee_ceiling_wei.as_deref())?;
-        preview.review_id = Some(ipc::review::issue_payment_token(ipc::review::PaymentToken {
-            request_digest: hash,
-            chain_id: target.chain_id,
-            account: target.account,
-            fee_ceiling_wei,
-            policy_epoch: target.policy_epoch,
-            wallet_epoch: target.epoch,
-            issued_at: Instant::now(),
-        }));
+        preview.review_id = Some(ipc::review::issue_payment_token(
+            ipc::review::PaymentToken {
+                request_digest: hash,
+                chain_id: target.chain_id,
+                account: target.account,
+                fee_ceiling_wei,
+                policy_epoch: target.policy_epoch,
+                wallet_epoch: target.epoch,
+                issued_at: Instant::now(),
+            },
+        ));
     } else {
         preview.review_id = None;
     }

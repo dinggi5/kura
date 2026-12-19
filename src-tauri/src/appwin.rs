@@ -86,14 +86,20 @@ mod tests {
     // 창 라벨과 끌기 권한이 capabilities/default.json에 등록돼 있는지 검증한다.
     #[test]
     fn label_is_in_capabilities() {
-        let cap: serde_json::Value = serde_json::from_str(include_str!("../capabilities/default.json"))
-            .expect("capabilities 파싱");
+        let cap: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json"))
+                .expect("capabilities 파싱");
         let wins = cap["windows"].as_array().expect("windows 목록");
-        assert!(wins.iter().any(|w| w == LABEL), "capabilities 에 {LABEL} 가 없다");
+        assert!(
+            wins.iter().any(|w| w == LABEL),
+            "capabilities 에 {LABEL} 가 없다"
+        );
         assert!(wins.iter().any(|w| w == "main"), "팝오버 권한이 빠졌다");
         let perms = cap["permissions"].as_array().expect("permissions");
         assert!(
-            perms.iter().any(|p| p == "core:window:allow-start-dragging"),
+            perms
+                .iter()
+                .any(|p| p == "core:window:allow-start-dragging"),
             "제목 막대를 숨겼으니 끌기 권한이 있어야 창을 옮길 수 있다"
         );
     }

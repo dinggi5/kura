@@ -245,6 +245,11 @@ pub fn run() {
             agents::keys::revoke_agent_key,
             agents::view::set_mandate,
             agents::view::end_mandate,
+            ipc::agent_view::get_request_agent,
+            ipc::agent_view::get_agent_usage,
+            project::project_status,
+            project::end_project,
+            history::savings::get_savings,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
