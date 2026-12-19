@@ -167,7 +167,7 @@ pub async fn run_x402_with(
         .into());
     }
     // 요청에 실제 반영된 대조 결과만 응답에 포함한다.
-    let claimed = payment::write_x402_request_with_owner(
+    let claimed = payment::write_x402_request_with_project(
         req.pay_to.trim(),
         &amount_usdc,
         &memo,
@@ -175,6 +175,7 @@ pub async fn run_x402_with(
         agent,
         picked.chain_id,
         &hops,
+        &opts.project,
     )?;
     let agent = claimed.agent;
     let result = match payment::await_result(&claimed.id, payment::APPROVAL_TIMEOUT).await {

@@ -30,7 +30,6 @@ pub use heartbeat::{
 #[cfg(test)]
 pub(crate) use io::record_settlement as record_settlement_with_owner;
 pub(crate) use io::{record_settlement_receipt, SettlementRecord};
-pub(crate) use request::write_x402_request_with_owner;
 pub use request::{
     check_project, has_pending, new_id, write_request_agent, write_request_agent_with,
     write_x402_request, write_x402_request_with_project, ClaimedRequest,

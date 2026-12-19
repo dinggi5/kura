@@ -176,13 +176,14 @@ impl WalletServer {
         Parameters(args): Parameters<PayArgs>,
     ) -> Result<CallToolResult, McpError> {
         let token = args.token.as_deref().unwrap_or("USDC");
-        let _project = project_arg(args.project).map_err(|e| McpError::invalid_params(e, None))?;
-        let out = flow::run_payment(
+        let project = project_arg(args.project).map_err(|e| McpError::invalid_params(e, None))?;
+        let out = flow::run_payment_with(
             token,
             args.to.trim(),
             args.amount.trim(),
             args.memo.as_deref().unwrap_or("").trim(),
             args.agent_id,
+            &project,
             // MCP 도구 호출은 단일 응답이라 대기 중 중간 알림을 보내지 않는다.
             || {},
         )
