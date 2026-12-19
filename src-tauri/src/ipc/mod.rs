@@ -3,15 +3,21 @@
 // MCP 서버가 ~/.jigap 에 결제 요청 파일을 쓰면, GUI 프로세스가 승인·서명 후 결과 파일을 기록한다.
 // 승인 직렬화(`approval`), 생존 감시(`watchdog`), Tauri 커맨드(`commands`)는 하위 모듈에 둔다.
 
+pub(crate) mod agent_gate;
+mod agent_view;
 mod approval;
+mod budget;
 mod commands;
 mod delivery;
+mod precheck;
 pub(crate) mod review;
 pub(crate) mod risk;
 #[cfg(test)]
 mod tests;
 mod watchdog;
 
+#[allow(unused_imports)] // 커맨드 등록 전 호출자가 없다.
+pub(crate) use agent_view::{get_agent_usage, get_request_agent};
 #[cfg(test)]
 pub(crate) use approval::result_from_send;
 pub(crate) use approval::{begin_approval, finish_approval};

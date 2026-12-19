@@ -141,6 +141,8 @@ fn watchdog(app: tauri::AppHandle) {
         }
         // 프론트 생존 여부와 무관하게 루프 선두에서 고아 요청 파일을 정리해 single-flight 영구 차단을 막는다.
         clear_dead_request();
+        // 프론트가 잠들어 있어도 창 없이 거절할 요청은 여기서 끝낸다.
+        super::precheck::refuse_outside();
         let live = live_request();
         let dismissal = live
             .as_ref()

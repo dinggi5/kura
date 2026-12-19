@@ -1,0 +1,73 @@
+// x402 서명 기록 — 정규화된 대상과 등록 에이전트·프로젝트·위임장 표지를 함께 남긴다.
+
+use super::{guard, log_entry_with};
+use crate::limits::ledger::Reservation;
+
+/// 서명 기록에 붙이는 에이전트 표지(등록 에이전트 요청에서만 채운다).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AgentTag {
+    pub(crate) agent: String,
+    pub(crate) project: String,
+    /// 이 결제를 덮은 위임장 판 id.
+    pub(crate) mandate: String,
+}
+
+/// x402 서명("signed")을 예약 일자와 함께 디스크까지 동기화해 기록한다.
+/// 기록에 실패(`Err`)하면 호출자는 서명을 외부로 내보내지 않는다.
+#[cfg(test)]
+pub(crate) fn log_signed(
+    from: &str,
+    token: &str,
+    to: &str,
+    amount: &str,
+    nonce: &str,
+    reservation: &Reservation,
+) -> Result<String, Option<String>> {
+    log_signed_with_target(from, token, to, amount, nonce, reservation, None)
+}
+
+/// 원문 URL 대신 정규화된 origin과 경로 해시만 서명 이력에 남긴다.
+#[cfg(test)]
+pub(crate) fn log_signed_with_target(
+    from: &str,
+    token: &str,
+    to: &str,
+    amount: &str,
+    nonce: &str,
+    reservation: &Reservation,
+    target: Option<(&str, &str)>,
+) -> Result<String, Option<String>> {
+    log_signed_tagged(from, token, to, amount, nonce, reservation, target, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn log_signed_tagged(
+    from: &str,
+    token: &str,
+    to: &str,
+    amount: &str,
+    nonce: &str,
+    reservation: &Reservation,
+    target: Option<(&str, &str)>,
+    tag: Option<&AgentTag>,
+) -> Result<String, Option<String>> {
+    if let Some((origin, hash)) = target {
+        if !guard::is_normalized_origin(origin)
+            || hash.len() != 64
+            || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(None);
+        }
+    }
+    let tag = tag.filter(|t| !t.agent.is_empty());
+    log_entry_with(
+        from,
+        token,
+        to,
+        amount,
+        ("signed", nonce),
+        Some(reservation),
+        target,
+        tag,
+    )
+}

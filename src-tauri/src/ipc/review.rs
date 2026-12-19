@@ -43,8 +43,13 @@ pub(crate) fn requests_match(a: &PaymentRequest, b: &PaymentRequest) -> bool {
     request_digest(a) == request_digest(b)
 }
 
+/// 프로젝트 이름과 에이전트 서명은 예산 판정을 바꾸므로 같은 요청인지 볼 때 함께 비교한다.
 pub(crate) fn same_pending(a: &PaymentRequest, b: &PaymentRequest) -> bool {
-    a.lease == b.lease && a.agent == b.agent && requests_match(a, b)
+    a.lease == b.lease
+        && a.agent == b.agent
+        && a.project == b.project
+        && a.agent_sig == b.agent_sig
+        && requests_match(a, b)
 }
 
 pub(crate) fn compute_review_id(

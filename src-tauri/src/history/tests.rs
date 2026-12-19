@@ -1075,6 +1075,7 @@ fn pending_dedup_precedes_expiry_and_preserves_distinct_reports() {
         success: true,
         authorizer: Some("SUB".into()),
         root_owner: Some("ROOT".into()),
+        receipt: None,
     };
     let later = Settlement {
         first_seen: 200,
@@ -1083,6 +1084,7 @@ fn pending_dedup_precedes_expiry_and_preserves_distinct_reports() {
         success: true,
         authorizer: Some("sub".into()),
         root_owner: Some("root".into()),
+        receipt: None,
     };
     store.merge(vec![later.clone(), report.clone()], 200);
     store.save(&path).unwrap();

@@ -6,7 +6,7 @@ mod tests;
 use crate::{
     chain::active_chain,
     finance::{FinancePermit, FINANCE_GATE},
-    history::{guard::normalize_resource_url, log_attempt},
+    history::{guard::normalize_resource_url, log_attempt, AgentTag},
     i18n::ts,
     ipc::PaymentRequest,
     limits::{parse_limit_usdc, parse_usdc_nonneg, refund_reservation, reserve_spend},
@@ -68,11 +68,23 @@ pub(crate) fn validate_release(
         .map_err(|e| e.user_message())
 }
 
+#[cfg(test)]
 pub(crate) async fn do_sign_x402(
     permit: &FinancePermit<'_>,
     policy: &VerifiedPolicy,
     signer: &PrivateKeySigner,
     req: &PaymentRequest,
+) -> Result<X402Payment, String> {
+    do_sign_x402_tagged(permit, policy, signer, req, None).await
+}
+
+/// 서명 기록에 등록 에이전트 표지(`tag`)를 함께 남긴다.
+pub(crate) async fn do_sign_x402_tagged(
+    permit: &FinancePermit<'_>,
+    policy: &VerifiedPolicy,
+    signer: &PrivateKeySigner,
+    req: &PaymentRequest,
+    tag: Option<&AgentTag>,
 ) -> Result<X402Payment, String> {
     if req.kind != crate::policy::KIND_X402 || req.token != "USDC" {
         return Err("SIMULATION_BLOCKED: INVALID_PAYMENT".into());
@@ -127,7 +139,7 @@ pub(crate) async fn do_sign_x402(
     };
 
     // 디스크에 기록이 남으면 만료 확인 경로에서만 한도를 환불한다.
-    if let Err(row) = crate::history::log_signed_with_target(
+    if let Err(row) = crate::history::log_signed_tagged(
         &draft.from.to_string(),
         "USDC",
         to,
@@ -135,6 +147,7 @@ pub(crate) async fn do_sign_x402(
         &draft.nonce.to_string(),
         &reservation,
         Some((&origin, &target_hash)),
+        tag,
     ) {
         if row.is_none() {
             let _ = refund_reservation(&reservation).await;

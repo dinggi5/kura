@@ -1,5 +1,6 @@
 // IPC Tauri 커맨드 — 대기 요청 폴링, 비밀번호 승인·거부 처리 및 AI 연결 상태 조회.
 
+use super::agent_gate;
 use super::approval::{
     approval_in_flight, begin_approval, finish_approval, result_from_send, settled_attempt_result,
     APPROVAL_ARBITER,
@@ -33,13 +34,16 @@ pub(crate) fn get_pending_request(
     }
     record_front_poll();
     // 단일 읽기로 모달 표시와 "항상 위" 고정 기준을 일치시킨다.
+    // 창 없이 거절할 요청은 모달에 올리기 전에 끝낸다.
+    super::precheck::refuse_outside();
     let pending = live_request();
     crate::tray::set_pinned(&app, pending.is_some());
     pending
 }
 
 /// 결제 요청을 비밀번호로 승인해 송금·서명을 실행하고 결과를 기록한다.
-/// 비밀번호 오류·잠금·한도 초과 등 확실한 실패 시에는 요청 파일을 유지해 재시도·거부를 허용한다.
+/// `project_budget`(USDC 십진)이 있으면 이 프로젝트 전체의 예산을 연다.
+#[cfg(not(test))]
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn approve_payment(
@@ -49,6 +53,35 @@ pub(crate) async fn approve_payment(
     address_confirmed: Option<bool>,
     max_fee_wei: Option<String>,
     preview_review_id: Option<String>,
+    project_budget: Option<String>,
+) -> Result<PaymentResult, String> {
+    let review = (review_id, address_confirmed, max_fee_wei, preview_review_id);
+    approve_with_budget(id, password, review, project_budget).await
+}
+
+/// 기존 테스트가 쓰는 인자 순서를 유지한다(프로젝트 예산 없음).
+#[cfg(test)]
+#[tauri::command]
+pub(crate) async fn approve_payment(
+    id: String,
+    password: String,
+    review_id: Option<String>,
+    address_confirmed: Option<bool>,
+    max_fee_wei: Option<String>,
+    preview_review_id: Option<String>,
+) -> Result<PaymentResult, String> {
+    let review = (review_id, address_confirmed, max_fee_wei, preview_review_id);
+    approve_with_budget(id, password, review, None).await
+}
+
+type ReviewArgs = (Option<String>, Option<bool>, Option<String>, Option<String>);
+
+/// 비밀번호 오류·잠금·한도 초과 등 확실한 실패 시에는 요청 파일을 유지해 재시도·거부를 허용한다.
+pub(crate) async fn approve_with_budget(
+    id: String,
+    password: String,
+    (review_id, address_confirmed, max_fee_wei, preview_review_id): ReviewArgs,
+    project_budget: Option<String>,
 ) -> Result<PaymentResult, String> {
     let password = Zeroizing::new(password);
     let permit = FINANCE_GATE
@@ -62,15 +95,13 @@ pub(crate) async fn approve_payment(
         settings.chain_id,
         crate::wallet::with_pinned_account(account, async {
             super::ensure_request_chain(&req)?;
+            let agent = agent_gate::context(&req).map_err(|e| e.message())?;
+            let mode = agent_gate::human_mode(&req, &agent, project_budget.as_deref())?;
             let scope = GuardScope::active()?;
             let policy_epoch = FINANCE_GATE.policy_epoch();
             let wallet_epoch = FINANCE_GATE.wallet_epoch();
-            let report = super::risk::assess_with_policy_epoch(
-                &req,
-                &scope,
-                now_secs(),
-                policy_epoch,
-            );
+            let report =
+                super::risk::assess_with_policy_epoch(&req, &scope, now_secs(), policy_epoch);
             super::review::verify_payment_review(&report, review_id.as_deref(), address_confirmed)?;
             let bound_fee = if req.kind == crate::policy::KIND_TRANSFER {
                 let max_fee = crate::transfer::prepare::parse_fee_wei(max_fee_wei.as_deref())?;
@@ -98,8 +129,17 @@ pub(crate) async fn approve_payment(
                 Ok(pair) => pair,
                 Err(e) => return finish_approval(&permit, &req, Err(e)),
             };
-            let outcome = execute_payment(&permit, &req, &keys, &policy, bound_fee).await;
-            let mut result = finish_approval(&permit, &req, outcome)?;
+            let hold = match agent_gate::reserve(&req, &agent, mode).await {
+                Ok(hold) => hold,
+                Err(e) => return finish_approval(&permit, &req, Err(e)),
+            };
+            let tag = agent.tag(&req);
+            let outcome =
+                execute_payment(&permit, &req, &keys, &policy, bound_fee, tag.as_ref()).await;
+            let link = agent_gate::link_of(&outcome);
+            let finished = finish_approval(&permit, &req, outcome);
+            agent_gate::settle(hold, link).await;
+            let mut result = finished?;
             if let Some(token_id) = preview_review_id.as_deref() {
                 super::review::consume_preview_token(token_id);
             }
@@ -136,11 +176,13 @@ pub(crate) async fn execute_payment(
     keys: &VerifiedSigners,
     policy: &VerifiedPolicy,
     max_fee_wei: Option<alloy::primitives::U256>,
+    tag: Option<&crate::history::AgentTag>,
 ) -> Result<PaymentResult, String> {
     validate_kind(req)?;
     policy.validate_payment(permit, Some(req))?;
     if req.kind == crate::policy::KIND_X402 {
-        let payment = crate::x402::do_sign_x402(permit, policy, &keys.payment, req).await?;
+        let payment =
+            crate::x402::do_sign_x402_tagged(permit, policy, &keys.payment, req, tag).await?;
         return Ok(PaymentResult {
             id: req.id.clone(),
             status: "approved".into(),

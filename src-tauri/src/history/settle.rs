@@ -161,6 +161,9 @@ pub(super) fn apply_settlement(
     }
     e.status = status.into();
     e.settle_tx.clone_from(&s.tx);
+    if s.success {
+        super::receipt::attach(e, s.receipt.as_ref());
+    }
     ApplyResult::Changed
 }
 

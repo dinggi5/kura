@@ -20,6 +20,9 @@ pub(super) struct PendingSettlement {
     pub root_owner: Option<String>,
     #[serde(default)]
     pub first_seen: u64,
+    /// 에이전트 키로 서명된 조달 영수증(정산 성공 보고에만 실린다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<crate::policy::SignedNote>,
 }
 
 #[derive(Serialize, Deserialize)]
