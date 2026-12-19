@@ -27,6 +27,7 @@ fn eip191_golden() {
     let snapshot = SealSnapshot {
         settings: SealedSettings::parse(&defaults(), &owner).unwrap(),
         trusted: Chains::default(),
+        agents: None,
     };
     let w: wallet::EncryptedWallet = serde_json::from_value(serde_json::json!({
         "version":3,"address":OWNER,"salt":"","nonce":"","ciphertext":""
@@ -151,11 +152,17 @@ fn trusted_normalization_owner_isolation_and_registry() {
     }
     assert!(read(&format!(r#""{OWNER}":[]," {} ":[]"#, OWNER.to_uppercase())).is_err());
     read("").unwrap();
+    // 손상된 등록부는 받아들일 수 없고, 초기화는 등록부를 비운 새 기준을 서명한다.
     fs::write(dir.0.join("agents.json"), "[]").unwrap();
     assert_eq!(seal_check().state, SealState::Invalid);
     assert!(!seal_check().can_accept);
-    assert!(!seal_check().can_reset);
-    assert!(seal_reset("pw".into(), digest()).is_err());
+    assert!(seal_check().can_reset);
+    assert_eq!(
+        seal_reset("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+    assert!(!dir.0.join("agents.json").exists());
+    assert!(read_record().snapshot.agents.is_none());
 }
 
 #[test]
@@ -638,7 +645,10 @@ fn disabling_agent_lookup_requires_password_and_clears_session() {
     let epoch = finance::FINANCE_GATE.session_epoch();
     let mut disabled = get_settings();
     disabled.agent_lookup = false;
-    assert_eq!(set_settings(disabled.clone(), None).unwrap_err(), NEEDS_UNLOCK);
+    assert_eq!(
+        set_settings(disabled.clone(), None).unwrap_err(),
+        NEEDS_UNLOCK
+    );
     assert!(crate::session::is_live(epoch));
     set_settings(disabled, Some("pw".into())).unwrap();
     assert!(!crate::session::is_live(epoch));

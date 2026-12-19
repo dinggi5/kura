@@ -1,0 +1,440 @@
+use super::{issue::widens, *};
+use crate::{
+    finance,
+    policy::{chain_file_name, AgentSig, MandateBody, WalletOwner, AGENT_KEY_VERSION},
+    seal::{commands::*, diff::SealState, NEEDS_UNLOCK},
+    store::{jigap_dir, test_dir},
+    wallet,
+};
+use alloy::signers::{local::PrivateKeySigner, SignerSync};
+use std::fs;
+
+const OWNER: &str = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266";
+const AGENT_KEY: &str = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+
+fn request() -> PaymentRequest {
+    serde_json::from_value(serde_json::json!({
+        "id": "req-1",
+        "token": "USDC",
+        "to": "0x1111111111111111111111111111111111111111",
+        "amount": "0.25",
+        "memo": "search",
+        "created": 1_700_000_000u64,
+        "kind": "x402",
+        "resource": "https://api.example.com/search",
+        "chain_id": crate::policy::BASE_SEPOLIA_ID,
+        "account": 0,
+        "from": OWNER,
+        "taint_checked": true,
+        "project": "report",
+    }))
+    .unwrap()
+}
+
+fn sign(mut req: PaymentRequest, signer: &PrivateKeySigner, id: &str) -> PaymentRequest {
+    req.agent_sig = None;
+    let sig = signer
+        .sign_message_sync(&request_message(&fields(&req)))
+        .unwrap();
+    req.agent_sig = Some(AgentSig {
+        id: id.into(),
+        address: keys::address_of(signer),
+        sig: hex::encode_prefixed(sig.as_bytes()),
+    });
+    req
+}
+
+fn owner() -> WalletOwner {
+    WalletOwner::parse(OWNER).unwrap()
+}
+
+fn chain() -> u64 {
+    crate::chain::active_chain().chain_id
+}
+
+fn digest() -> String {
+    seal_check().digest.unwrap()
+}
+
+fn seal_json() -> serde_json::Value {
+    serde_json::from_slice(&fs::read(jigap_dir().unwrap().join("seal.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn request_signature_golden_vector() {
+    let signer: PrivateKeySigner = AGENT_KEY.parse().unwrap();
+    let req = sign(request(), &signer, "codex");
+    let sig = req.agent_sig.as_ref().unwrap();
+    assert_eq!(sig.address, "0x70997970c51812dc3a010c7d01b50e0d17dc79c8");
+    assert_eq!(
+        hex::encode(alloy::primitives::keccak256(request_message(&fields(&req)))),
+        GOLDEN_MESSAGE_HASH
+    );
+    assert_eq!(sig.sig, GOLDEN_SIG);
+    assert!(request_signed(&req));
+}
+
+const GOLDEN_MESSAGE_HASH: &str =
+    "839908c1aafc4a79524327f19c037d4dad5074ab0bffa69d68bca70e7f329f7e";
+const GOLDEN_SIG: &str = "0xd667185e0721d8f33038653830e49a31e58b9512b89b38384141ec57616a421e400a9ead72edb64aceb377095eb8a7cf3a5aa3cb66064c812b991816982c2b4d1c";
+
+type Edit = dyn Fn(&mut PaymentRequest);
+
+#[test]
+fn every_signed_field_and_signature_form_is_checked() {
+    let signer: PrivateKeySigner = AGENT_KEY.parse().unwrap();
+    let base = sign(request(), &signer, "codex");
+    assert!(request_signed(&base));
+    assert_eq!(verdict(&request()), Verdict::Keyless);
+    let edits: Vec<Box<Edit>> = vec![
+        Box::new(|r| r.id.push('x')),
+        Box::new(|r| r.created += 1),
+        Box::new(|r| r.kind = "transfer".into()),
+        Box::new(|r| r.token = "ETH".into()),
+        Box::new(|r| r.to = "0x2222222222222222222222222222222222222222".into()),
+        Box::new(|r| r.amount = "0.26".into()),
+        Box::new(|r| r.memo.push('!')),
+        Box::new(|r| r.resource.push('2')),
+        Box::new(|r| r.chain_id = crate::policy::BASE_MAINNET_ID),
+        Box::new(|r| r.account = 1),
+        Box::new(|r| r.from = "0x3333333333333333333333333333333333333333".into()),
+        Box::new(|r| r.project.clear()),
+        Box::new(|r| r.taint.taint_checked = false),
+        Box::new(|r| r.taint.tainted_from = Some("https://evil.example".into())),
+        Box::new(|r| r.agent_sig.as_mut().unwrap().address = OWNER.into()),
+        Box::new(|r| r.agent_sig.as_mut().unwrap().id = "nobody".into()),
+        Box::new(|r| {
+            let s = &mut r.agent_sig.as_mut().unwrap().sig;
+            *s = s.to_uppercase().replacen("0X", "0x", 1);
+        }),
+        Box::new(|r| {
+            let s = &mut r.agent_sig.as_mut().unwrap().sig;
+            let v = if s.ends_with("1b") { "00" } else { "01" };
+            s.replace_range(s.len() - 2.., v);
+        }),
+    ];
+    for (i, edit) in edits.iter().enumerate() {
+        let mut req = base.clone();
+        edit(&mut req);
+        assert_eq!(verdict(&req), Verdict::BadSig, "edit {i}");
+    }
+    // 서명에 계정이 없으면 다시 서명해도 위조로 본다.
+    let mut empty = request();
+    empty.from.clear();
+    assert_eq!(verdict(&sign(empty, &signer, "codex")), Verdict::BadSig);
+}
+
+#[test]
+fn verdict_reads_only_the_verified_sealed_registry() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("agents-verdict");
+    wallet::fixture_wallet();
+    let other: PrivateKeySigner = AGENT_KEY.parse().unwrap();
+    assert_eq!(
+        verdict(&sign(request(), &other, "codex")),
+        Verdict::Unregistered { id: "codex".into() }
+    );
+    let address = ensure_key("codex", Some("pw".into())).unwrap();
+    let key = keys::read_key("codex").unwrap().unwrap();
+    let req = sign(request(), &key, "codex");
+    assert_eq!(
+        verdict(&req),
+        Verdict::Registered {
+            id: "codex".into(),
+            address: address.clone()
+        }
+    );
+    assert_eq!(
+        verdict(&sign(request(), &key, "claude-code")),
+        Verdict::Unregistered {
+            id: "claude-code".into()
+        }
+    );
+    assert_eq!(
+        verdict(&sign(request(), &other, "codex")),
+        Verdict::Unregistered { id: "codex".into() }
+    );
+    // 디스크 등록부를 바꾸면 봉인 검증이 깨져 등록 에이전트로 인정하지 않는다.
+    let path = dir.0.join("agents.json");
+    let raw = fs::read_to_string(&path).unwrap();
+    fs::write(&path, raw.replace(&address, &keys::address_of(&other))).unwrap();
+    assert_eq!(verdict(&req), Verdict::Unregistered { id: "codex".into() });
+    assert_eq!(
+        verdict(&sign(request(), &other, "codex")),
+        Verdict::Unregistered { id: "codex".into() }
+    );
+}
+
+#[test]
+fn registry_seal_round_trip_tamper_restore_and_reset() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("agents-seal");
+    wallet::fixture_wallet();
+    // 등록부가 없는 기존 봉인은 그대로 검증되고 빈 해시 슬롯을 유지한다.
+    let legacy = seal_json();
+    assert!(legacy.get("snapshot").unwrap().get("agents").is_none());
+    assert_eq!(
+        legacy["agents_hash"],
+        "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+    );
+    assert!(matches!(
+        seal_check().state,
+        SealState::Ok | SealState::Unverified
+    ));
+    // 잠긴 상태면 키를 만들지 않고 비밀번호를 요구한다.
+    assert_eq!(ensure_key("codex", None).unwrap_err(), NEEDS_UNLOCK);
+    assert!(!dir.0.join("agents/codex.key").exists());
+    let address = ensure_key("codex", Some("pw".into())).unwrap();
+    let sealed = seal_json();
+    assert_eq!(sealed["snapshot"]["agents"]["codex"]["address"], address);
+    assert_ne!(sealed["agents_hash"], legacy["agents_hash"]);
+    assert_eq!(seal_check().state, SealState::Ok);
+    let seq = sealed["seq"].as_u64().unwrap();
+    assert_eq!(ensure_key("codex", None).unwrap(), address);
+    assert_eq!(seal_json()["seq"].as_u64().unwrap(), seq);
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &str| fs::metadata(dir.0.join(p)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode("agents/codex.key"), 0o600);
+        assert_eq!(mode("agents"), 0o700);
+    }
+    let file: crate::policy::AgentKeyFile =
+        serde_json::from_slice(&fs::read(dir.0.join("agents/codex.key")).unwrap()).unwrap();
+    assert_eq!((file.v, file.id.as_str()), (AGENT_KEY_VERSION, "codex"));
+    // 등록부 변경은 정책 완화가 아니라 열린 세션으로 서명한다.
+    crate::session::unlock_for_test().unwrap();
+    ensure_key("claude-code", None).unwrap();
+    let view = get_agents();
+    assert_eq!(view.len(), 3);
+    assert_eq!(view[0].id, "antigravity");
+    assert!(!view[0].registered);
+    assert!(view[1].registered && view[1].key_file && view[2].registered);
+    assert_eq!(view[2].address.as_deref(), Some(address.as_str()));
+
+    let path = dir.0.join("agents.json");
+    let good = fs::read(&path).unwrap();
+    let forged = String::from_utf8(good.clone())
+        .unwrap()
+        .replace(&address, "0x2222222222222222222222222222222222222222");
+    fs::write(&path, forged).unwrap();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Changed);
+    assert!(check.items.iter().any(|i| i.field == "agent"));
+    assert!(registered_address("codex").is_none());
+    assert_eq!(
+        seal_restore("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+    assert_eq!(fs::read(&path).unwrap(), good);
+    assert_eq!(
+        registered_address("codex").as_deref(),
+        Some(address.as_str())
+    );
+
+    // 지운 등록부는 «없음»으로 풀리지 않고 변경으로 드러난다.
+    fs::remove_file(&path).unwrap();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Changed);
+    assert!(check.items.iter().any(|i| i.field == "agents"));
+    assert!(registered_address("codex").is_none());
+    seal_accept("pw".into(), digest()).unwrap();
+    assert!(seal_json()["snapshot"].get("agents").is_none());
+    assert!(registered_address("codex").is_none());
+
+    ensure_key("codex", Some("pw".into())).unwrap();
+    assert!(registered_address("codex").is_some());
+    seal_reset("pw".into(), digest()).unwrap();
+    assert!(!path.exists());
+    assert!(!dir.0.join("agents/codex.key").exists());
+    assert!(!dir.0.join("agents/claude-code.key").exists());
+    assert!(registered_address("codex").is_none());
+}
+
+#[test]
+fn revoke_removes_registration_then_key() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("agents-revoke");
+    wallet::fixture_wallet();
+    ensure_key("antigravity", Some("pw".into())).unwrap();
+    assert_eq!(
+        revoke_agent_key("antigravity".into(), None).unwrap_err(),
+        NEEDS_UNLOCK
+    );
+    assert!(dir.0.join("agents/antigravity.key").exists());
+    revoke_agent_key("antigravity".into(), Some("pw".into())).unwrap();
+    assert!(!dir.0.join("agents/antigravity.key").exists());
+    assert!(registered_address("antigravity").is_none());
+    assert!(ensure_key("unknown", Some("pw".into())).is_err());
+}
+
+fn set(
+    budget: &str,
+    sellers: &[&str],
+    pw: Option<&str>,
+    preserve: bool,
+) -> Result<MandateView, String> {
+    set_mandate(
+        "codex".into(),
+        pw.map(Into::into),
+        budget.into(),
+        "1".into(),
+        sellers.iter().map(|s| s.to_string()).collect(),
+        30,
+        preserve,
+    )
+}
+
+fn active() -> Result<Option<ActiveMandate>, String> {
+    mandate_for("codex", chain(), &owner())
+}
+
+#[test]
+fn mandate_chain_rollback_revocation_and_stale_keys() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("agents-mandate");
+    wallet::fixture_wallet();
+    assert!(set("5", &[], Some("pw"), false).is_err());
+    ensure_key("codex", Some("pw".into())).unwrap();
+    assert_eq!(active().unwrap(), None);
+    assert_eq!(set("5", &[], None, false).unwrap_err(), NEEDS_UNLOCK);
+    crate::session::unlock_for_test().unwrap();
+    // 발급은 열린 세션만으로 서명하지 않는다.
+    assert_eq!(set("5", &[], None, false).unwrap_err(), NEEDS_UNLOCK);
+    assert!(set("0", &[], Some("pw"), false).is_err());
+    let seller = "https://API.example.com/";
+    let first = set("5", &[seller, "https://api.example.com"], Some("pw"), false).unwrap();
+    assert_eq!(first.budget, "5");
+    assert_eq!(first.daily, "1");
+    assert_eq!(first.sellers, ["https://api.example.com"]);
+    assert_eq!(first.stem, first.id);
+    assert!(!first.stale && first.expires_at > first.issued_at);
+    let m = active().unwrap().unwrap();
+    assert_eq!(m.body.budget, "5000000");
+    assert_eq!(m.body.prev, "");
+    let store = dir.0.join(chain_file_name(chain(), "mandates"));
+    let v1 = fs::read(&store).unwrap();
+    let sealed_head = &seal_json()["snapshot"]["agents"]["codex"]["mandate_heads"];
+    assert_eq!(
+        sealed_head[chain().to_string()],
+        mandate::head_of(&{
+            let raw: serde_json::Value = serde_json::from_slice(&v1).unwrap();
+            raw["by_owner"][OWNER]["codex"][0]["message"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+    );
+
+    // 좁히기는 열린 세션으로 서명하고 같은 줄기를 잇는다.
+    crate::session::unlock_for_test().unwrap();
+    let second = set("4", &[seller], None, true).unwrap();
+    assert_ne!(second.id, first.id);
+    assert_eq!(second.stem, first.id);
+    assert_eq!(second.expires_at, first.expires_at);
+    assert_eq!(active().unwrap().unwrap().body.prev, first.id);
+    assert_eq!(set("6", &[seller], None, true).unwrap_err(), NEEDS_UNLOCK);
+    assert_eq!(set("4", &[], None, true).unwrap_err(), NEEDS_UNLOCK);
+
+    // 파일을 되감거나 지우면 닫힌 쪽(Err)이다.
+    let v2 = fs::read(&store).unwrap();
+    fs::write(&store, &v1).unwrap();
+    assert!(active().is_err());
+    assert!(get_agents()[2].mandate_error.is_some());
+    fs::remove_file(&store).unwrap();
+    assert!(active().is_err());
+    fs::write(&store, &v2).unwrap();
+    assert_eq!(active().unwrap().unwrap().id, second.id);
+
+    assert_eq!(end_mandate("codex".into(), None).unwrap_err(), NEEDS_UNLOCK);
+    end_mandate("codex".into(), Some("pw".into())).unwrap();
+    assert_eq!(active().unwrap(), None);
+    assert!(get_agents()[2].mandate.is_none());
+    let third = set("2", &[], Some("pw"), false).unwrap();
+    assert_eq!(third.stem, third.id);
+    assert_eq!(active().unwrap().unwrap().stem, third.id);
+
+    // 키를 바꾸면 위임장은 «없음»이 아니라 stale로 남는다.
+    fs::remove_file(dir.0.join("agents/codex.key")).unwrap();
+    ensure_key("codex", Some("pw".into())).unwrap();
+    assert!(active().unwrap().unwrap().stale);
+    let renewed = set("2", &[], Some("pw"), false).unwrap();
+    assert!(!renewed.stale);
+
+    // 회수 뒤 다시 등록하면 봉인 머리가 없어 다시 정할 때까지 막는다.
+    revoke_agent_key("codex".into(), Some("pw".into())).unwrap();
+    assert_eq!(active().unwrap(), None);
+    ensure_key("codex", Some("pw".into())).unwrap();
+    assert!(active().is_err());
+    let fresh = set("1", &[], Some("pw"), false).unwrap();
+    assert_eq!(fresh.stem, fresh.id);
+    assert_eq!(active().unwrap().unwrap().body.prev, "");
+}
+
+fn body(budget: &str, daily: &str, sellers: &[&str], expires_at: u64) -> MandateBody {
+    MandateBody {
+        v: 1,
+        kind: "kura.mandate".into(),
+        id: "m-1-00000000".into(),
+        chain_id: 84532,
+        owner: OWNER.into(),
+        agent: "codex".into(),
+        agent_address: OWNER.into(),
+        budget: budget.into(),
+        daily: daily.into(),
+        sellers: sellers.iter().map(|s| s.to_string()).collect(),
+        expires_at,
+        issued_at: 1,
+        prev: String::new(),
+        revoked: false,
+    }
+}
+
+#[test]
+fn widening_rules() {
+    let a = "https://a.example";
+    let b = "https://b.example";
+    let old = body("100", "10", &[a, b], 50);
+    assert!(widens(None, &old));
+    assert!(!widens(Some(&old), &old));
+    assert!(!widens(Some(&old), &body("90", "5", &[a], 40)));
+    assert!(widens(Some(&old), &body("101", "10", &[a, b], 50)));
+    assert!(widens(Some(&old), &body("100", "11", &[a, b], 50)));
+    assert!(widens(Some(&old), &body("100", "0", &[a, b], 50)));
+    assert!(widens(Some(&old), &body("100", "10", &[a, b], 51)));
+    assert!(widens(Some(&old), &body("100", "10", &[a, b], 0)));
+    assert!(widens(Some(&old), &body("100", "10", &[], 50)));
+    assert!(widens(
+        Some(&old),
+        &body("100", "10", &[a, "https://c.example"], 50)
+    ));
+    let mut end = old.clone();
+    end.revoked = true;
+    assert!(widens(Some(&old), &end));
+    // 제한 없음에서 제한을 두는 건 좁히기다.
+    let open = body("100", "0", &[], 0);
+    assert!(!widens(Some(&open), &body("100", "5", &[a], 9)));
+}
+
+#[test]
+fn usdc_units_display() {
+    assert_eq!(usdc_display("0"), "0");
+    assert_eq!(usdc_display("1"), "0.000001");
+    assert_eq!(usdc_display("1500000"), "1.5");
+    assert_eq!(usdc_display("12000000"), "12");
+}
+
+#[test]
+fn new_wallet_does_not_inherit_the_previous_registry() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("agents-reimport");
+    wallet::fixture_wallet();
+    let address = ensure_key("codex", Some("pw".into())).unwrap();
+    fs::remove_file(dir.0.join("wallet.enc")).unwrap();
+    wallet::fixture_wallet();
+    assert!(!dir.0.join("agents.json").exists());
+    assert!(seal_json()["snapshot"].get("agents").is_none());
+    assert!(registered_address("codex").is_none());
+    // 남은 키 파일은 다시 연결할 때 같은 주소로 재등록한다.
+    assert_eq!(ensure_key("codex", Some("pw".into())).unwrap(), address);
+    assert_eq!(registered_address("codex").as_deref(), Some(address.as_str()));
+}

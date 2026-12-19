@@ -88,6 +88,33 @@ pub(crate) fn verification_required() -> bool {
         })
 }
 
+/// 서명과 디스크가 일치하는 봉인의 등록부. 검증하지 못하면 등록 에이전트로 인정하지 않는다.
+pub(crate) struct SealedAgents {
+    pub owner: WalletOwner,
+    pub chain_id: u64,
+    pub agents: super::Registry,
+}
+
+pub(crate) fn sealed_agents() -> Result<SealedAgents, String> {
+    let _guard = storage::guard();
+    let view = Review::read().map_err(|_| BLOCKED)?;
+    if !matches!(view.check.state, SealState::Ok | SealState::Unverified)
+        || crate::finance::FINANCE_GATE.seal_blocked()
+    {
+        return Err(BLOCKED.into());
+    }
+    let record = view.record.ok_or(BLOCKED)?;
+    let current = view.current.ok_or(BLOCKED)?;
+    if current.snapshot != record.snapshot {
+        return Err(BLOCKED.into());
+    }
+    Ok(SealedAgents {
+        owner: view.owner,
+        chain_id: record.snapshot.settings.chain_id,
+        agents: record.snapshot.agents.unwrap_or_default(),
+    })
+}
+
 pub(crate) fn session_settings() -> Result<crate::settings::Settings, String> {
     let _guard = storage::guard();
     read_checked(true)

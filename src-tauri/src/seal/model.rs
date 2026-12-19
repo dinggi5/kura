@@ -2,7 +2,7 @@ use super::{invalid, CHAINS};
 use crate::{
     chain::chain_by_id,
     limits::{parse_limit_eth, parse_limit_usdc, parse_usdc_nonneg},
-    policy::{normalize_evm_address, WalletOwner},
+    policy::{agents_hash_preimage, normalize_evm_address, WalletOwner},
     settings::{ChainLimits, Settings},
 };
 use alloy::primitives::{hex, keccak256, FixedBytes, B256};
@@ -90,6 +90,9 @@ impl<T> Chains<T> {
 pub(super) struct SealSnapshot {
     pub settings: SealedSettings,
     pub trusted: Chains<Vec<String>>,
+    /// `agents.json`이 없으면 None이라 기존 봉인의 직렬화와 해시가 그대로 유지된다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<super::registry::Registry>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -263,6 +266,9 @@ impl SealSnapshot {
                 return Err(invalid());
             }
         }
+        if let Some(agents) = &self.agents {
+            super::registry::validate(agents)?;
+        }
         Ok(())
     }
 
@@ -285,6 +291,7 @@ impl SealSnapshot {
             (CHAINS[0], &self.trusted.main),
             (CHAINS[1], &self.trusted.test),
         ]);
-        (settings_hash, trusted_hash, keccak256(b""))
+        let agents_hash = keccak256(agents_hash_preimage(self.agents.as_ref()));
+        (settings_hash, trusted_hash, agents_hash)
     }
 }

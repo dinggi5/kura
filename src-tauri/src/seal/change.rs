@@ -3,6 +3,7 @@ use super::{
     invalid,
     model::{addresses, SealSnapshot, SealV1, SealedSettings},
     recovery,
+    registry::{self, Registry},
     snapshot::Disk,
     storage, NEEDS_UNLOCK, STALE,
 };
@@ -20,6 +21,8 @@ pub(crate) struct SealChange {
     wallet_id: [u8; 16],
     fingerprint: [u8; 32],
     session_epoch: Option<u64>,
+    /// 위임장 발급·확대처럼 등록부 변경이 결제 범위를 넓히는지(호출자가 본문을 비교해 정한다).
+    agents_relax: bool,
 }
 
 // 변경 후보는 검증한 원본에서만 만든다. 이 안에서 설정·신뢰 잠금을 새로 획득한다.
@@ -42,6 +45,7 @@ impl SealChange {
             wallet_id: record.wallet_id.0,
             fingerprint: view.wallet.fingerprint(),
             session_epoch: None,
+            agents_relax: false,
         })
     }
 
@@ -56,7 +60,8 @@ impl SealChange {
         // 봉인에는 소수점과 선행 0이 없는 최소 단위 정수만 들어간다.
         let raised = |a: &str, b: &str| (a.len(), a) < (b.len(), b);
         let extended = |a: &str, b: &str| a != "0" && (b == "0" || raised(a, b));
-        old.chain_id != new.chain_id
+        (self.agents_relax && self.before.agents != self.candidate.agents)
+            || old.chain_id != new.chain_id
             || old.rpc_hash != new.rpc_hash
             || (old.auto_trusted_only && !new.auto_trusted_only)
             || (old.lock_on_blur && !new.lock_on_blur)
@@ -129,6 +134,25 @@ impl SealChange {
         Ok(())
     }
 
+    pub(crate) fn owner(&self) -> &WalletOwner {
+        &self.owner
+    }
+
+    /// 검증된 봉인의 등록부(없으면 None).
+    pub(crate) fn agents_source(&self) -> Option<&Registry> {
+        self.before.agents.as_ref()
+    }
+
+    /// 등록부 후보. `relaxes`가 한 번이라도 참이면 이 변경은 비밀번호로만 서명한다.
+    pub(crate) fn agents(&mut self, agents: Option<Registry>, relaxes: bool) -> Result<(), String> {
+        if let Some(agents) = &agents {
+            registry::validate(agents)?;
+        }
+        self.candidate.agents = agents;
+        self.agents_relax |= relaxes;
+        Ok(())
+    }
+
     /// save는 검토한 후보만 기록한다. 서명·디스크 검증이 끝나기 전에 성공을 반환하지 않는다.
     pub(crate) fn commit<T>(
         self,
@@ -168,6 +192,9 @@ impl SealChange {
         };
         let result = (|| {
             let value = save()?;
+            if self.candidate.agents != self.before.agents {
+                registry::write(self.candidate.agents.as_ref())?;
+            }
             let disk = Disk::read()?;
             if view.disk.seal.bytes()? != disk.seal.bytes()? {
                 return Err(STALE.into());

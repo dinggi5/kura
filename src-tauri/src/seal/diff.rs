@@ -88,10 +88,9 @@ pub(crate) fn accounts_seal_verified(wallet: &EncryptedWallet) -> bool {
         return false;
     };
     let files = disk.files();
-    if disk.agents
-        || files
-            .iter()
-            .any(|f| matches!(f, FileData::Unreadable | FileData::Oversize(_)))
+    if files
+        .iter()
+        .any(|f| matches!(f, FileData::Unreadable | FileData::Oversize(_)))
     {
         return false;
     }
@@ -171,9 +170,8 @@ impl Review {
         let snapshot = current.as_ref().map(|c| &c.snapshot);
         let baseline = record.as_ref().map(|r| &r.snapshot);
         let files = disk.files();
-        let state = if disk.agents {
-            SealState::Invalid
-        } else if files.iter().any(|f| matches!(f, FileData::Unreadable)) {
+        // 등록부는 없어도 되는 파일이라 손상만 아래의 current 해석 실패(Invalid)로 드러난다.
+        let state = if files.iter().any(|f| matches!(f, FileData::Unreadable)) {
             SealState::Unreadable
         } else if rollback {
             SealState::Rollback
@@ -212,7 +210,7 @@ impl Review {
             &record,
             snapshot,
             files.map(FileData::evidence),
-            disk.agents,
+            disk.agents.evidence(),
             reset_chain,
         ));
         let check = SealCheck {
@@ -221,9 +219,8 @@ impl Review {
             owner: Some(owner.clone()),
             digest: Some(digest.to_string()),
             items: items(baseline, snapshot),
-            can_reset: !disk.agents && !matches!(state, SealState::Unreadable),
+            can_reset: !matches!(state, SealState::Unreadable),
             can_restore: record.is_some()
-                && !disk.agents
                 && disk.can_write_trusted()
                 && !matches!(state, SealState::Unreadable),
             can_accept: current.is_some() && !matches!(state, SealState::Unreadable),
@@ -304,5 +301,41 @@ fn items(before: Option<&SealSnapshot>, after: Option<&SealSnapshot>) -> Vec<Sea
             push("trusted", Some(id), None, Some(addr.clone()));
         }
     }
+    agent_items(
+        before.and_then(|s| s.agents.as_ref()),
+        after.and_then(|s| s.agents.as_ref()),
+        before.is_some() && after.is_some(),
+        &mut push,
+    );
     out
+}
+
+type Push<'a> = dyn FnMut(&str, Option<u64>, Option<String>, Option<String>) + 'a;
+
+fn agent_items(
+    before: Option<&super::registry::Registry>,
+    after: Option<&super::registry::Registry>,
+    both: bool,
+    push: &mut Push<'_>,
+) {
+    if both && before.is_some() != after.is_some() {
+        let on = |r: Option<&super::registry::Registry>| r.map(|_| "true".to_owned());
+        push("agents", None, on(before), on(after));
+    }
+    let empty = Default::default();
+    let (old, new) = (before.unwrap_or(&empty), after.unwrap_or(&empty));
+    let ids: std::collections::BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+    for id in ids {
+        let (a, b) = (old.get(id), new.get(id));
+        let address =
+            |x: Option<&crate::policy::RegisteredAgent>| x.map(|x| format!("{id} {}", x.address));
+        push("agent", None, address(a), address(b));
+        for chain in CHAINS {
+            let head = |x: Option<&crate::policy::RegisteredAgent>| {
+                let head = x?.mandate_heads.get(&chain)?;
+                Some(format!("{id} {}", &head[..head.len().min(12)]))
+            };
+            push("mandate", Some(chain), head(a), head(b));
+        }
+    }
 }
