@@ -128,6 +128,7 @@ pub(crate) fn fetch_succeeded(out: &X402Outcome) -> bool {
     matches!(
         out,
         X402Outcome::NotPaid { .. }
+            | X402Outcome::Cached { .. }
             | X402Outcome::Paid {
                 http_status: 200..=299,
                 evidence: SettlementEvidence::Verified { .. }
@@ -173,7 +174,11 @@ pub(crate) async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String
             )
         );
     }
-    let res = flow::run_x402(url, &request, memo, agent_id).await?;
+    let opts = flow::X402Options {
+        project: cli.opts.get("project").cloned().unwrap_or_default(),
+        fresh: cli.flags.contains("fresh"),
+    };
+    let res = flow::run_x402_with(url, &request, memo, agent_id, &opts).await?;
     let (agent, agent_note, out) = (res.agent, res.agent_note, res.outcome);
     if cli.json {
         print_json(&x402_json(&out, agent.as_ref(), &agent_note))?;

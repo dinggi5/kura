@@ -1,7 +1,7 @@
 // Kura CLI 도움말 문자열과 명령줄 인자·옵션 파서.
 // 미정의 옵션과 값 누락을 즉시 거부하고 `--agent` 숫자 옵션을 검증한다.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kura_mcp::{tf, ts};
 
@@ -23,6 +23,8 @@ Kura — AI 에이전트 전용 로컬 지갑 CLI
        --data '{\"q\":\"…\"}'      보낼 JSON 객체 (결제 재요청에도 같은 값이 실려요)
        --memo \"사유\"            승인 팝업에 보일 결제 사유
        --agent N               판매자 ERC-8004 번호 (등록 지갑·도메인과 대조)
+       --project 이름           여러 결제를 한 작업으로 묶는 프로젝트 이름
+       --fresh                 저장된 응답이 있어도 새로 사요
 
 전역 옵션:
   --json        기계가 읽는 JSON 으로 출력 (스크립트용)
@@ -49,6 +51,8 @@ Usage:
        --data '{\"q\":\"…\"}'         JSON object to send (the paid retry sends the same)
        --memo \"reason\"            what the payment is for, shown in the approval window
        --agent N                  seller's ERC-8004 number (compared with the registered wallet/domain)
+       --project name             project name that groups several payments into one task
+       --fresh                    buy again even if a saved response is still fresh
 
 Global options:
   --json        machine-readable JSON output (for scripts)
@@ -70,10 +74,16 @@ pub(crate) struct Cli {
     pub(crate) json: bool,
     pub(crate) positionals: Vec<String>,
     pub(crate) opts: HashMap<String, String>,
+    /// 값 없이 켜는 옵션(`--fresh`).
+    pub(crate) flags: HashSet<String>,
 }
 
 /// 값을 받는 옵션 목록(`--key value` 또는 `--key=value`).
-const VALUE_OPTS: [&str; 6] = ["token", "memo", "limit", "agent", "method", "data"];
+const VALUE_OPTS: [&str; 7] = [
+    "token", "memo", "limit", "agent", "method", "data", "project",
+];
+/// 값 없이 켜는 옵션 목록.
+const FLAG_OPTS: [&str; 1] = ["fresh"];
 
 pub(crate) enum Parsed {
     Run(Cli),
@@ -88,6 +98,7 @@ pub(crate) fn parse(args: &[String]) -> Parsed {
         json: false,
         positionals: Vec::new(),
         opts: HashMap::new(),
+        flags: HashSet::new(),
     };
     let mut i = 0;
     while i < args.len() {
@@ -98,7 +109,9 @@ pub(crate) fn parse(args: &[String]) -> Parsed {
             "--json" => cli.json = true,
             _ if a.starts_with("--") => {
                 let body = &a[2..];
-                if let Some((k, v)) = body.split_once('=') {
+                if FLAG_OPTS.contains(&body) {
+                    cli.flags.insert(body.to_string());
+                } else if let Some((k, v)) = body.split_once('=') {
                     if !VALUE_OPTS.contains(&k) {
                         return Parsed::Error(tf!(
                             "알 수 없는 옵션: --{k}",

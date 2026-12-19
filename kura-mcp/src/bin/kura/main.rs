@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use kura_mcp::chain::active_chain;
 use kura_mcp::{tf, ts};
 
+mod cached;
 mod cli;
 mod format;
 mod pay;

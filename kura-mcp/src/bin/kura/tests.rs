@@ -471,3 +471,95 @@ fn pending_exit_code_follows_http_and_stderr_tracks_the_transaction() {
         }
     }
 }
+
+fn cached(text: &str) -> X402Outcome {
+    X402Outcome::Cached {
+        saved: "0.25".into(),
+        pay_to: "0x209693bc6afc0c5328ba36faf03c514ef312287c".into(),
+        resource: "https://seller.example/tide".into(),
+        http_status: 200,
+        cached_at: 1_000,
+        expires_at: 4_600,
+        body: FetchedBody {
+            text: text.into(),
+            content_type: "application/json".into(),
+            bytes: text.len(),
+            ..FetchedBody::default()
+        },
+    }
+}
+
+#[test]
+fn parse_fresh_flag_and_project_value() {
+    let a: Vec<String> = [
+        "fetch",
+        "https://x.example",
+        "--fresh",
+        "--project",
+        "port report",
+    ]
+    .map(String::from)
+    .into();
+    match parse(&a) {
+        Parsed::Run(c) => {
+            assert!(c.flags.contains("fresh"));
+            assert_eq!(
+                c.opts.get("project").map(String::as_str),
+                Some("port report")
+            );
+            assert_eq!(c.positionals, ["fetch", "https://x.example"]);
+        }
+        _ => panic!("parse failed"),
+    }
+    assert!(matches!(
+        parse(&["fetch".into(), "--fresh=1".into()]),
+        Parsed::Error(_)
+    ));
+    assert!(matches!(
+        parse(&["fetch".into(), "--project".into()]),
+        Parsed::Error(_)
+    ));
+}
+
+#[test]
+fn cached_result_is_success_without_payment() {
+    let out = cached("{\"tide\":1}");
+    assert!(fetch_succeeded(&out));
+    let json = x402_outcome_json(&out);
+    assert_eq!(json["status"], "cached");
+    assert_eq!(json["cached"], true);
+    assert_eq!(json["paid"], false);
+    assert_eq!(json["payment"], "none");
+    assert_eq!(json["saved"], "0.25");
+    assert_eq!(json["asset"], "USDC");
+    assert_eq!(json["cached_at"], 1_000);
+    assert_eq!(json["expires_at"], 4_600);
+    assert_eq!(json["body"], "{\"tide\":1}");
+    assert_eq!(json["content_type"], "application/json");
+}
+
+#[test]
+fn cached_lines_show_savings_and_how_to_refresh() {
+    use crate::cached::{cached_lines, CachedView};
+    let X402Outcome::Cached { body, .. } = cached("{}") else {
+        unreachable!()
+    };
+    let view = CachedView {
+        saved: "0.25",
+        pay_to: "0x209693bc6afc0c5328ba36faf03c514ef312287c",
+        resource: "https://seller.example/tide",
+        cached_at: 1_000,
+        expires_at: 4_600,
+        body: &body,
+    };
+    let en = cached_lines(&view, 1_000, Lang::En);
+    assert!(en.iter().all(|(s, _)| *s == OutputStream::Stdout));
+    assert!(en[0].1.contains("saved 0.25 USDC"));
+    assert!(en[1].1.contains("--fresh") && en[1].1.contains("1h"));
+    assert_eq!(en[2].1, "\n{}");
+    let ko = cached_lines(&view, 4_590, Lang::Ko);
+    assert!(ko[0].1.contains("0.25 USDC 아낌"));
+    assert!(ko[1].1.contains("1분 안"));
+    let shown = format_x402_outcome(&cached("{}"), Lang::En);
+    assert_eq!(shown.len(), 3);
+}

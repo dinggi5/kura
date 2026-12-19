@@ -9,6 +9,7 @@ use crate::x402::{self, SettlementEvidence};
 use super::deliver::{deliver, payment_url_ok, seller_settlement_link, Delivery};
 use super::*;
 
+mod cache;
 mod contract;
 #[cfg(unix)]
 mod resilience;

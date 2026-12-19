@@ -3,7 +3,7 @@
 use crate::chain::active_chain;
 use crate::erc8004;
 use crate::fetch::{self, FetchRequest};
-use crate::{payment, tf, ts, x402};
+use crate::{cache, payment, tf, ts, x402};
 
 use super::app_unavailable;
 use super::deliver::{deliver_pinned, payment_url_ok, Delivery, MAX_BODY_BYTES};
@@ -28,7 +28,25 @@ pub async fn run_x402_with(
     agent_id: Option<u64>,
     opts: &super::X402Options,
 ) -> Result<X402Result, String> {
+    if !opts.project.is_empty() && !kura_shared::project_ok(&opts.project) {
+        return Err(ts!(
+            "프로젝트 이름은 앞뒤 공백·제어 문자 없이 64자 이내여야 해요. 아무것도 결제하지 않았어요.",
+            "A project name must be 1–64 characters with no surrounding spaces or control characters. Nothing was paid."
+        )
+        .into());
+    }
     let owner = crate::taint::current_owner();
+    // 판매자가 허락한 기간 안의 같은 칸 응답은 판매자에게 묻지 않고 돌려준다.
+    let scope = cache::Scope::current(url, request);
+    if let (Some(scope), false) = (&scope, opts.fresh) {
+        if let Some(outcome) = cache::serve(scope, owner.as_deref(), &opts.project)? {
+            return Ok(X402Result {
+                outcome,
+                agent: None,
+                agent_note: String::new(),
+            });
+        }
+    }
     let super::probe::ProbeResult {
         response: resp,
         hops,
@@ -98,6 +116,9 @@ pub async fn run_x402_with(
             (!d.is_empty()).then_some(d)
         })
         .unwrap_or_default();
+
+    // 같은 판매자에게 짧은 시간에 되풀이 결제하는 고리는 승인 창 전에 끊는다.
+    cache::seller_check(picked.chain_id, &final_url)?;
 
     // 3) 에이전트 RPC 조회 전에 앱 생존·single-flight를 먼저 확인한다.
     if !payment::ensure_app_alive().await {
@@ -208,6 +229,8 @@ pub async fn run_x402_with(
     } else {
         None
     };
+    let root_owner = claimed.root_owner.clone();
+    let nonce = payment.authorization.nonce.clone();
     let outcome = deliver_pinned(
         Delivery {
             sub,
@@ -229,6 +252,21 @@ pub async fn run_x402_with(
         pin,
     )
     .await?;
+    let response = cache::take_paid_response(&nonce);
+    if let Some(scope) = &scope {
+        cache::keep_paid(
+            &cache::PaidFacts {
+                scope,
+                final_url: &final_url,
+                redirected: hops.len() != 1,
+                chain_id: picked.chain_id,
+                from: &claimed.from,
+                root_owner: root_owner.as_deref(),
+                response,
+            },
+            &outcome,
+        );
+    }
     Ok(X402Result {
         outcome,
         agent,
