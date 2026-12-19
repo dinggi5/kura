@@ -13,7 +13,7 @@ mod transfer;
 mod x402;
 
 pub use outcome::{X402Outcome, X402Result, PAYMENT_CONFIRMED, PAYMENT_NONE, PAYMENT_UNKNOWN};
-pub use transfer::{run_payment, PayOutcome};
+pub use transfer::{run_payment, run_payment_with, PayOutcome};
 pub use x402::{run_x402, run_x402_with};
 
 /// `x402_fetch` 부가 선택지.

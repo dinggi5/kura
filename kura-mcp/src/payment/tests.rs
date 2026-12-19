@@ -855,7 +855,7 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
         json!({"ts": now_secs(), "capabilities": [crate::policy::CAPABILITY_TAINT_V1]}).to_string(),
     )
     .unwrap();
-    let claimed = write_x402_request_with_owner("payee", "1", "", "", None, chain, &[]).unwrap();
+    let claimed = request::write_x402_request_with_owner("payee", "1", "", "", None, chain, &[]).unwrap();
     let req: PaymentRequest =
         serde_json::from_slice(&fs::read(request_path().unwrap()).unwrap()).unwrap();
     assert_eq!(req.id, claimed.id);
