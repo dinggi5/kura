@@ -2,6 +2,7 @@ use super::{
     diff::{Review, SealCheck, SealState},
     gate, invalid,
     model::{Chains, SealSnapshot, SealV1, SealedSettings},
+    registry::{self, Registry},
     snapshot::{write_settings, Disk},
     storage, STALE,
 };
@@ -27,8 +28,12 @@ pub(crate) fn bootstrap(w: &EncryptedWallet, phrase: &str) -> Result<(), String>
     let id = w.protection()?.id()?;
     let result = (|| {
         let before = Disk::read()?;
-        if before.agents || wallet::read_encrypted()?.fingerprint() != w.fingerprint() {
+        if wallet::read_encrypted()?.fingerprint() != w.fingerprint() {
             return Err(invalid());
+        }
+        // 이전 지갑의 등록부는 새 기준으로 옮기지 않는다. 키 파일은 남겨 다시 연결할 때 재등록한다.
+        if !matches!(before.agents, storage::FileData::Missing) {
+            registry::write(None)?;
         }
         // 바인딩이 미러 불일치를 덮어쓰기 전에 원본을 검증한다.
         let expected = super::snapshot::initial_settings(&before.settings, &owner)?;
@@ -41,13 +46,14 @@ pub(crate) fn bootstrap(w: &EncryptedWallet, phrase: &str) -> Result<(), String>
         let snapshot = SealSnapshot {
             settings: expected,
             trusted: Chains::default(),
+            agents: None,
         };
         let record = SealV1::sign(snapshot, id, 1, &root)?;
         write_settings(&s)?;
         // 같은 시드의 이전 신뢰 목록은 검토용으로만 남긴다. 새 기준에는 포함하지 않는다.
         let prior = disk.current(&owner, true)?.snapshot;
         disk.write_trusted(&owner, &prior.trusted)?;
-        if prior.trusted != record.snapshot.trusted {
+        if prior.trusted != record.snapshot.trusted || prior.agents.is_some() {
             persist(w, &record, &prior)?;
             storage::block(&owner, id, SealState::Changed);
             return Ok(());
@@ -85,6 +91,7 @@ pub(crate) fn upgrade_legacy(
         || view.disk.has_unassigned_trust()
         || !snapshot.trusted.main.is_empty()
         || !snapshot.trusted.test.is_empty()
+        || snapshot.agents.is_some()
         || !matches!(view.disk.seal, storage::FileData::Missing);
     let result = (|| {
         if Disk::read()?.files().map(storage::FileData::evidence)
@@ -144,8 +151,10 @@ pub(super) fn finish(
     Ok(check)
 }
 
-fn plan(review: &Review, action: Action) -> Result<(Settings, Chains<Vec<String>>), String> {
-    if review.disk.agents || (action != Action::Reset && !review.disk.can_write_trusted()) {
+type Plan = (Settings, Chains<Vec<String>>, Option<Registry>);
+
+fn plan(review: &Review, action: Action) -> Result<Plan, String> {
+    if action != Action::Reset && !review.disk.can_write_trusted() {
         return Err(invalid());
     }
     let legacy = review.check.state == SealState::Uninitialized;
@@ -164,7 +173,12 @@ fn plan(review: &Review, action: Action) -> Result<(Settings, Chains<Vec<String>
                 return Err(invalid());
             }
             let current = review.current.as_ref().ok_or_else(invalid)?;
-            Ok((current.settings.clone(), current.snapshot.trusted.clone()))
+            let s = &current.snapshot;
+            Ok((
+                current.settings.clone(),
+                s.trusted.clone(),
+                s.agents.clone(),
+            ))
         }
         Action::Restore => {
             if !review.check.can_restore {
@@ -172,7 +186,11 @@ fn plan(review: &Review, action: Action) -> Result<(Settings, Chains<Vec<String>
             }
             let snapshot = &review.record.as_ref().ok_or_else(invalid)?.snapshot;
             // RPC는 해시만 보관한다. 이전 URL이 없으면 공식 RPC로 복귀하고 새로 서명한다.
-            Ok((snapshot.settings.restore(raw())?, snapshot.trusted.clone()))
+            Ok((
+                snapshot.settings.restore(raw())?,
+                snapshot.trusted.clone(),
+                snapshot.agents.clone(),
+            ))
         }
         Action::Reset => {
             if !review.check.can_reset {
@@ -188,7 +206,8 @@ fn plan(review: &Review, action: Action) -> Result<(Settings, Chains<Vec<String>
                 auto_check_update: old.auto_check_update,
                 ..Settings::default()
             };
-            Ok((s.hydrated(), Chains::default()))
+            // 등록부를 비우고 키도 지워 이전 등록이 새 기준에 남지 않게 한다.
+            Ok((s.hydrated(), Chains::default(), None))
         }
     }
 }
@@ -199,10 +218,11 @@ fn next_record(
     id: [u8; 16],
     root: &PrivateKeySigner,
 ) -> Result<(Settings, SealV1), String> {
-    let (settings, trusted) = plan(view, action)?;
+    let (settings, trusted, agents) = plan(view, action)?;
     let snapshot = SealSnapshot {
         settings: SealedSettings::parse(&settings, &view.owner)?,
         trusted,
+        agents,
     };
     let seq = match &view.record {
         Some(r) => r.seq.checked_add(1).ok_or_else(invalid)?,
@@ -249,11 +269,13 @@ pub(super) fn run(action: Action, password: &str, expected: &str) -> Result<Seal
         write_settings(&settings)?;
         if action == Action::Reset {
             latest.disk.reset_trusted(&reviewed.owner)?;
+            registry::discard_keys();
         } else {
             latest
                 .disk
                 .write_trusted(&reviewed.owner, &record.snapshot.trusted)?;
         }
+        registry::write(record.snapshot.agents.as_ref())?;
         finish(&target, &record, true)
     })();
     if result.is_err() {

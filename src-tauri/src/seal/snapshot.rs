@@ -20,7 +20,7 @@ pub(super) struct Disk {
     pub seal: FileData,
     pub settings: FileData,
     pub trusted: [FileData; 2],
-    pub agents: bool,
+    pub agents: FileData,
 }
 
 pub(super) struct Current {
@@ -35,8 +35,6 @@ fn trusted_path(id: u64) -> Result<PathBuf, String> {
 impl Disk {
     pub fn read() -> Result<Self, String> {
         let dir = jigap_dir()?;
-        let agents = !matches!(std::fs::symlink_metadata(dir.join("agents.json")),
-            Err(e) if e.kind()==std::io::ErrorKind::NotFound);
         Ok(Self {
             seal: read(&dir.join("seal.json"), MAX_SEAL_BYTES),
             settings: read(&dir.join("settings.json"), MAX_POLICY),
@@ -44,7 +42,7 @@ impl Disk {
                 read(&trusted_path(CHAINS[0])?, MAX_POLICY),
                 read(&trusted_path(CHAINS[1])?, MAX_POLICY),
             ],
-            agents,
+            agents: super::registry::read_file()?,
         })
     }
 
@@ -58,9 +56,6 @@ impl Disk {
     }
 
     pub fn current(&self, owner: &WalletOwner, legacy: bool) -> Result<Current, String> {
-        if self.agents {
-            return Err(invalid());
-        }
         let settings = if legacy && matches!(self.settings, FileData::Missing) {
             let mut settings = crate::settings::Settings::conservative().hydrated();
             settings.wallet_owner = Some(owner.to_string());
@@ -84,6 +79,7 @@ impl Disk {
                 main: list(&self.trusted[0])?,
                 test: list(&self.trusted[1])?,
             },
+            agents: super::registry::parse(&self.agents)?,
         };
         Ok(Current { snapshot, settings })
     }
