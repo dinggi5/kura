@@ -1,0 +1,158 @@
+// 승인 창·AI 연결 화면용 에이전트 판정·AI 예산 사용액 조회.
+#![allow(dead_code)] // 커맨드 등록 전 호출자가 없다.
+
+use super::agent_gate::AgentContext;
+use super::PaymentRequest;
+use crate::agent_spend::{self, decimal, usdc_text, Clock, OwnerAgentSpend};
+use crate::agents::{ActiveMandate, Verdict};
+use crate::project::{self, project_key};
+use alloy::primitives::U256;
+use serde::Serialize;
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RequestAgentView {
+    /// "keyless" | "registered" | "unregistered" | "bad".
+    pub(crate) verdict: String,
+    pub(crate) agent: String,
+    pub(crate) project: String,
+    /// 이 요청이 속한 프로젝트 예산이 열려 있는지.
+    pub(crate) project_open: bool,
+    /// 열린 프로젝트의 남은 예산(USDC).
+    pub(crate) project_left: Option<String>,
+    /// 위임장의 남은 금액(총액·오늘 중 작은 쪽, USDC).
+    pub(crate) mandate_left: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AgentUsage {
+    pub(crate) agent: String,
+    pub(crate) mandate_id: String,
+    pub(crate) used: String,
+    pub(crate) used_today: String,
+}
+
+/// 위임장의 남은 금액(총액 잔액과 오늘 잔액 중 작은 쪽, 최소 단위).
+pub(crate) fn mandate_left(
+    m: &ActiveMandate,
+    o: &OwnerAgentSpend,
+    today: u64,
+) -> Result<U256, String> {
+    if m.stale {
+        return Ok(U256::ZERO);
+    }
+    let (used, used_today) = o
+        .mandates
+        .get(&m.stem)
+        .map_or(Ok((U256::ZERO, U256::ZERO)), |u| u.used(today))?;
+    let left = decimal(&m.body.budget)?.saturating_sub(used);
+    let daily = decimal(&m.body.daily)?;
+    Ok(if daily.is_zero() {
+        left
+    } else {
+        left.min(daily.saturating_sub(used_today))
+    })
+}
+
+/// 순수 조립(테스트용 주입 가능).
+pub(crate) fn request_view(
+    req: &PaymentRequest,
+    verdict: &Verdict,
+    mandate: Option<&ActiveMandate>,
+    o: &OwnerAgentSpend,
+    env: (Clock, u64, &str, u8),
+) -> RequestAgentView {
+    let (clock, idle, session, decimals) = env;
+    let (name, agent, address) = match verdict {
+        Verdict::Keyless => ("keyless", String::new(), String::new()),
+        Verdict::BadSig => ("bad", String::new(), String::new()),
+        Verdict::Unregistered { id } => ("unregistered", id.clone(), String::new()),
+        Verdict::Registered { id, address } => ("registered", id.clone(), address.clone()),
+    };
+    let open = (!address.is_empty() && crate::policy::project_ok(&req.project))
+        .then(|| {
+            o.projects
+                .get(&project_key(&agent, &req.from, &req.project))
+        })
+        .flatten()
+        .filter(|p| {
+            project::is_open(p, clock.now, idle, session)
+                && p.agent_address.eq_ignore_ascii_case(&address)
+        });
+    RequestAgentView {
+        verdict: name.into(),
+        agent,
+        project: req.project.clone(),
+        project_open: open.is_some(),
+        project_left: open
+            .and_then(|p| p.remaining().ok())
+            .map(|v| usdc_text(v, decimals)),
+        mandate_left: mandate
+            .and_then(|m| mandate_left(m, o, clock.today).ok())
+            .map(|v| usdc_text(v, decimals)),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn get_request_agent(id: String) -> Result<RequestAgentView, String> {
+    let req = super::pending_for_approval(&id)?;
+    let ctx = super::agent_gate::context(&req).map_err(|e| e.message());
+    let (verdict, mandate, owner, chain_id) = match ctx {
+        Ok(AgentContext {
+            verdict,
+            mandate,
+            owner,
+            chain_id,
+            ..
+        }) => (verdict, mandate, owner, chain_id),
+        // 판매자 빈도·서명 불일치 등은 판정만 보여 준다.
+        Err(_) => {
+            let verdict = crate::agents::verdict(&req);
+            let owner = crate::wallet::identity::current_root_owner()?;
+            (verdict, None, owner, crate::chain::active_chain().chain_id)
+        }
+    };
+    let o = agent_spend::snapshot(&owner, chain_id).unwrap_or_default();
+    // 설정을 확인하지 못하면 빈 세션 표지로 넘겨 프로젝트를 닫힌 것으로 보인다.
+    let (idle, session) = match project::idle_secs() {
+        Ok(idle) => (idle, project::session_tag()),
+        Err(_) => (0, String::new()),
+    };
+    let decimals = crate::chain::active_chain().usdc_decimals;
+    Ok(request_view(
+        &req,
+        &verdict,
+        mandate.as_ref(),
+        &o,
+        (Clock::now(), idle, &session, decimals),
+    ))
+}
+
+/// 위임장이 있는 에이전트별 사용액(표기 순서 Antigravity → Claude Code → Codex).
+#[tauri::command]
+pub(crate) async fn get_agent_usage() -> Result<Vec<AgentUsage>, String> {
+    let owner = crate::wallet::identity::current_root_owner()?;
+    let chain = crate::chain::active_chain();
+    let o = agent_spend::snapshot(&owner, chain.chain_id)?;
+    let today = Clock::now().today;
+    let mut out = Vec::new();
+    for agent in crate::policy::AGENT_IDS {
+        let Some(m) = crate::agents::mandate_for(agent, chain.chain_id, &owner)? else {
+            continue;
+        };
+        let (used, used_today) = o
+            .mandates
+            .get(&m.stem)
+            .map_or(Ok((U256::ZERO, U256::ZERO)), |u| u.used(today))?;
+        out.push(AgentUsage {
+            agent: agent.to_string(),
+            mandate_id: m.id,
+            used: usdc_text(used, chain.usdc_decimals),
+            used_today: usdc_text(used_today, chain.usdc_decimals),
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+#[path = "view_tests.rs"]
+mod tests;
