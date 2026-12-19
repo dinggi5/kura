@@ -48,6 +48,10 @@ async fn auto_work(
     let mode = if project_route(&req, &agent, &report, idle) {
         Mode::Project
     } else {
+        let registered = matches!(agent.verdict, crate::agents::Verdict::Registered { .. });
+        if !registered && crate::agents::fence_active(agent.chain_id, &agent.owner) {
+            return Err(NEEDS_PASSWORD.into());
+        }
         global_route(&req, &report, &policy)?;
         Mode::Auto
     };

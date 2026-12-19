@@ -135,7 +135,8 @@ pub(crate) async fn get_agent_usage() -> Result<Vec<AgentUsage>, String> {
     let today = Clock::now().today;
     let mut out = Vec::new();
     for agent in crate::policy::AGENT_IDS {
-        let Some(m) = crate::agents::mandate_for(agent, chain.chain_id, &owner)? else {
+        // 한 AI의 위임장을 확인하지 못해도 다른 AI의 사용액은 보여 준다.
+        let Ok(Some(m)) = crate::agents::mandate_for(agent, chain.chain_id, &owner) else {
             continue;
         };
         let (used, used_today) = o

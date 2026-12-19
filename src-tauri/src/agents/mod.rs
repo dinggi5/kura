@@ -17,7 +17,7 @@ pub(crate) use mandate::mandate_for;
 use crate::i18n::tf;
 use crate::ipc::PaymentRequest;
 use crate::policy::{
-    agent_id_ok, normalize_evm_address, request_message, MandateBody, RequestFields,
+    agent_id_ok, normalize_evm_address, request_message, MandateBody, RequestFields, WalletOwner,
 };
 use alloy::primitives::{hex, Signature};
 use std::sync::{Mutex, MutexGuard};
@@ -37,6 +37,18 @@ pub(crate) enum Verdict {
         id: String,
         address: String,
     },
+}
+
+/// 이 계정·체인에 살아 있는 AI 예산이 하나라도 있는지. 확인하지 못하면 있다고 본다.
+/// 있으면 키 없는·미등록 요청이 울타리를 피해 자율 결제로 가지 못하게 사람에게 넘긴다.
+pub(crate) fn fence_active(chain_id: u64, owner: &WalletOwner) -> bool {
+    let Ok(sealed) = crate::seal::gate::sealed_agents() else {
+        return true;
+    };
+    sealed
+        .agents
+        .iter()
+        .any(|(id, e)| !matches!(mandate::active_in(e, id, chain_id, owner), Ok(None)))
 }
 
 pub(crate) fn verdict(req: &PaymentRequest) -> Verdict {

@@ -133,7 +133,7 @@ If you add `KURA_AGENT` by hand, create that agent's key on the AI connection sc
 
 #### AI budgets & project budgets
 
-- **AI budget**: Give each agent a total, a daily limit, allowed sellers and a period. Payments outside it are refused without opening the approval window. The budget is signed with account 0's key and tied to the settings seal, so deleting the file or rolling it back to an older version doesn't work.
+- **AI budget**: Give each agent a total, a daily limit, allowed sellers and a period. Payments outside it are refused without opening the approval window. The budget is signed with account 0's key and tied to the settings seal, so deleting the file or rolling it back to an older version doesn't work. While any AI budget is set, payments that arrive without a key never go through autopay; they open the approval window.
 - **Project budget**: When an agent tags payments with the same `project` name and you approve one with «Whole project», later payments in that project — to sellers you've already approved, within what's left — go through on their own while the wallet is unlocked.
 - **Procurement receipts**: Each settled payment gets a receipt with the SHA-256 of the response body, signed by the agent's key and kept in the history.
 

@@ -365,8 +365,18 @@ fn mandate_chain_rollback_revocation_and_stale_keys() {
     let renewed = set("2", &[], Some("pw"), false).unwrap();
     assert!(!renewed.stale);
 
+    // 살아 있는 AI 예산이 있으면 키 없는 요청도 울타리 안에 둔다.
+    assert!(fence_active(chain(), &owner()));
+    assert!(!fence_active(chain() + 1, &owner()));
+
+    // 위임장 머리를 지우는 회수는 열린 세션만으로 하지 못한다.
+    crate::session::unlock_for_test().unwrap();
+    assert_eq!(revoke_agent_key("codex".into(), None).unwrap_err(), NEEDS_UNLOCK);
+    assert!(active().unwrap().is_some());
+
     // 회수 뒤 다시 등록하면 봉인 머리가 없어 다시 정할 때까지 막는다.
     revoke_agent_key("codex".into(), Some("pw".into())).unwrap();
+    assert!(!fence_active(chain(), &owner()));
     assert_eq!(active().unwrap(), None);
     ensure_key("codex", Some("pw".into())).unwrap();
     assert!(active().is_err());
