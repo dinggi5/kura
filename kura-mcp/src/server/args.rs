@@ -67,6 +67,11 @@ pub(super) struct PayArgs {
     #[serde(default)]
     #[schemars(transform = plain_optional)]
     pub(super) agent_id: Option<u64>,
+    /// Optional: a short name (up to 64 characters) that groups several payments into one task.
+    /// Use the same name on every payment for that task.
+    #[serde(default)]
+    #[schemars(transform = plain_optional)]
+    pub(super) project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -100,6 +105,26 @@ pub(super) struct X402Args {
     #[serde(default)]
     #[schemars(transform = plain_optional)]
     pub(super) agent_id: Option<u64>,
+    /// Optional: a short name (up to 64 characters) that groups several payments into one task.
+    /// If the user opens a project budget, the next payments with the same name to the same
+    /// seller are approved automatically within that budget.
+    #[serde(default)]
+    #[schemars(transform = plain_optional)]
+    pub(super) project: Option<String>,
+    /// Optional: true skips the wallet's copy of an earlier paid response and buys it again.
+    #[serde(default)]
+    #[schemars(transform = plain_optional)]
+    pub(super) fresh: Option<bool>,
+}
+
+/// 앞뒤 공백을 덜어낸 프로젝트 이름(없으면 빈 문자열)을 공용 규칙으로 검사한다.
+pub(super) fn project_arg(raw: Option<String>) -> Result<String, String> {
+    let project = raw
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    kura_mcp::payment::check_project(&project).map(|()| project)
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

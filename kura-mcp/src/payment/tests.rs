@@ -56,6 +56,7 @@ fn x402_request_refuses_when_chain_moved() {
         None,
         Some(0),
         &[],
+        "",
     )
     .expect_err("체인이 다르면 거절");
     assert!(err.contains("네트워크") || err.contains("network"), "{err}");

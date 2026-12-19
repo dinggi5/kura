@@ -63,7 +63,9 @@ impl Drop for CancelOnDrop<'_> {
 pub async fn await_result(id: &str, timeout: Duration) -> Option<PaymentResult> {
     // 홈 디렉터리를 못 찾으면 요청도 쓰지 못한 상태이므로 빈 경로로 위임한다.
     let dir = jigap_dir().unwrap_or_default();
-    await_result_in(&dir, id, timeout, LATE_SEND_WAIT).await
+    let result = await_result_in(&dir, id, timeout, LATE_SEND_WAIT).await;
+    super::handoff::bind(id, result.as_ref());
+    result
 }
 
 /// 지정 디렉터리에서 결과를 폴링하는 내부 구현(테스트 격리용).

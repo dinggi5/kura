@@ -19,6 +19,20 @@ struct Settlement {
     authorizer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     root_owner: Option<String>,
+    /// 에이전트 키가 서명한 조달 영수증(구버전 지갑 앱은 모르는 칸이라 무시한다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt: Option<kura_shared::SignedNote>,
+}
+
+/// 정산 기록 1건의 입력. 영수증은 본문을 끝까지 받은 뒤에야 붙일 수 있어 따로 받는다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SettlementRecord {
+    pub chain_id: u64,
+    pub nonce: String,
+    pub tx: String,
+    pub success: bool,
+    pub authorizer: Option<String>,
+    pub root_owner: Option<String>,
 }
 
 /// 원자 쓰기용 고유 임시 파일 경로(PID + 프로세스 내 원자 순번).
@@ -88,15 +102,34 @@ pub fn record_settlement(
     authorizer: Option<&str>,
     root_owner: Option<&str>,
 ) -> Result<(), String> {
-    let path = settlements_path(chain_id)?;
-    append_settlement(
-        &path,
-        Settlement {
+    record_settlement_receipt(
+        &SettlementRecord {
+            chain_id,
             nonce: nonce.into(),
             tx: tx.into(),
             success,
             authorizer: authorizer.map(str::to_owned),
             root_owner: root_owner.map(str::to_owned),
+        },
+        None,
+    )
+}
+
+/// 정산 결과를 영수증과 함께 한 건으로 추가한다.
+pub(crate) fn record_settlement_receipt(
+    r: &SettlementRecord,
+    receipt: Option<kura_shared::SignedNote>,
+) -> Result<(), String> {
+    let path = settlements_path(r.chain_id)?;
+    append_settlement(
+        &path,
+        Settlement {
+            nonce: r.nonce.clone(),
+            tx: r.tx.clone(),
+            success: r.success,
+            authorizer: r.authorizer.clone(),
+            root_owner: r.root_owner.clone(),
+            receipt,
         },
     )
 }
