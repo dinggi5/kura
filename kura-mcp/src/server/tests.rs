@@ -50,10 +50,15 @@ fn assert_optional_is_plain<T: schemars::JsonSchema + std::any::Any>(
 #[test]
 fn optional_args_are_plain_in_generated_schema() {
     assert_optional_is_plain::<HistoryArgs>("get_history", &["limit"]);
-    assert_optional_is_plain::<PayArgs>("request_payment", &["token", "memo", "agent_id"]);
+    assert_optional_is_plain::<PayArgs>(
+        "request_payment",
+        &["token", "memo", "agent_id", "project"],
+    );
     assert_optional_is_plain::<X402Args>(
         "x402_fetch",
-        &["method", "headers", "body", "memo", "agent_id"],
+        &[
+            "method", "headers", "body", "memo", "agent_id", "project", "fresh",
+        ],
     );
     assert_optional_is_plain::<AgentArgs>("lookup_agent", &["pay_to", "resource"]);
 }
@@ -337,4 +342,25 @@ fn unverified_and_pending_results_retain_image_files_and_agent() {
         assert_eq!(content[1]["mimeType"], "image/png");
         assert_eq!(content[1]["data"], "AQID");
     }
+}
+
+/// 프로젝트 인자는 앞뒤 공백을 덜어 공용 규칙으로 검사하고, 캐시 우회는 기본 꺼짐이다.
+#[test]
+fn project_and_fresh_args_are_parsed_and_checked() {
+    use super::args::project_arg;
+    assert_eq!(project_arg(None).unwrap(), "");
+    assert_eq!(
+        project_arg(Some("  Weekly report ".into())).unwrap(),
+        "Weekly report"
+    );
+    assert!(project_arg(Some("a\u{202e}b".into())).is_err());
+    assert!(project_arg(Some("x".repeat(65))).is_err());
+    let x: X402Args =
+        serde_json::from_str(r#"{"url":"https://e.com","project":"p","fresh":true}"#).unwrap();
+    assert_eq!((x.project.as_deref(), x.fresh), (Some("p"), Some(true)));
+    let bare: X402Args = serde_json::from_str(r#"{"url":"https://e.com"}"#).unwrap();
+    assert!(bare.project.is_none() && bare.fresh.is_none());
+    let pay: PayArgs =
+        serde_json::from_str(r#"{"to":"0xabc","amount":"1","project":"p"}"#).unwrap();
+    assert_eq!(pay.project.as_deref(), Some("p"));
 }

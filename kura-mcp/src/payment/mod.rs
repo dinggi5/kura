@@ -10,19 +10,31 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod delivery;
+mod handoff;
 mod heartbeat;
 mod io;
 mod request;
 #[cfg(test)]
+mod signing_tests;
+#[cfg(test)]
 mod tests;
 mod wait;
 
+#[cfg(test)]
+pub(crate) use handoff::remember_nonce;
+pub use handoff::take_receipt_sha256;
+pub(crate) use handoff::{note_receipt, take_signer as take_request_signer};
 pub use heartbeat::{
     app_alive, clear_mcp_heartbeat, ensure_app_alive, ui_stalled, write_mcp_heartbeat,
 };
+#[cfg(test)]
 pub(crate) use io::record_settlement as record_settlement_with_owner;
+pub(crate) use io::{record_settlement_receipt, SettlementRecord};
 pub(crate) use request::write_x402_request_with_owner;
-pub use request::{has_pending, new_id, write_request_agent, write_x402_request};
+pub use request::{
+    check_project, has_pending, new_id, write_request_agent, write_request_agent_with,
+    write_x402_request, write_x402_request_with_project, ClaimedRequest,
+};
 pub use wait::await_result;
 
 pub fn record_settlement(

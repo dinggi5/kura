@@ -7,6 +7,10 @@ use crate::{payment, tf, ts, x402};
 
 use super::X402Outcome;
 
+mod receipt;
+#[cfg(test)]
+mod tests;
+
 /// 402 응답 본문 크기 상한(바이트). 콘텐츠 응답 상한은 `fetch::MAX_RESPONSE_BYTES`.
 pub(super) const MAX_BODY_BYTES: u64 = 4 * 1024 * 1024; // 4 MiB
 
@@ -107,7 +111,7 @@ pub(super) async fn deliver_pinned(
         amount,
         pay_to,
         resource,
-        opts: _opts,
+        opts,
     } = d;
     let pay_client = payment_client(pin)?;
     let paid_resp = match request
@@ -144,21 +148,47 @@ pub(super) async fn deliver_pinned(
         .unwrap_or_default();
     let http_ok = paid_resp.status().is_success();
     let evidence = x402::classify_settlement(http_ok, &settlement_raw, &expect);
-    if let (Some(nonce), Some((tx, success))) = (payment_nonce, evidence.record()) {
-        if let Err(e) = payment::record_settlement_with_owner(
-            expect.chain_id,
-            nonce,
-            tx,
+    let record = payment_nonce
+        .zip(evidence.record())
+        .map(|(nonce, (tx, success))| payment::SettlementRecord {
+            chain_id: expect.chain_id,
+            nonce: nonce.into(),
+            tx: tx.into(),
             success,
-            Some(expect.payer),
-            root_owner.as_deref(),
-        ) {
-            eprintln!("[kura] 정산 기록 실패: {e}");
+            authorizer: Some(expect.payer.into()),
+            root_owner: root_owner.clone(),
+        });
+    let signer = payment_nonce.and_then(payment::take_request_signer);
+    // 영수증을 붙일 수 있는 성공 정산만 본문을 받을 때까지 기록을 미루고, 나머지는 지금 남긴다.
+    let deferred = match record {
+        Some(r) if r.success && http_ok && signer.is_some() => Some(receipt::Deferred::new(r)),
+        Some(r) => {
+            receipt::write(&r, None);
+            None
         }
-    }
+        None => None,
+    };
     let (settlement_tx, settlement_explorer) = seller_settlement_link(&evidence, explorer_prefix);
     let received = fetch::read_response_for(paid_resp, root_owner.as_deref()).await;
+    // 출처 추적에 실패해 본문을 넘기지 못한 응답은 받은 것으로 보지 않는다.
+    let digest = received.as_ref().ok().and_then(receipt::content_digest);
     let (body, notice) = paid_content(received, &mut settlement_raw);
+    if let (Some(deferred), Some(signer)) = (deferred, signer) {
+        let signed = deferred.record().and_then(|record| {
+            let input = receipt::ReceiptInput {
+                record,
+                pay_to: &pay_to,
+                amount: &amount,
+                method: request.method.as_str(),
+                resource: &resource,
+                project: &opts.project,
+                content_type: &body.content_type,
+                digest,
+            };
+            receipt::sign(&input, &signer)
+        });
+        deferred.finish(signed);
+    }
 
     Ok(X402Outcome::Paid {
         notice,

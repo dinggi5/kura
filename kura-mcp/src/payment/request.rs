@@ -44,11 +44,13 @@ pub fn new_id() -> String {
 }
 
 #[derive(Debug)]
-pub(crate) struct ClaimedRequest {
+pub struct ClaimedRequest {
     pub id: String,
     pub agent: Option<AgentTrust>,
     pub root_owner: Option<String>,
     pub from: String,
+    /// 요청에 서명한 에이전트 키 주소(키 없는 연결이면 None). 영수증은 같은 키일 때만 서명한다.
+    pub agent_address: Option<String>,
     explorer: &'static str,
 }
 
@@ -60,6 +62,18 @@ pub fn write_request_agent(
     memo: &str,
     agent: Option<AgentTrust>,
 ) -> Result<(String, Option<AgentTrust>, &'static str), String> {
+    write_request_agent_with(token, to, amount, memo, agent, "")
+}
+
+/// 프로젝트 이름을 함께 각인하는 송금 요청(빈 문자열은 프로젝트 없음).
+pub fn write_request_agent_with(
+    token: &str,
+    to: &str,
+    amount: &str,
+    memo: &str,
+    agent: Option<AgentTrust>,
+    project: &str,
+) -> Result<(String, Option<AgentTrust>, &'static str), String> {
     write_request_kind(
         token,
         to,
@@ -70,6 +84,7 @@ pub fn write_request_agent(
         agent,
         None,
         &[],
+        project,
     )
     .map(|r| (r.id, r.agent, r.explorer))
 }
@@ -98,6 +113,21 @@ pub(crate) fn write_x402_request_with_owner(
     picked_chain: u64,
     hops: &[reqwest::Url],
 ) -> Result<ClaimedRequest, String> {
+    write_x402_request_with_project(to, amount, memo, resource, agent, picked_chain, hops, "")
+}
+
+/// 프로젝트 이름을 함께 각인하는 x402 서명 요청(빈 문자열은 프로젝트 없음).
+#[allow(clippy::too_many_arguments)]
+pub fn write_x402_request_with_project(
+    to: &str,
+    amount: &str,
+    memo: &str,
+    resource: &str,
+    agent: Option<AgentTrust>,
+    picked_chain: u64,
+    hops: &[reqwest::Url],
+    project: &str,
+) -> Result<ClaimedRequest, String> {
     write_request_kind(
         "USDC",
         to,
@@ -108,7 +138,20 @@ pub(crate) fn write_x402_request_with_owner(
         agent,
         Some(picked_chain),
         hops,
+        project,
     )
+}
+
+/// 빈 이름은 프로젝트 없음이고, 그 밖에는 공용 규칙(`project_ok`)을 지켜야 한다.
+pub fn check_project(project: &str) -> Result<(), String> {
+    if project.is_empty() || crate::policy::project_ok(project) {
+        return Ok(());
+    }
+    Err(tf!(
+        "프로젝트 이름은 앞뒤 공백·제어 문자 없이 {}자 이내여야 해요. 아무것도 결제하지 않았습니다.",
+        "A project name must be at most {} characters, without leading or trailing spaces or control characters. Nothing was paid.",
+        crate::policy::PROJECT_MAX_CHARS
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -122,7 +165,9 @@ pub(super) fn write_request_kind(
     agent: Option<AgentTrust>,
     pin: Option<u64>,
     hops: &[reqwest::Url],
+    project: &str,
 ) -> Result<ClaimedRequest, String> {
+    check_project(project)?;
     let id = new_id();
     let chain = crate::chain::active_chain();
     let chain_id = chain.chain_id;
@@ -154,7 +199,7 @@ pub(super) fn write_request_kind(
     let agent = agent.filter(|a| a.chain_id == chain_id);
     let taint = crate::taint::evaluate_payment_taint(root_owner.as_deref(), hops, to);
     super::heartbeat::require_taint()?;
-    let req = PaymentRequest {
+    let mut req = PaymentRequest {
         id: id.clone(),
         token: token.to_string(),
         to: to.to_string(),
@@ -170,20 +215,46 @@ pub(super) fn write_request_kind(
         lease: true,
         result_protocol: 2,
         taint,
-        project: String::new(),
+        project: project.to_string(),
         agent_sig: None,
     };
+    // 출처 추적까지 확정한 최종 필드에 서명해 GUI가 같은 값을 그대로 검증하게 한다.
+    req.agent_sig = crate::agent::sign_request(&request_fields(&req))?;
+    let agent_address = req.agent_sig.as_ref().map(|s| s.address.clone());
     let json = serde_json::to_string_pretty(&req)
         .map_err(|e| tf!("직렬화 실패: {e}", "Couldn't serialize the request: {e}"))?;
 
     claim_request_file(&crate::wallet::jigap_dir()?, &id, json.as_bytes())?;
+    if let Some(address) = &agent_address {
+        super::handoff::remember(&id, address);
+    }
     Ok(ClaimedRequest {
         id,
         agent,
         root_owner,
         from: req.from,
+        agent_address,
         explorer: chain.explorer_tx_prefix,
     })
+}
+
+/// 요청 서명 범위(임대·결과 프로토콜·ERC-8004 대조 결과 제외).
+pub(super) fn request_fields(req: &PaymentRequest) -> crate::policy::RequestFields<'_> {
+    crate::policy::RequestFields {
+        id: &req.id,
+        created: req.created,
+        kind: &req.kind,
+        token: &req.token,
+        to: &req.to,
+        amount: &req.amount,
+        memo: &req.memo,
+        resource: &req.resource,
+        chain_id: req.chain_id,
+        account: req.account,
+        from: &req.from,
+        project: &req.project,
+        taint: &req.taint,
+    }
 }
 
 pub(super) fn claim_request_file(dir: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
