@@ -327,6 +327,26 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
             }
             lines.push((OutputStream::Stdout, format!("\n{}", body.text)));
         }
+        X402Outcome::Cached {
+            saved,
+            pay_to,
+            resource,
+            cached_at,
+            expires_at,
+            body,
+            ..
+        } => lines.extend(crate::cached::cached_lines(
+            &crate::cached::CachedView {
+                saved,
+                pay_to,
+                resource,
+                cached_at: *cached_at,
+                expires_at: *expires_at,
+                body,
+            },
+            now_secs(),
+            lang,
+        )),
     }
     lines
 }

@@ -35,6 +35,17 @@ pub enum X402Outcome {
         settlement_explorer: String,
         body: FetchedBody,
     },
+    /// 앞서 결제한 응답을 판매자가 허락한 기간 안에 다시 돌려줌(이번에는 결제하지 않음).
+    Cached {
+        /// 처음 결제했던 USDC 금액(이번에 아낀 금액).
+        saved: String,
+        pay_to: String,
+        resource: String,
+        http_status: u16,
+        cached_at: u64,
+        expires_at: u64,
+        body: FetchedBody,
+    },
 }
 
 /// 결제 상태(정산 완료).
@@ -48,7 +59,9 @@ impl X402Outcome {
     /// 결과의 결제 상태를 반환한다(MCP·CLI 공통 판정).
     pub fn payment_state(&self) -> &'static str {
         match self {
-            X402Outcome::NotPaid { .. } | X402Outcome::Declined { .. } => PAYMENT_NONE,
+            X402Outcome::NotPaid { .. }
+            | X402Outcome::Declined { .. }
+            | X402Outcome::Cached { .. } => PAYMENT_NONE,
             X402Outcome::Paid {
                 evidence: SettlementEvidence::Verified { .. },
                 ..
@@ -142,6 +155,26 @@ impl X402Outcome {
                 "notice": self.notice(lang()),
                 "body": body.text,
             }),
+            X402Outcome::Cached {
+                saved,
+                pay_to,
+                resource,
+                http_status,
+                cached_at,
+                expires_at,
+                body,
+            } => serde_json::json!({
+                "paid": paid, "payment": payment,
+                "status": "cached", "cached": true,
+                "http_status": http_status,
+                "saved": saved,
+                "asset": "USDC",
+                "pay_to": pay_to,
+                "resource": resource,
+                "cached_at": cached_at,
+                "expires_at": expires_at,
+                "body": body.text,
+            }),
         };
         // 본문이 있는 결과에 한해 비어 있지 않은 메타 필드를 추가한다.
         if let Some(b) = self.body() {
@@ -161,7 +194,9 @@ impl X402Outcome {
     /// 본문이 포함된 결과에서 `FetchedBody`를 반환한다.
     pub fn body(&self) -> Option<&FetchedBody> {
         match self {
-            X402Outcome::NotPaid { body, .. } | X402Outcome::Paid { body, .. } => Some(body),
+            X402Outcome::NotPaid { body, .. }
+            | X402Outcome::Paid { body, .. }
+            | X402Outcome::Cached { body, .. } => Some(body),
             _ => None,
         }
     }
