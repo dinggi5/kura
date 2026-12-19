@@ -30,6 +30,19 @@ pub async fn run_payment(
     agent_id: Option<u64>,
     on_pending: impl FnOnce(),
 ) -> Result<PayOutcome, String> {
+    run_payment_with(token, to, amount, memo, agent_id, "", on_pending).await
+}
+
+/// 프로젝트 이름을 각인하는 송금 승인 요청.
+pub async fn run_payment_with(
+    token: &str,
+    to: &str,
+    amount: &str,
+    memo: &str,
+    agent_id: Option<u64>,
+    project: &str,
+    on_pending: impl FnOnce(),
+) -> Result<PayOutcome, String> {
     let token = token.trim().to_uppercase();
     if token != "USDC" && token != "ETH" {
         return Err(ts!(
@@ -81,7 +94,14 @@ pub async fn run_payment(
     // 요청 작성 시점에 체인 필터를 통과한 대조 결과와 각인된 체인의 익스플로러 접두사를 그대로 사용해
     // 승인 창 표시·응답·탐색기 링크가 대기 중 네트워크 전환으로 어긋나지 않게 한다.
     let (id, agent, explorer_prefix) =
-        payment::write_request_agent(&token, to.trim(), amount.trim(), memo.trim(), agent)?;
+        payment::write_request_agent_with(
+            &token,
+            to.trim(),
+            amount.trim(),
+            memo.trim(),
+            agent,
+            project,
+        )?;
     on_pending();
 
     match payment::await_result(&id, payment::APPROVAL_TIMEOUT).await {

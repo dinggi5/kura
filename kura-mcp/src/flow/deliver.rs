@@ -140,6 +140,8 @@ pub(super) async fn deliver_pinned(
         }
     };
     let paid_status = paid_resp.status().as_u16();
+    // 캐시 기간과 출처 재검사용 헤더는 결제 재요청 응답에만 있다.
+    crate::cache::note_paid_response(payment_nonce, paid_resp.headers());
     let mut settlement_raw = paid_resp
         .headers()
         .get(sub.response_header)
