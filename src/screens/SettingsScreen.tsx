@@ -1,4 +1,5 @@
-// 설정 화면 — 한도·자율 결제·신뢰 주소·네트워크·RPC·앱·정보 폼 상태 관리 및 저장.
+// 설정 화면 — 앱 · 네트워크 · 결제 · 알림 · 보안 · 정보 묶음의 폼 상태 관리 및 저장.
+// 큰 창은 왼쪽 묶음 목록에서 고른 하나만, 팝오버는 묶음 카드를 차례로 쌓는다.
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -8,20 +9,16 @@ import { cn } from "@/lib/cn";
 import { chainFromId } from "@/lib/chain";
 import { cancelled, useSealContext } from "./wallet/useSeal";
 import { settingsEdit } from "./settings/settingsEdit";
-import type { Settings, SpendView, TrustedAddrs } from "@/lib/types";
+import type { Settings, SpendView } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
 import { cardBase, enter, primaryBtn } from "@/components/ui";
 import { SubPageShell } from "@/components/WindowShell";
 import { holdLangReload, t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 import { AboutSection } from "@/screens/settings/AboutSection";
-import {
-  AppSection,
-  AutopaySection,
-  LimitsSection,
-  NetworkSection,
-  RpcSection,
-} from "@/screens/settings/SettingsCards";
+import { AppSection, NetworkSection, NotifySection, SecuritySection } from "@/screens/settings/FormSections";
+import { PaySection } from "@/screens/settings/PaySection";
+import { NavCtx } from "@/screens/settings/Section";
 import {
   isLimitField,
   limitsForChain,
@@ -29,8 +26,13 @@ import {
   presetUrl,
   rpcPresets,
   type BoolSettingKey,
-} from "@/screens/settings/SettingsPrimitives";
+} from "@/screens/settings/settingsForm";
 import { TrustedAddrsModal } from "@/screens/settings/TrustedAddrsModal";
+import { useTrustedAddrs } from "@/screens/settings/useTrustedAddrs";
+import { RailItem, RailPage } from "@/components/RailPage";
+
+/** 큰 창 왼쪽 목록의 묶음. 이름은 각 Section 제목과 같아야 그 묶음만 그려진다. */
+type GroupId = "app" | "network" | "pay" | "notify" | "security" | "about";
 
 export function SettingsScreen({
   current,
@@ -49,7 +51,7 @@ export function SettingsScreen({
   onSaved?: () => Promise<Settings | null>;
   onClose: () => void;
 }) {
-  const { protectedEdit, check } = useSealContext();
+  const { protectedEdit } = useSealContext();
   const [s, setS] = useState<Settings | null>(() => normalizeForm(current));
   // 다중 창 동시 편집 시 수정한 필드만 병합하기 위한 원본 스냅샷.
   const base = useRef<Settings | null>(current);
@@ -65,12 +67,15 @@ export function SettingsScreen({
     const c = chainFromId(current?.chain_id);
     return !rpcPresets(c).some((p) => p.url === presetUrl(current?.rpc_url, c));
   });
-  const [trusted, setTrusted] = useState<TrustedAddrs | null>(null);
-  const [trustedError, setTrustedError] = useState<string | null>(null);
   const [showTrusted, setShowTrusted] = useState(false);
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closed = useRef(false);
+  const { trusted, error: trustedError, setError: setTrustedError, revoke: revokeTrusted } = useTrustedAddrs(
+    current?.chain_id,
+    closed,
+  );
+  const [navId, setNavId] = useState<GroupId>("app");
 
   useEffect(() => {
     onBusyChange?.(busy);
@@ -86,24 +91,6 @@ export function SettingsScreen({
       .then(setAutostart)
       .catch(() => setAutostart(false));
   }, []);
-
-  // 신뢰 주소는 체인별 파일이므로 활성 체인 변경 시 재조회한다.
-  const currentChainId = current?.chain_id;
-  useEffect(() => {
-    let active = true;
-    invoke<TrustedAddrs>("get_trusted_addrs")
-      .then((res) => {
-        if (!active) return;
-        setTrusted(res);
-      })
-      .catch(() => {
-        if (!active) return;
-        setTrusted({ chain_id: chainFromId(currentChainId).id, addrs: [] });
-      });
-    return () => {
-      active = false;
-    };
-  }, [currentChainId, check?.digest]);
 
   // 언마운트 시 닫힘 표시와 타이머 정리(StrictMode 재마운트 시 false 로 복원).
   useEffect(() => {
@@ -122,33 +109,6 @@ export function SettingsScreen({
       await invoke("set_autostart", { enabled: next });
     } catch {
       setAutostart(!next);
-    }
-  }
-
-  async function revokeTrusted(addr: string) {
-    if (!trusted) return;
-    setTrustedError(null);
-    try {
-      const chain = chainFromId(trusted.chain_id).name;
-      const updated = await protectedEdit<TrustedAddrs>(
-        "remove_trusted_addr", { addr, expectedChainId: trusted.chain_id },
-        t(`${chain} 신뢰 주소 철회 · ${addr}`, `Remove trusted address on ${chain} · ${addr}`),
-        async () => {
-          const fresh = await invoke<TrustedAddrs>("get_trusted_addrs");
-          if (closed.current || fresh.chain_id !== trusted.chain_id || !fresh.addrs.includes(addr)) {
-            throw t("신뢰 주소 목록이 바뀌었어요. 다시 확인하세요.", "Trusted addresses changed. Check again.");
-          }
-        },
-      );
-      if (!closed.current) setTrusted(updated);
-    } catch (e) {
-      if (closed.current) return;
-      if (e !== cancelled) setTrustedError(String(e));
-      invoke<TrustedAddrs>("get_trusted_addrs")
-        .then((fresh) => {
-          if (!closed.current) setTrusted(fresh);
-        })
-        .catch(() => {});
     }
   }
 
@@ -266,7 +226,21 @@ export function SettingsScreen({
       }
     } catch (e) {
       if (closed.current) return;
-      if (e !== cancelled) setError(String(e));
+      if (e !== cancelled) {
+        const msg = String(e);
+        setError(msg);
+        // 큰 창은 한 묶음만 보이므로 오류가 가리키는 칸이 숨은 묶음에 있으면 그 묶음으로 옮긴다.
+        if (isWindow) {
+          const g: GroupId | null = /RPC|자동 잠금|auto-lock/i.test(msg)
+            ? "security"
+            : /자율|autopay|한도|limit/i.test(msg)
+              ? "pay"
+              : /네트워크|network|체인|chain/i.test(msg)
+                ? "network"
+                : null;
+          if (g) setNavId(g);
+        }
+      }
       setBusy(false);
     }
   }
@@ -277,83 +251,118 @@ export function SettingsScreen({
     onClose();
   }
 
+  const groups: { id: GroupId; label: string }[] = [
+    { id: "app", label: t("앱", "App") },
+    { id: "network", label: t("네트워크", "Network") },
+    { id: "pay", label: t("결제", "Payments") },
+    { id: "notify", label: t("알림", "Notifications") },
+    { id: "security", label: t("보안", "Security") },
+    { id: "about", label: t("정보", "About") },
+  ];
+  const active = groups.find((g) => g.id === navId) ?? groups[0];
+  const aboutInWindow = isWindow && navId === "about";
+
+  const saveBar = (
+    <>
+      {error && <p className="text-sm text-danger font-mono break-all">{error}</p>}
+      <button
+        type="button"
+        onClick={save}
+        disabled={busy || (isWindow && !dirty)}
+        className={cn(primaryBtn, isWindow ? "mt-8 w-auto self-start px-6" : "mt-1")}
+      >
+        {saved ? <Check size={15} /> : busy ? <Loader2 size={15} className="animate-spin" /> : null}
+        {saved
+          ? t("저장됨", "Saved")
+          : isWindow
+            ? t("저장하기", "Save")
+            : t("저장하고 닫기", "Save and close")}
+      </button>
+    </>
+  );
+
+  const body = (
+    <>
+      {!s ? (
+        <motion.section {...enter} className={cn(!isWindow && cn(cardBase, "px-6 py-10"), isWindow && "py-12")}>
+          <div className="flex flex-col items-center">
+            <Loader2 size={24} className="animate-spin text-ok" />
+            <p className="mt-3 text-md text-ink-500">{t("설정 불러오는 중…", "Loading settings…")}</p>
+          </div>
+        </motion.section>
+      ) : (
+        <fieldset disabled={busy} className={cn("flex flex-col border-0 p-0 m-0 min-w-0", !isWindow && "gap-3.5")}>
+          <AppSection autostart={autostart} dirty={dirty} onToggleAutostart={toggleAutostart} />
+          <NetworkSection
+            s={s}
+            currentChainId={current?.chain_id}
+            chain={chain}
+            onSelectChain={selectChain}
+            onToggle={toggle}
+          />
+          <PaySection
+            s={s}
+            chain={chain}
+            spend={chain.id === chainFromId(current?.chain_id).id ? spend : null}
+            trusted={trusted}
+            onField={field}
+            onToggle={toggle}
+            onOpenTrusted={() => {
+              setTrustedError(null);
+              setShowTrusted(true);
+            }}
+          />
+          <NotifySection s={s} onToggle={toggle} />
+          <SecuritySection
+            s={s}
+            chain={chain}
+            rpcCustom={rpcCustom}
+            onSetRpcCustom={setRpcCustom}
+            onField={field}
+            onToggle={toggle}
+          />
+          {!aboutInWindow && saveBar}
+        </fieldset>
+      )}
+
+      {/* 정보 묶음은 설정 로드 실패 시에도 보이도록 폼 분기 밖에 둔다. */}
+      <AboutSection update={update} autoCheck={current?.auto_check_update ?? false} />
+      {aboutInWindow && s && (dirty || error) && <div className="flex flex-col">{saveBar}</div>}
+    </>
+  );
+
   return (
     <>
       <div inert={showTrusted ? true : undefined}>
-      <SubPageShell
-        icon={<SettingsIcon size={isWindow ? 18 : 13} />}
-        title={t("설정", "Settings")}
-        onClose={isWindow ? undefined : close}
-        closeDisabled={busy}
-      >
-        <div className={cn("w-full flex flex-col", isWindow ? "gap-10" : "gap-3.5")}>
-          {!s ? (
-            <motion.section {...enter} className={cn(!isWindow && cn(cardBase, "px-6 py-10"), isWindow && "py-12")}>
-              <div className="flex flex-col items-center">
-                <Loader2 size={24} className="animate-spin text-ok" />
-                <p className="mt-3 text-md text-ink-500">
-                  {t("설정 불러오는 중…", "Loading settings…")}
-                </p>
-              </div>
-            </motion.section>
-          ) : (
-            <fieldset
-              disabled={busy}
-              className={cn("flex flex-col border-0 p-0 m-0 min-w-0", isWindow ? "gap-10" : "gap-3.5")}
+        {isWindow ? (
+          <NavCtx.Provider value={active.label}>
+            <RailPage
+              title={t("설정", "Settings")}
+              nav={
+                <ul className="flex flex-col gap-0.5">
+                  {groups.map((g) => (
+                    <li key={g.id}>
+                      <RailItem on={navId === g.id} onClick={() => setNavId(g.id)}>
+                        {g.label}
+                      </RailItem>
+                    </li>
+                  ))}
+                </ul>
+              }
             >
-              <LimitsSection
-                s={s}
-                chain={chain}
-                spend={chain.id === chainFromId(current?.chain_id).id ? spend : null}
-                onField={field}
-              />
-              <AutopaySection
-                s={s}
-                trusted={trusted}
-                onField={field}
-                onToggle={toggle}
-                onOpenTrusted={() => {
-                  setTrustedError(null);
-                  setShowTrusted(true);
-                }}
-              />
-              <NetworkSection
-                s={s}
-                currentChainId={current?.chain_id}
-                chain={chain}
-                onSelectChain={selectChain}
-                onToggle={toggle}
-              />
-              <RpcSection
-                s={s}
-                chain={chain}
-                rpcCustom={rpcCustom}
-                onSetRpcCustom={setRpcCustom}
-                onField={field}
-              />
-              <AppSection autostart={autostart} dirty={dirty} onToggleAutostart={toggleAutostart} />
-
-              {error && <p className="text-sm text-danger font-mono break-all">{error}</p>}
-
-              <button type="button" onClick={save} disabled={busy} className={cn(primaryBtn, "mt-1")}>
-                {saved ? (
-                  <Check size={15} />
-                ) : busy ? (
-                  <Loader2 size={15} className="animate-spin" />
-                ) : null}
-                {saved
-                  ? t("저장됨", "Saved")
-                  : isWindow
-                    ? t("저장", "Save")
-                    : t("저장하고 닫기", "Save and close")}
-              </button>
-            </fieldset>
-          )}
-
-          {/* 정보 섹션은 설정 로드 실패 시에도 표시되도록 폼 분기 밖에 둔다. */}
-          <AboutSection update={update} autoCheck={current?.auto_check_update ?? false} />
-        </div>
-      </SubPageShell>
+              {body}
+            </RailPage>
+          </NavCtx.Provider>
+        ) : (
+          <SubPageShell
+            icon={<SettingsIcon size={13} />}
+            title={t("설정", "Settings")}
+            onClose={close}
+            closeDisabled={busy}
+          >
+            <div className="w-full flex flex-col gap-3.5">{body}</div>
+          </SubPageShell>
+        )}
       </div>
 
       <AnimatePresence>

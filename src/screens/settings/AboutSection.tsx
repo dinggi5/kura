@@ -11,7 +11,7 @@ import type { UpdateHook } from "@/lib/useUpdate";
 import { primaryBtn, Switch } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
-import { Section } from "./SettingsPrimitives";
+import { Section } from "./Section";
 
 function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -65,7 +65,7 @@ function UpdateBlock({
                 )
               : `${pct}% · ${fmtBytes(progress?.downloaded ?? 0)}`}
             {" — "}
-            {t("끝나면 앱이 저절로 다시 시작돼요.", "Kura restarts itself when it's done.")}
+            {t("끝나면 앱이 저절로 다시 시작됩니다.", "Kura restarts itself when it's done.")}
           </p>
         </div>
       ) : info ? (
@@ -105,8 +105,8 @@ function UpdateBlock({
             {checking
               ? t("확인 중…", "Checking…")
               : upToDate
-                ? t("최신 버전이에요.", "You're on the latest version.")
-                : t("업데이트를 확인할 수 있어요.", "You can check for an update.")}
+                ? t("최신 버전을 사용 중입니다.", "You're on the latest version.")
+                : t("서명된 공식 릴리스만 확인해 설치합니다.", "You can check for an update.")}
           </p>
           <button
             type="button"
@@ -134,7 +134,7 @@ function UpdateBlock({
           </p>
           <p className="mt-0.5 text-sm leading-snug text-ink-500">
             {t(
-              "앱을 켤 때 새 버전이 있는지 깃허브에 물어봐요(현재 버전과 IP가 그쪽에 남아요).",
+              "앱을 켤 때 새 버전이 있는지 깃허브에 확인합니다(현재 버전과 IP가 그쪽에 남습니다).",
               "On launch, Kura asks GitHub whether a new version exists (your current version and IP show up there).",
             )}
           </p>
@@ -186,7 +186,7 @@ export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCh
 
       <p className="mt-4 text-sm leading-relaxed text-ink-500">
         {t(
-          "Kura는 소스 코드가 MIT 라이선스로 공개돼 있어요. 열쇠와 돈을 다루는 코드를 직접 읽어 확인하고, 직접 빌드해서 쓸 수 있어요.",
+          "Kura는 코드가 오픈 소스로 공개되어 있습니다. 키와 돈을 다루는 코드를 직접 읽어 확인하고, 직접 빌드해서 쓸 수 있습니다.",
           "Kura's source is public under the MIT license. You can read the code that handles your key and your money, and build it yourself.",
         )}
       </p>
@@ -194,12 +194,12 @@ export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCh
         {t(
           <>
             지갑 키·설정·거래 내역은 이 컴퓨터의 <span className="font-mono text-ink-700">~/.jigap</span>{" "}
-            폴더에만 저장돼요. 잔액을 확인하고 송금할 때만 위에서 고른 RPC 서버로 요청이 나가요 —
-            그쪽은 내 주소를 볼 수 있고, 보낸 거래는 공개 블록체인에 남아요.
+            폴더에만 저장됩니다. 잔액을 확인하고 송금할 때만 «보안»에서 고른 RPC 서버로 요청이 나갑니다.
+            그 서버는 내 주소를 볼 수 있고, 보낸 거래는 공개 블록체인에 남습니다.
           </>,
           <>
             Your key, settings, and history stay in the <span className="font-mono text-ink-700">~/.jigap</span>{" "}
-            folder on this computer. Requests only leave for the RPC server you picked above, to read
+            folder on this computer. Requests only leave for the RPC server you picked under Security, to read
             balances and send payments — that server can see your address, and payments you send stay
             on a public blockchain.
           </>,
