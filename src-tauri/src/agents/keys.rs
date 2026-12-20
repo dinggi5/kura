@@ -137,7 +137,7 @@ pub(crate) fn ensure_key(id: &str, password: Option<String>) -> Result<String, S
     }
     change.commit(&permit, Some(&keys), || Ok(()))?;
     // 새로 넣는 에이전트는 봉인 머리가 없으니, 예전에 남은 판이 있으면 지워 열린 상태로 시작한다.
-    // 봉인을 쓴 뒤에 지워 정리 실패가 봉인을 막지 않게 한다. 남은 판은 AI 예산을 다시 정하면 버려진다.
+    // 봉인을 쓴 뒤에 지워 정리 실패가 봉인을 막지 않게 한다. 남은 판은 그 체인에서 AI 예산을 다시 정하면 버려진다.
     if newly {
         let _ = super::mandate::drop_notes(&owner, id);
     }
