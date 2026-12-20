@@ -42,7 +42,12 @@ export type AgentUsage = {
   mandate_id: string;
   used: string;
   used_today: string;
+  /** 나갔는지 모른 채 예산에 잡혀 있는 금액. 없으면 "0". */
+  unresolved: string;
 };
+
+/** AI 사용액 장부 상태. clock = 기기 시계가 기록보다 이르다, damaged = 읽지 못했다. */
+export type SpendHealth = "ok" | "clock" | "damaged";
 
 export type RequestVerdict = "keyless" | "registered" | "unregistered" | "bad";
 

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Plug } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { AGENT_IDS, type AgentId, type AgentUsage, type AgentView } from "@/lib/agentTypes";
+import { AGENT_IDS, type AgentId, type AgentUsage, type AgentView, type SpendHealth } from "@/lib/agentTypes";
 import { agentState, FALLBACK_MCP_PATH, registration, type AgentState } from "@/lib/agents";
 import type { ConnectStatus } from "@/lib/types";
 import { usePoll } from "@/lib/usePoll";
@@ -15,6 +15,7 @@ import { t } from "@/lib/i18n";
 import { isWindow, useWide } from "@/lib/win";
 import { AgentDetail } from "@/screens/connect/AgentDetail";
 import { AgentList } from "@/screens/connect/AgentList";
+import { LedgerRepair } from "@/screens/connect/LedgerRepair";
 import { StaleInstallNote } from "@/screens/connect/ConnectPrimitives";
 import { OtherApps } from "@/screens/connect/OtherApps";
 import { useConnectRunners } from "@/screens/connect/useConnectRunner";
@@ -24,13 +25,15 @@ export function ConnectScreen({ onClose }: { onClose: () => void }) {
   const connect = usePoll<ConnectStatus>("get_connect_status");
   const agents = usePoll<AgentView[]>("get_agents");
   const usage = usePoll<AgentUsage[]>("get_agent_usage");
+  const health = usePoll<SpendHealth>("agent_spend_health");
   const status = connect.data;
 
   const refreshAll = useCallback(() => {
     connect.refresh();
     agents.refresh();
     usage.refresh();
-  }, [connect.refresh, agents.refresh, usage.refresh]);
+    health.refresh();
+  }, [connect.refresh, agents.refresh, usage.refresh, health.refresh]);
   const runner = useConnectRunners(refreshAll);
 
   // 등록 상태가 바뀌면 키 목록도 바로 다시 읽어 막 등록한 AI가 «키 없음» 으로 머물지 않게 한다.
@@ -78,6 +81,7 @@ export function ConnectScreen({ onClose }: { onClose: () => void }) {
     <SubPageShell icon={<Plug size={isWindow ? 18 : 13} />} title={t("AI 연결", "Connect an AI")} onClose={isWindow ? undefined : onClose} wide={wide}>
       <motion.div {...enter} className={cn("w-full flex flex-col", isWindow ? "gap-10" : "gap-5")}>
         {staleInstall && status && <StaleInstallNote installed={staleInstall} running={status.app_version} />}
+        {health.data && health.data !== "ok" && <LedgerRepair health={health.data} onChanged={refreshAll} />}
         {agents.error && (
           <p role="alert" className="text-sm text-danger break-words">
             {t("에이전트 키 상태를 읽지 못했어요. ", "Couldn't read agent key status. ")}

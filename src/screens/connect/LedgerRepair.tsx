@@ -1,0 +1,94 @@
+// AI 사용액 장부 복구 — 시계가 이르면 기록 날짜를 오늘로 당기고, 손상이면 옆에 보관한 뒤 새로 시작한다.
+// 결말을 모르는 예약은 사람이 내역을 확인한 뒤 AI 예산에서 뺀다.
+
+import { useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Loader2 } from "lucide-react";
+import { cn } from "@/lib/cn";
+import type { AgentId, SpendHealth } from "@/lib/agentTypes";
+import { cancelled, friendlyError, withSealPassword } from "@/lib/agents";
+import { fmtExact } from "@/lib/format";
+import { t } from "@/lib/i18n";
+import { useSealContext } from "@/screens/wallet/useSeal";
+
+const pill = cn(
+  "h-8 px-3.5 inline-flex items-center gap-1.5 rounded-[var(--radius-pill)] text-sm font-medium tracking-tight",
+  "bg-bg text-ink-700 hover:bg-surface-hover transition-colors duration-[var(--duration-base)] disabled:opacity-45",
+);
+
+/** 비밀번호가 필요하면 묻고 한 번만 실행한다. */
+function useSealedAction(title: string, run: (password: string | null) => Promise<unknown>, onDone: () => void) {
+  const seal = useSealContext();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const running = useRef(false);
+  async function go() {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await withSealPassword(seal.ask, title, run);
+      onDone();
+    } catch (e) {
+      if (e !== cancelled) setError(friendlyError(e, seal.block));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+  return { busy, error, go };
+}
+
+export function LedgerRepair({ health, onChanged }: { health: Exclude<SpendHealth, "ok">; onChanged: () => void }) {
+  const clock = health === "clock";
+  const action = useSealedAction(
+    t("AI 사용액 장부 새로 시작", "Start the AI ledger over"),
+    (password) => invoke("repair_agent_spend", { password }),
+    onChanged,
+  );
+  return (
+    <section role="alert" className="space-y-3 px-5 py-4 rounded-[var(--radius-card)] bg-surface">
+      <p className="text-sm leading-relaxed text-danger">
+        {clock
+          ? t("기기 시계가 AI 사용액 장부의 마지막 기록보다 일러서 등록된 AI의 결제를 막고 있어요.",
+            "The Mac's clock is earlier than the AI spending ledger's last entry, so registered AIs can't pay.")
+          : t("AI 사용액 장부를 읽지 못해 등록된 AI의 결제를 막고 있어요.",
+            "Couldn't read the AI spending ledger, so registered AIs can't pay.")}
+      </p>
+      <p className="text-sm leading-relaxed text-ink-500">
+        {clock
+          ? t("시계를 맞추면 저절로 풀려요. 지금 시계가 맞다면 기록 날짜를 오늘로 당기세요. 금액은 그대로 남아요.",
+            "Fixing the clock clears this. If the clock is right now, move the entries to today. The amounts stay.")
+          : t("새로 시작하면 지금 파일은 옆에 보관하고, 지금까지 쓴 AI 예산은 0부터 다시 세요. 열린 프로젝트 예산도 닫혀요.",
+            "Starting over keeps the current file aside and counts AI budgets from 0 again. Open project budgets close too.")}
+      </p>
+      <button type="button" disabled={action.busy} onClick={() => void action.go()} className={pill}>
+        {action.busy && <Loader2 size={12} className="animate-spin" />}
+        {clock ? t("오늘로 당기기", "Move to today") : t("새로 시작", "Start over")}
+      </button>
+      {action.error && <p className="text-sm text-danger break-words">{action.error}</p>}
+    </section>
+  );
+}
+
+export function UnresolvedNote({ id, amount, onChanged }: { id: AgentId; amount: string; onChanged: () => void }) {
+  const action = useSealedAction(
+    t("확인 못 한 결제 빼기", "Remove unconfirmed payments"),
+    (password) => invoke("release_unresolved", { agent: id, password }),
+    onChanged,
+  );
+  return (
+    <div className="space-y-2">
+      <p className="text-sm leading-relaxed text-ink-500">
+        {t(`나갔는지 확인하지 못한 결제 ${fmtExact(amount)} USDC가 예산에 잡혀 있어요. 내역에서 나가지 않은 걸 확인했다면 예산에서 뺄 수 있어요.`,
+          `${fmtExact(amount)} USDC of payments that couldn't be confirmed still counts against the budget. If the history shows they didn't go out, you can remove them.`)}
+      </p>
+      <button type="button" disabled={action.busy} onClick={() => void action.go()} className={pill}>
+        {action.busy && <Loader2 size={12} className="animate-spin" />}
+        {t("예산에서 빼기", "Remove from budget")}
+      </button>
+      {action.error && <p role="alert" className="text-sm text-danger break-words">{action.error}</p>}
+    </div>
+  );
+}
