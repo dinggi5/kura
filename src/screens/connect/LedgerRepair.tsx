@@ -60,8 +60,8 @@ export function LedgerRepair({ health, onChanged }: { health: Exclude<SpendHealt
         {clock
           ? t("시계를 맞추면 저절로 풀려요. 지금 시계가 맞다면 기록 날짜를 오늘로 당기세요. 금액은 그대로 남아요.",
             "Fixing the clock clears this. If the clock is right now, move the entries to today. The amounts stay.")
-          : t("새로 시작하면 지금 파일은 옆에 보관하고, 지금까지 쓴 AI 예산은 0부터 다시 세요. 열린 프로젝트 예산도 닫혀요.",
-            "Starting over keeps the current file aside and counts AI budgets from 0 again. Open project budgets close too.")}
+          : t("새로 시작하면 지금 파일은 옆에 보관하고, 지금까지 쓴 AI 예산은 0부터 다시 세요. 열린 프로젝트 예산과 자율 결제도 닫혀요.",
+            "Starting over keeps the current file aside and counts AI budgets from 0 again. Open project budgets and autopay close too.")}
       </p>
       <button type="button" disabled={action.busy} onClick={() => void action.go()} className={pill}>
         {action.busy && <Loader2 size={12} className="animate-spin" />}
@@ -75,14 +75,14 @@ export function LedgerRepair({ health, onChanged }: { health: Exclude<SpendHealt
 export function UnresolvedNote({ id, amount, onChanged }: { id: AgentId; amount: string; onChanged: () => void }) {
   const action = useSealedAction(
     t("확인 못 한 결제 빼기", "Remove unconfirmed payments"),
-    (password) => invoke("release_unresolved", { agent: id, password }),
+    (password) => invoke("release_unresolved", { agent: id, expected: amount, password }),
     onChanged,
   );
   return (
     <div className="space-y-2">
       <p className="text-sm leading-relaxed text-ink-500">
-        {t(`나갔는지 확인하지 못한 결제 ${fmtExact(amount)} USDC가 예산에 잡혀 있어요. 내역에서 나가지 않은 걸 확인했다면 예산에서 뺄 수 있어요.`,
-          `${fmtExact(amount)} USDC of payments that couldn't be confirmed still counts against the budget. If the history shows they didn't go out, you can remove them.`)}
+        {t(`나갔는지 확인하지 못한 결제 ${fmtExact(amount)} USDC가 예산에 잡혀 있어요. 내역에서 나가지 않은 걸 확인했다면 예산에서 뺄 수 있어요. 빼면 자율 결제도 잠겨요.`,
+          `${fmtExact(amount)} USDC of payments that couldn't be confirmed still counts against the budget. If the history shows they didn't go out, you can remove them. Autopay locks when you do.`)}
       </p>
       <button type="button" disabled={action.busy} onClick={() => void action.go()} className={pill}>
         {action.busy && <Loader2 size={12} className="animate-spin" />}
