@@ -1,4 +1,4 @@
-// AI 예산 고치기·끝내기 — 계정 0 키로 서명하므로 지갑 비밀번호가 든다.
+// AI 예산 수정·종료 — 총액 · 하루 한도 · 허용 판매자 · 기간을 한 흐름으로 받고, 계정 0 키로 서명하므로 지갑 비밀번호가 든다.
 // 편집 중에 폴링으로 판·키·체인이 바뀌면 검토한 값과 달라지므로 입력을 새 값으로 되돌린다.
 
 import { useEffect, useRef, useState } from "react";
@@ -11,7 +11,6 @@ import { parseBaseUnits } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { inputBase } from "@/components/ui";
 import { WalletPasswordAction } from "@/components/WalletPasswordAction";
-import { UnitInput } from "@/screens/settings/SettingsPrimitives";
 import { useSealContext } from "@/screens/wallet/useSeal";
 
 const MAX_SELLERS = 16;
@@ -31,11 +30,11 @@ function fieldsOf(m: MandateView | null): Fields {
 
 function check(f: Fields): string | null {
   const budget = parseBaseUnits(f.budget, 6);
-  if (budget == null || budget <= 0n) return t("예산은 0보다 큰 USDC 금액이어야 해요.", "Budget must be a USDC amount above 0.");
-  if (f.daily.trim() && parseBaseUnits(f.daily, 6) == null) return t("하루 한도를 확인하세요.", "Check the daily cap.");
-  if (splitSellers(f.sellers).length > MAX_SELLERS) return t(`판매자는 ${MAX_SELLERS}곳까지예요.`, `Up to ${MAX_SELLERS} sellers.`);
+  if (budget == null || budget <= 0n) return t("예산은 0보다 큰 USDC 금액이어야 합니다.", "Budget must be a USDC amount above 0.");
+  if (f.daily.trim() && parseBaseUnits(f.daily, 6) == null) return t("하루 한도를 확인해 주십시오.", "Check the daily limit.");
+  if (splitSellers(f.sellers).length > MAX_SELLERS) return t(`판매자는 ${MAX_SELLERS}곳까지입니다.`, `Up to ${MAX_SELLERS} sellers.`);
   if (!/^\d+$/.test(f.days.trim()) || Number(f.days) > MAX_DAYS) {
-    return t(`기간은 0에서 ${MAX_DAYS} 사이 정수(일)예요.`, `Days must be a whole number from 0 to ${MAX_DAYS}.`);
+    return t(`기간은 0에서 ${MAX_DAYS} 사이 정수(일)로 입력하십시오. 0 = 끝 없음.`, `Enter days as a whole number from 0 to ${MAX_DAYS} (0 = no end).`);
   }
   return null;
 }
@@ -98,55 +97,73 @@ export function MandateForm({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="max-w-[480px] space-y-4">
       {reset > 0 && (
-        <p className="text-sm text-ink-500">{t("그 사이 AI 예산이 바뀌어 새 값으로 다시 채웠어요.", "The AI budget changed meanwhile, so the form was refilled.")}</p>
+        <p className="text-sm text-ink-500">
+          {t("그 사이 AI 예산이 바뀌어 새 값으로 다시 채웠습니다.", "The AI budget changed meanwhile, so the form was refilled.")}
+        </p>
       )}
       {ending ? (
-        <p className="text-sm leading-relaxed text-ink-700">
-          {t("끝내면 이 AI는 지갑 한도만 받아요. 끝낸 기록도 서명해 남겨요.", "Ending it leaves this AI with just the wallet limits. The end is signed and kept too.")}
+        <p className="text-md leading-relaxed text-ink-700">
+          {t(
+            "AI 예산을 종료하면 이 AI는 AI 예산 없이 지갑 한도만 받습니다. 종료 기록도 서명해 남깁니다.",
+            "Ending it leaves this AI with only the wallet limits. The end is signed and kept too.",
+          )}
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3">
-            <UnitInput label={t("총예산", "Total budget")} unit="USDC" value={f.budget} onChange={set("budget")} />
-            <UnitInput label={t("하루 한도 · 비우면 없음", "Per day · blank = none")} unit="USDC" value={f.daily} onChange={set("daily")} />
-          </div>
-          <label className="block">
-            <span className="text-sm text-ink-500">
-              {t(`허용 판매자 · 줄마다 주소나 origin · ${MAX_SELLERS}곳까지 · 비우면 제한 없음`,
-                `Allowed sellers · an address or origin per line · up to ${MAX_SELLERS} · blank = any`)}
-            </span>
+          <Field label={t("예산 (USDC)", "Budget (USDC)")}>
+            <input value={f.budget} onChange={(e) => set("budget")(e.target.value)} inputMode="decimal" placeholder="1.00" className={cn(inputBase, "text-md num")} />
+          </Field>
+          <Field label={t("하루 한도 (USDC, 비우면 없음)", "Daily limit (USDC, blank = none)")}>
+            <input value={f.daily} onChange={(e) => set("daily")(e.target.value)} inputMode="decimal" placeholder="0.20" className={cn(inputBase, "text-md num")} />
+          </Field>
+          <Field
+            label={t(
+              `허용 판매자 (받는 주소나 origin, 줄마다 하나 · ${MAX_SELLERS}곳까지 · 비우면 아무 판매자)`,
+              `Allowed sellers (pay-to address or origin, one per line · up to ${MAX_SELLERS} · blank = any)`,
+            )}
+          >
             <textarea
               value={f.sellers}
               onChange={(e) => set("sellers")(e.target.value)}
               rows={3}
               spellCheck={false}
               placeholder="https://api.example.com"
-              className={cn(inputBase, "mt-1.5 h-auto py-2.5 font-mono text-sm resize-none")}
+              className={cn(inputBase, "h-auto py-2.5 font-mono text-sm resize-none")}
             />
-          </label>
-          <UnitInput
-            label={t("기간 · 0이면 끝 없음", "Period · 0 = no end")}
-            unit={t("일", "days")}
-            value={f.days}
-            intOnly
-            onChange={(v) => {
-              set("days")(v);
-              setDaysEdited(true);
-            }}
-          />
+          </Field>
+          <Field label={t("기간 (일, 0 = 끝 없음)", "Period (days, 0 = no end)")}>
+            <input
+              value={f.days}
+              onChange={(e) => {
+                set("days")(e.target.value);
+                setDaysEdited(true);
+              }}
+              inputMode="numeric"
+              className={cn(inputBase, "text-md num")}
+            />
+          </Field>
           {invalid && <p className="text-sm text-danger">{invalid}</p>}
         </>
       )}
       <WalletPasswordAction
         key={reset}
-        label={ending ? t("서명하고 끝내기", "Sign and end") : t("서명하고 저장", "Sign and save")}
+        label={ending ? t("종료 서명", "Sign the end") : t("AI 예산 서명", "Sign AI budget")}
         run={sign}
       />
       <button type="button" onClick={onCancel} className="w-full text-sm text-ink-500 hover:text-ink-900 transition-colors">
         {t("취소", "Cancel")}
       </button>
     </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="block mb-1.5 text-sm text-ink-500">{label}</span>
+      {children}
+    </label>
   );
 }
