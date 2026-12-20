@@ -175,7 +175,7 @@ pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<(), S
 }
 
 /// 사람이 내역을 확인한 뒤 결말 모름 예약을 AI 예산에서 뺀다. 울타리를 넓히는 일이라 비밀번호가 필요하다.
-/// `expected`는 화면에 보인 금액(USDC)이다. 그 사이 늘었으면 확인하지 않은 건까지 빼지 않도록 거절한다.
+/// `expected`는 화면에 보인 금액(USDC)이다. 그 사이 바뀌었으면 확인하지 않은 건까지 빼지 않도록 거절한다.
 #[tauri::command]
 pub(crate) async fn release_unresolved(
     agent: String,
@@ -193,6 +193,10 @@ pub(crate) async fn release_unresolved(
             .mandates
             .get(&m.stem)
             .map_or(Ok(U256::ZERO), |u| u.unresolved(clock.now))?;
+        // 그 사이 모두 정리됐으면 뺄 것이 없다.
+        if now.is_zero() {
+            return Ok(false);
+        }
         if super::usdc_text(now, chain.usdc_decimals) != expected {
             return Err(amount_changed());
         }
