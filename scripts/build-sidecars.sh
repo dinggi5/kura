@@ -26,22 +26,41 @@ if [[ ${#TARGETS[@]} -eq 0 ]]; then
   TARGETS=("$HOST_TRIPLE")
 fi
 
-# 최신 산출물이 있으면 cargo 를 건너뛴다. release.sh 가 자격증명 주입 전에 선행 빌드해
-# beforeBuildCommand 호출 시 의존성 build.rs 에 자격증명이 노출되지 않도록 하기 위함이다.
-SRC_NEWEST=""
-while IFS= read -r f; do
-  [[ -z "$SRC_NEWEST" || "$f" -nt "$SRC_NEWEST" ]] && SRC_NEWEST="$f"
-# 스크립트 자체와 packages/kura-shared(공유 정책 크레이트)도 입력에 포함해 변경 누락을 막는다.
-done < <(find kura-mcp/src packages/kura-shared/src packages/kura-shared/Cargo.toml kura-mcp/Cargo.toml kura-mcp/Cargo.lock scripts/build-sidecars.sh -type f)
-[[ -n "$SRC_NEWEST" ]] || die "kura-mcp 소스를 찾지 못했다 (리포 루트에서 도는 게 맞는지 확인)"
+# 입력(소스·Cargo.toml·Cargo.lock·이 스크립트)과 툴체인의 SHA-256 을 산출물 옆 스탬프에 적어 두고,
+# 입력과 산출물 지문이 모두 같을 때만 cargo 를 건너뛴다. 수정 시각은 브랜치 전환·캐시 복원 때 믿을 수 없다.
+# release.sh 는 자격증명 주입 전에 KURA_SIDECARS_FORCE=1 로 다시 빌드하고, 빌드 안에서는 STRICT 로 대조만 한다.
+INPUTS=(kura-mcp/src packages/kura-shared/src packages/kura-shared/Cargo.toml kura-mcp/Cargo.toml kura-mcp/Cargo.lock scripts/build-sidecars.sh)
+sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+
+input_digest() {
+  local list
+  list="$(find "${INPUTS[@]}" -type f | LC_ALL=C sort)" || die "kura-mcp 소스를 찾지 못했다 (리포 루트에서 도는 게 맞는지 확인)"
+  [[ -n "$list" ]] || die "kura-mcp 소스를 찾지 못했다 (리포 루트에서 도는 게 맞는지 확인)"
+  {
+    rustc -vV
+    while IFS= read -r f; do printf '%s  %s\n' "$(sha "$f")" "$f"; done <<<"$list"
+  } | shasum -a 256 | awk '{print $1}'
+}
+INPUT_DIGEST="$(input_digest)"
+
+stamp_path() { printf '%s/.sidecars-%s.sha256' "$OUT_DIR" "$1"; }
+
+# 스탬프 형식: 첫 줄 «inputs <입력 지문>», 이어서 «<번들 이름> <산출물 sha256>».
+expected_stamp() {
+  local t="$1" pair out
+  printf 'inputs %s\n' "$INPUT_DIGEST"
+  for pair in "${BINS[@]}"; do
+    out="$OUT_DIR/${pair#*:}-$t"
+    [[ -f "$out" ]] || return 1
+    printf '%s %s\n' "${pair#*:}" "$(sha "$out")"
+  done
+}
 
 needs_build() {
-  local t out
+  local t want
   for t in "${TARGETS[@]}"; do
-    for pair in "${BINS[@]}"; do
-      out="$OUT_DIR/${pair#*:}-$t"
-      [[ -f "$out" && "$out" -nt "$SRC_NEWEST" ]] || return 0
-    done
+    want="$(expected_stamp "$t")" || return 0
+    [[ -f "$(stamp_path "$t")" && "$(cat "$(stamp_path "$t")")" == "$want" ]] || return 0
   done
   return 1
 }
@@ -57,7 +76,9 @@ if [[ "${KURA_SIDECARS_STRICT:-0}" == "1" ]]; then
   exit 0
 fi
 
-if ! needs_build; then
+if [[ "${KURA_SIDECARS_FORCE:-0}" == "1" ]]; then
+  info "강제 빌드 (KURA_SIDECARS_FORCE=1)"
+elif ! needs_build; then
   ok "사이드카 최신 (${TARGETS[*]})"
   exit 0
 fi
@@ -92,4 +113,8 @@ for t in "${TARGETS[@]}"; do
     chmod +x "$out"
     ok "$(basename "$out")  $(du -h "$out" | cut -f1)"
   done
+  # 모든 산출물을 바꾼 뒤에만 스탬프를 쓴다. 중간에 실패하면 스탬프가 어긋나 다음에 다시 빌드한다.
+  stamp="$(stamp_path "$t")"
+  expected_stamp "$t" > "$stamp.tmp" || die "산출물 지문을 적지 못했다 ($t)"
+  mv -f "$stamp.tmp" "$stamp"
 done
