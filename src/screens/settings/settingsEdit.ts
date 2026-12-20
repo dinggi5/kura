@@ -1,6 +1,6 @@
 import { CHAINS, isSupportedChainId } from "@/lib/chain";
 import type { Settings } from "@/lib/types";
-import { isLimitField, LIMIT_FIELDS, limitsForChain } from "./SettingsPrimitives";
+import { isLimitField, LIMIT_FIELDS, limitsForChain } from "./settingsForm";
 
 // 다른 창에서 변경한 값이 덮이지 않도록 편집한 필드만 보낸다.
 export function settingsEdit(s: Settings, from: Settings, chainPicked: boolean, rpcEdited: boolean) {
