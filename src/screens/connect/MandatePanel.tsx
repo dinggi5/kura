@@ -7,6 +7,7 @@ import { day } from "@/lib/agents";
 import { fmtExact } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { MandateForm } from "./MandateForm";
+import { UnresolvedNote } from "./LedgerRepair";
 
 const pill = cn(
   "h-8 px-3.5 rounded-[var(--radius-pill)] text-sm font-medium tracking-tight",
@@ -50,7 +51,14 @@ export function MandatePanel({
       {mode !== "view" ? (
         <MandateForm id={id} view={view} ending={mode === "end"} onCancel={() => setMode("view")} onDone={done} />
       ) : m ? (
-        <MandateFacts m={m} usage={usageFor(usage, id, m)} onEdit={() => setMode("edit")} onEnd={() => setMode("end")} />
+        <MandateFacts
+          id={id}
+          m={m}
+          usage={usageFor(usage, id, m)}
+          onEdit={() => setMode("edit")}
+          onEnd={() => setMode("end")}
+          onChanged={onChanged}
+        />
       ) : (
         <>
           <p className={cn("text-sm leading-relaxed", view.mandate_error ? "text-danger" : "text-ink-500")}>
@@ -67,15 +75,19 @@ export function MandatePanel({
 }
 
 function MandateFacts({
+  id,
   m,
   usage,
   onEdit,
   onEnd,
+  onChanged,
 }: {
+  id: AgentId;
   m: MandateView;
   usage: AgentUsage | null;
   onEdit: () => void;
   onEnd: () => void;
+  onChanged: () => void;
 }) {
   const expired = m.expires_at > 0 && m.expires_at * 1000 <= Date.now();
   const used = usage ? fmtExact(usage.used) : "—";
@@ -108,6 +120,7 @@ function MandateFacts({
             "The key changed when you registered again. This budget is tied to the old key, so every payment is refused. Edit it to sign again.")}
         </p>
       )}
+      {usage && usage.unresolved !== "0" && <UnresolvedNote id={id} amount={usage.unresolved} onChanged={onChanged} />}
       {expired && (
         <p role="alert" className="text-sm leading-relaxed text-danger">
           {t("기간이 끝나 이 AI의 결제를 모두 막고 있어요.", "It has ended, so every payment from this AI is refused.")}
