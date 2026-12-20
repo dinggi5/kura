@@ -101,7 +101,7 @@ pub(super) fn write_store(chain_id: u64, store: &Store) -> Result<(), String> {
 }
 
 /// 등록부에 없는 에이전트의 판을 모든 체인 파일에서 지운다. 봉인 머리 없이 남은 판은
-/// 회수·재연결 뒤 «봉인과 맞지 않음»으로 막히게 하므로, 등록부에서 지우거나 새로 넣는 봉인 변경 안에서 부른다.
+/// 회수·재연결 뒤 «봉인과 맞지 않음»으로 막히게 하므로, 등록부에서 지우거나 새로 넣는 봉인 변경이 끝난 뒤 부른다.
 /// 손상된 파일은 그대로 둔다(발급 때 보관하고 새로 시작한다).
 pub(super) fn drop_notes(owner: &WalletOwner, agent: &str) -> Result<(), String> {
     for chain in crate::policy::SUPPORTED_CHAIN_IDS {

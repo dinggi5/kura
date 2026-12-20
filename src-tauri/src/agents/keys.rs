@@ -135,13 +135,12 @@ pub(crate) fn ensure_key(id: &str, password: Option<String>) -> Result<String, S
     if fresh {
         write_key(id, &signer)?;
     }
+    change.commit(&permit, Some(&keys), || Ok(()))?;
     // 새로 넣는 에이전트는 봉인 머리가 없으니, 예전에 남은 판이 있으면 지워 열린 상태로 시작한다.
-    change.commit(&permit, Some(&keys), || {
-        if newly {
-            super::mandate::drop_notes(&owner, id)?;
-        }
-        Ok(())
-    })?;
+    // 봉인을 쓴 뒤에 지워 정리 실패가 봉인을 막지 않게 한다. 남은 판은 AI 예산을 다시 정하면 버려진다.
+    if newly {
+        let _ = super::mandate::drop_notes(&owner, id);
+    }
     Ok(address)
 }
 
@@ -160,11 +159,9 @@ pub(super) fn revoke(id: &str, password: Option<String>) -> Result<(), String> {
         let owner = change.owner().clone();
         change.agents(Some(agents), relaxes)?;
         let keys = change.signing_keys(password)?.ok_or(NEEDS_UNLOCK)?;
-        // 판 정리는 회수를 막지 않는다. 남으면 다시 연결할 때 지운다.
-        change.commit(&permit, Some(&keys), || {
-            let _ = super::mandate::drop_notes(&owner, id);
-            Ok(())
-        })?;
+        change.commit(&permit, Some(&keys), || Ok(()))?;
+        // 회수가 봉인된 뒤에만 판을 지운다. 지우지 못하면 다시 연결할 때 지운다.
+        let _ = super::mandate::drop_notes(&owner, id);
     }
     match fs::remove_file(key_path(id)?) {
         Ok(()) => Ok(()),
