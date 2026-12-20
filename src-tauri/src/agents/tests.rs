@@ -374,12 +374,19 @@ fn mandate_chain_rollback_revocation_and_stale_keys() {
     assert_eq!(revoke_agent_key("codex".into(), None).unwrap_err(), NEEDS_UNLOCK);
     assert!(active().unwrap().is_some());
 
-    // 회수 뒤 다시 등록하면 봉인 머리가 없어 다시 정할 때까지 막는다.
+    // 회수하면 판도 함께 지워, 다시 등록해도 «봉인과 맞지 않음»으로 막히지 않는다.
+    let before_revoke = fs::read(&store).unwrap();
     revoke_agent_key("codex".into(), Some("pw".into())).unwrap();
     assert!(!fence_active(chain(), &owner()));
     assert_eq!(active().unwrap(), None);
+    let raw: serde_json::Value = serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
+    assert!(raw["by_owner"].get(OWNER).is_none());
+    // 예전 판이 남아 있어도 새로 등록하는 봉인 변경에서 지운다.
+    fs::write(&store, &before_revoke).unwrap();
     ensure_key("codex", Some("pw".into())).unwrap();
-    assert!(active().is_err());
+    assert_eq!(active().unwrap(), None);
+    assert!(!fence_active(chain(), &owner()));
+    assert!(get_agents()[2].mandate_error.is_none());
     let fresh = set("1", &[], Some("pw"), false).unwrap();
     assert_eq!(fresh.stem, fresh.id);
     assert_eq!(active().unwrap().unwrap().body.prev, "");

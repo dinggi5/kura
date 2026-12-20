@@ -1,0 +1,186 @@
+// 사용액 장부 복구 — 시계 역전은 기록 날짜를 오늘로 당기고, 손상은 파일을 옆에 보관한 뒤 새로 시작한다.
+// 결말을 모르는 위임장 예약은 사람이 내역을 확인한 뒤 비밀번호로 풀 수 있다.
+
+use super::ledger::{add_to, decimal, Charge, OwnerAgentSpend, Usage, STATE_RESERVED};
+use super::reconcile::STALE_RESERVED_SECS;
+use super::{
+    commit, damaged, latest_day, ledger_path, parse_format, read_raw, serialize, update, validate,
+    AgentSpendFile, Clock, LEDGER_LOCK,
+};
+use crate::seal::NEEDS_UNLOCK;
+use alloy::primitives::U256;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Health {
+    Ok,
+    /// 마지막 기록이 기기 시계의 오늘보다 늦다.
+    Clock,
+    /// 읽거나 해석하지 못했다.
+    Damaged,
+}
+
+pub(crate) fn health_at(path: &Path, today: u64) -> Health {
+    match read_raw(path) {
+        Ok(None) => Health::Ok,
+        Ok(Some(raw)) => match parse_format(&raw) {
+            Ok(file) if latest_day(&file) > today => Health::Clock,
+            Ok(_) => Health::Ok,
+            Err(_) => Health::Damaged,
+        },
+        Err(_) => Health::Damaged,
+    }
+}
+
+fn pull_charges(charges: &mut BTreeMap<String, Charge>, clock: Clock) {
+    for c in charges.values_mut() {
+        c.day = c.day.min(clock.today);
+        c.at = c.at.min(clock.now);
+    }
+}
+
+/// 오늘보다 늦은 날짜와 지금보다 늦은 시각을 오늘·지금으로 당긴다. 금액은 그대로 남는다.
+pub(crate) fn pull_to(file: &mut AgentSpendFile, clock: Clock) -> Result<(), String> {
+    for o in file.by_owner.values_mut() {
+        for u in o.mandates.values_mut() {
+            let later = u.by_day.split_off(&clock.today.saturating_add(1));
+            for v in later.values() {
+                add_to(
+                    u.by_day.entry(clock.today).or_insert_with(|| "0".into()),
+                    decimal(v)?,
+                )?;
+            }
+            pull_charges(&mut u.charges, clock);
+        }
+        for p in o.projects.values_mut() {
+            p.opened_at = p.opened_at.min(clock.now);
+            p.last_active = p.last_active.min(clock.now);
+            pull_charges(&mut p.charges, clock);
+        }
+    }
+    Ok(())
+}
+
+/// 잠금 안에서 날짜를 당겨 쓴다. 손상된 장부는 건드리지 않는다.
+pub(crate) fn pull_locked(path: &PathBuf, clock: Clock) -> Result<(), String> {
+    let Some(raw) = read_raw(path)? else {
+        return Ok(());
+    };
+    let mut file = parse_format(&raw)?;
+    pull_to(&mut file, clock)?;
+    validate(&file, clock.today)?;
+    let after = serialize(&file)?;
+    if after == raw {
+        return Ok(());
+    }
+    commit(path, Some(&raw), &after)
+}
+
+/// 잠금 안에서 다시 확인해 손상일 때만 옆에 보관하고 비운다. 옮겼으면 true.
+pub(crate) fn quarantine_locked(path: &Path, clock: Clock) -> Result<bool, String> {
+    if health_at(path, clock.today) != Health::Damaged {
+        return Ok(false);
+    }
+    let to = path.with_extension(format!("json.broken.{}", clock.now));
+    std::fs::rename(path, &to).map_err(|_| damaged())?;
+    Ok(true)
+}
+
+/// 예약 뒤 정리 시간이 지나도 결말을 모르는 건.
+fn stuck(c: &Charge, now: u64) -> bool {
+    c.state == STATE_RESERVED && now.saturating_sub(c.at) > STALE_RESERVED_SECS
+}
+
+impl Usage {
+    /// 결말을 모르는 예약의 합계(최소 단위).
+    pub(crate) fn unresolved(&self, now: u64) -> Result<U256, String> {
+        self.charges
+            .values()
+            .filter(|c| stuck(c, now))
+            .try_fold(U256::ZERO, |acc, c| {
+                acc.checked_add(decimal(&c.amount)?).ok_or_else(damaged)
+            })
+    }
+}
+
+impl OwnerAgentSpend {
+    /// 이 줄기의 결말 모름 예약을 모두 돌려준다(같은 요청의 프로젝트 예약도 함께). 돌려줬으면 true.
+    pub(crate) fn release_unresolved(&mut self, stem: &str, now: u64) -> Result<bool, String> {
+        let ids: Vec<String> = self
+            .mandates
+            .get(stem)
+            .map(|u| {
+                u.charges
+                    .iter()
+                    .filter(|(_, c)| stuck(c, now))
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut any = false;
+        for id in ids {
+            any |= self.refund(&id)?;
+        }
+        Ok(any)
+    }
+}
+
+/// 비밀번호를 받아 지갑 주인인지 확인한다. 없으면 승인 창이 비밀번호를 묻도록 `SEAL_NEEDS_UNLOCK`.
+fn require_password(password: Option<String>) -> Result<(), String> {
+    let password = password.map(Zeroizing::new).ok_or(NEEDS_UNLOCK)?;
+    crate::wallet::unlock_verified(&password).map(|_| ())
+}
+
+#[tauri::command]
+pub(crate) fn agent_spend_health() -> Result<Health, String> {
+    let path = ledger_path(crate::chain::active_chain().chain_id)?;
+    Ok(health_at(&path, Clock::now().today))
+}
+
+/// 시계 역전은 비밀번호 없이 날짜만 당긴다. 손상은 쓴 금액을 0부터 다시 세는 일이라 비밀번호가 필요하다.
+#[tauri::command]
+pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<(), String> {
+    let path = ledger_path(crate::chain::active_chain().chain_id)?;
+    let clock = Clock::now();
+    match health_at(&path, clock.today) {
+        Health::Ok => Ok(()),
+        Health::Clock => {
+            let _g = LEDGER_LOCK.lock().await;
+            pull_locked(&path, clock)
+        }
+        Health::Damaged => {
+            require_password(password)?;
+            let _g = LEDGER_LOCK.lock().await;
+            if quarantine_locked(&path, clock)? {
+                crate::session::clear();
+            }
+            Ok(())
+        }
+    }
+}
+
+/// 사람이 내역을 확인한 뒤 결말 모름 예약을 AI 예산에서 뺀다. 울타리를 넓히는 일이라 비밀번호가 필요하다.
+#[tauri::command]
+pub(crate) async fn release_unresolved(
+    agent: String,
+    password: Option<String>,
+) -> Result<(), String> {
+    require_password(password)?;
+    let owner = crate::wallet::identity::current_root_owner()?;
+    let chain_id = crate::chain::active_chain().chain_id;
+    let Some(m) = crate::agents::mandate_for(&agent, chain_id, &owner)? else {
+        return Ok(());
+    };
+    let released = update(&owner, chain_id, |o, clock| {
+        o.release_unresolved(&m.stem, clock.now)
+    })
+    .await?;
+    if released {
+        crate::session::clear();
+    }
+    Ok(())
+}

@@ -115,6 +115,8 @@ pub(crate) fn ensure_key(id: &str, password: Option<String>) -> Result<String, S
     if agents.get(id).is_some_and(|a| a.address == address) {
         return Ok(address);
     }
+    let newly = !agents.contains_key(id);
+    let owner = change.owner().clone();
     // 위임장 머리는 유지해 이전 키의 위임장이 «없음»이 아니라 stale로 남게 한다.
     let mandate_heads = agents
         .remove(id)
@@ -133,7 +135,13 @@ pub(crate) fn ensure_key(id: &str, password: Option<String>) -> Result<String, S
     if fresh {
         write_key(id, &signer)?;
     }
-    change.commit(&permit, Some(&keys), || Ok(()))?;
+    // 새로 넣는 에이전트는 봉인 머리가 없으니, 예전에 남은 판이 있으면 지워 열린 상태로 시작한다.
+    change.commit(&permit, Some(&keys), || {
+        if newly {
+            super::mandate::drop_notes(&owner, id)?;
+        }
+        Ok(())
+    })?;
     Ok(address)
 }
 
@@ -149,9 +157,14 @@ pub(super) fn revoke(id: &str, password: Option<String>) -> Result<(), String> {
     if let Some(entry) = agents.remove(id) {
         // 위임장 머리를 지우면 그 AI의 울타리가 사라지므로 비밀번호를 받는다.
         let relaxes = !entry.mandate_heads.is_empty();
+        let owner = change.owner().clone();
         change.agents(Some(agents), relaxes)?;
         let keys = change.signing_keys(password)?.ok_or(NEEDS_UNLOCK)?;
-        change.commit(&permit, Some(&keys), || Ok(()))?;
+        // 판 정리는 회수를 막지 않는다. 남으면 다시 연결할 때 지운다.
+        change.commit(&permit, Some(&keys), || {
+            let _ = super::mandate::drop_notes(&owner, id);
+            Ok(())
+        })?;
     }
     match fs::remove_file(key_path(id)?) {
         Ok(()) => Ok(()),
