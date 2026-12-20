@@ -263,7 +263,9 @@ fn prune_drops_old_days_and_long_closed_projects() {
     usage
         .reserve("old", u(2), today - KEEP_DAYS - 1, 0)
         .unwrap();
+    usage.reserve("stuck", u(4), today - KEEP_DAYS - 1, 0).unwrap();
     usage.reserve("new", u(3), today, 0).unwrap();
+    o.mark_spent("old", "0xaa");
     let mut closed = sample_project();
     closed.closed = true;
     closed.last_active = now - CLOSED_KEEP_SECS - 1;
@@ -273,10 +275,14 @@ fn prune_drops_old_days_and_long_closed_projects() {
     let usage = &o.mandates["m"];
     assert_eq!(
         usage.used(today).unwrap(),
-        (u(5), u(3)),
+        (u(9), u(3)),
         "전체 합계는 남는다"
     );
     assert!(!usage.charges.contains_key("old"));
+    assert!(
+        usage.charges.contains_key("stuck"),
+        "결말 모름 예약은 사람이 풀 때까지 남는다"
+    );
     assert_eq!(usage.by_day.len(), 1);
     assert!(!o.projects.contains_key("closed"));
     assert!(o.projects.contains_key("open"));
@@ -319,6 +325,103 @@ fn update_writes_only_on_change_and_never_on_error() {
         "손상된 장부는 덮어쓰지 않는다"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{broken");
+}
+
+#[test]
+fn ledger_errors_tell_damage_from_clock() {
+    let ok = format!(
+        r#"{{"v":1,"by_owner":{{"{OWNER}":{{"mandates":{{"m":{{"total":"5","by_day":{{"{DAY}":"5"}}}}}}}}}}}}"#
+    );
+    assert_eq!(parse_ledger(&ok, DAY - 1).unwrap_err(), clock_behind());
+    assert_eq!(parse_ledger("{broken", DAY).unwrap_err(), damaged());
+    assert_eq!(
+        parse_ledger(&ok.replace(r#""total":"5""#, r#""total":"x""#), DAY).unwrap_err(),
+        damaged()
+    );
+}
+
+#[test]
+fn clock_repair_pulls_dates_and_keeps_amounts() {
+    use repair::{health_at, pull_locked, Health};
+    let dir = crate::store::test_dir::use_temp("agent-spend-clock");
+    let path = dir.0.join("agent_spend.json");
+    let later = clock((DAY + 2) * 86_400 + 50);
+    let o = owner();
+    update_locked(&path, &o, later, |s, c| {
+        s.mandates
+            .entry("m".into())
+            .or_default()
+            .reserve("r", u(7), c.today, c.now)?;
+        let mut p = sample_project();
+        p.opened_at = c.now;
+        p.last_active = c.now;
+        p.reserve("r", u(7), c.today, c.now)?;
+        s.projects.insert("p".into(), p);
+        Ok(())
+    })
+    .unwrap();
+    let now = clock(DAY * 86_400 + 10);
+    assert_eq!(health_at(&path, later.today), Health::Ok);
+    assert_eq!(health_at(&path, now.today), Health::Clock);
+    assert!(update_locked(&path, &o, now, |_, _| Ok(())).is_err());
+    pull_locked(&path, now).unwrap();
+    assert_eq!(health_at(&path, now.today), Health::Ok);
+    let file = read_ledger(&path, now.today).unwrap();
+    let s = &file.by_owner[OWNER];
+    assert_eq!(s.mandates["m"].used(now.today).unwrap(), (u(7), u(7)));
+    assert_eq!(s.mandates["m"].charges["r"].at, now.now);
+    assert_eq!(s.projects["p"].last_active, now.now);
+    assert_eq!(s.projects["p"].spent, "7");
+}
+
+#[test]
+fn damaged_ledger_is_kept_aside_once() {
+    use repair::{health_at, quarantine_locked, Health};
+    let dir = crate::store::test_dir::use_temp("agent-spend-damaged");
+    let path = dir.0.join("agent_spend.json");
+    let c = clock(DAY * 86_400);
+    assert!(!quarantine_locked(&path, c).unwrap(), "없으면 할 일이 없다");
+    std::fs::write(&path, "{broken").unwrap();
+    assert_eq!(health_at(&path, c.today), Health::Damaged);
+    assert!(quarantine_locked(&path, c).unwrap());
+    assert!(!path.exists());
+    let kept = dir.0.join(format!("agent_spend.json.broken.{}", c.now));
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "{broken");
+    assert_eq!(health_at(&path, c.today), Health::Ok);
+    update_locked(&path, &owner(), c, |s, c| {
+        s.mandates
+            .entry("m".into())
+            .or_default()
+            .reserve("r", u(1), c.today, c.now)
+    })
+    .unwrap();
+    assert!(
+        !quarantine_locked(&path, c).unwrap(),
+        "멀쩡한 장부는 옮기지 않는다"
+    );
+    assert!(path.exists());
+}
+
+#[test]
+fn unresolved_reservations_are_released_only_when_stale() {
+    let now = DAY * 86_400 + 5_000;
+    let mut o = OwnerAgentSpend::default();
+    let old = now - reconcile::STALE_RESERVED_SECS - 1;
+    let usage = o.mandates.entry("m".into()).or_default();
+    usage.reserve("stuck", u(4), DAY, old).unwrap();
+    usage.reserve("live", u(2), DAY, now).unwrap();
+    usage.reserve("gone", u(1), DAY, old).unwrap();
+    let mut p = sample_project();
+    p.reserve("stuck", u(4), DAY, old).unwrap();
+    o.projects.insert("p".into(), p);
+    o.mark_spent("gone", "0xbb");
+    assert_eq!(o.mandates["m"].unresolved(now).unwrap(), u(4));
+    assert!(o.release_unresolved("m", now).unwrap());
+    assert!(!o.release_unresolved("m", now).unwrap());
+    assert_eq!(o.mandates["m"].unresolved(now).unwrap(), U256::ZERO);
+    assert_eq!(o.mandates["m"].used(DAY).unwrap(), (u(3), u(3)));
+    assert_eq!(o.projects["p"].charges["stuck"].state, STATE_REFUNDED);
+    assert!(!o.release_unresolved("none", now).unwrap());
 }
 
 #[test]

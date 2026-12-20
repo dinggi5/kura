@@ -3,6 +3,7 @@
 
 mod ledger;
 pub(crate) mod reconcile;
+pub(crate) mod repair;
 #[cfg(test)]
 mod tests;
 
@@ -13,7 +14,7 @@ use crate::store::{current_day, jigap_dir, now_secs, write_atomic_durable, Durab
 use std::path::{Path, PathBuf};
 
 /// 장부 읽기-검사-쓰기를 직렬화한다. 네트워크 대기는 이 잠금 밖에서 한다.
-static LEDGER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static LEDGER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 장부 파일 상한(바이트). 넘으면 손상으로 보고 결제를 막는다.
 const LEDGER_MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -39,25 +40,32 @@ pub(crate) fn ledger_path(chain_id: u64) -> Result<PathBuf, String> {
 
 /// 판 번호를 먼저 확인한 뒤 원문에서 다시 읽어 중복 키까지 거부한다.
 pub(crate) fn parse_ledger(raw: &str, today: u64) -> Result<AgentSpendFile, String> {
-    let value: serde_json::Value = serde_json::from_str(raw).map_err(|_| invalid())?;
-    if value.get("v").and_then(|v| v.as_u64()) != Some(u64::from(LEDGER_VERSION)) {
-        return Err(invalid());
-    }
-    let file: AgentSpendFile = serde_json::from_str(raw).map_err(|_| invalid())?;
+    let file = parse_format(raw)?;
     validate(&file, today)?;
     Ok(file)
 }
 
-fn read_raw(path: &Path) -> Result<Option<String>, String> {
+/// 날짜를 빼고 형식·금액만 확인한다. 실패는 모두 손상이다.
+pub(crate) fn parse_format(raw: &str) -> Result<AgentSpendFile, String> {
+    let value: serde_json::Value = serde_json::from_str(raw).map_err(|_| damaged())?;
+    if value.get("v").and_then(|v| v.as_u64()) != Some(u64::from(LEDGER_VERSION)) {
+        return Err(damaged());
+    }
+    let file: AgentSpendFile = serde_json::from_str(raw).map_err(|_| damaged())?;
+    validate_format(&file).map_err(|_| damaged())?;
+    Ok(file)
+}
+
+pub(crate) fn read_raw(path: &Path) -> Result<Option<String>, String> {
     match std::fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(invalid()),
-        Ok(m) if !m.is_file() || m.len() > LEDGER_MAX_BYTES => return Err(invalid()),
+        Err(_) => return Err(damaged()),
+        Ok(m) if !m.is_file() || m.len() > LEDGER_MAX_BYTES => return Err(damaged()),
         Ok(_) => {}
     }
     std::fs::read_to_string(path)
         .map(Some)
-        .map_err(|_| invalid())
+        .map_err(|_| damaged())
 }
 
 pub(crate) fn read_ledger(path: &Path, today: u64) -> Result<AgentSpendFile, String> {
@@ -67,12 +75,12 @@ pub(crate) fn read_ledger(path: &Path, today: u64) -> Result<AgentSpendFile, Str
     }
 }
 
-fn serialize(file: &AgentSpendFile) -> Result<String, String> {
+pub(crate) fn serialize(file: &AgentSpendFile) -> Result<String, String> {
     serde_json::to_string_pretty(file).map_err(|_| invalid())
 }
 
 /// 디렉터리 동기화까지 끝나야 성공이다. 교체만 되고 동기화에 실패하면 이전 내용으로 되돌린다.
-fn commit(path: &PathBuf, before: Option<&str>, after: &str) -> Result<(), String> {
+pub(crate) fn commit(path: &PathBuf, before: Option<&str>, after: &str) -> Result<(), String> {
     match write_atomic_durable(path, after.as_bytes()) {
         Ok(()) => Ok(()),
         Err(DurableError::NotWritten(e)) => Err(e),
@@ -163,5 +171,21 @@ pub(crate) async fn settle(
     .await;
     if let Err(e) = result {
         eprintln!("[agent_spend] 사용액 결말 기록 실패: {e}");
+    }
+}
+
+/// 사람이 읽는 USDC 십진 문자열(끝의 0 제거).
+pub(crate) fn usdc_text(v: alloy::primitives::U256, decimals: u8) -> String {
+    let s = alloy::primitives::utils::format_units(v, decimals).unwrap_or_else(|_| "0".into());
+    match s.split_once('.') {
+        Some((i, f)) => {
+            let f = f.trim_end_matches('0');
+            if f.is_empty() {
+                i.to_string()
+            } else {
+                format!("{i}.{f}")
+            }
+        }
+        None => s,
     }
 }

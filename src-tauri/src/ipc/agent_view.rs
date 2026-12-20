@@ -28,6 +28,8 @@ pub(crate) struct AgentUsage {
     pub(crate) mandate_id: String,
     pub(crate) used: String,
     pub(crate) used_today: String,
+    /// 결말을 모른 채 예산에 잡혀 있는 금액(USDC, 없으면 "0").
+    pub(crate) unresolved: String,
 }
 
 /// 위임장의 남은 금액(총액 잔액과 오늘 잔액 중 작은 쪽, 최소 단위).
@@ -132,22 +134,23 @@ pub(crate) async fn get_agent_usage() -> Result<Vec<AgentUsage>, String> {
     let owner = crate::wallet::identity::current_root_owner()?;
     let chain = crate::chain::active_chain();
     let o = agent_spend::snapshot(&owner, chain.chain_id)?;
-    let today = Clock::now().today;
+    let clock = Clock::now();
     let mut out = Vec::new();
     for agent in crate::policy::AGENT_IDS {
         // 한 AI의 위임장을 확인하지 못해도 다른 AI의 사용액은 보여 준다.
         let Ok(Some(m)) = crate::agents::mandate_for(agent, chain.chain_id, &owner) else {
             continue;
         };
-        let (used, used_today) = o
-            .mandates
-            .get(&m.stem)
-            .map_or(Ok((U256::ZERO, U256::ZERO)), |u| u.used(today))?;
+        let usage = o.mandates.get(&m.stem);
+        let (used, used_today) =
+            usage.map_or(Ok((U256::ZERO, U256::ZERO)), |u| u.used(clock.today))?;
+        let unresolved = usage.map_or(Ok(U256::ZERO), |u| u.unresolved(clock.now))?;
         out.push(AgentUsage {
             agent: agent.to_string(),
             mandate_id: m.id,
             used: usdc_text(used, chain.usdc_decimals),
             used_today: usdc_text(used_today, chain.usdc_decimals),
+            unresolved: usdc_text(unresolved, chain.usdc_decimals),
         });
     }
     Ok(out)
