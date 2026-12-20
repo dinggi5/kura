@@ -29,17 +29,22 @@ fi
 # 입력(소스·Cargo.toml·Cargo.lock·이 스크립트)과 툴체인의 SHA-256 을 산출물 옆 스탬프에 적어 두고,
 # 입력과 산출물 지문이 모두 같을 때만 cargo 를 건너뛴다. 수정 시각은 브랜치 전환·캐시 복원 때 믿을 수 없다.
 # release.sh 는 자격증명 주입 전에 KURA_SIDECARS_FORCE=1 로 다시 빌드하고, 빌드 안에서는 STRICT 로 대조만 한다.
-# 빌드에 영향을 주는 파일만 고른다(편집기 임시 파일·target 은 빼고, 나중에 생길 build.rs·.cargo 설정은 넣는다).
+# 빌드에 영향을 주는 파일만 고른다(편집기 임시 파일·최상위 target 은 빼고, 나중에 생길 build.rs 는 넣는다).
+# cargo 설정·rustup 툴체인은 manifest 가 아니라 현재 폴더(리포 루트) 기준으로 읽히므로 루트 쪽을 넣는다.
 INPUT_ROOTS=(kura-mcp packages/kura-shared)
 sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 
 input_digest() {
-  local list
+  local list r
+  for r in "${INPUT_ROOTS[@]}"; do
+    [[ -d "$r" ]] || die "$r 를 찾지 못했다 (리포 루트에서 도는 게 맞는지 확인)"
+  done
   list="$(
-    find "${INPUT_ROOTS[@]}" -name target -prune -o -type f \( -name '*.rs' -o -name 'Cargo.toml' \
-      -o -name 'Cargo.lock' -o -name 'rust-toolchain*' -o -path '*/.cargo/config*' \) -print
-    echo scripts/build-sidecars.sh
-  )" || die "kura-mcp 소스를 찾지 못했다 (리포 루트에서 도는 게 맞는지 확인)"
+    find "${INPUT_ROOTS[@]}" \( -path kura-mcp/target -o -path packages/kura-shared/target \) -prune \
+      -o -type f \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) -print &&
+      find . -maxdepth 2 \( -path './.cargo/config*' -o -name 'rust-toolchain*' \) -type f -print &&
+      echo scripts/build-sidecars.sh
+  )" || die "지문 입력을 모으지 못했다"
   list="$(LC_ALL=C sort <<<"$list")"
   grep -qx 'kura-mcp/Cargo.lock' <<<"$list" || die "kura-mcp 소스를 찾지 못했다 (리포 루트에서 도는 게 맞는지 확인)"
   {
@@ -105,7 +110,9 @@ for t in "${TARGETS[@]}"; do
     REL_DIR="kura-mcp/target/$t/release"
   fi
   # 배포 바이너리 의존성 고정을 위해 Cargo.lock 변경을 금지한다.
-  # 환경의 CARGO_TARGET_DIR·전역 target-dir 설정과 무관하게 REL_DIR 에서 꺼내도록 산출 폴더를 고정한다.
+  # 환경의 CARGO_TARGET_DIR·전역 target-dir 설정과 무관하게 REL_DIR 에서 꺼내도록 산출 폴더를 고정하고,
+  # build.target 설정 등으로 다른 곳에 빌드돼도 옛 파일을 집지 않게 꺼낼 자리를 먼저 비운다.
+  for pair in "${BINS[@]}"; do rm -f "$REL_DIR/${pair%%:*}"; done
   cargo build --release --locked --manifest-path kura-mcp/Cargo.toml --target-dir kura-mcp/target \
     "${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}" --bin kura-mcp --bin kura \
     || die "cargo 빌드 실패 ($t)"
