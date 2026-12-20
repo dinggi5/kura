@@ -100,6 +100,28 @@ pub(super) fn write_store(chain_id: u64, store: &Store) -> Result<(), String> {
     crate::seal::durable(write_atomic_durable(&path(chain_id)?, &bytes))
 }
 
+/// 등록부에 없는 에이전트의 판을 모든 체인 파일에서 지운다. 봉인 머리 없이 남은 판은
+/// 회수·재연결 뒤 «봉인과 맞지 않음»으로 막히게 하므로, 등록부에서 지우거나 새로 넣는 봉인 변경 안에서 부른다.
+/// 손상된 파일은 그대로 둔다(발급 때 보관하고 새로 시작한다).
+pub(super) fn drop_notes(owner: &WalletOwner, agent: &str) -> Result<(), String> {
+    for chain in crate::policy::SUPPORTED_CHAIN_IDS {
+        let Loaded::Parsed(mut store) = read_store(chain)? else {
+            continue;
+        };
+        let Some(by_agent) = store.by_owner.get_mut(owner.as_str()) else {
+            continue;
+        };
+        if by_agent.remove(agent).is_none() {
+            continue;
+        }
+        if by_agent.is_empty() {
+            store.by_owner.remove(owner.as_str());
+        }
+        write_store(chain, &store)?;
+    }
+    Ok(())
+}
+
 /// 봉인 `mandate_heads` 값(소문자 hex 64자, 0x 없음).
 pub(crate) fn head_of(message: &str) -> String {
     hex::encode(keccak256(mandate_signing_bytes(message)))

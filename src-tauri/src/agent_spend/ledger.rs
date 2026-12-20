@@ -130,6 +130,24 @@ pub(crate) fn invalid() -> String {
     .into()
 }
 
+/// 장부를 읽거나 해석하지 못했을 때. 사용자가 AI 연결 화면에서 새로 시작할 수 있다.
+pub(crate) fn damaged() -> String {
+    ts!(
+        "AI 사용액 장부를 읽지 못해 등록된 AI의 결제를 막고 있어요. AI 연결 화면에서 장부를 새로 시작할 수 있어요.",
+        "Couldn't read the AI spending ledger, so payments from registered AIs are blocked. You can start the ledger over in Connect."
+    )
+    .into()
+}
+
+/// 장부의 마지막 기록이 기기 시계의 오늘보다 늦을 때.
+pub(crate) fn clock_behind() -> String {
+    ts!(
+        "기기 시계가 AI 사용액 장부의 마지막 기록보다 이르게 맞춰져 있어 등록된 AI의 결제를 막고 있어요. 시계를 맞추거나 AI 연결 화면에서 기록을 지금 날짜로 맞춰 주세요.",
+        "The Mac's clock is earlier than the last entry in the AI spending ledger, so payments from registered AIs are blocked. Fix the clock, or move the entries to today in Connect."
+    )
+    .into()
+}
+
 pub(crate) fn decimal(raw: &str) -> Result<U256, String> {
     if raw.is_empty() || raw.len() > 78 || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return Err(invalid());
@@ -137,7 +155,7 @@ pub(crate) fn decimal(raw: &str) -> Result<U256, String> {
     U256::from_str_radix(raw, 10).map_err(|_| invalid())
 }
 
-fn add_to(raw: &mut String, v: U256) -> Result<(), String> {
+pub(super) fn add_to(raw: &mut String, v: U256) -> Result<(), String> {
     *raw = decimal(raw)?
         .checked_add(v)
         .ok_or_else(invalid)?
@@ -150,13 +168,13 @@ fn sub_from(raw: &mut String, v: U256) -> Result<(), String> {
     Ok(())
 }
 
-fn check_charge(c: &Charge, today: u64) -> Result<(), String> {
+fn check_charge(c: &Charge) -> Result<(), String> {
     decimal(&c.amount)?;
     let state_ok = matches!(
         c.state.as_str(),
         STATE_RESERVED | STATE_SPENT | STATE_REFUNDED
     );
-    if !state_ok || c.day > today {
+    if !state_ok {
         return Err(invalid());
     }
     Ok(())
@@ -164,31 +182,52 @@ fn check_charge(c: &Charge, today: u64) -> Result<(), String> {
 
 /// 읽은 장부의 금액·상태·날짜를 검증한다. 미래 날짜는 시계 역전으로 보고 거부한다.
 pub(crate) fn validate(file: &AgentSpendFile, today: u64) -> Result<(), String> {
+    validate_format(file)?;
+    if latest_day(file) > today {
+        return Err(clock_behind());
+    }
+    Ok(())
+}
+
+/// 판 번호·금액·상태만 검증한다(날짜는 보지 않는다).
+pub(crate) fn validate_format(file: &AgentSpendFile) -> Result<(), String> {
     if file.v != LEDGER_VERSION {
         return Err(invalid());
     }
     for owner in file.by_owner.values() {
         for u in owner.mandates.values() {
             decimal(&u.total)?;
-            for (day, v) in &u.by_day {
+            for v in u.by_day.values() {
                 decimal(v)?;
-                if *day > today {
-                    return Err(invalid());
-                }
             }
             for c in u.charges.values() {
-                check_charge(c, today)?;
+                check_charge(c)?;
             }
         }
         for p in owner.projects.values() {
             decimal(&p.budget)?;
             decimal(&p.spent)?;
             for c in p.charges.values() {
-                check_charge(c, today)?;
+                check_charge(c)?;
             }
         }
     }
     Ok(())
+}
+
+/// 장부에 적힌 가장 늦은 UTC 일 번호(기록이 없으면 0).
+pub(crate) fn latest_day(file: &AgentSpendFile) -> u64 {
+    let mut latest = 0;
+    for owner in file.by_owner.values() {
+        for u in owner.mandates.values() {
+            let days = u.by_day.keys().copied().chain(u.charges.values().map(|c| c.day));
+            latest = days.fold(latest, u64::max);
+        }
+        for p in owner.projects.values() {
+            latest = p.charges.values().map(|c| c.day).fold(latest, u64::max);
+        }
+    }
+    latest
 }
 
 /// 환불된 요청만 같은 id로 다시 예약할 수 있다(자율 승인이 사람에게 넘긴 뒤의 재승인).
@@ -235,7 +274,7 @@ impl Usage {
         Ok(())
     }
 
-    fn refund(&mut self, id: &str) -> Result<bool, String> {
+    pub(super) fn refund(&mut self, id: &str) -> Result<bool, String> {
         let Some(c) = self
             .charges
             .get_mut(id)
@@ -345,32 +384,18 @@ impl OwnerAgentSpend {
     }
 
     /// 오래된 일별 합계·건별 기록과 오래 닫힌 프로젝트를 지운다(전체 합계는 남긴다).
+    /// 결말을 모르는 위임장 예약은 사람이 풀 수 있도록 기간이 지나도 남긴다.
     pub(crate) fn prune(&mut self, today: u64, now: u64) {
         let keep = |day: &u64| day.saturating_add(KEEP_DAYS) >= today;
         for u in self.mandates.values_mut() {
             u.by_day.retain(|d, _| keep(d));
-            u.charges.retain(|_, c| keep(&c.day));
+            u.charges
+                .retain(|_, c| keep(&c.day) || c.state == STATE_RESERVED);
         }
         self.projects
             .retain(|_, p| !p.closed || p.last_active.saturating_add(CLOSED_KEEP_SECS) >= now);
         for p in self.projects.values_mut() {
             p.charges.retain(|_, c| keep(&c.day));
         }
-    }
-}
-
-/// 사람이 읽는 USDC 십진 문자열(끝의 0 제거).
-pub(crate) fn usdc_text(v: U256, decimals: u8) -> String {
-    let s = alloy::primitives::utils::format_units(v, decimals).unwrap_or_else(|_| "0".into());
-    match s.split_once('.') {
-        Some((i, f)) => {
-            let f = f.trim_end_matches('0');
-            if f.is_empty() {
-                i.to_string()
-            } else {
-                format!("{i}.{f}")
-            }
-        }
-        None => s,
     }
 }
