@@ -129,10 +129,21 @@ impl OwnerAgentSpend {
     }
 }
 
-/// 비밀번호를 받아 지갑 주인인지 확인한다. 없으면 승인 창이 비밀번호를 묻도록 `SEAL_NEEDS_UNLOCK`.
-fn require_password(password: Option<String>) -> Result<(), String> {
+/// 비밀번호를 받아 지갑 주인인지 확인한다. 없으면 화면이 비밀번호를 묻도록 `SEAL_NEEDS_UNLOCK`.
+/// 키 유도가 무거워 실행 스레드를 붙잡지 않게 따로 돌린다.
+async fn require_password(password: Option<String>) -> Result<(), String> {
     let password = password.map(Zeroizing::new).ok_or(NEEDS_UNLOCK)?;
-    crate::wallet::unlock_verified(&password).map(|_| ())
+    tokio::task::spawn_blocking(move || crate::wallet::unlock_verified(&password).map(|_| ()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn amount_changed() -> String {
+    crate::i18n::ts!(
+        "그 사이 확인 못 한 결제 금액이 바뀌었어요. 내역을 다시 확인해 주세요.",
+        "The unconfirmed amount changed meanwhile. Check the history again."
+    )
+    .into()
 }
 
 #[tauri::command]
@@ -153,7 +164,7 @@ pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<(), S
             pull_locked(&path, clock)
         }
         Health::Damaged => {
-            require_password(password)?;
+            require_password(password).await?;
             let _g = LEDGER_LOCK.lock().await;
             if quarantine_locked(&path, clock)? {
                 crate::session::clear();
@@ -164,18 +175,27 @@ pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<(), S
 }
 
 /// 사람이 내역을 확인한 뒤 결말 모름 예약을 AI 예산에서 뺀다. 울타리를 넓히는 일이라 비밀번호가 필요하다.
+/// `expected`는 화면에 보인 금액(USDC)이다. 그 사이 늘었으면 확인하지 않은 건까지 빼지 않도록 거절한다.
 #[tauri::command]
 pub(crate) async fn release_unresolved(
     agent: String,
+    expected: String,
     password: Option<String>,
 ) -> Result<(), String> {
-    require_password(password)?;
+    require_password(password).await?;
     let owner = crate::wallet::identity::current_root_owner()?;
-    let chain_id = crate::chain::active_chain().chain_id;
-    let Some(m) = crate::agents::mandate_for(&agent, chain_id, &owner)? else {
+    let chain = crate::chain::active_chain();
+    let Some(m) = crate::agents::mandate_for(&agent, chain.chain_id, &owner)? else {
         return Ok(());
     };
-    let released = update(&owner, chain_id, |o, clock| {
+    let released = update(&owner, chain.chain_id, |o, clock| {
+        let now = o
+            .mandates
+            .get(&m.stem)
+            .map_or(Ok(U256::ZERO), |u| u.unresolved(clock.now))?;
+        if super::usdc_text(now, chain.usdc_decimals) != expected {
+            return Err(amount_changed());
+        }
         o.release_unresolved(&m.stem, clock.now)
     })
     .await?;
