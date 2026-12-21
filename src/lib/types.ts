@@ -198,7 +198,7 @@ export type ConnectError = {
 
 export type SealState =
   | "uninitialized" | "unverified" | "ok" | "changed" | "missing"
-  | "invalid" | "unreadable" | "rollback" | "write_failed";
+  | "invalid" | "unreadable" | "rollback" | "unanchored" | "write_failed";
 export type SealItem = {
   field: string;
   chain_id: number | null;

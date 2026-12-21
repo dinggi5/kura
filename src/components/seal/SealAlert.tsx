@@ -10,6 +10,7 @@ const titles = {
   invalid: t("설정 보호 기록이 유효하지 않습니다", "The settings record is invalid"),
   unreadable: t("설정 보호 기록을 읽지 못했습니다", "Can't read the settings record"),
   rollback: t("이전 버전의 설정 기록을 감지했습니다", "An older settings record was detected"),
+  unanchored: t("현재 설정을 다시 승인하십시오", "Approve your current settings again"),
   write_failed: t("설정 보호 기록을 저장하지 못했습니다", "Couldn't save the settings record"),
   uninitialized: t("설정 보호를 시작하십시오", "Set up settings protection"),
   unverified: t("지갑 확인이 필요합니다", "Verify your wallet"),
@@ -133,7 +134,10 @@ export function SealAlert({ check, choose, dismiss, reload, message }: {
         className={cn(modalCard, "max-w-md space-y-4 p-7 outline-none")}>
         <h2 className="text-lg font-semibold text-ink-900">{title}</h2>
         <p className="text-md text-ink-700">
-          {check.can_restore
+          {check.state === "unanchored"
+            ? t("이 Mac의 키체인에서 마지막 설정 기록을 찾지 못해 자율 결제를 멈췄습니다. 아래 설정이 직접 정한 값이 맞는지 확인한 뒤 승인하십시오.",
+              "Autopay is paused because this Mac's keychain has no record of your last settings. Confirm the settings below are yours, then approve them.")
+            : check.can_restore
             ? t("설정을 확인할 때까지 결제를 중지했습니다. 서명으로 확인한 이전 설정을 복구할 수 있습니다.",
               "Payments are paused. You can restore the previously signed settings.")
             : t("설정 보호를 확인할 때까지 결제를 중지했습니다.", "Payments are paused until you review settings protection.")}

@@ -1,4 +1,5 @@
 use super::{
+    anchor,
     diff::{Review, SealCheck, SealState},
     gate, invalid,
     model::{Chains, SealSnapshot, SealV1, SealedSettings},
@@ -92,7 +93,8 @@ pub(crate) fn upgrade_legacy(
         || !snapshot.trusted.main.is_empty()
         || !snapshot.trusted.test.is_empty()
         || snapshot.agents.is_some()
-        || !matches!(view.disk.seal, storage::FileData::Missing);
+        || !matches!(view.disk.seal, storage::FileData::Missing)
+        || anchor::verdict(&owner, WalletProtection::Legacy, None) != anchor::Verdict::Fresh;
     let result = (|| {
         if Disk::read()?.files().map(storage::FileData::evidence)
             != view.disk.files().map(storage::FileData::evidence)
@@ -133,7 +135,7 @@ fn persist(w: &EncryptedWallet, record: &SealV1, expected: &SealSnapshot) -> Res
     if super::model::json_hash(&saved) != super::model::json_hash(record) {
         return Err(STALE.into());
     }
-    Ok(())
+    anchor::record(record)
 }
 
 pub(super) fn finish(
