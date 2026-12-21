@@ -1,6 +1,6 @@
 // 인쇄용 정산서 — 외부 요청·스크립트 없는 단일 HTML. 브라우저의 인쇄 → PDF 저장으로 보관한다.
 
-use crate::export::{export_totals, local_datetime, ExportRow};
+use crate::export::{export_totals, local_datetime, Check, ExportRow};
 
 /// 정산서 머리에 적는 값. 문자열은 호출자가 언어에 맞게 준비한다.
 pub struct StatementMeta<'a> {
@@ -13,6 +13,8 @@ pub struct StatementMeta<'a> {
     pub period: &'a str,
     pub project: &'a str,
     pub generated_ts: u64,
+    /// 돈이 나갔는지 아직 몰라 빠진 항목 수.
+    pub pending: usize,
 }
 
 /// HTML 본문·속성 어디에 넣어도 안전하게 바꾼다.
@@ -119,13 +121,16 @@ pub fn statement_html(
     );
     h.push_str("</dl><div class=\"totals\">");
     for (token, (inc, out)) in export_totals(rows) {
+        let sign = |v: &str, s: &'static str| if v == "0" { "" } else { s };
         h.push_str(&format!(
-            "<div class=\"total\"><p>{} · {}</p><b class=\"in\">+{}</b><br><p>{} · {}</p><b>−{}</b></div>",
+            "<div class=\"total\"><p>{} · {}</p><b class=\"in\">{}{}</b><br><p>{} · {}</p><b>{}{}</b></div>",
             t("받은 금액", "Received"),
             e(&token),
+            sign(&inc, "+"),
             e(&inc),
             t("보낸 금액", "Paid"),
             e(&token),
+            sign(&out, "−"),
             e(&out),
         ));
     }
@@ -152,11 +157,24 @@ pub fn statement_html(
         }
         h.push_str("</tbody></table>");
     }
+    let pending = if meta.pending == 0 {
+        String::new()
+    } else if meta.ko {
+        format!(
+            "<p>확인 필요 {}건은 돈이 나갔는지 아직 몰라 빠졌습니다. 앱의 거래 내역에서 확인하십시오.</p>",
+            meta.pending
+        )
+    } else {
+        format!(
+            "<p>{} unconfirmed item(s) are left out because it isn't known yet whether money moved. Check History in the app.</p>",
+            meta.pending
+        )
+    };
     h.push_str(&format!(
-        "<footer><p>{}</p><p class=\"hint\">{}</p></footer></main></body></html>",
+        "<footer>{pending}<p>{}</p><p class=\"hint\">{}</p></footer></main></body></html>",
         t(
-            "체인 기록을 기준으로 만들었으며 세금 계산은 포함하지 않습니다. «판매자 보고» 는 판매자가 알린 정산을 체인에서 아직 확인하지 않은 항목입니다.",
-            "Built from on-chain records. Tax is not calculated. “Seller-reported” marks a settlement the seller reported that hasn't been confirmed on chain yet.",
+            "Kura 가 기록한 내역을 기준으로 만들었습니다. 받은 돈은 Kura 가 체인을 살핀 구간만 담기고, 가스비와 세금 계산은 포함하지 않습니다. «체인 확인 전» 은 보냈지만 체인에서 아직 확인하지 않은 거래, «판매자 보고» 는 판매자가 알린 정산을 체인에서 아직 확인하지 않은 항목입니다.",
+            "Built from what Kura recorded. Received money covers only the span Kura scanned on chain. Gas fees and tax aren't included. “Not yet confirmed” marks a sent transaction not yet confirmed on chain, and “Seller-reported” marks a settlement the seller reported that hasn't been confirmed on chain yet.",
         ),
         t(
             "⌘P 를 눌러 PDF 로 저장할 수 있습니다.",
@@ -198,13 +216,16 @@ fn row_html(
             e(&short(&r.tx))
         )
     };
-    let reported = if r.unconfirmed {
-        format!(
+    let reported = match r.check {
+        Check::Confirmed => String::new(),
+        Check::Submitted => format!(
+            "<div class=\"sub\">{}</div>",
+            t("체인 확인 전", "Not yet confirmed")
+        ),
+        Check::Reported => format!(
             "<div class=\"sub\">{}</div>",
             t("판매자 보고", "Seller-reported")
-        )
-    } else {
-        String::new()
+        ),
     };
     let tags: Vec<String> = [agent_label(&r.agent), r.project.as_str()]
         .iter()
