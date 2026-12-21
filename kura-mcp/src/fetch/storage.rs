@@ -14,17 +14,30 @@ pub fn mime_of(content_type: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// UTF-8과 다른 문자 집합을 선언했는지. 그런 본문은 바이트 그대로 훑으면 주소를 놓칠 수 있다.
+/// ASCII와 호환되지 않는 문자 집합을 선언했는지. 그런 본문은 바이트 그대로 훑으면 주소를 놓칠 수 있다.
+/// ASCII 상위 호환 집합(euc-kr · shift_jis · iso-8859-* 등)은 주소가 같은 바이트로 남으므로 제외한다.
 pub(super) fn foreign_charset(content_type: &str) -> bool {
     content_type.split(';').skip(1).any(|param| {
         let Some((key, value)) = param.split_once('=') else {
             return false;
         };
+        let value = value.trim().trim_matches('"').to_ascii_lowercase();
         key.trim().eq_ignore_ascii_case("charset")
-            && !matches!(
-                value.trim().trim_matches('"').to_ascii_lowercase().as_str(),
-                "utf-8" | "utf8" | "us-ascii" | "ascii"
-            )
+            && (["utf-7", "utf-16", "utf-32", "ucs-", "iso-2022-", "ebcdic"]
+                .iter()
+                .any(|p| value.starts_with(p))
+                || matches!(
+                    value.as_str(),
+                    "unicode"
+                        | "hz-gb-2312"
+                        | "ibm037"
+                        | "ibm500"
+                        | "ibm1026"
+                        | "cp037"
+                        | "cp500"
+                        | "cp875"
+                        | "cp1026"
+                ))
     })
 }
 
