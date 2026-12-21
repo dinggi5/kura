@@ -5,7 +5,7 @@ use kura_shared::{wallet_accounts_sign_message, WalletOwner};
 
 fn unverified() -> String {
     ts!(
-        "보조 계정 서명이 없거나 유효하지 않아 입금 주소를 표시하지 않습니다. 지갑 앱에서 비밀번호로 계정을 검증하세요.",
+        "보조 계정 서명이 없거나 유효하지 않아 입금 주소를 표시하지 않습니다. 지갑 앱에서 비밀번호로 계정을 검증하십시오.",
         "The account signature is missing or invalid. Deposit addresses are hidden until you verify the accounts with your password in the wallet app."
     )
     .into()
@@ -13,7 +13,7 @@ fn unverified() -> String {
 
 fn invalid_active() -> String {
     ts!(
-        "지갑 파일의 활성 계정이 계정 목록에 없어 입금 주소를 표시하지 않습니다. 지갑 앱에서 계정을 확인하세요.",
+        "지갑 파일의 현재 계정이 계정 목록에 없어 입금 주소를 표시하지 않습니다. 지갑 앱에서 계정을 확인하십시오.",
         "The wallet's active account isn't in its account list. Deposit addresses are hidden until you verify the wallet in the wallet app."
     )
     .into()

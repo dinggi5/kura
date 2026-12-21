@@ -31,7 +31,7 @@ pub(crate) fn cached_lines(
     let bought = rel_time(now, v.cached_at, lang);
     let head = match lang {
         Lang::Ko => format!(
-            "✓ 저장된 응답 — 다시 결제하지 않았어요 ({} USDC 아낌 · {})",
+            "✓ 저장된 응답 — 다시 결제하지 않았습니다 ({} USDC 아낌 · {})",
             v.saved,
             shorten(v.pay_to)
         ),

@@ -534,8 +534,8 @@ fn pending_preserves_response_and_warns_in_both_languages() {
             (
                 Lang::Ko,
                 "판매자가 정산 대기",
-                "아직 온체인 정산을 확인하지 못했어요",
-                "자동으로 재시도하지 마세요",
+                "아직 온체인 정산을 확인하지 못했습니다",
+                "자동으로 재시도하지 마십시오",
             ),
             (
                 Lang::En,

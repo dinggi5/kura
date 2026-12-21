@@ -14,26 +14,26 @@ Kura — AI 에이전트 전용 로컬 지갑 CLI
   kura status                  지갑 상태와 주소
   kura balance                 USDC(결제) · ETH(가스) 잔액
   kura history [--limit N]     최근 거래 내역 (기본 20)
-  kura pay <주소> <금액> [옵션]    결제(송금) 요청 → 지갑 앱에서 비번 승인
+  kura pay <주소> <금액> [옵션]    결제(송금) 요청 → 지갑 앱에서 비밀번호로 승인
        --token USDC|ETH        토큰 (기본 USDC)
-       --memo \"사유\"            승인 팝업에 보일 결제 사유
+       --memo \"사유\"            승인 창에 보일 결제 사유
        --agent N               받는 쪽 ERC-8004 번호 (등록 지갑과 대조)
-  kura fetch <URL> [옵션]       x402 유료 리소스를 결제하고 가져온다
+  kura fetch <URL> [옵션]       x402 유료 리소스를 결제하고 가져옵니다
        --method POST           HTTP method (기본 GET — GET·POST·PUT·PATCH·DELETE)
-       --data '{\"q\":\"…\"}'      보낼 JSON 객체 (결제 재요청에도 같은 값이 실려요)
-       --memo \"사유\"            승인 팝업에 보일 결제 사유
+       --data '{\"q\":\"…\"}'      보낼 JSON 객체 (결제 재요청에도 같은 값을 보냅니다)
+       --memo \"사유\"            승인 창에 보일 결제 사유
        --agent N               판매자 ERC-8004 번호 (등록 지갑·도메인과 대조)
        --project 이름           여러 결제를 한 작업으로 묶는 프로젝트 이름
-       --fresh                 저장된 응답이 있어도 새로 사요
+       --fresh                 저장된 응답이 있어도 새로 삽니다
 
 전역 옵션:
   --json        기계가 읽는 JSON 으로 출력 (스크립트용)
   -h, --help    이 도움말
   -V, --version 버전
 
-보안: 비밀번호는 절대 CLI 로 받지 않습니다. 결제는 기본값으로 지갑 앱이 팝업으로 사람 승인을
-받아야 실행되고(최대 5분 대기; 앱에서 자율 결제를 켠 경우만 그 한도 안에서 자동 승인),
-단일/일일 한도·긴급잠금·신뢰 주소는 앱이 강제합니다.";
+보안: 비밀번호는 절대 CLI 로 받지 않습니다. 결제는 기본적으로 지갑 앱의 승인 창에서 사람이
+승인해야 실행되고(최대 5분 대기, 앱에서 자율 결제를 켠 경우에만 그 한도 안에서 자동 승인),
+건당·하루 한도, 긴급 잠금, 신뢰 주소는 앱이 강제합니다.";
 
 const HELP_EN: &str = "\
 Kura — a local wallet CLI for AI agents
@@ -114,7 +114,7 @@ pub(crate) fn parse(args: &[String]) -> Parsed {
                 } else if let Some((k, v)) = body.split_once('=') {
                     if !VALUE_OPTS.contains(&k) {
                         return Parsed::Error(tf!(
-                            "알 수 없는 옵션: --{k}",
+                            "알 수 없는 옵션입니다: --{k}",
                             "Unknown option: --{k}"
                         ));
                     }
@@ -128,13 +128,13 @@ pub(crate) fn parse(args: &[String]) -> Parsed {
                         }
                         _ => {
                             return Parsed::Error(tf!(
-                                "--{body} 에 값이 필요해요 (값이 --로 시작하면 --{body}=값 형태로 주세요)",
+                                "--{body} 에 값이 필요합니다 (값이 --로 시작하면 --{body}=값 형태로 주십시오)",
                                 "--{body} needs a value (if the value starts with --, write it as --{body}=value)"
                             ))
                         }
                     }
                 } else {
-                    return Parsed::Error(tf!("알 수 없는 옵션: {a}", "Unknown option: {a}"));
+                    return Parsed::Error(tf!("알 수 없는 옵션입니다: {a}", "Unknown option: {a}"));
                 }
             }
             _ => cli.positionals.push(a.clone()),
@@ -149,7 +149,7 @@ pub(crate) fn agent_opt(cli: &Cli) -> Result<Option<u64>, String> {
     match cli.opts.get("agent") {
         Some(v) => Ok(Some(v.trim().parse::<u64>().map_err(|_| {
             tf!(
-                "--agent 는 숫자여야 해요: {v:?}",
+                "--agent 는 숫자여야 합니다: {v:?}",
                 "--agent must be a number: {v:?}"
             )
         })?)),

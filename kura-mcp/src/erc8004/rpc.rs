@@ -42,7 +42,7 @@ pub async fn lookup(agent_id: u64) -> Result<AgentRecord, String> {
         .await
         .map_err(|_| {
             ts!(
-                "에이전트 조회가 시간 안에 끝나지 않았어요(10초).",
+                "에이전트 조회가 시간(10초) 안에 끝나지 않았습니다.",
                 "The agent lookup didn't finish in time (10s)."
             )
             .to_string()
@@ -53,7 +53,7 @@ async fn lookup_inner(agent_id: u64) -> Result<AgentRecord, String> {
     let chain = active_chain();
     let identity = chain.erc8004_identity.ok_or_else(|| {
         ts!(
-            "이 네트워크에는 ERC-8004 레지스트리가 없어요.",
+            "이 네트워크에는 ERC-8004 레지스트리가 없습니다.",
             "There is no ERC-8004 registry on this network."
         )
         .to_string()
@@ -64,7 +64,7 @@ async fn lookup_inner(agent_id: u64) -> Result<AgentRecord, String> {
         .await
         .map_err(|e| {
             tf!(
-                "RPC 연결 실패: {}",
+                "RPC 서버에 연결하지 못했습니다: {}",
                 "Couldn't reach the RPC server: {}",
                 redact_urls(&e.to_string())
             )
@@ -75,14 +75,14 @@ async fn lookup_inner(agent_id: u64) -> Result<AgentRecord, String> {
         .await
         .map_err(|e| {
             tf!(
-                "RPC 체인 확인 실패: {}",
+                "RPC의 체인을 확인하지 못했습니다: {}",
                 "Couldn't check the RPC's chain: {}",
                 redact_urls(&e.to_string())
             )
         })?;
     if got != chain.chain_id {
         return Err(tf!(
-            "지정한 RPC 가 다른 체인(id {})에 붙어 있어 에이전트를 조회하지 않았어요.",
+            "지정한 RPC 가 다른 체인(id {})에 붙어 있어 에이전트를 조회하지 않았습니다.",
             "The custom RPC is on a different chain (id {}), so the agent wasn't looked up.",
             got
         ));
@@ -111,7 +111,7 @@ async fn lookup_inner(agent_id: u64) -> Result<AgentRecord, String> {
                 });
             }
             return Err(tf!(
-                "에이전트 조회 실패: {}",
+                "에이전트를 조회하지 못했습니다: {}",
                 "Couldn't read the agent record: {}",
                 redact_urls(&msg)
             ));
@@ -138,14 +138,14 @@ async fn lookup_inner(agent_id: u64) -> Result<AgentRecord, String> {
     // 등록된 에이전트의 tokenURI·wallet 조회 실패를 빈 값으로 접으면 불일치 경고가 은폐되므로 에러로 반환한다.
     let token_uri = uri.map_err(|e| {
         tf!(
-            "에이전트 URI 조회 실패: {}",
+            "에이전트 URI 를 조회하지 못했습니다: {}",
             "Couldn't read the agent URI: {}",
             redact_urls(&e.to_string())
         )
     })?;
     let wallet_addr = wallet.map_err(|e| {
         tf!(
-            "등록 지갑 조회 실패: {}",
+            "등록 지갑을 조회하지 못했습니다: {}",
             "Couldn't read the registered wallet: {}",
             redact_urls(&e.to_string())
         )

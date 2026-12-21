@@ -43,7 +43,7 @@ impl Loaded {
 
 fn broken_key() -> &'static str {
     ts!(
-        "이 AI 의 연결 키를 읽지 못했어요. 아무것도 결제하지 않았습니다 — 지갑 앱의 AI 연결 화면에서 다시 연결하세요.",
+        "이 AI 의 AI 키를 읽지 못했습니다. 아무것도 결제하지 않았습니다 — 지갑 앱의 AI 연결 화면에서 다시 연결하십시오.",
         "Couldn't read this AI's connection key. Nothing was paid — reconnect it from the wallet app's AI connections screen."
     )
 }
@@ -94,7 +94,7 @@ fn wanted_id(raw: Option<&str>) -> Result<Option<&str>, String> {
         None => Ok(None),
         Some(id) if agent_id_ok(id) => Ok(Some(id)),
         Some(_) => Err(ts!(
-            "KURA_AGENT 가 알 수 없는 AI 이름이에요. 아무것도 결제하지 않았습니다 — 지갑 앱에서 다시 연결하세요.",
+            "KURA_AGENT 가 알 수 없는 AI 이름입니다. 아무것도 결제하지 않았습니다 — 지갑 앱에서 다시 연결하십시오.",
             "KURA_AGENT names an unknown AI. Nothing was paid — reconnect it from the wallet app."
         )
         .into()),

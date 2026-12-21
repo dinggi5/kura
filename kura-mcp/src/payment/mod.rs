@@ -118,7 +118,7 @@ impl PaymentResult {
             status: "unknown".into(),
             tx_hash: rec.map(|r| r.tx_hash).unwrap_or_default(),
             detail: ts!(
-                "사용자가 승인해서 지갑이 결제를 처리하는 중이었는데, 끝나는 걸 기다리지 못했어요. 나갔을 수 있으니 다시 요청하기 전에 사용자에게 알리고 지갑 내역을 확인하세요.",
+                "사용자가 승인해 지갑이 결제를 처리하던 중이었는데 끝날 때까지 기다리지 못했습니다. 이미 나갔을 수 있으니 다시 요청하기 전에 사용자에게 알리고 지갑 내역을 확인하십시오.",
                 "The user approved and the wallet was still processing the payment when this call stopped waiting. It may have gone through — tell the user and check the wallet history before asking again."
             )
             .into(),
@@ -133,7 +133,7 @@ impl PaymentResult {
             status: "unknown".into(),
             tx_hash: String::new(),
             detail: ts!(
-                "승인 대기 시간이 지났지만 결제 요청 파일을 회수하지 못했어요. 지갑 앱에서 뒤늦게 승인·송금될 수 있으니 다시 요청하기 전에 사용자에게 알리고 지갑 내역을 확인하세요.",
+                "승인 대기 시간이 지났지만 결제 요청 파일을 회수하지 못했습니다. 지갑 앱에서 뒤늦게 승인·송금될 수 있으니 다시 요청하기 전에 사용자에게 알리고 지갑 내역을 확인하십시오.",
                 "Approval timed out, but the pending request file could not be confirmed removed. The wallet app may still approve and send it — tell the user and check wallet history before asking again."
             )
             .into(),

@@ -11,7 +11,7 @@ use std::path::Path;
 
 fn unreadable() -> String {
     ts!(
-        "결제 내역을 확인하지 못해 이 판매자에게 얼마나 자주 결제했는지 셀 수 없어요. 아무것도 결제하지 않았어요.",
+        "결제 내역을 확인하지 못해 이 판매자에게 얼마나 자주 결제했는지 셀 수 없습니다. 아무것도 결제하지 않았습니다.",
         "Couldn't read the payment history to check how often this seller was paid. Nothing was paid."
     )
     .into()
@@ -19,7 +19,7 @@ fn unreadable() -> String {
 
 fn exceeded() -> String {
     tf!(
-        "이 판매자에게 1분 안에 이미 {}번 결제했어요. 같은 데이터를 반복해서 사고 있지 않은지 확인하고 잠시 뒤 다시 시도하세요. 아무것도 결제하지 않았어요.",
+        "이 판매자에게 1분 안에 이미 {}번 결제했습니다. 같은 데이터를 반복해서 사고 있지 않은지 확인하고 잠시 뒤 다시 시도하십시오. 아무것도 결제하지 않았습니다.",
         "Already {} payments to this seller within a minute. Check you aren't buying the same data in a loop, then try again shortly. Nothing was paid.",
         SELLER_PER_MIN
     )

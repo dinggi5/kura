@@ -30,7 +30,7 @@ pub async fn run_x402_with(
 ) -> Result<X402Result, String> {
     if !opts.project.is_empty() && !kura_shared::project_ok(&opts.project) {
         return Err(ts!(
-            "프로젝트 이름은 앞뒤 공백·제어 문자 없이 64자 이내여야 해요. 아무것도 결제하지 않았어요.",
+            "프로젝트 이름은 앞뒤 공백·제어 문자 없이 64자 이내여야 합니다. 아무것도 결제하지 않았습니다.",
             "A project name must be 1–64 characters with no surrounding spaces or control characters. Nothing was paid."
         )
         .into());
@@ -79,7 +79,7 @@ pub async fn run_x402_with(
     // EIP-3009 인가는 수취인·금액만 묶고 HTTP 메서드·본문은 묶지 않으므로 중간자 탈취 위험이 있다.
     if !payment_url_ok(&final_url) {
         return Err(tf!(
-            "이 주소는 암호화되지 않은 http 라 결제하지 않았어요: {}",
+            "이 주소는 암호화되지 않은 http 라 결제하지 않았습니다: {}",
             "Not paying over unencrypted http: {}",
             final_url
         ));
@@ -87,7 +87,7 @@ pub async fn run_x402_with(
 
     if truncated {
         return Err(ts!(
-            "402 응답 본문이 너무 큽니다",
+            "402 응답 본문이 너무 큽니다.",
             "The 402 response body is too large"
         )
         .into());
@@ -95,7 +95,7 @@ pub async fn run_x402_with(
     let body402 = String::from_utf8_lossy(&body402_bytes).into_owned();
     let required = x402::parse_required(pr_header.as_deref(), &body402).map_err(|e| {
         tf!(
-            "402 형식 파싱 실패: {e}",
+            "402 응답 형식을 해석하지 못했습니다: {e}",
             "Couldn't parse the 402 response: {e}"
         )
     })?;
@@ -126,7 +126,7 @@ pub async fn run_x402_with(
     }
     if payment::has_pending() {
         return Err(ts!(
-            "이미 승인 대기 중인 결제가 있어요. 먼저 처리한 뒤 다시 요청하세요.",
+            "승인 대기 중인 결제가 있습니다. 먼저 처리한 뒤 다시 요청하십시오.",
             "A payment is already waiting for approval. Let the user handle it, then ask again."
         )
         .into());
@@ -138,7 +138,7 @@ pub async fn run_x402_with(
         None => None,
         Some(_) if !erc8004::lookup_enabled() => {
             agent_note = ts!(
-                "에이전트 신원 조회가 설정에서 꺼져 있어요.",
+                "에이전트 신원 조회가 설정에서 꺼져 있습니다.",
                 "Agent identity lookup is turned off in the wallet settings."
             )
             .to_string();
@@ -161,7 +161,7 @@ pub async fn run_x402_with(
     // 준비 도중 네트워크가 바뀌었으면 요청을 쓰지 않고 중단한다.
     if active_chain().chain_id != picked.chain_id {
         return Err(ts!(
-            "결제를 준비하는 사이 네트워크가 바뀌었어요. 아무것도 결제하지 않았습니다 — 다시 시도하세요.",
+            "결제를 준비하는 사이 네트워크가 바뀌었습니다. 아무것도 결제하지 않았습니다 — 다시 시도하십시오.",
             "The network changed while this payment was being prepared. Nothing was paid — try again."
         )
         .into());
@@ -183,7 +183,7 @@ pub async fn run_x402_with(
         // None은 미전송 확정 시에만 반환된다(서명 진행 중 타임아웃이면 status "unknown").
         None => {
             return Err(ts!(
-                "승인 시간 초과(5분). 사용자가 응답하지 않았어요.",
+                "승인 시간(5분)이 지났습니다. 사용자가 응답하지 않았습니다.",
                 "Approval timed out after 5 minutes — the user didn't respond."
             )
             .into());
@@ -195,7 +195,7 @@ pub async fn run_x402_with(
             outcome: X402Outcome::Declined {
                 status: "failed".into(),
                 detail: ts!(
-                    "지갑이 서명을 끝내기 전에 기다림이 끝났어요. 서명은 서버로 보내지 않았으니 아무것도 결제되지 않았습니다 — 다시 시도해도 됩니다.",
+                    "지갑이 서명을 끝내기 전에 기다림이 끝났습니다. 서명은 서버로 보내지 않았으니 아무것도 결제되지 않았습니다 — 다시 시도해도 됩니다.",
                     "This call stopped waiting before the wallet finished signing. The signature was never sent to the server, so nothing was paid — it is safe to try again."
                 )
                 .into(),
@@ -216,7 +216,7 @@ pub async fn run_x402_with(
     }
     // 6) 서명된 결제 인가를 헤더로 조립해 재요청한다.
     let payment = result.x402.ok_or(ts!(
-        "승인됐지만 서명 페이로드가 비어 있어요",
+        "승인됐지만 서명 페이로드가 비어 있습니다.",
         "Approved, but the signature payload is empty"
     ))?;
     // 프로토콜 버전에 맞는 제출 헤더(V2: PAYMENT-SIGNATURE, V1: X-PAYMENT)를 조립한다.
@@ -224,7 +224,7 @@ pub async fn run_x402_with(
     let sub = required.build_submission(&req, &payment)?;
     let pin = if pin_peer {
         Some(final_url.host_str().zip(peer).ok_or(ts!(
-            "결제 서버 주소를 확인하지 못했어요.",
+            "결제 서버 주소를 확인하지 못했습니다.",
             "Could not verify the payment server address."
         ))?)
     } else {

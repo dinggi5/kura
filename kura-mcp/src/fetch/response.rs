@@ -94,7 +94,7 @@ async fn read_partial(mut resp: reqwest::Response, cap: usize) -> (Vec<u8>, bool
                 return (
                     buf,
                     false,
-                    Some(tf!("본문 읽기 실패: {e}", "Couldn't read the body: {e}")),
+                    Some(tf!("본문을 읽지 못했습니다: {e}", "Couldn't read the body: {e}")),
                 )
             }
         }
@@ -162,7 +162,7 @@ pub(crate) async fn read_response_for(
     if let Some(e) = read_err {
         body.incomplete = true;
         body.text.push_str(&tf!(
-            "\n…(응답을 끝까지 받지 못했어요: {e})",
+            "\n…(응답을 끝까지 받지 못했습니다: {e})",
             "\n…(the response didn't arrive in full: {e})"
         ));
     }
@@ -178,7 +178,7 @@ pub(super) fn late_save_body(
     let Some(path) = trying else {
         return FetchedBody {
             text: tf!(
-                "({len} 바이트를 받았는데 파일 저장이 끝나지 않았어요. macOS 가 다운로드 폴더 접근을 묻고 있으면 허용해 주세요.)",
+                "({len} 바이트를 받았지만 파일 저장이 끝나지 않았습니다. macOS 가 다운로드 폴더 접근을 묻고 있으면 허용하십시오.)",
                 "(Received {len} bytes, but saving the file didn't finish. If macOS is asking for access to the Downloads folder, allow it.)"
             ),
             content_type,
@@ -197,12 +197,12 @@ pub(super) fn late_save_body(
         .map(|d| d.join(&name).display().to_string())
         .collect();
     let mut text = tf!(
-        "({len} 바이트를 받았어요. 파일 저장이 아직 안 끝났어요 — 끝나면 여기 생겨요: {shown}. macOS 가 다운로드 폴더 접근을 묻고 있으면 허용해 주세요.",
+        "({len} 바이트를 받았습니다. 파일 저장이 아직 끝나지 않았습니다 — 끝나면 여기에 생깁니다: {shown}. macOS 가 다운로드 폴더 접근을 묻고 있으면 허용하십시오.",
         "(Received {len} bytes. Saving the file hasn't finished yet — when it does, it will be at: {shown}. If macOS is asking for access to the Downloads folder, allow it."
     );
     if let Some(alt) = later.first() {
         text.push_str(&tf!(
-            " 거절하면 여기 저장해요: {alt}",
+            " 거절하면 여기에 저장합니다: {alt}",
             " If access is denied, it goes here instead: {alt}"
         ));
     }
@@ -243,7 +243,7 @@ fn classify_tracked(
         if over_chars || truncated {
             if truncated {
                 text.push_str(&tf!(
-                    "\n…(응답이 {}MB를 넘어 거기까지만 받았어요)",
+                    "\n…(응답이 {}MB를 넘어 거기까지만 받았습니다)",
                     "\n…(the response was over {} MB — only that much was read)",
                     MAX_RESPONSE_BYTES / (1024 * 1024)
                 ));
@@ -252,14 +252,14 @@ fn classify_tracked(
                 Ok(p) => {
                     saved_file = p.display().to_string();
                     text.push_str(&tf!(
-                        "\n…(본문이 길어 잘랐어요 — 받은 전체는 파일에 있어요: {saved_file})",
+                        "\n…(본문이 길어 잘랐습니다 — 받은 전체는 파일에 있습니다: {saved_file})",
                         "\n…(body truncated — everything received is in this file: {saved_file})"
                     ));
                 }
                 Err(e) => {
                     save_failed = true;
                     text.push_str(&tf!(
-                        "\n…(본문이 길어 잘랐어요. 전체를 파일로 남기지 못했어요: {e})",
+                        "\n…(본문이 길어 잘랐습니다. 전체를 파일로 남기지 못했습니다: {e})",
                         "\n…(body truncated, and saving the full body failed: {e})"
                     ))
                 }
@@ -287,7 +287,7 @@ fn classify_tracked(
     if truncated {
         return FetchedBody {
             text: tf!(
-                "({shown_type} 응답이 {}MB를 넘어 받지 못했어요.)",
+                "({shown_type} 응답이 {}MB를 넘어 받지 못했습니다.)",
                 "(The {shown_type} response was over {} MB, so it wasn't kept.)",
                 MAX_RESPONSE_BYTES / (1024 * 1024)
             ),
@@ -308,7 +308,7 @@ fn classify_tracked(
                 let path = p.display().to_string();
                 (
                     tf!(
-                        "({shown_type} · {len} 바이트 — 파일로 저장했어요: {path})",
+                        "({shown_type} · {len} 바이트 — 파일로 저장했습니다: {path})",
                         "({shown_type} · {len} bytes — saved to: {path})"
                     ),
                     path,
@@ -317,7 +317,7 @@ fn classify_tracked(
             }
             Err(e) => (
                 tf!(
-                    "({shown_type} · {len} 바이트 — 파일로 저장하지 못했어요: {e})",
+                    "({shown_type} · {len} 바이트 — 파일로 저장하지 못했습니다: {e})",
                     "({shown_type} · {len} bytes — couldn't save it to a file: {e})"
                 ),
                 String::new(),

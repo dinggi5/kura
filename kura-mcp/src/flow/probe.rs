@@ -19,7 +19,7 @@ pub(super) struct ProbeResult {
 
 fn timed_out() -> String {
     ts!(
-        "요청 시간이 30초를 넘었어요.",
+        "요청 시간이 30초를 넘었습니다.",
         "The request exceeded 30 seconds."
     )
     .into()
@@ -27,7 +27,7 @@ fn timed_out() -> String {
 
 fn blocked() -> String {
     ts!(
-        "외부 응답이 안내한 주소가 안전한 공개 서버인지 확인하지 못해 요청을 중단했어요.",
+        "외부 응답이 안내한 주소가 안전한 공개 서버인지 확인하지 못해 요청을 중단했습니다.",
         "Stopped the request because the external response did not point to a verified public destination."
     )
     .into()
@@ -120,7 +120,7 @@ pub(super) async fn probe(
     owner: Option<&str>,
 ) -> Result<ProbeResult, String> {
     let deadline = Instant::now() + TIMEOUT;
-    let mut current = Url::parse(url).map_err(|_| ts!("URL을 확인하세요.", "Check the URL."))?;
+    let mut current = Url::parse(url).map_err(|_| ts!("URL을 확인하십시오.", "Check the URL."))?;
     let mut hops = vec![current.clone()];
     let mut public = requires_public_destination(owner, &current);
     loop {
@@ -137,7 +137,7 @@ pub(super) async fn probe(
             .map_err(|e| {
                 let _ = taint::record_partial(owner, &current);
                 let e = e.without_url();
-                tf!("요청 실패: {e}", "The request failed: {e}")
+                tf!("요청을 보내지 못했습니다: {e}", "The request failed: {e}")
             })?;
         let http_status = response.status().as_u16();
         if !fetch::redirect_status(http_status) {
@@ -182,12 +182,12 @@ pub(super) fn next_hop(
     }
     if !request.is_plain_get() {
         return Err(tf!(
-            "서버가 다른 주소를 안내했어요(HTTP {http_status} → {next}). 요청을 중단했고 결제하지 않았어요.",
+            "서버가 다른 주소를 안내했습니다(HTTP {http_status} → {next}). 요청을 중단했고 결제하지 않았습니다.",
             "The server redirected this request (HTTP {http_status} → {next}). The request stopped. Nothing was paid."
         ));
     }
     if visited > MAX_REDIRECTS {
-        return Err(ts!("리다이렉트가 10회를 넘었어요.", "More than 10 redirects.").into());
+        return Err(ts!("리다이렉트가 10회를 넘었습니다.", "More than 10 redirects.").into());
     }
     Ok(next)
 }

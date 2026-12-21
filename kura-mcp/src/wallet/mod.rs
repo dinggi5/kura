@@ -30,7 +30,7 @@ sol! {
 
 pub fn jigap_dir() -> Result<PathBuf, String> {
     let home = dirs::home_dir().ok_or(ts!(
-        "홈 디렉터리를 찾을 수 없습니다",
+        "홈 디렉터리를 찾지 못했습니다.",
         "Couldn't find the home folder"
     ))?;
     Ok(policy::jigap_dir_in(&home))
@@ -112,13 +112,13 @@ struct VerifiedMeta {
 fn read_enc_meta(path: &Path) -> Result<VerifiedMeta, String> {
     let data = fs::read_to_string(path).map_err(|e| {
         tf!(
-            "지갑 파일 읽기 실패: {e}",
+            "지갑 파일을 읽지 못했습니다: {e}",
             "Couldn't read the wallet file: {e}"
         )
     })?;
     let meta: EncMeta = serde_json::from_str(&data).map_err(|e| {
         tf!(
-            "지갑 파일 파싱 실패: {e}",
+            "지갑 파일을 해석하지 못했습니다: {e}",
             "Couldn't parse the wallet file: {e}"
         )
     })?;
@@ -176,13 +176,13 @@ fn wallet_status_in(dir: &Path) -> Result<WalletStatus, String> {
         seal::ensure_absent(dir)?;
         let data = fs::read_to_string(&legacy).map_err(|e| {
             tf!(
-                "지갑 파일 읽기 실패: {e}",
+                "지갑 파일을 읽지 못했습니다: {e}",
                 "Couldn't read the wallet file: {e}"
             )
         })?;
         let m: LegacyMeta = serde_json::from_str(&data).map_err(|e| {
             tf!(
-                "지갑 파일 파싱 실패: {e}",
+                "지갑 파일을 해석하지 못했습니다: {e}",
                 "Couldn't parse the wallet file: {e}"
             )
         })?;
@@ -227,7 +227,7 @@ fn rpc_chain_matches(got: u64, want: u64) -> Result<(), String> {
         return Ok(());
     }
     Err(tf!(
-        "지정한 RPC 가 다른 체인(id {got})에 붙어 있어요 — 고른 네트워크(id {want})와 달라서 잔액을 보여주지 않아요. 설정에서 RPC 를 비우거나 맞는 주소로 바꾸세요.",
+        "지정한 RPC 가 다른 체인(id {got})에 붙어 있습니다 — 고른 네트워크(id {want})와 달라 잔액을 표시하지 않습니다. 설정에서 RPC 를 비우거나 맞는 주소로 바꾸십시오.",
         "The custom RPC is on a different chain (id {got}) than the network you picked (id {want}), so the balance isn't shown. Clear the RPC in Settings or point it at the right chain."
     ))
 }
@@ -244,14 +244,14 @@ pub async fn get_balances_on(
 ) -> Result<Balances, String> {
     let addr: Address = addr_hex
         .parse()
-        .map_err(|e| tf!("주소 파싱 실패: {e}", "Couldn't read that address: {e}"))?;
+        .map_err(|e| tf!("주소를 해석하지 못했습니다: {e}", "Couldn't read that address: {e}"))?;
 
     let provider = ProviderBuilder::new()
         .connect(&effective_rpc_for(chain))
         .await
         .map_err(|e| {
             tf!(
-                "RPC 연결 실패: {}",
+                "RPC 서버에 연결하지 못했습니다: {}",
                 "Couldn't reach the RPC server: {}",
                 redact_urls(&e.to_string())
             )
@@ -264,7 +264,7 @@ pub async fn get_balances_on(
         async {
             let got = provider.get_chain_id().await.map_err(|e| {
                 tf!(
-                    "RPC 체인 확인 실패: {}",
+                    "RPC의 체인을 확인하지 못했습니다: {}",
                     "Couldn't check the RPC's chain: {}",
                     redact_urls(&e.to_string())
                 )
@@ -274,7 +274,7 @@ pub async fn get_balances_on(
         async {
             provider.get_balance(addr).await.map_err(|e| {
                 tf!(
-                    "ETH 잔액 조회 실패: {}",
+                    "ETH 잔액을 불러오지 못했습니다: {}",
                     "Couldn't read the ETH balance: {}",
                     redact_urls(&e.to_string())
                 )
@@ -283,7 +283,7 @@ pub async fn get_balances_on(
         async {
             usdc_contract.balanceOf(addr).call().await.map_err(|e| {
                 tf!(
-                    "USDC 잔액 조회 실패: {}",
+                    "USDC 잔액을 불러오지 못했습니다: {}",
                     "Couldn't read the USDC balance: {}",
                     redact_urls(&e.to_string())
                 )
@@ -295,7 +295,7 @@ pub async fn get_balances_on(
         eth: format_ether(wei),
         usdc: format_units(raw, chain.usdc_decimals).map_err(|e| {
             tf!(
-                "USDC 단위 변환 실패: {e}",
+                "USDC 단위를 변환하지 못했습니다: {e}",
                 "Couldn't convert the USDC amount: {e}"
             )
         })?,
@@ -320,18 +320,18 @@ fn active_history_account_in(dir: &Path) -> Result<Account, String> {
     } else {
         let legacy = dir.join("wallet.json");
         if !path_present(&legacy) {
-            return Err(ts!("지갑이 아직 설정되지 않았습니다", "No wallet is set up yet").into());
+            return Err(ts!("지갑이 아직 설정되지 않았습니다.", "No wallet is set up yet").into());
         }
         seal::ensure_absent(dir)?;
         let data = fs::read_to_string(&legacy).map_err(|e| {
             tf!(
-                "지갑 파일 읽기 실패: {e}",
+                "지갑 파일을 읽지 못했습니다: {e}",
                 "Couldn't read the wallet file: {e}"
             )
         })?;
         let m: LegacyMeta = serde_json::from_str(&data).map_err(|e| {
             tf!(
-                "지갑 파일 파싱 실패: {e}",
+                "지갑 파일을 해석하지 못했습니다: {e}",
                 "Couldn't parse the wallet file: {e}"
             )
         })?;
@@ -343,7 +343,7 @@ fn active_history_account_in(dir: &Path) -> Result<Account, String> {
     };
     if acc.address.trim().is_empty() {
         return Err(ts!(
-            "활성 계정 주소를 확인할 수 없어요",
+            "현재 계정 주소를 확인하지 못했습니다.",
             "Couldn't determine the active account address"
         )
         .into());

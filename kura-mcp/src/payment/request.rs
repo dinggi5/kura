@@ -99,7 +99,7 @@ pub fn write_x402_request(
     picked_chain: u64,
 ) -> Result<(String, Option<AgentTrust>), String> {
     let url =
-        reqwest::Url::parse(resource).map_err(|_| ts!("URL을 확인하세요.", "Check the URL."))?;
+        reqwest::Url::parse(resource).map_err(|_| ts!("URL을 확인하십시오.", "Check the URL."))?;
     write_x402_request_with_owner(to, amount, memo, resource, agent, picked_chain, &[url])
         .map(|r| (r.id, r.agent))
 }
@@ -148,7 +148,7 @@ pub fn check_project(project: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(tf!(
-        "프로젝트 이름은 앞뒤 공백·제어 문자 없이 {}자 이내여야 해요. 아무것도 결제하지 않았습니다.",
+        "프로젝트 이름은 앞뒤 공백·제어 문자 없이 {}자 이내여야 합니다. 아무것도 결제하지 않았습니다.",
         "A project name must be at most {} characters, without leading or trailing spaces or control characters. Nothing was paid.",
         crate::policy::PROJECT_MAX_CHARS
     ))
@@ -174,7 +174,7 @@ pub(super) fn write_request_kind(
     // x402는 요구 선택 시점 체인(`pin`)과 각인 시점 체인이 단일 읽기에서 일치해야 한다.
     if pin.is_some_and(|p| p != chain_id) {
         return Err(ts!(
-            "결제를 준비하는 사이 네트워크가 바뀌었어요. 아무것도 결제하지 않았습니다 — 다시 시도하세요.",
+            "결제를 준비하는 사이 네트워크가 바뀌었습니다. 아무것도 결제하지 않았습니다 — 다시 시도하십시오.",
             "The network changed while this payment was being prepared. Nothing was paid — try again."
         )
         .into());
@@ -186,7 +186,7 @@ pub(super) fn write_request_kind(
         .iter()
         .find(|a| a.index == wallet.account)
         .ok_or(ts!(
-            "활성 계정을 찾을 수 없습니다",
+            "현재 계정을 찾지 못했습니다.",
             "Couldn't find the active account"
         ))?;
     let root_owner = wallet
@@ -222,7 +222,7 @@ pub(super) fn write_request_kind(
     req.agent_sig = crate::agent::sign_request(&request_fields(&req))?;
     let agent_address = req.agent_sig.as_ref().map(|s| s.address.clone());
     let json = serde_json::to_string_pretty(&req)
-        .map_err(|e| tf!("직렬화 실패: {e}", "Couldn't serialize the request: {e}"))?;
+        .map_err(|e| tf!("요청을 직렬화하지 못했습니다: {e}", "Couldn't serialize the request: {e}"))?;
 
     claim_request_file(&crate::wallet::jigap_dir()?, &id, json.as_bytes())?;
     if let Some(address) = &agent_address {
@@ -273,7 +273,7 @@ pub(super) fn claim_request_file(dir: &Path, id: &str, bytes: &[u8]) -> Result<(
     }
     let mut file = opts.open(&tmp).map_err(|e| {
         tf!(
-            "요청 파일 저장 실패: {e}",
+            "요청 파일을 저장하지 못했습니다: {e}",
             "Couldn't write the request file: {e}"
         )
     })?;
@@ -282,7 +282,7 @@ pub(super) fn claim_request_file(dir: &Path, id: &str, bytes: &[u8]) -> Result<(
     if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
         return Err(tf!(
-            "요청 파일 저장 실패: {e}",
+            "요청 파일을 저장하지 못했습니다: {e}",
             "Couldn't write the request file: {e}"
         ));
     }
@@ -291,12 +291,12 @@ pub(super) fn claim_request_file(dir: &Path, id: &str, bytes: &[u8]) -> Result<(
     match linked {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(ts!(
-            "이미 승인 대기 중인 결제가 있어요. 먼저 처리한 뒤 다시 요청하세요.",
+            "승인 대기 중인 결제가 있습니다. 먼저 처리한 뒤 다시 요청하십시오.",
             "A payment is already waiting for approval. Let the user handle it, then ask again."
         )
         .into()),
         Err(e) => Err(tf!(
-            "요청 파일 생성 실패: {e}",
+            "요청 파일을 만들지 못했습니다: {e}",
             "Couldn't create the request file: {e}"
         )),
     }

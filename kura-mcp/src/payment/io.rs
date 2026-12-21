@@ -56,7 +56,7 @@ pub(super) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
 fn replace_file(path: &PathBuf, bytes: &[u8], sync: bool) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)
-            .map_err(|e| tf!("디렉터리 생성 실패: {e}", "Couldn't create the folder: {e}"))?;
+            .map_err(|e| tf!("폴더를 만들지 못했습니다: {e}", "Couldn't create the folder: {e}"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -65,7 +65,7 @@ fn replace_file(path: &PathBuf, bytes: &[u8], sync: bool) -> Result<(), String> 
     }
     let tmp = unique_tmp(path);
     write_file_private(&tmp, bytes, sync)?;
-    fs::rename(&tmp, path).map_err(|e| tf!("파일 교체 실패: {e}", "Couldn't replace the file: {e}"))
+    fs::rename(&tmp, path).map_err(|e| tf!("파일을 교체하지 못했습니다: {e}", "Couldn't replace the file: {e}"))
 }
 
 fn write_file_private(path: &Path, bytes: &[u8], sync: bool) -> Result<(), String> {
@@ -90,7 +90,7 @@ fn write_file_private(path: &Path, bytes: &[u8], sync: bool) -> Result<(), Strin
             }
             Ok(())
         })
-        .map_err(|e| tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}"))
+        .map_err(|e| tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))
 }
 
 /// x402 정산 결과를 체인별 `x402_settlements` 파일에 추가한다(nonce로 GUI 내역과 매칭).
@@ -144,13 +144,13 @@ fn append_settlement(path: &PathBuf, entry: Settlement) -> Result<(), String> {
         .open(&lock_path)
         .map_err(|e| {
             tf!(
-                "정산 기록 잠금 실패: {e}",
+                "정산 기록을 잠그지 못했습니다: {e}",
                 "Couldn't lock the settlement record: {e}"
             )
         })?;
     lock.lock().map_err(|e| {
         tf!(
-            "정산 기록 잠금 실패: {e}",
+            "정산 기록을 잠그지 못했습니다: {e}",
             "Couldn't lock the settlement record: {e}"
         )
     })?;
@@ -172,7 +172,7 @@ fn append_settlement(path: &PathBuf, entry: Settlement) -> Result<(), String> {
     list.push(entry);
     let json = serde_json::to_string(&list).map_err(|e| {
         tf!(
-            "정산 기록 직렬화 실패: {e}",
+            "정산 기록을 직렬화하지 못했습니다: {e}",
             "Couldn't serialize the settlement record: {e}"
         )
     })?;
@@ -192,7 +192,7 @@ fn set_aside(path: &Path) -> Result<(), String> {
     ));
     fs::rename(path, aside).map_err(|e| {
         tf!(
-            "정산 기록을 읽지 못했고 옆으로 치우지도 못했어요: {e}",
+            "정산 기록을 읽지 못했고 옆으로 치우지도 못했습니다: {e}",
             "Couldn't read the settlement record or set it aside: {e}"
         )
     })

@@ -24,7 +24,7 @@ pub(crate) fn current_owner() -> Option<String> {
 
 pub(crate) fn unavailable() -> String {
     ts!(
-        "외부 응답의 출처를 기록하지 못해 내용을 표시하지 않았어요.",
+        "외부 응답의 출처를 기록하지 못해 내용을 표시하지 않았습니다.",
         "The external response was withheld because its source could not be recorded."
     )
     .into()

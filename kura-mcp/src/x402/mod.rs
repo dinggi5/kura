@@ -121,20 +121,20 @@ pub fn parse_required(header: Option<&str>, body: &str) -> Result<PaymentRequire
         Some(h) => {
             let bytes = B64.decode(h).map_err(|e| {
                 tf!(
-                    "payment-required 헤더 base64 디코드 실패: {e}",
+                    "payment-required 헤더의 base64 를 풀지 못했습니다: {e}",
                     "Couldn't base64-decode the payment-required header: {e}"
                 )
             })?;
             serde_json::from_slice(&bytes).map_err(|e| {
                 tf!(
-                    "payment-required 헤더 JSON 파싱 실패: {e}",
+                    "payment-required 헤더의 JSON 을 해석하지 못했습니다: {e}",
                     "Couldn't parse the payment-required header as JSON: {e}"
                 )
             })?
         }
         None => serde_json::from_str(body).map_err(|e| {
             tf!(
-                "402 본문 파싱 실패: {e}",
+                "402 본문을 해석하지 못했습니다: {e}",
                 "Couldn't parse the 402 body: {e}"
             )
         })?,
@@ -199,7 +199,7 @@ pub fn pick_requirement_for(
                             .and_then(|x| str_field(x, "assetTransferMethod"))
                             .unwrap_or("?");
                         tf!(
-                            "{base} (전송 방식 {m} — 지원하지 않는 방식이에요)",
+                            "{base} (전송 방식 {m} — 지원하지 않는 방식입니다)",
                             "{base} (asset transfer method {m} — not supported by Kura)"
                         )
                     } else if extra_domain_ok(e, chain) {
@@ -210,7 +210,7 @@ pub fn pick_requirement_for(
                             .and_then(|x| str_field(x, "name"))
                             .unwrap_or("?");
                         tf!(
-                            "{base} (서명 도메인이 {name} — 우리는 USDC 에 서명해요)",
+                            "{base} (서명 도메인이 {name} — Kura 는 USDC 에만 서명합니다)",
                             "{base} (asks to sign the {name} domain — Kura signs USDC itself)"
                         )
                     }
@@ -219,7 +219,7 @@ pub fn pick_requirement_for(
         })
         .unwrap_or_default();
     Err(tf!(
-        "지원하는 결제 요구가 없어요. 우리는 exact 스킴 · {} · 그 체인의 USDC · USDC 자체 서명(EIP-3009)만 지원합니다. 서버 제시: [{}]",
+        "지원하는 결제 요구가 없습니다. Kura 는 exact 스킴 · {} · 그 체인의 USDC · USDC 자체 서명(EIP-3009)만 지원합니다. 서버 제시: [{}]",
         "No supported payment requirement. Kura supports the exact scheme on {} with that chain's USDC, signed against USDC itself (EIP-3009). Server offered: [{}]",
         chain.x402_network_caip2,
         offered.join(", ")
@@ -267,7 +267,7 @@ impl PaymentRequired {
         };
         let bytes = serde_json::to_vec(&json).map_err(|e| {
             tf!(
-                "payload 직렬화 실패: {e}",
+                "payload 를 직렬화하지 못했습니다: {e}",
                 "Couldn't serialize the payload: {e}"
             )
         })?;
@@ -285,7 +285,7 @@ pub fn base_units_to_usdc(base: &str) -> Result<String, String> {
     let scale = 10u128.pow(dec as u32);
     let n: u128 = base.trim().parse().map_err(|_| {
         tf!(
-            "금액 형식 오류: {base}",
+            "금액 형식이 올바르지 않습니다: {base}",
             "That amount isn't a valid number: {base}"
         )
     })?;
@@ -302,8 +302,8 @@ pub fn base_units_to_usdc(base: &str) -> Result<String, String> {
 /// 서명된 인가 전송 후 무응답 시 이중 결제 방지를 위해 표시하는 안내 문구.
 pub fn signed_unknown_notice(err: &str) -> String {
     tf!(
-        "서명한 결제 인가를 보냈는데 응답을 받지 못했어요({err}). 서버가 이미 정산했을 수 있습니다 — \
-         **다시 요청하면 두 번 결제될 수 있어요.** 다시 시도하기 전에 사용자에게 알리고 지갑 내역(정산 여부)을 확인하세요.",
+        "서명한 결제 인가를 보냈는데 응답을 받지 못했습니다({err}). 서버가 이미 정산했을 수 있습니다 — \
+         **다시 요청하면 두 번 결제될 수 있습니다.** 다시 시도하기 전에 사용자에게 알리고 지갑 내역(정산 여부)을 확인하십시오.",
         "The signed payment authorization was sent but no reply came back ({err}). The server may already have \
          settled it — **asking again may pay twice.** Tell the user and check the wallet history (settlement) before retrying."
     )
@@ -332,7 +332,7 @@ pub(crate) fn verify_authorization(
 
     let invalid = || {
         crate::ts!(
-            "서명 또는 결제 조건을 확인하지 못해 서명을 서버에 보내지 않았어요.",
+            "서명 또는 결제 조건을 확인하지 못해 서명을 서버에 보내지 않았습니다.",
             "The signature or payment terms could not be verified. No signature was sent."
         )
         .to_string()

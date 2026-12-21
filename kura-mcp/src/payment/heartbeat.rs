@@ -36,7 +36,7 @@ pub(super) fn require_taint() -> Result<(), String> {
         return Ok(());
     }
     Err(crate::ts!(
-        "외부 응답 출처 검사를 지원하는 지갑 앱으로 업데이트하고 실행하세요.",
+        "외부 응답 출처 검사를 지원하는 지갑 앱으로 업데이트한 뒤 실행하십시오.",
         "Open an updated wallet app that supports external response tracking (taint-v1)."
     )
     .into())
@@ -121,7 +121,7 @@ pub async fn ensure_app_alive() -> bool {
     if !spawned {
         return false;
     }
-    eprintln!("[kura] 지갑 앱이 꺼져 있어 깨웠어요: {}", app.display());
+    eprintln!("[kura] 지갑 앱이 꺼져 있어 깨웠습니다: {}", app.display());
     let deadline = std::time::Instant::now() + WAKE_WAIT;
     while std::time::Instant::now() < deadline {
         if app_alive() {

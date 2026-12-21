@@ -21,7 +21,7 @@ pub(crate) enum OutputStream {
 pub(crate) fn agent_line(a: &AgentTrust) -> String {
     if !a.registered {
         return tf!(
-            "온체인에 없는 에이전트 번호예요 (#{})",
+            "온체인에 없는 에이전트 번호입니다 (#{})",
             "No agent #{} exists on-chain",
             a.agent_id
         );
@@ -71,7 +71,7 @@ pub(crate) fn x402_outcome_json(out: &X402Outcome) -> serde_json::Value {
 
 pub(crate) fn print_json<T: serde::Serialize>(v: &T) -> Result<(), String> {
     let s = serde_json::to_string_pretty(v)
-        .map_err(|e| tf!("직렬화 실패: {e}", "Couldn't serialize the output: {e}"))?;
+        .map_err(|e| tf!("출력을 직렬화하지 못했습니다: {e}", "Couldn't serialize the output: {e}"))?;
     println!("{s}");
     Ok(())
 }
@@ -98,14 +98,14 @@ pub(crate) fn status_label(status: &str, lang: Lang) -> &str {
         "sent" => ("보냄", "sent"),
         "blocked" => ("차단됨", "blocked"),
         "failed" => ("실패", "failed"),
-        "signed" => ("서명됨(정산대기)", "signed (awaiting settlement)"),
+        "signed" => ("정산 대기", "awaiting settlement"),
         "settled" => ("정산됨", "settled"),
         "settle_failed" => ("정산 미확인(실패 보고)", "unconfirmed (reported failed)"),
         "unknown" => ("확인 필요", "unconfirmed"),
         "received" => ("받음", "received"),
         "reverted" => ("되돌려짐", "reverted"),
-        "canceled" => ("인가 취소 · 미지출", "Canceled · not spent"),
-        "expired" => ("만료(안 나감)", "expired (not paid)"),
+        "canceled" => ("결제 취소 · 나가지 않음", "canceled · not paid"),
+        "expired" => ("만료 · 나가지 않음", "expired · not paid"),
         // 미정의 상태 코드는 원문을 그대로 표시한다.
         other => return other,
     };
@@ -207,7 +207,7 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
         X402Outcome::Declined { status, detail } => {
             let line = if status == "rejected" {
                 match lang {
-                    Lang::Ko => "✗ 사용자가 결제를 거부했어요.".into(),
+                    Lang::Ko => "✗ 사용자가 결제를 거부했습니다.".into(),
                     Lang::En => "✗ The user rejected the payment.".into(),
                 }
             } else {
@@ -220,7 +220,7 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
                     detail.as_str()
                 };
                 match lang {
-                    Lang::Ko => format!("✗ 결제 실패: {reason}"),
+                    Lang::Ko => format!("✗ 결제하지 못했습니다: {reason}"),
                     Lang::En => format!("✗ Payment failed: {reason}"),
                 }
             };
@@ -231,7 +231,7 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
             lines.push((
                 OutputStream::Stderr,
                 match lang {
-                    Lang::Ko => "△ 결제가 정산됐는지 확인하지 못했어요 — 정산됐을 수 있어요. 다시 결제하지 말고 지갑 내역을 먼저 확인하세요.".into(),
+                    Lang::Ko => "△ 결제가 정산됐는지 확인하지 못했습니다 — 정산됐을 수 있습니다. 다시 결제하지 말고 지갑 내역을 먼저 확인하십시오.".into(),
                     Lang::En => "△ Couldn't confirm whether the payment settled — it may have. Do not pay again; check wallet history first.".into(),
                 },
             ));
@@ -276,7 +276,7 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
                     OutputStream::Stderr,
                     match lang {
                         Lang::Ko => format!(
-                            "△ 서명·전송했으나 정산 여부를 확인하지 못했어요 (HTTP {http_status}) — 정산됐을 수 있어요. 다시 결제하지 말고 지갑 내역을 먼저 확인하세요."
+                            "△ 서명·전송했으나 정산 여부를 확인하지 못했습니다 (HTTP {http_status}) — 정산됐을 수 있습니다. 다시 결제하지 말고 지갑 내역을 먼저 확인하십시오."
                         ),
                         Lang::En => format!(
                             "△ Signed and sent, but settlement couldn't be confirmed (HTTP {http_status}) — it may have settled. Do not pay again; check wallet history first."

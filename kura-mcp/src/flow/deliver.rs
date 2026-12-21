@@ -31,7 +31,7 @@ fn payment_client(pin: Option<(&str, std::net::SocketAddr)>) -> Result<reqwest::
 pub(super) fn build_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, String> {
     builder.build().map_err(|e| {
         tf!(
-            "HTTP 클라이언트 생성 실패: {e}",
+            "HTTP 클라이언트를 만들지 못했습니다: {e}",
             "Couldn't create the HTTP client: {e}"
         )
     })
@@ -126,7 +126,7 @@ pub(super) async fn deliver_pinned(
                 let _ = crate::taint::record_partial(root_owner.as_deref(), &source);
             }
             let e = e.without_url();
-            let msg = tf!("결제 재요청 실패: {e}", "The paid re-request failed: {e}");
+            let msg = tf!("결제 재요청을 보내지 못했습니다: {e}", "The paid re-request failed: {e}");
             // TCP 연결 수립 이후의 오류는 서명이 이미 서버에 도달해 정산됐을 수 있으므로
             // `Err` 대신 `PaidNoContent`(unknown)로 반환해 이중 결제를 방지한다.
             // `is_connect()`일 때만 미전송 확정 에러로 처리한다.
@@ -210,13 +210,13 @@ pub(super) fn response_notice(body: &fetch::FetchedBody) -> String {
     let mut notices = Vec::new();
     if body.save_failed {
         notices.push(ts!(
-            "응답을 파일로 저장하지 못했어요(저장 폴더 권한이나 디스크 공간). 다시 요청하면 또 결제될 수 있어요. 사용자에게 알리세요.",
+            "응답을 파일로 저장하지 못했습니다(저장 폴더 권한이나 디스크 공간). 다시 요청하면 또 결제될 수 있습니다. 사용자에게 알리십시오.",
             "The response couldn't be saved to a file (folder permission or disk space). Asking again may pay twice. Tell the user."
         ));
     }
     if body.incomplete {
         notices.push(ts!(
-            "응답을 끝까지 받지 못했어요(끊겼거나 크기 상한을 넘음). 다시 요청하면 또 결제될 수 있어요. body나 saved_file에 남은 내용을 확인하고 사용자에게 알리세요.",
+            "응답을 끝까지 받지 못했습니다(연결이 끊겼거나 크기 상한을 넘음). 다시 요청하면 또 결제될 수 있습니다. body나 saved_file에 남은 내용을 확인하고 사용자에게 알리십시오.",
             "The response didn't arrive in full (cut off, or over the size limit). Asking again may pay twice. Check body or saved_file for partial content and tell the user."
         ));
     }
