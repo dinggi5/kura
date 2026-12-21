@@ -114,8 +114,8 @@ export function ExportPanel() {
             : t(`${done.rows}건으로 정산서를 열었습니다. ⌘P 를 눌러 PDF 로 저장할 수 있습니다.`, `Opened a statement with ${done.rows} rows. Press ⌘P to save as PDF.`)}
           {done.pending > 0 &&
             t(
-              ` 확인 필요 ${done.pending}건은 빠졌습니다. 내역에서 확인하십시오.`,
-              ` ${done.pending} unconfirmed item(s) were left out. Check them in History.`,
+              ` 결과를 아직 모르는 ${done.pending}건은 빠졌습니다. 내역에서 확인하십시오.`,
+              ` ${done.pending} item(s) with no final result yet were left out. Check them in History.`,
             )}
           <span className="block mt-0.5 font-mono break-all select-text">{done.path}</span>
         </p>
