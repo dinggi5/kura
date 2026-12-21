@@ -4,12 +4,14 @@
 
 pub mod agent;
 pub mod approval;
+pub mod export;
 pub mod guard;
 mod history;
 pub mod owner;
 pub mod payment_slot;
 pub mod saving;
 mod settings;
+pub mod statement;
 pub mod taint;
 
 pub use agent::{
@@ -63,6 +65,8 @@ pub use taint::{
 
 #[cfg(test)]
 mod agent_tests;
+#[cfg(test)]
+mod export_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]

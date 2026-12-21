@@ -1,0 +1,256 @@
+// 거래 내역 내보내기 — 실제로 돈이 오간 항목만 골라 범용 CSV 열로 바꾼다.
+// 나라별 회계 형식과 세금 계산은 넣지 않는다. 어느 회계 도구든 열을 골라 가져가게 한다.
+
+use crate::HistoryEntry;
+use std::collections::BTreeMap;
+
+/// 내보내기 1행. 금액은 항상 0 이상의 십진 문자열이고 방향은 `incoming`으로 나눈다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportRow {
+    pub ts: u64,
+    pub incoming: bool,
+    /// 상대 주소(받은 항목은 보낸 주소, 나머지는 받는 주소). 컨트랙트 내부 입금은 빈 값.
+    pub counterparty: String,
+    pub amount: String,
+    pub token: String,
+    /// 체인 거래 해시(x402는 정산 해시). 모르면 빈 값.
+    pub tx: String,
+    pub project: String,
+    pub agent: String,
+    /// 서명된 조달 영수증의 응답 본문 SHA-256.
+    pub receipt_sha256: String,
+    /// x402 판매자 origin.
+    pub seller: String,
+    /// 판매자 보고만 있고 체인에서 아직 확인하지 않은 정산.
+    pub unconfirmed: bool,
+}
+
+/// 내보낼 범위. `from`·`to`는 유닉스 초 반열린 구간 `[from, to)`이고 `to == 0`은 끝 없음이다.
+#[derive(Clone, Debug, Default)]
+pub struct ExportFilter<'a> {
+    pub from: u64,
+    pub to: u64,
+    /// 비어 있으면 모든 프로젝트.
+    pub project: &'a str,
+}
+
+fn is_tx_hash(s: &str) -> bool {
+    let s = s.trim();
+    s.len() == 66 && s.starts_with("0x") && s.bytes().skip(2).all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_decimal(s: &str) -> bool {
+    let mut parts = s.split('.');
+    let int = parts.next().unwrap_or("");
+    let frac = parts.next();
+    parts.next().is_none()
+        && !int.is_empty()
+        && int.bytes().all(|b| b.is_ascii_digit())
+        && frac.is_none_or(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// 영수증 메시지에서 SHA-256을 꺼낸다. 서명 검증은 기록할 때 이미 거쳤다.
+fn receipt_sha(e: &HistoryEntry) -> String {
+    let Some(note) = &e.receipt else {
+        return String::new();
+    };
+    serde_json::from_str::<serde_json::Value>(&note.message)
+        .ok()
+        .and_then(|v| v.get("sha256")?.as_str().map(str::to_owned))
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .unwrap_or_default()
+}
+
+/// 돈이 실제로 오간 항목만 행으로 바꾼다. 차단·실패·대기·취소·만료·되돌림은 빠진다.
+pub fn export_rows(list: &[HistoryEntry], filter: &ExportFilter) -> Vec<ExportRow> {
+    let mut rows: Vec<ExportRow> = list
+        .iter()
+        .filter(|e| e.ts >= filter.from && (filter.to == 0 || e.ts < filter.to))
+        .filter(|e| filter.project.is_empty() || e.project == filter.project)
+        .filter_map(|e| {
+            let tx = match e.status.as_str() {
+                "received" | "sent" => e.detail.trim(),
+                "settled" => e.settle_tx.trim(),
+                _ => return None,
+            };
+            let amount = e.amount.trim();
+            if !is_decimal(amount) {
+                return None;
+            }
+            Some(ExportRow {
+                ts: e.ts,
+                incoming: e.status == "received",
+                counterparty: e.to.trim().to_string(),
+                amount: amount.to_string(),
+                token: e.token.trim().to_string(),
+                tx: if is_tx_hash(tx) {
+                    tx.to_string()
+                } else {
+                    String::new()
+                },
+                project: e.project.clone(),
+                agent: e.agent.clone(),
+                receipt_sha256: receipt_sha(e),
+                seller: e.origin.clone(),
+                unconfirmed: e.status == "settled" && !e.checked,
+            })
+        })
+        .collect();
+    rows.sort_by_key(|r| r.ts);
+    rows
+}
+
+/// 내역에 나온 프로젝트 이름(가나다순, 중복 없음).
+pub fn export_projects(list: &[HistoryEntry]) -> Vec<String> {
+    let mut v: Vec<String> = list
+        .iter()
+        .filter(|e| !e.project.is_empty())
+        .map(|e| e.project.clone())
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// 음이 아닌 십진 문자열 두 개를 정확히 더한다(부동소수 반올림 없음).
+pub fn add_decimal(a: &str, b: &str) -> String {
+    let split = |s: &str| {
+        let (i, f) = s.split_once('.').unwrap_or((s, ""));
+        (i.to_string(), f.to_string())
+    };
+    let (ai, af) = split(a);
+    let (bi, bf) = split(b);
+    let fl = af.len().max(bf.len());
+    let il = ai.len().max(bi.len());
+    let pad = |i: &str, f: &str| format!("{i:0>il$}{f:0<fl$}");
+    let (x, y) = (pad(&ai, &af), pad(&bi, &bf));
+    let mut out = Vec::with_capacity(x.len() + 1);
+    let mut carry = 0;
+    for (p, q) in x.bytes().rev().zip(y.bytes().rev()) {
+        let d = (p - b'0') + (q - b'0') + carry;
+        out.push(b'0' + d % 10);
+        carry = d / 10;
+    }
+    if carry > 0 {
+        out.push(b'1');
+    }
+    out.reverse();
+    let digits = String::from_utf8(out).unwrap_or_default();
+    let (int, frac) = digits.split_at(digits.len() - fl);
+    let int = int.trim_start_matches('0');
+    let int = if int.is_empty() { "0" } else { int };
+    let frac = frac.trim_end_matches('0');
+    if frac.is_empty() {
+        int.to_string()
+    } else {
+        format!("{int}.{frac}")
+    }
+}
+
+/// 토큰별 받은 합계·보낸 합계.
+pub fn export_totals(rows: &[ExportRow]) -> BTreeMap<String, (String, String)> {
+    let mut m: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for r in rows {
+        let t = m.entry(r.token.clone()).or_insert(("0".into(), "0".into()));
+        let side = if r.incoming { &mut t.0 } else { &mut t.1 };
+        *side = add_decimal(side, &r.amount);
+    }
+    m
+}
+
+/// 유닉스 초와 UTC 오프셋(초)으로 `YYYY-MM-DD HH:MM:SS` 를 만든다.
+pub fn local_datetime(ts: u64, offset_secs: i64) -> String {
+    let t = ts as i64 + offset_secs;
+    let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+    // 그레고리력 변환(Howard Hinnant, days_from_civil 의 역).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60
+    )
+}
+
+/// 스프레드시트가 수식으로 읽을 수 있는 첫 글자를 무력화하고 RFC 4180 규칙으로 감싼다.
+pub fn csv_cell(raw: &str) -> String {
+    let risky = raw.chars().next().is_some_and(|c| {
+        matches!(
+            c,
+            '=' | '+' | '-' | '@' | '\t' | '\r' | '\n' | '＝' | '＋' | '－' | '＠'
+        )
+    });
+    let v = if risky {
+        format!("'{raw}")
+    } else {
+        raw.to_string()
+    };
+    if v.contains([',', '"', '\r', '\n']) || v != v.trim() {
+        format!("\"{}\"", v.replace('"', "\"\""))
+    } else {
+        v
+    }
+}
+
+/// CSV 머리글. 회계 도구가 이름으로 열을 고를 수 있게 언어와 무관하게 고정한다.
+pub const CSV_HEADER: [&str; 13] = [
+    "date",
+    "direction",
+    "counterparty",
+    "counterparty_name",
+    "amount",
+    "token",
+    "tx",
+    "project",
+    "agent",
+    "receipt_sha256",
+    "seller",
+    "status",
+    "unix_time",
+];
+
+/// UTF-8 BOM + CRLF CSV. `name_of`는 주소록 이름, `offset_of`는 그 시각의 지역 UTC 오프셋(초)이다.
+pub fn export_csv(
+    rows: &[ExportRow],
+    name_of: impl Fn(&str) -> Option<String>,
+    offset_of: impl Fn(u64) -> i64,
+) -> String {
+    let mut out = String::from("\u{feff}");
+    out.push_str(&CSV_HEADER.join(","));
+    out.push_str("\r\n");
+    for r in rows {
+        let name = name_of(&r.counterparty).unwrap_or_default();
+        let status = if r.unconfirmed {
+            "reported"
+        } else {
+            "confirmed"
+        };
+        let cells = [
+            local_datetime(r.ts, offset_of(r.ts)),
+            (if r.incoming { "in" } else { "out" }).to_string(),
+            r.counterparty.clone(),
+            name,
+            r.amount.clone(),
+            r.token.clone(),
+            r.tx.clone(),
+            r.project.clone(),
+            r.agent.clone(),
+            r.receipt_sha256.clone(),
+            r.seller.clone(),
+            status.to_string(),
+            r.ts.to_string(),
+        ];
+        let line: Vec<String> = cells.iter().map(|c| csv_cell(c)).collect();
+        out.push_str(&line.join(","));
+        out.push_str("\r\n");
+    }
+    out
+}
