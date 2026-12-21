@@ -177,19 +177,24 @@ fn mime_parsing() {
 }
 
 #[test]
-fn only_utf8_compatible_charsets_count_as_readable() {
+fn ascii_compatible_charsets_count_as_readable() {
     use super::storage::foreign_charset;
     for ct in [
         "text/plain",
         "text/plain; charset=utf-8",
         "application/json; Charset=\"UTF-8\"",
         "text/html; charset=us-ascii",
+        "text/html; charset=EUC-KR",
+        "text/plain; charset=shift_jis",
+        "text/plain; charset=iso-8859-1",
+        "text/plain; charset=windows-1252",
     ] {
         assert!(!foreign_charset(ct), "{ct}");
     }
     for ct in [
         "text/plain; charset=utf-16",
-        "text/html; charset=\"Shift_JIS\"",
+        "text/html; charset=\"UTF-16LE\"",
+        "text/plain; charset=iso-2022-jp",
         "application/json; q=1; charset=utf-7",
     ] {
         assert!(foreign_charset(ct), "{ct}");
