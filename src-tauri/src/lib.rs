@@ -1,5 +1,6 @@
 // Kura 코어 — 로컬 전용 AI 에이전트 지갑의 앱 셸(창 제어 커맨드 및 Tauri 런타임 초기화).
 
+mod address_book;
 mod agent_spend;
 mod agents;
 mod app_lock;
@@ -222,6 +223,8 @@ pub fn run() {
             trusted::is_trusted_addr,
             trusted::get_trusted_addrs,
             trusted::remove_trusted_addr,
+            address_book::get_address_book,
+            address_book::set_address_name,
             raise_main_window,
             release_main_window,
             hide_main_window,
