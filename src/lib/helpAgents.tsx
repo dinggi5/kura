@@ -1,30 +1,81 @@
-// 도움말 — AI 예산·프로젝트 예산·응답 캐시. 두 언어를 나란히 둔다.
+// 도움말 — AI 예산·자율 결제·프로젝트 예산·내역. 두 언어를 나란히 둔다.
 
-import { Archive, Briefcase, Gauge } from "lucide-react";
+import { Briefcase, Gauge, History, Zap } from "lucide-react";
 import type { HelpSection } from "./helpContent";
 import { t } from "./i18n";
 
 const em = "font-semibold text-ink-900";
 
-export const AGENT_HELP: HelpSection[] = [
+export const MANDATE_HELP: HelpSection = {
+  id: "mandate",
+  icon: <Gauge size={22} />,
+  title: t("AI 예산", "AI budget"),
+  body: t(
+    <div className="space-y-2.5">
+      <p>
+        AI마다 <b className={em}>총액 · 하루 한도 · 판매자 · 기간</b>을 정해 둘 수 있습니다. 이 범위를 벗어난
+        결제는 묻지 않고 막습니다.
+      </p>
+      <p>
+        AI 연결 화면에서 AI를 고른 뒤 정합니다. 지갑 비밀번호로 서명해 남기므로 앱 밖에서 바꿀 수
+        없습니다.
+      </p>
+      <p className="text-ink-500">
+        «다른 앱»으로 붙인 AI는 키 없는 연결이라 AI 예산과 프로젝트 예산을 쓸 수 없습니다.
+      </p>
+    </div>,
+    <div className="space-y-2.5">
+      <p>
+        Give each AI a <b className={em}>total, daily limit, sellers and period</b>. Payments outside
+        it are blocked without asking.
+      </p>
+      <p>
+        Set it per AI on the Connect an AI screen. It's signed with your wallet password, so nothing
+        outside the app can change it.
+      </p>
+      <p className="text-ink-500">
+        AIs added through «Other apps» have no key, so AI and project budgets don't apply to them.
+      </p>
+    </div>,
+  ),
+};
+
+export const AUTOPAY_HELP: HelpSection[] = [
   {
-    id: "mandate",
-    icon: <Gauge size={22} />,
-    title: t("AI 예산", "AI budget"),
+    id: "autopay",
+    icon: <Zap size={22} />,
+    title: t("자율 결제", "Autopay"),
     body: t(
       <div className="space-y-2.5">
         <p>
-          AI마다 <b className={em}>총액·하루 한도·판매자·기간</b>을 정해 둘 수 있어요. 그 밖의 결제는
-          묻지 않고 막아요.
+          비밀번호를 한 번 넣어 자율 결제를 풀면, <b className={em}>자율 결제 한도</b> 이하의 결제는 비밀번호
+          없이 승인합니다. 기본 설정에서는 <b className={em}>신뢰 주소</b>로 가는 결제만 해당합니다.
         </p>
-        <p>AI 연결 화면에서 AI를 고른 뒤 정하고, 지갑 비밀번호로 서명해 바꿀 수 없게 남겨요.</p>
+        <p>
+          신뢰 주소는 비밀번호로 승인한 적 있는 주소입니다. 설정 → 결제 → <b className={em}>주소록</b>에서
+          방패 표시로 보이고, 이름을 붙여 둘 수 있습니다. 신뢰를 철회할 때는 비밀번호를 다시 묻습니다.
+        </p>
+        <p className="text-ink-500">
+          같은 곳에 같은 금액을 10분 안에 또 보내면 그때는 묻습니다. 마지막 결제 뒤 자동 잠금 시간이
+          지나거나, 앱을 종료하거나, 긴급 잠금을 켜면 다시 잠깁니다.
+        </p>
       </div>,
       <div className="space-y-2.5">
         <p>
-          Give each AI a <b className={em}>total, daily cap, sellers and period</b>. Anything outside
-          it is refused without asking.
+          Unlock autopay once with your password and payments up to your{" "}
+          <b className={em}>autopay limit</b> go through without it. By default, only payments to{" "}
+          <b className={em}>trusted addresses</b> qualify.
         </p>
-        <p>Set it per AI on the connect screen. It's signed with your wallet password so it can't be altered.</p>
+        <p>
+          A trusted address is one you've approved with your password before. They carry a shield in
+          Settings → Payments → <b className={em}>Address book</b>, where you can name them. Removing
+          trust asks for your password again.
+        </p>
+        <p className="text-ink-500">
+          The same amount to the same place again within ten minutes asks you instead. Autopay locks
+          again after the auto-lock time since your last payment, when you quit, or with emergency
+          lock.
+        </p>
       </div>,
     ),
   },
@@ -36,11 +87,11 @@ export const AGENT_HELP: HelpSection[] = [
       <div className="space-y-2.5">
         <p>
           AI가 한 가지 일에 여러 번 결제할 때, 승인 창에서 <b className={em}>프로젝트 전체</b>를 고르면
-          예산이 열려요.
+          예산이 열립니다.
         </p>
         <p>
-          자율 결제가 켜져 있으면 그 안에서 승인한 판매자에게 하는 결제는 다시 묻지 않아요. 메인 화면의
-          프로젝트 줄에서 언제든 끝낼 수 있어요.
+          자율 결제가 켜져 있으면 그 예산 안에서 승인한 판매자에게 같은 AI가 하는 결제는 다시 묻지
+          않습니다. 홈의 프로젝트 줄에서 언제든 끝낼 수 있습니다.
         </p>
       </div>,
       <div className="space-y-2.5">
@@ -49,31 +100,46 @@ export const AGENT_HELP: HelpSection[] = [
           approval window to open a budget.
         </p>
         <p>
-          While autopay is on, payments to sellers you approved inside it don't ask again. End it any
-          time from the project bar on the main screen.
+          While autopay is on, that AI's payments to sellers you approved within the budget don't ask
+          again. End it any time from the project bar on Home.
         </p>
-      </div>,
-    ),
-  },
-  {
-    id: "cache",
-    icon: <Archive size={22} />,
-    title: t("같은 결과는 다시 사지 않아요", "No paying twice for the same answer"),
-    body: t(
-      <div className="space-y-2.5">
-        <p>
-          AI가 방금 산 결과를 또 부르면, 판매자가 허락한 시간 안에서는 <b className={em}>저장해 둔 결과</b>를
-          돌려줘요. 돈은 나가지 않아요.
-        </p>
-        <p>아낀 금액은 거래 내역 맨 위에 보여요.</p>
-      </div>,
-      <div className="space-y-2.5">
-        <p>
-          If the AI asks again for something it just bought, Kura returns the <b className={em}>saved
-          result</b> while the seller allows it. No money moves.
-        </p>
-        <p>What you saved shows at the top of History.</p>
       </div>,
     ),
   },
 ];
+
+export const HISTORY_HELP: HelpSection = {
+  id: "history",
+  icon: <History size={22} />,
+  title: t("거래 내역", "History"),
+  body: t(
+    <div className="space-y-2.5">
+      <p>
+        받은 돈, 보낸 결제와 송금, 막힌 시도가 모두 남습니다. 주소록에 이름을 붙인 주소는 이름으로
+        보입니다.
+      </p>
+      <p>
+        나갔는지 바로 확인되지 않은 결제는 <b className={em}>확인 필요</b>로 남고, 앱이 체인에서 다시 확인해
+        바로잡습니다. 다시 보내기 전에 먼저 내역을 확인하십시오.
+      </p>
+      <p className="text-ink-500">
+        AI가 방금 산 결과를 다시 부르면, 판매자가 허락한 시간 안에서는 저장해 둔 결과를 돌려주고 돈은
+        나가지 않습니다. 이렇게 아낀 금액은 내역 맨 위에 보입니다.
+      </p>
+    </div>,
+    <div className="space-y-2.5">
+      <p>
+        Money you receive, payments and transfers you send, and blocked attempts all stay here.
+        Addresses you've named in the address book show by name.
+      </p>
+      <p>
+        A payment that can't be confirmed right away is marked <b className={em}>Unconfirmed</b>, and
+        the app rechecks it on-chain and sets it right. Check History before sending again.
+      </p>
+      <p className="text-ink-500">
+        If the AI asks again for something it just bought, Kura returns the saved result while the
+        seller allows it, and no money moves. What you saved shows at the top of History.
+      </p>
+    </div>,
+  ),
+};
