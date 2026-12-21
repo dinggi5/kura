@@ -12,6 +12,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -28,8 +29,11 @@ struct Anchor {
 enum Loaded {
     Absent,
     Present(Anchor),
-    Failed,
+    Failed(Instant),
 }
+
+// 키체인을 읽지 못하면 잠시 뒤 다시 읽는다. 매 확인마다 묻지 않아 반복 확인 창을 막는다.
+const RETRY: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Verdict {
@@ -52,11 +56,13 @@ fn account(owner: &WalletOwner) -> String {
 
 fn load(owner: &WalletOwner) -> Loaded {
     let Ok(dir) = jigap_dir() else {
-        return Loaded::Failed;
+        return Loaded::Failed(Instant::now());
     };
     let key = (dir, owner.clone());
-    if let Some(hit) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return hit.clone();
+    match CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        Some(Loaded::Failed(at)) if at.elapsed() >= RETRY => {}
+        Some(hit) => return hit.clone(),
+        None => {}
     }
     // 키체인 호출은 사용자 확인을 기다릴 수 있으므로 캐시 잠금 밖에서 한다.
     let loaded = match secure_store::get(&account(owner)) {
@@ -64,17 +70,18 @@ fn load(owner: &WalletOwner) -> Loaded {
         Ok(Some(bytes)) => serde_json::from_slice::<Anchor>(&bytes)
             .ok()
             .filter(|a| a.v == 1)
-            .map_or(Loaded::Failed, Loaded::Present),
-        Err(_) => Loaded::Failed,
+            .map_or(Loaded::Failed(Instant::now()), Loaded::Present),
+        Err(_) => Loaded::Failed(Instant::now()),
     };
-    // 읽지 못한 결과는 남기지 않아 키체인이 회복되면 다음 확인에서 다시 읽는다.
-    if !matches!(loaded, Loaded::Failed) {
-        CACHE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, loaded.clone());
+    // 읽는 사이 record가 넣은 새 기준을 오래된 읽기 결과로 덮지 않는다.
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    match cache.get(&key) {
+        Some(Loaded::Failed(_)) | None => {
+            cache.insert(key, loaded.clone());
+            loaded
+        }
+        Some(hit) => hit.clone(),
     }
-    loaded
 }
 
 fn autonomous(snapshot: &SealSnapshot) -> bool {
@@ -97,7 +104,7 @@ pub(super) fn verdict(
             Loaded::Absent => Verdict::Fresh,
             Loaded::Present(_) => Verdict::Rollback,
             // 구형 지갑은 업그레이드 때 검토를 거치게만 한다.
-            Loaded::Failed => Verdict::Unanchored,
+            Loaded::Failed(_) => Verdict::Unanchored,
         };
     };
     let Some(record) = record else {
@@ -113,8 +120,8 @@ pub(super) fn verdict(
                 Verdict::Fresh
             }
         }
-        Loaded::Absent | Loaded::Failed if !autonomous(&record.snapshot) => Verdict::Fresh,
-        Loaded::Absent | Loaded::Failed => Verdict::Unanchored,
+        Loaded::Absent | Loaded::Failed(_) if !autonomous(&record.snapshot) => Verdict::Fresh,
+        Loaded::Absent | Loaded::Failed(_) => Verdict::Unanchored,
     }
 }
 
@@ -146,7 +153,7 @@ pub(super) fn advance(record: &SealV1) {
     let behind = match load(&record.owner) {
         Loaded::Absent => true,
         Loaded::Present(a) => a.wallet_id == record.wallet_id && a.seq < record.seq,
-        Loaded::Failed => false,
+        Loaded::Failed(_) => false,
     };
     if behind {
         let _ = self::record(record);
