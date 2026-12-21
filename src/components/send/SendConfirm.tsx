@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Lock } from "lucide-react";
+import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
 import { fmtExact } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -20,6 +21,7 @@ export function SendConfirm({ intent, similar, error, onSealBlocked, onSend }: {
   const [changedNotice, setChangedNotice] = useState(false);
   const busy = useRef(false);
   const amount = fmtExact(intent.amount);
+  const toName = useAddressBook().nameOf(intent.to);
   const { similarCheck, needsAddrConfirm, addrConfirmed, setAddrConfirmed } = similar;
   const addressReviewId = similarCheck?.review_id;
   const preview = useSimulation(
@@ -96,6 +98,7 @@ export function SendConfirm({ intent, similar, error, onSealBlocked, onSend }: {
           ) : (
             <div className="space-y-1 text-sm">
               <p className="text-ink-500">{t("받는 주소", "Recipient address")}</p>
+              {toName && <p className="text-ink-900"><bdi>{toName}</bdi></p>}
               <p dir="ltr" className="font-mono break-all text-ink-900 select-text">{intent.to}</p>
             </div>
           )}
