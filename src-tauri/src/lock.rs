@@ -1,4 +1,4 @@
-// 긴급 잠금은 결제나 비밀번호 검증이 끝나기를 기다리지 않는다.
+// 긴급 잠금은 결제나 비밀번호 검증이 끝나기를 기다리지 않는다. 이미 확인을 통과한 서명 공개의 기록 구간만 기다린다.
 
 use crate::finance::{wallet_mutation, FINANCE_GATE};
 use crate::store::{jigap_dir, write_json};
