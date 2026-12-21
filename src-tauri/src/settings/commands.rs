@@ -377,4 +377,5 @@ pub(super) fn preserve_managed(settings: &mut Settings, from: &Settings) {
     settings.autostart = from.autostart;
     settings.auto_check_update = from.auto_check_update;
     settings.lang = from.lang.clone();
+    settings.fiat = from.fiat.clone();
 }

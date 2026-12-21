@@ -13,7 +13,7 @@
   <header>
     <div class="eyebrow">Kura</div>
     <h1>개인정보 처리방침</h1>
-    <p class="meta">최종 수정 2026년 12월 15일 · 0.1.2 이상에 적용</p>
+    <p class="meta">최종 수정 2026년 12월 21일 · 0.1.2 이상에 적용</p>
   </header>
 
   <p class="lede">Kura는 개인정보를 <strong>수집하지 않습니다.</strong> 계정도, 서버도, 분석 도구도
@@ -30,7 +30,7 @@
   <p>비밀번호와 12단어 복구 문구는 <strong>앱의 입력칸에서만</strong> 다룹니다. 대화창·MCP·설정
   파일 어디에도 들어가지 않습니다.</p>
 
-  <h2>바깥으로 나가는 통신 — 셋뿐</h2>
+  <h2>바깥으로 나가는 통신 — 넷뿐</h2>
 
   <div class="card">
     <h3>1. 블록체인 RPC</h3>
@@ -55,7 +55,18 @@
     통신이 없어집니다.</p>
   </div>
 
-  <p>이 셋 말고는 없습니다. 텔레메트리·사용 통계·크래시 리포트·광고·추적기가 없고, 글꼴을 비롯한
+  <div class="card">
+    <h3>4. 보조 통화 시세 (기본 꺼짐)</h3>
+    <p>설정 → 앱 → “보조 통화”에서 USD·KRW 등을 고르면, 홈 잔액 아래 대략 금액을 보여 주려고
+    Coinbase(<code>api.coinbase.com/v2/exchange-rates?currency=USDC</code>)에 시세를 묻습니다.
+    누구에게나 같은 고정 주소 하나뿐이고, <strong>지갑 주소·잔액·고른 통화는 싣지 않습니다.</strong>
+    요청에는 IP와 일반적인 HTTP 정보가 담기며, 그 처리는 Coinbase의 방침을 따릅니다. 받은 시세는
+    10분 동안 다시 씁니다.</p>
+    <p>끄기(기본)이거나 테스트넷이면 요청하지 않습니다. 이 값은 표시에만 쓰이고 결제·한도·서명은
+    읽지 않습니다.</p>
+  </div>
+
+  <p>이 넷 말고는 없습니다. 텔레메트리·사용 통계·크래시 리포트·광고·추적기가 없고, 글꼴을 비롯한
   자원은 앱 안에 담겨 있어 실행 중에 외부 CDN을 부르지 않습니다.</p>
   <p class="meta">거래 내역의 링크를 누르면 기본 브라우저로 블록 탐색기(basescan.org)가 열립니다.
   그 시점부터는 브라우저와 그 사이트의 영역입니다.</p>
@@ -99,11 +110,15 @@
   versions (which may contain request headers and bodies) are no longer created in this version and
   are automatically deleted 7 days after modification while the app runs. Your password and 12-word recovery phrase are
   entered in the app alone and are never stored elsewhere or transmitted.</p>
-  <p>Three connections leave your machine. <strong>(1) An RPC server for the network you chose</strong>, to read balances, find incoming
+  <p>At most four connections leave your machine. <strong>(1) An RPC server for the network you chose</strong>, to read balances, find incoming
   payments (while the app runs, even with its window closed, and once back 90 days), and broadcast transactions — it can see your IP and wallet address, and transactions are permanently
   public on-chain. <strong>(2) x402 resources</strong>, only URLs you or your agent ask for; that
   server sees your IP, address, and payment signature. <strong>(3) An update check</strong> to GitHub
-  at launch, which you can turn off in Settings → About. Payments require, by default, a human
+  at launch, which you can turn off in Settings → About. <strong>(4) An exchange-rate request</strong>,
+  off by default: if you pick a second currency in Settings → App, Kura asks Coinbase for one fixed URL
+  (<code>api.coinbase.com/v2/exchange-rates?currency=USDC</code>) to show a rough amount under your
+  balance. It never carries your address, balance, or chosen currency, is not sent on testnet, and is
+  display-only — payments, limits, and signing never read it. Payments require, by default, a human
   approving with the password in the app's popup; only if you explicitly enable autonomous payments
   does the app auto-approve — and only within the session-unlock, small-amount, and trusted-address
   limits you set. Fonts and other assets are bundled in the

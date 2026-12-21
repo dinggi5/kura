@@ -7,6 +7,7 @@ import type { Settings } from "@/lib/types";
 import { inputBase } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
+import { FiatRow } from "./FiatRow";
 import { LanguageRow, LockRow } from "./Rows";
 import { RowGroup, Section, ToggleRow } from "./Section";
 import { presetUrl, RPC_CUSTOM, rpcPresets, type BoolSettingKey } from "./settingsForm";
@@ -14,10 +15,12 @@ import { presetUrl, RPC_CUSTOM, rpcPresets, type BoolSettingKey } from "./settin
 export function AppSection({
   autostart,
   dirty,
+  fiat,
   onToggleAutostart,
 }: {
   autostart: boolean | null;
   dirty: boolean;
+  fiat: string | null | undefined;
   onToggleAutostart: () => void;
 }) {
   return (
@@ -35,6 +38,7 @@ export function AppSection({
           onToggle={onToggleAutostart}
         />
         <LanguageRow dirty={dirty} />
+        <FiatRow key={fiat ?? "off"} initial={fiat} />
       </RowGroup>
     </Section>
   );

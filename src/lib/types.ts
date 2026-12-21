@@ -51,6 +51,8 @@ export type Settings = {
   agent_lookup: boolean;
   /** 시작 시 업데이트 확인 여부(읽기 전용; 변경은 set_auto_check_update 사용). */
   auto_check_update: boolean;
+  /** 보조 통화 코드(읽기 전용; 변경은 set_fiat 사용). 없으면 꺼짐. */
+  readonly fiat?: string;
 };
 
 export type UpdateInfo = {

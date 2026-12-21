@@ -1,8 +1,9 @@
-// 잔액 카드 — 메인 화면의 첫 면. 홈 잔액(text-hero) + 가스 한 줄 + 주소 복사.
+// 잔액 카드 — 메인 화면의 첫 면. 홈 잔액(text-hero) + 보조 통화 + 가스 한 줄 + 주소 복사.
 
 import { motion } from "framer-motion";
 import { Check, Copy, Fuel, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { fmtFiat, useFiatRate } from "@/lib/fiat";
 import { fmtAmount, shortenAddress } from "@/lib/format";
 import type { Balances } from "@/lib/types";
 import { cardBase, enter } from "@/components/ui";
@@ -14,6 +15,7 @@ export function BalanceCard({
   onCopy,
   onVerify,
   balances,
+  chainId,
   balanceError,
   refreshing,
   onRefresh,
@@ -23,11 +25,14 @@ export function BalanceCard({
   onCopy: () => void;
   onVerify?: () => void;
   balances: Balances | null;
+  chainId: number | undefined;
   balanceError: string | null;
   refreshing: boolean;
   onRefresh: () => void;
 }) {
   const formatted = balanceError ? "—" : fmtAmount(balances?.usdc, 2, 2);
+  const rate = useFiatRate(balances, chainId);
+  const fiat = fmtFiat(balanceError ? undefined : balances?.usdc, rate);
   const amountSize =
     formatted.length > 12
       ? "text-lg break-all"
@@ -59,6 +64,7 @@ export function BalanceCard({
         <span className={cn("balance leading-none num text-ink-900", amountSize)}>{formatted}</span>
         <span className="shrink-0 text-md font-medium text-ink-500 tracking-tight">USDC</span>
       </div>
+      {fiat && <p className="mt-2 text-md text-ink-500 num">≈ {fiat}</p>}
 
       <p className="mt-3 flex items-center gap-1.5 text-sm text-ink-500 num">
         <Fuel size={13} className="text-ink-300" />
