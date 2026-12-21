@@ -85,9 +85,28 @@ pub(crate) fn quarantine_locked(path: &Path, clock: Clock) -> Result<bool, Strin
     if health_at(path, clock.today) != Health::Damaged {
         return Ok(false);
     }
-    let to = path.with_extension(format!("json.broken.{}", clock.now));
-    std::fs::rename(path, &to).map_err(|_| damaged())?;
+    // 바깥에서 지워진 장부는 옮길 파일 없이 기준점만 지운다.
+    if path.exists() {
+        let to = path.with_extension(format!("json.broken.{}", clock.now));
+        std::fs::rename(path, &to).map_err(|_| damaged())?;
+    }
+    crate::integrity::forget(path)?;
     Ok(true)
+}
+
+/// 비운 장부에 내역으로 다시 센 줄기 사용액을 채운다. 다시 세지 못하면 0부터 센다.
+pub(crate) fn refill_locked(path: &PathBuf, clock: Clock) {
+    let filled = crate::wallet::identity::current_root_owner().and_then(|owner| {
+        let chain_id = crate::chain::active_chain().chain_id;
+        let usage = super::rebuild::from_history(chain_id, &owner)?;
+        super::update_locked(path, &owner, clock, |o, _| {
+            o.mandates.extend(usage);
+            Ok(())
+        })
+    });
+    if let Err(e) = filled {
+        eprintln!("[agent_spend] 내역으로 사용액을 다시 세지 못했습니다: {e}");
+    }
 }
 
 /// 예약 뒤 정리 시간이 지나도 결말을 모르는 건.
@@ -168,6 +187,7 @@ pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<(), S
             let _g = LEDGER_LOCK.lock().await;
             if quarantine_locked(&path, clock)? {
                 crate::session::clear();
+                refill_locked(&path, clock);
             }
             Ok(())
         }
