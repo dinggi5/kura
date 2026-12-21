@@ -127,7 +127,7 @@ pub(super) fn save_bytes(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let mut last_err = ts!("저장할 폴더가 없습니다.", "No folder to save into").to_string();
+    let mut last_err = ts!("저장할 폴더가 없습니다", "No folder to save into").to_string();
     for dir in download_dirs() {
         for attempt in 0..8u32 {
             let name = format!(

@@ -46,19 +46,19 @@ done
 unset IFS
 
 [ -n "$APP" ] || die "Kura 앱을 찾지 못했습니다." \
-  "Kura 를 설치한 뒤 다시 시도하세요:  https://github.com/dinggi5/kura" \
-  "앱을 /Applications 밖에 두었다면 KURA_APP 환경변수로 경로를 알려 주세요." \
-  "0.1.1 이하 버전에는 MCP 바이너리가 들어 있지 않습니다 — 0.1.2 이상으로 업데이트하세요."
+  "Kura 를 설치한 뒤 다시 시도하십시오:  https://github.com/dinggi5/kura" \
+  "앱을 /Applications 밖에 두었다면 KURA_APP 환경변수로 경로를 지정하십시오." \
+  "0.1.1 이하 버전에는 MCP 바이너리가 들어 있지 않습니다 — 0.1.2 이상으로 업데이트하십시오."
 
 # fail-closed: 앱 번들 전체(--deep)와 리소스 봉인(--strict) 서명 검증을 통과해야 실행한다.
 "$CODESIGN" --verify --deep --strict -R "=$REQUIREMENT" "$APP" >/dev/null 2>&1 || die \
-  "서명 확인에 실패했습니다: $APP" \
+  "서명을 확인하지 못했습니다: $APP" \
   "우리가 서명한 Kura 가 아니거나 앱이 손상됐습니다. 실행하지 않았습니다." \
-  "공식 배포본을 다시 받으세요: https://github.com/dinggi5/kura/releases"
+  "공식 배포본을 다시 받으십시오: https://github.com/dinggi5/kura/releases"
 
 # 앱 검증과 exec 사이의 TOCTOU 창을 줄이기 위해 실행 직전 바이너리 자체 서명을 다시 검증한다.
 "$CODESIGN" --verify --strict -R "=$BIN_REQUIREMENT" "$APP/Contents/MacOS/kura-mcp" >/dev/null 2>&1 || die \
-  "MCP 바이너리 서명 확인에 실패했습니다: $APP/Contents/MacOS/kura-mcp" \
-  "실행하지 않았습니다. 공식 배포본을 다시 받으세요: https://github.com/dinggi5/kura/releases"
+  "MCP 바이너리 서명을 확인하지 못했습니다: $APP/Contents/MacOS/kura-mcp" \
+  "실행하지 않았습니다. 공식 배포본을 다시 받으십시오: https://github.com/dinggi5/kura/releases"
 
 exec "$APP/Contents/MacOS/kura-mcp" "$@"
