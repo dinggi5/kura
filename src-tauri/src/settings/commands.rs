@@ -33,37 +33,37 @@ pub(super) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Resu
     // 음수 입력을 거부해 U256 언더플로나 비정상 한도를 차단한다.
     let single_usdc = parse_usdc_nonneg(&limits.single_usdc, dec).map_err(|_| {
         ts!(
-            "건당 USDC 한도는 0 이상이어야 합니다",
-            "The per-payment USDC limit must be 0 or more"
+            "건당 USDC 한도는 0 이상의 숫자로 입력해 주십시오",
+            "Enter a number of 0 or more for the per-payment USDC limit"
         )
         .to_string()
     })?;
     let daily_usdc = parse_usdc_nonneg(&limits.daily_usdc, dec).map_err(|_| {
         ts!(
-            "하루 USDC 한도는 0 이상이어야 합니다",
-            "The daily USDC limit must be 0 or more"
+            "하루 USDC 한도는 0 이상의 숫자로 입력해 주십시오",
+            "Enter a number of 0 or more for the daily USDC limit"
         )
         .to_string()
     })?;
     let single_eth = parse_eth_nonneg(&limits.single_eth).map_err(|_| {
         ts!(
-            "건당 ETH 한도는 0 이상이어야 합니다",
-            "The per-payment ETH limit must be 0 or more"
+            "건당 ETH 한도는 0 이상의 숫자로 입력해 주십시오",
+            "Enter a number of 0 or more for the per-payment ETH limit"
         )
         .to_string()
     })?;
     let daily_eth = parse_eth_nonneg(&limits.daily_eth).map_err(|_| {
         ts!(
-            "하루 ETH 한도는 0 이상이어야 합니다",
-            "The daily ETH limit must be 0 or more"
+            "하루 ETH 한도는 0 이상의 숫자로 입력해 주십시오",
+            "Enter a number of 0 or more for the daily ETH limit"
         )
         .to_string()
     })?;
     // 자율 결제 한도 0은 비활성(항상 비밀번호 승인)이므로 메인넷에서도 허용한다.
     parse_usdc_nonneg(&limits.auto_approve_usdc, dec).map_err(|_| {
         ts!(
-            "자율 결제 한도는 0 이상이어야 합니다",
-            "The autopay limit must be 0 or more"
+            "자율 결제 한도는 0 이상의 숫자로 입력해 주십시오",
+            "Enter a number of 0 or more for the autopay limit"
         )
         .to_string()
     })?;
