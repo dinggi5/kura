@@ -74,8 +74,13 @@ export function AddressBookModal({
     }
   }
 
+  // 작업이 끝나면 목록이 이미 바뀌어 있으므로 이웃 행을 찾을 순번은 미리 잡아 둔다.
   async function act(addr: string, task: () => Promise<void>) {
-    if (await run(task)) finish(addr);
+    const index = entriesRef.current.findIndex((e) => e.addr === addr);
+    if (await run(task)) {
+      setActive(null);
+      setRefocus({ addr, index });
+    }
   }
 
   const dialogRef = useDialogFocus(() => {
