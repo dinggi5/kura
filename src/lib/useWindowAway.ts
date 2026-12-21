@@ -20,15 +20,19 @@ export function useWindowFocused(): boolean {
   // 웹뷰가 첫 응답자가 아니면 창이 앞에 있어도 hasFocus()가 거짓일 수 있어 시작값은 가시성만 본다.
   const [focused, setFocused] = useState(() => !document.hidden);
   useEffect(() => {
-    const update = () => setFocused(!document.hidden);
+    // 다시 보이기만 하고 포커스가 없을 수 있으므로(Space 전환) 되살리는 일은 focus에만 맡긴다.
+    const back = () => setFocused(!document.hidden);
     const away = () => setFocused(false);
-    window.addEventListener("focus", update);
+    const hidden = () => {
+      if (document.hidden) away();
+    };
+    window.addEventListener("focus", back);
     window.addEventListener("blur", away);
-    document.addEventListener("visibilitychange", update);
+    document.addEventListener("visibilitychange", hidden);
     return () => {
-      window.removeEventListener("focus", update);
+      window.removeEventListener("focus", back);
       window.removeEventListener("blur", away);
-      document.removeEventListener("visibilitychange", update);
+      document.removeEventListener("visibilitychange", hidden);
     };
   }, []);
   return focused;
