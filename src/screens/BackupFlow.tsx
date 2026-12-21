@@ -9,6 +9,7 @@ import { cardBase, enter, primaryBtn, shell, FlowIcon, PwInput } from "@/compone
 import { SubPageShell } from "@/components/WindowShell";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
+import { useWindowFocused } from "@/lib/useWindowAway";
 
 type BackupStep = "password" | "loading" | "intro" | "words" | "verify" | "complete";
 type Challenge = { index: number; answer: string; options: string[] };
@@ -50,6 +51,11 @@ export function BackupFlow({
   const [words, setWords] = useState<string[] | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [challenges, setChallenges] = useState<Challenge[] | null>(null);
+  // 다른 앱으로 옮기거나 창이 가려지면 단어를 다시 가린다(화면 공유·어깨 너머 노출).
+  const focused = useWindowFocused();
+  useEffect(() => {
+    if (!focused) setRevealed(false);
+  }, [focused]);
   // 가져온 지갑은 15~24단어일 수 있으므로 복호화 전까지 기본값 12를 사용한다.
   const n = words?.length ?? 12;
 
@@ -240,6 +246,7 @@ export function BackupFlow({
       {step === "verify" && challenges && (
         <BackupQuiz
           challenges={challenges}
+          hidden={!focused}
           onPass={() => { setStep("complete"); void finish(); }}
           onBack={() => setStep("words")}
         />
@@ -294,10 +301,12 @@ export function BackupFlow({
 
 function BackupQuiz({
   challenges,
+  hidden,
   onPass,
   onBack,
 }: {
   challenges: Challenge[];
+  hidden: boolean;
   onPass: () => void;
   onBack: () => void;
 }) {
@@ -342,11 +351,16 @@ function BackupQuiz({
         )}
       </p>
 
-      <div className="mt-5 grid grid-cols-2 gap-2.5">
+      {/* 보기도 복구 단어라 창이 포커스를 잃으면 함께 가린다. */}
+      <div
+        aria-hidden={hidden || undefined}
+        className={cn("mt-5 grid grid-cols-2 gap-2.5 select-none transition-all", hidden && "blur-sm pointer-events-none")}
+      >
         {c.options.map((opt) => (
           <button
             key={opt}
             type="button"
+            disabled={hidden}
             onClick={() => pick(opt)}
             className={cn(
               "h-11 rounded-[var(--radius-control)] font-mono text-md",
