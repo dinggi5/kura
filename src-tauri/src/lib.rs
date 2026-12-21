@@ -15,6 +15,7 @@ mod fiat;
 mod finance;
 mod history;
 mod i18n;
+mod integrity;
 mod ipc;
 mod limits;
 mod lock;

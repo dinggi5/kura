@@ -2,6 +2,9 @@
 #[cfg(any(test, not(target_os = "macos")))]
 #[allow(unused_imports)]
 pub(crate) use fake::{delete, get, set};
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use fake::set_failing;
 #[cfg(all(not(test), target_os = "macos"))]
 #[allow(unused_imports)]
 pub(crate) use keychain::{delete, get, set};
@@ -36,7 +39,6 @@ mod keychain {
         set_generic_password(SERVICE, account, bytes).map_err(|_| failed())
     }
 
-    // 기준값을 지워야 하는 흐름(초기화·테스트)에서 쓴다.
     #[allow(dead_code)]
     pub(crate) fn delete(account: &str) -> Result<(), String> {
         match delete_generic_password(SERVICE, account) {
@@ -53,6 +55,28 @@ mod fake {
         collections::HashMap,
         sync::{LazyLock, Mutex},
     };
+
+    #[cfg(test)]
+    thread_local!(static FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+    /// 현재 스레드의 테스트 보안 저장소가 모든 요청에 실패하게 한다.
+    #[cfg(test)]
+    pub(crate) fn set_failing(on: bool) {
+        FAIL.set(on);
+    }
+
+    #[cfg(test)]
+    fn check_fail() -> Result<(), String> {
+        if FAIL.get() {
+            return Err("주입된 보안 저장소 오류".into());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(test))]
+    fn check_fail() -> Result<(), String> {
+        Ok(())
+    }
 
     #[cfg(test)]
     #[derive(Hash, PartialEq, Eq)]
@@ -85,16 +109,19 @@ mod fake {
     }
 
     pub(crate) fn get(account: &str) -> Result<Option<Vec<u8>>, String> {
+        check_fail()?;
         Ok(items().get(&key(account)).cloned())
     }
 
     pub(crate) fn set(account: &str, bytes: &[u8]) -> Result<(), String> {
+        check_fail()?;
         items().insert(key(account), bytes.to_vec());
         Ok(())
     }
 
     #[allow(dead_code)]
     pub(crate) fn delete(account: &str) -> Result<(), String> {
+        check_fail()?;
         items().remove(&key(account));
         Ok(())
     }

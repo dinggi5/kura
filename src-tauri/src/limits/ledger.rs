@@ -42,6 +42,9 @@ pub(crate) struct SpendFileV2 {
     pub(crate) by_owner: BTreeMap<String, OwnerSpend>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) legacy_floor: Option<LegacyFloor>,
+    /// 기준점과 어긋나 내역으로 다시 센 UTC 일. 그날은 자동 승인을 멈춘다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recovered_day: Option<u64>,
 }
 
 fn invalid() -> String {
@@ -74,6 +77,7 @@ pub(crate) fn parse_spend_file(raw: &str, today: u64) -> Result<SpendFileV2, Str
         if version != 2
             || owners.values().any(|entry| !entry.is_object())
             || obj.get("legacy_floor").is_some_and(|v| !v.is_object())
+            || obj.get("recovered_day").is_some_and(|v| !v.is_u64())
         {
             return Err(invalid());
         }
@@ -87,6 +91,11 @@ pub(crate) fn parse_spend_file(raw: &str, today: u64) -> Result<SpendFileV2, Str
             if floor.day < today {
                 file.legacy_floor = None;
             }
+        }
+        match file.recovered_day {
+            Some(day) if day > today => return Err(invalid()),
+            Some(day) if day < today => file.recovered_day = None,
+            _ => {}
         }
         return Ok(file);
     }
@@ -104,6 +113,7 @@ pub(crate) fn parse_spend_file(raw: &str, today: u64) -> Result<SpendFileV2, Str
         v: 2,
         by_owner: BTreeMap::new(),
         legacy_floor,
+        recovered_day: None,
     })
 }
 
