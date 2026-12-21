@@ -165,7 +165,7 @@ fn take_candidate(
     if crate::transfer::is_sending() {
         return Err(ts!(
             "송금이 끝난 뒤 업데이트하십시오.",
-            "Wait for the transfer to finish."
+            "Update after the transfer finishes."
         )
         .into());
     }
