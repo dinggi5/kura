@@ -3,6 +3,7 @@
 import { Bot, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { useWindowHidden } from "@/lib/useWindowAway";
 
 export { useDialogFocus } from "@/lib/useDialogFocus";
 
@@ -100,6 +101,10 @@ export function PwInput({
   autoFocus?: boolean;
   onEnter?: () => void;
 }) {
+  // 창이 숨겨진 채 입력한 비밀번호가 메모리와 화면에 남지 않게 비운다.
+  useWindowHidden(() => {
+    if (value) onChange("");
+  });
   return (
     <input
       id={id}
