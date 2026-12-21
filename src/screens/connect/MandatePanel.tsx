@@ -52,10 +52,7 @@ export function MandatePanel({
       <h3 className="mb-3 text-sm font-semibold text-ink-500">{t("AI 예산", "AI budget")}</h3>
       {view.mandate_error && (
         <p role="alert" className="mb-3 text-sm leading-relaxed text-danger break-words">
-          {t(
-            `AI 예산 파일을 못 읽어 이 AI의 결제를 막고 있습니다 — ${view.mandate_error}`,
-            `The AI budget file can't be read, so this AI's payments are blocked — ${view.mandate_error}`,
-          )}
+          {view.mandate_error}
         </p>
       )}
       {mode !== "view" ? (
@@ -69,7 +66,7 @@ export function MandatePanel({
           onEnd={() => setMode("end")}
           onChanged={onChanged}
         />
-      ) : (
+      ) : view.mandate_error ? null : (
         <>
           <p className="text-md leading-relaxed text-ink-500">
             {t("AI 예산이 없습니다. 필요에 따라 예산을 설정하십시오.", "No AI budget. Set one if you need it.")}
@@ -105,7 +102,7 @@ function MandateFacts({
     <>
       <div className="grid grid-cols-2 min-[900px]:grid-cols-4 gap-x-6 gap-y-5">
         <Fact label={t("예산 (USDC)", "Budget (USDC)")} value={`${used} / ${fmtExact(m.budget)}`} />
-        <Fact label={t("오늘", "Today")} value={m.daily === "0" ? t("없음", "None") : `${today} / ${fmtExact(m.daily)}`} />
+        <Fact label={t("오늘", "Today")} value={m.daily === "0" ? t(`${today} · 한도 없음`, `${today} · no cap`) : `${today} / ${fmtExact(m.daily)}`} />
         <Fact label={t("판매자", "Sellers")} value={m.sellers.length === 0 ? t("아무나", "Any") : t(`${m.sellers.length}곳`, `${m.sellers.length}`)} />
         <Fact
           label={t("기간", "Until")}

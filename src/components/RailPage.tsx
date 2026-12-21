@@ -16,7 +16,7 @@ export function RailPage({
     <div className="flex h-screen min-w-0 bg-bg">
       {/* macOS 오버레이 신호등과 겹치지 않도록 아이콘 레일과 같은 위 여백(pt-12)을 둔다. */}
       <nav aria-label={title} className="h-full w-[208px] shrink-0 overflow-y-auto bg-surface px-3 pt-12 pb-6">
-        <p className="px-3 mb-2 text-sm font-semibold text-ink-500">{title}</p>
+        <h1 className="px-3 mb-2 text-sm font-semibold text-ink-500">{title}</h1>
         {nav}
       </nav>
       <section className="flex-1 min-w-0 h-full overflow-y-auto px-6 min-[1100px]:px-10 pt-12 pb-12">
