@@ -27,6 +27,7 @@ mod session;
 mod settings;
 pub(crate) mod similar;
 pub(crate) mod simulate;
+mod secure_store;
 mod store;
 mod tokens;
 mod transfer;

@@ -3655,6 +3655,7 @@ dependencies = [
  "libc",
  "rand 0.8.6",
  "reqwest",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2",
