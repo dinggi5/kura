@@ -79,10 +79,17 @@ fn reserved_symbol(symbol: &str) -> bool {
 
 fn check_meta(addr: &str, symbol: &str, decimals: u8) -> Result<Token, String> {
     let symbol = clean_symbol(symbol);
-    if symbol.is_empty() || !plain_symbol(&symbol) || decimals > MAX_DECIMALS {
+    if symbol.is_empty() || decimals > MAX_DECIMALS {
         return Err(ts!(
             "이 계약은 ERC-20 토큰 정보를 돌려주지 않습니다.",
             "This contract doesn't report ERC-20 token details."
+        )
+        .into());
+    }
+    if !plain_symbol(&symbol) {
+        return Err(ts!(
+            "토큰 기호에 쓸 수 없는 문자가 있어 추가하지 않았습니다.",
+            "The token symbol has characters Kura doesn't show, so it wasn't added."
         )
         .into());
     }
