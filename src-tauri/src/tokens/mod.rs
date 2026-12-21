@@ -1,24 +1,29 @@
 // 홈에 더 보여 줄 ERC-20 토큰 — 체인별로 계약 주소 · 기호 · 소수 자릿수를 저장하고 잔액만 읽는다.
 // 결제 · 한도 · 보내기는 USDC 그대로라 이 목록은 표시에만 쓴다.
 
-use crate::chain::{active_chain, chain_file_name, ChainConfig, IERC20};
+use crate::chain::{active_chain, chain_file_name, ChainConfig, IERC20::balanceOfCall};
 use crate::i18n::{tf, ts};
 use crate::policy;
 use crate::settings::{effective_rpc, redact_urls};
 use crate::store::{jigap_dir, write_json};
 use alloy::primitives::{utils::format_units, Address};
-use alloy::providers::{Provider, ProviderBuilder};
+use alloy::providers::{CallItem, Provider, ProviderBuilder};
 use alloy::sol;
-use futures_util::future::join_all;
+use alloy::sol_types::SolCall;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 // 잔액을 읽을 때마다 토큰 수만큼 RPC 를 부르므로 목록 길이를 묶는다.
 pub(crate) const MAX_TOKENS: usize = 20;
 const SYMBOL_MAX_CHARS: usize = 12;
 // 실제 ERC-20 은 대부분 18 이하이며, 이보다 크면 표시 금액이 의미를 잃는다.
 const MAX_DECIMALS: u8 = 36;
+// 토큰을 읽지 못해도 ETH · USDC 잔액이 늦지 않도록 기다리는 시간을 묶는다.
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
+// 이름으로 홈의 진짜 자산을 흉내 내지 못하게 막는다. 비교는 기호 문자를 뺀 대문자로 한다.
+const RESERVED: [&str; 2] = ["ETH", "WETH"];
 
 sol! {
     #[sol(rpc)]
@@ -55,21 +60,36 @@ pub(crate) fn clean_symbol(raw: &str) -> String {
     policy::sanitize_display_label(raw.trim(), SYMBOL_MAX_CHARS)
 }
 
-// 홈에 이미 있는 ETH · USDC 와 같은 이름의 토큰은 진짜와 헷갈리게 하므로 받지 않는다.
+// 보이지 않는 문자 · 모양이 같은 다른 문자로 이름을 꾸미지 못하게 실제 토큰 기호가 쓰는 ASCII 만 받는다.
+fn plain_symbol(symbol: &str) -> bool {
+    symbol
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '$' | '+'))
+}
+
+fn reserved_symbol(symbol: &str) -> bool {
+    let core = symbol
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_uppercase();
+    // USDC.e 같은 변형은 결제 자산으로 오인하기 쉬워 USDC 로 시작하면 모두 막는다.
+    core.starts_with("USDC") || RESERVED.contains(&core.as_str())
+}
+
 fn check_meta(addr: &str, symbol: &str, decimals: u8) -> Result<Token, String> {
     let symbol = clean_symbol(symbol);
-    if symbol.is_empty() || decimals > MAX_DECIMALS {
+    if symbol.is_empty() || !plain_symbol(&symbol) || decimals > MAX_DECIMALS {
         return Err(ts!(
             "이 계약은 ERC-20 토큰 정보를 돌려주지 않습니다.",
             "This contract doesn't report ERC-20 token details."
         )
         .into());
     }
-    let upper = symbol.to_uppercase();
-    if upper == "ETH" || upper == "USDC" {
+    if reserved_symbol(&symbol) {
         return Err(tf!(
-            "{symbol} 은 홈에 이미 있는 이름이라 다른 계약으로는 추가할 수 없습니다.",
-            "{symbol} is already on Home, so a different contract with that name can't be added."
+            "홈에 이미 있는 자산과 헷갈리는 이름({symbol})이라 추가하지 않았습니다.",
+            "{symbol} looks like an asset already on Home, so it wasn't added."
         ));
     }
     Ok(Token {
@@ -156,14 +176,16 @@ pub(crate) fn tokens_for(chain: ChainConfig) -> Vec<Token> {
     read_unlocked(chain).unwrap_or_default()
 }
 
+fn invalid_address() -> String {
+    ts!(
+        "토큰 계약 주소가 올바르지 않습니다.",
+        "That token contract address isn't valid."
+    )
+    .into()
+}
+
 fn normalize_new(chain: ChainConfig, addr: &str) -> Result<String, String> {
-    let addr = policy::normalize_evm_address(addr).map_err(|_| {
-        ts!(
-            "토큰 계약 주소가 올바르지 않습니다.",
-            "That token contract address isn't valid."
-        )
-        .to_string()
-    })?;
+    let addr = policy::normalize_evm_address(addr).map_err(|_| invalid_address())?;
     if addr == usdc_of(chain) {
         return Err(ts!("USDC 는 이미 홈에 있습니다.", "USDC is already on Home.").into());
     }
@@ -201,7 +223,7 @@ pub(crate) fn insert(chain: ChainConfig, token: Token) -> Result<Vec<Token>, Str
 }
 
 pub(crate) fn remove(chain: ChainConfig, addr: &str) -> Result<Vec<Token>, String> {
-    let addr = policy::normalize_evm_address(addr)?;
+    let addr = policy::normalize_evm_address(addr).map_err(|_| invalid_address())?;
     let _guard = list_guard();
     let mut tokens = read_for_save(chain)?;
     let before = tokens.len();
@@ -268,30 +290,39 @@ pub(crate) fn remove_token(address: String) -> Result<Vec<Token>, String> {
     remove(active_chain(), &address)
 }
 
-/// 저장한 토큰 잔액을 한꺼번에 읽는다. 한 토큰이 실패해도 나머지는 그대로 돌려준다.
+/// 저장한 토큰 잔액을 Multicall3 호출 하나로 읽는다. 한 토큰이 실패하거나 시간이 지나면 그 칸만 비운다.
 pub(crate) async fn balances_of<P: Provider>(
     provider: &P,
     chain: ChainConfig,
     owner: Address,
 ) -> Vec<TokenBalance> {
     let tokens = tokens_for(chain);
-    let reads = tokens.iter().map(|t| async move {
-        let contract: Address = t.address.parse().ok()?;
-        let raw = IERC20::new(contract, provider)
-            .balanceOf(owner)
-            .call()
-            .await
-            .ok()?;
-        format_units(raw, t.decimals).ok()
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let calls = tokens.iter().filter_map(|t| {
+        let target: Address = t.address.parse().ok()?;
+        let input = balanceOfCall { owner }.abi_encode().into();
+        Some(CallItem::<balanceOfCall>::new(target, input).allow_failure(true))
     });
-    let results = join_all(reads).await;
+    let read = provider
+        .multicall()
+        .dynamic::<balanceOfCall>()
+        .extend_calls(calls);
+    let results = match tokio::time::timeout(READ_TIMEOUT, read.aggregate3()).await {
+        Ok(Ok(results)) if results.len() == tokens.len() => results,
+        _ => Vec::new(),
+    };
     tokens
         .into_iter()
-        .zip(results)
-        .map(|(t, balance)| TokenBalance {
+        .enumerate()
+        .map(|(i, t)| TokenBalance {
+            balance: results
+                .get(i)
+                .and_then(|r| r.as_ref().ok())
+                .and_then(|raw| format_units(*raw, t.decimals).ok()),
             address: t.address,
             symbol: t.symbol,
-            balance,
         })
         .collect()
 }
