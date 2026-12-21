@@ -23,11 +23,12 @@ use alloy::primitives::{
 use alloy::providers::{Provider, ProviderBuilder};
 use serde::Serialize;
 
-/// 잔액(십진수 문자열, ETH 가스용 + USDC 결제용).
+/// 잔액(십진수 문자열, ETH 가스용 + USDC 결제용 + 홈에 더한 토큰).
 #[derive(Serialize)]
 pub(crate) struct Balances {
     eth: String,
     usdc: String,
+    tokens: Vec<crate::tokens::TokenBalance>,
 }
 
 /// 체인·RPC 에러 문자열에서 흔한 원인을 사용자 안내로 매핑하고 hex data 노이즈를 제거한다.
@@ -73,7 +74,7 @@ fn rpc_chain_matches(got: u64, want: u64) -> Result<(), String> {
     ))
 }
 
-/// 활성 체인에서 ETH 와 USDC 잔액을 병렬 조회한다.
+/// 활성 체인에서 ETH · USDC · 홈에 더한 토큰 잔액을 병렬 조회한다.
 #[tauri::command]
 pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
     let addr: Address = addr_hex
@@ -106,7 +107,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
 
     // 체인 ID 검증·ETH·USDC 잔액을 병렬 조회해 RPC 왕복을 줄이고 다른 체인 RPC 오표시를 차단한다.
     let usdc_contract = IERC20::new(chain.usdc_address, &provider);
-    let (_, wei, raw): ((), U256, U256) = tokio::try_join!(
+    let (_, wei, raw, tokens): ((), U256, U256, _) = tokio::try_join!(
         async {
             let got = provider.get_chain_id().await.map_err(|e| {
                 tf!(
@@ -135,6 +136,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
                 )
             })
         },
+        async { Ok::<_, String>(crate::tokens::balances_of(&provider, chain, addr).await) },
     )?;
     check_policy()?;
 
@@ -146,7 +148,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
         )
     })?;
 
-    Ok(Balances { eth, usdc })
+    Ok(Balances { eth, usdc, tokens })
 }
 
 /// 받는 주소 문자열을 파싱한다(ETH/USDC 송금·x402 서명 공용).

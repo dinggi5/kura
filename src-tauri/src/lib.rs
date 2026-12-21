@@ -28,6 +28,7 @@ mod settings;
 pub(crate) mod similar;
 pub(crate) mod simulate;
 mod store;
+mod tokens;
 mod transfer;
 mod tray;
 mod trusted;
@@ -203,6 +204,8 @@ pub fn run() {
             transfer::get_balances,
             transfer::send_eth,
             transfer::send_usdc,
+            tokens::add_token,
+            tokens::remove_token,
             settings::get_settings,
             settings::settings_file_broken,
             settings::set_settings,

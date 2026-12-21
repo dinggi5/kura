@@ -1,0 +1,84 @@
+use super::*;
+use crate::chain::{BASE_MAINNET, BASE_SEPOLIA};
+use crate::store::test_dir;
+
+const TOKEN_A: &str = "0x1111111111111111111111111111111111111111";
+const TOKEN_B: &str = "0x2222222222222222222222222222222222222222";
+
+fn token(addr: &str, symbol: &str) -> Token {
+    Token {
+        address: addr.into(),
+        symbol: symbol.into(),
+        decimals: 18,
+    }
+}
+
+#[test]
+fn meta_rejects_lookalikes_and_bad_details() {
+    let ok = check_meta(TOKEN_A, " DEGEN\u{202E} ", 18).unwrap();
+    assert_eq!(ok.symbol, "DEGEN");
+    assert!(check_meta(TOKEN_A, "usdc", 6).is_err());
+    assert!(check_meta(TOKEN_A, "Eth", 18).is_err());
+    assert!(check_meta(TOKEN_A, " \n ", 18).is_err());
+    assert!(check_meta(TOKEN_A, "BIG", MAX_DECIMALS + 1).is_err());
+    assert_eq!(
+        clean_symbol(&"A".repeat(40)).chars().count(),
+        SYMBOL_MAX_CHARS
+    );
+}
+
+#[test]
+fn parse_drops_bad_rows_usdc_and_duplicates() {
+    let usdc = BASE_MAINNET.usdc_address.to_string();
+    let raw = format!(
+        r#"{{"v":1,"tokens":[
+            {{"address":"{}","symbol":"AAA","decimals":18}},
+            {{"address":"{TOKEN_A}","symbol":"AAA","decimals":18}},
+            {{"address":"not-an-address","symbol":"X","decimals":18}},
+            {{"address":"{usdc}","symbol":"FAKE","decimals":6}},
+            {{"address":"{TOKEN_B}","symbol":"USDC","decimals":6}}
+        ]}}"#,
+        TOKEN_A.to_uppercase().replace("0X", "0x")
+    );
+    let tokens = parse(&raw, BASE_MAINNET).unwrap();
+    assert_eq!(tokens, vec![token(TOKEN_A, "AAA")]);
+    assert!(parse(r#"{"v":2,"tokens":[]}"#, BASE_MAINNET).is_err());
+    assert!(parse(r#"{"v":1,"tokens":[],"extra":1}"#, BASE_MAINNET).is_err());
+}
+
+#[test]
+fn list_is_per_chain_and_removable() {
+    let _dir = test_dir::use_temp("tokens");
+    insert(BASE_MAINNET, token(TOKEN_A, "AAA")).unwrap();
+    let list = insert(BASE_MAINNET, token(TOKEN_A, "AAA")).unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(tokens_for(BASE_SEPOLIA).is_empty());
+    assert_eq!(tokens_for(BASE_MAINNET), vec![token(TOKEN_A, "AAA")]);
+    assert!(normalize_new(BASE_MAINNET, TOKEN_A).is_err());
+    assert!(normalize_new(BASE_MAINNET, &BASE_MAINNET.usdc_address.to_string()).is_err());
+    assert!(normalize_new(BASE_MAINNET, "0x1234").is_err());
+    assert_eq!(normalize_new(BASE_MAINNET, TOKEN_B).unwrap(), TOKEN_B);
+    assert!(remove(BASE_MAINNET, TOKEN_A).unwrap().is_empty());
+    assert!(tokens_for(BASE_MAINNET).is_empty());
+}
+
+#[test]
+fn list_is_capped() {
+    let _dir = test_dir::use_temp("tokens-cap");
+    for i in 0..MAX_TOKENS {
+        insert(BASE_SEPOLIA, token(&format!("0x{:040x}", i + 1), "T")).unwrap();
+    }
+    assert!(insert(BASE_SEPOLIA, token(TOKEN_B.replace('2', "3").as_str(), "T")).is_err());
+    assert!(normalize_new(BASE_SEPOLIA, "0x9999999999999999999999999999999999999999").is_err());
+}
+
+#[test]
+fn broken_file_blocks_save_but_reads_empty() {
+    let dir = test_dir::use_temp("tokens-broken");
+    let path = dir.0.join(chain_file_name(BASE_MAINNET.chain_id, "tokens"));
+    std::fs::write(&path, "{broken").unwrap();
+    assert!(tokens_for(BASE_MAINNET).is_empty());
+    assert!(insert(BASE_MAINNET, token(TOKEN_A, "AAA")).is_err());
+    assert!(remove(BASE_MAINNET, TOKEN_A).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{broken");
+}
