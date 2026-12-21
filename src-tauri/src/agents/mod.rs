@@ -145,7 +145,7 @@ fn write_lock() -> MutexGuard<'static, ()> {
 }
 
 fn unknown_agent(id: &str) -> String {
-    tf!("모르는 AI예요: {id}", "Unknown AI: {id}")
+    tf!("모르는 AI입니다: {id}", "Unknown AI: {id}")
 }
 
 /// USDC 최소 단위 십진 문자열을 화면용 십진 문자열로 바꾼다.

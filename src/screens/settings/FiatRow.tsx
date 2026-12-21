@@ -33,11 +33,11 @@ export function FiatRow({ initial }: { initial: string | null | undefined }) {
 
   return (
     <Row
-      title={t("보조 통화", "Second currency")}
+      title={t("보조 통화", "Secondary currency")}
       tone={failed ? "danger" : undefined}
       desc={
         failed
-          ? t("저장하지 못했습니다. 그대로 뒀습니다.", "Couldn't save, so nothing changed.")
+          ? t("저장하지 못해 그대로 두었습니다.", "Couldn't save, so nothing changed.")
           : t(
               "홈 잔액 아래에 대략 금액을 보여 줍니다. 켜면 Coinbase에서 시세만 받아 오며, 주소·잔액은 보내지 않습니다. 테스트넷에서는 받지 않습니다.",
               "Shows a rough amount under your home balance. When on, Kura fetches only the exchange rate from Coinbase — never your address or balance. Not fetched on testnet.",
@@ -49,7 +49,7 @@ export function FiatRow({ initial }: { initial: string | null | undefined }) {
           value={value}
           disabled={busy}
           onChange={(e) => pick(e.target.value)}
-          aria-label={t("보조 통화", "Second currency")}
+          aria-label={t("보조 통화", "Secondary currency")}
           className={cn(
             "appearance-none h-9 rounded-[var(--radius-pill)] pl-4 pr-9 text-md text-ink-900 outline-none cursor-pointer",
             isWindow ? "bg-bg" : "bg-surface",

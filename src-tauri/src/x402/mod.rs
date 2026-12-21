@@ -153,7 +153,7 @@ pub(crate) async fn do_sign_x402_tagged(
             let _ = refund_reservation(&reservation).await;
         }
         return Err(ts!(
-            "결제 기록을 저장하지 못해 서명을 보내지 않았어요. 디스크 공간을 확인하고 다시 시도하세요.",
+            "결제 기록을 저장하지 못해 서명을 보내지 않았습니다. 디스크 공간을 확인하고 다시 시도하십시오.",
             "Couldn't save the payment record, so the signature wasn't sent. Check disk space and try again."
         ).into());
     }

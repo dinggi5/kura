@@ -51,16 +51,16 @@ export function LedgerRepair({ health, onChanged }: { health: Exclude<SpendHealt
     <section role="alert" className="space-y-3 px-5 py-4 rounded-[var(--radius-card)] bg-surface">
       <p className="text-sm leading-relaxed text-danger">
         {clock
-          ? t("기기 시계가 AI 사용액 장부의 마지막 기록보다 일러서 등록된 AI의 결제를 막고 있어요.",
+          ? t("기기 시계가 AI 사용액 장부의 마지막 기록보다 일러서 등록된 AI의 결제를 막고 있습니다.",
             "The Mac's clock is earlier than the AI spending ledger's last entry, so registered AIs can't pay.")
-          : t("AI 사용액 장부를 읽지 못해 등록된 AI의 결제를 막고 있어요.",
+          : t("AI 사용액 장부를 읽지 못해 등록된 AI의 결제를 막고 있습니다.",
             "Couldn't read the AI spending ledger, so registered AIs can't pay.")}
       </p>
       <p className="text-sm leading-relaxed text-ink-500">
         {clock
-          ? t("시계를 맞추면 저절로 풀려요. 지금 시계가 맞다면 기록 날짜를 오늘로 당기세요. 금액은 그대로 남아요.",
+          ? t("시계를 맞추면 저절로 풀립니다. 지금 시계가 맞다면 기록 날짜를 오늘로 당기십시오. 금액은 그대로 남습니다.",
             "Fixing the clock clears this. If the clock is right now, move the entries to today. The amounts stay.")
-          : t("새로 시작하면 지금 파일은 옆에 보관하고, 지금까지 쓴 AI 예산은 0부터 다시 세요. 열린 프로젝트 예산과 자율 결제도 닫혀요.",
+          : t("새로 시작하면 지금 파일은 옆에 보관하고, 지금까지 쓴 AI 예산은 0부터 다시 셉니다. 열린 프로젝트 예산과 자율 결제도 닫힙니다.",
             "Starting over keeps the current file aside and counts AI budgets from 0 again. Open project budgets and autopay close too.")}
       </p>
       <button type="button" disabled={action.busy} onClick={() => void action.go()} className={pill}>
@@ -74,14 +74,14 @@ export function LedgerRepair({ health, onChanged }: { health: Exclude<SpendHealt
 
 export function UnresolvedNote({ id, amount, onChanged }: { id: AgentId; amount: string; onChanged: () => void }) {
   const action = useSealedAction(
-    t("확인 못 한 결제 빼기", "Remove unconfirmed payments"),
+    t("확인하지 못한 결제 빼기", "Remove unconfirmed payments"),
     (password) => invoke("release_unresolved", { agent: id, expected: amount, password }),
     onChanged,
   );
   return (
     <div className="space-y-2">
       <p className="text-sm leading-relaxed text-ink-500">
-        {t(`나갔는지 확인하지 못한 결제 ${fmtExact(amount)} USDC가 예산에 잡혀 있어요. 내역에서 나가지 않은 걸 확인했다면 예산에서 뺄 수 있어요. 빼면 자율 결제도 잠겨요.`,
+        {t(`나갔는지 확인하지 못한 결제 ${fmtExact(amount)} USDC가 예산에 잡혀 있습니다. 내역에서 나가지 않은 걸 확인했다면 예산에서 뺄 수 있습니다. 빼면 자율 결제도 잠깁니다.`,
           `${fmtExact(amount)} USDC of payments that couldn't be confirmed still counts against the budget. If the history shows they didn't go out, you can remove them. Autopay locks when you do.`)}
       </p>
       <button type="button" disabled={action.busy} onClick={() => void action.go()} className={pill}>

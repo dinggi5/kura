@@ -46,7 +46,7 @@ export function MigrationNotice({ onComplete }: { onComplete: (status: WalletSta
     await invoke("migrate_wallet", { password });
     const status = await invoke<WalletStatus>("get_wallet_status");
     if (status.state !== "encrypted" || status.migration_pending !== false) {
-      throw t("평문 지갑 파일을 삭제했는지 확인하지 못했어요.", "Couldn't confirm removal of the unencrypted wallet file.");
+      throw t("평문 지갑 파일을 삭제했는지 확인하지 못했습니다.", "Couldn't confirm removal of the unencrypted wallet file.");
     }
     onComplete(status);
   }
@@ -54,7 +54,7 @@ export function MigrationNotice({ onComplete }: { onComplete: (status: WalletSta
   return (
     <section className="mb-4 space-y-3 rounded-[var(--radius-card)] bg-danger-tint p-4 text-sm">
       <p role="alert" className="leading-relaxed text-ink-900">
-        {t("암호화하지 않은 복구 문구가 이 기기에 남아 있어요. 비밀번호를 입력하면 두 지갑의 복구 문구가 같은지 확인한 뒤 평문 파일을 삭제해요.",
+        {t("암호화하지 않은 복구 문구가 이 기기에 남아 있습니다. 비밀번호를 입력하면 두 지갑의 복구 문구가 같은지 확인한 뒤 평문 파일을 삭제합니다.",
           "An unencrypted recovery phrase remains on this device. Enter your password to check that both wallets have the same phrase and delete the unencrypted file.")}
       </p>
       <WalletPasswordAction label={t("확인하고 평문 파일 삭제", "Verify and delete unencrypted file")} run={finish} />

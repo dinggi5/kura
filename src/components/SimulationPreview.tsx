@@ -57,7 +57,7 @@ function Changes({ preview, x402 }: { preview: Preview; x402: boolean }) {
           </Row>
         )}
       </dl>
-      {x402 && <p className="text-ink-500">{t("정산할 때 잔액이 줄고 판매자가 수수료를 부담해요.",
+      {x402 && <p className="text-ink-500">{t("정산할 때 잔액이 줄고 판매자가 수수료를 부담합니다.",
         "Your balance changes at settlement. The seller pays the fee.")}</p>}
     </>
   );
@@ -96,18 +96,18 @@ export function SimulationPreview({
     ? !sealBlocked
     : simExpired || (status === "unavailable" && !permanentErrors.has(simulation?.errorCode ?? ""));
   const fallback = status === "failed"
-    ? t("거래를 실행할 수 없어요.", "This transaction would fail.")
+    ? t("거래를 실행할 수 없습니다.", "This transaction would fail.")
     : status === "mismatch"
-      ? t("예상한 금액과 실제 잔액 변화가 달라요.", "The balance changes differ from the expected amount.")
-      : t("거래를 확인하지 못했어요.", "Couldn't verify the transaction.");
+      ? t("예상한 금액과 실제 잔액 변화가 다릅니다.", "The balance changes differ from the expected amount.")
+      : t("거래를 확인하지 못했습니다.", "Couldn't verify the transaction.");
   const message = sealBlocked
-    ? t("설정 보호를 먼저 확인해야 거래를 미리 볼 수 있어요.", "Review settings protection first to preview this transaction.")
+    ? t("설정 보호를 먼저 확인해야 거래를 미리 볼 수 있습니다.", "Review settings protection first to preview this transaction.")
     : reviewChanged
-      ? t("거래 정보나 주소 확인 결과가 바뀌었어요. 다시 확인하세요.", "Transaction or address details changed. Check again.")
+      ? t("거래 정보나 주소 확인 결과가 바뀌었습니다. 다시 확인하십시오.", "Transaction or address details changed. Check again.")
       : error
-        ? t("미리보기를 불러오지 못했어요. 다시 확인하세요.", "Couldn't load the preview. Check again.")
+        ? t("미리보기를 불러오지 못했습니다. 다시 확인하십시오.", "Couldn't load the preview. Check again.")
         : simExpired
-          ? t("미리보기가 만료됐어요. 잔액과 수수료를 다시 확인하세요.", "Preview expired. Check the balance and fee again.")
+          ? t("미리보기가 만료되었습니다. 잔액과 수수료를 다시 확인하십시오.", "Preview expired. Check the balance and fee again.")
           : simulation?.detail || fallback;
   const retryAction = reviewChanged && onReviewChanged ? onReviewChanged : refresh;
   return (
@@ -115,7 +115,7 @@ export function SimulationPreview({
       {loading ? (
         <p className="flex items-center gap-2 text-ink-700">
           <Loader2 size={14} className="animate-spin" />
-          {t("잔액 변화를 확인하고 있어요.", "Checking balance changes…")}
+          {t("잔액 변화를 확인하고 있습니다.", "Checking balance changes…")}
         </p>
       ) : !error && simulation && status === "ok" && !simExpired ? (
         <Changes preview={simulation} x402={x402} />

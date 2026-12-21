@@ -53,7 +53,7 @@ pub(crate) fn seller_of(req: &PaymentRequest) -> String {
 
 fn bad_sig_message() -> String {
     ts!(
-        "AI 서명이 맞지 않아 결제 요청을 받지 않았어요 — 아무것도 결제하지 않았어요. 지갑 앱에서 AI 연결을 다시 확인해 주세요.",
+        "AI 서명이 맞지 않아 결제 요청을 받지 않았습니다 — 아무것도 결제하지 않았습니다. 지갑 앱에서 AI 연결을 다시 확인해 주십시오.",
         "The AI's signature didn't match, so the request was refused and nothing was paid. Check the AI connection in the wallet app."
     )
     .into()
@@ -63,7 +63,7 @@ fn rate_message(origin: &str) -> String {
     let host = crate::policy::sanitize_display_label(crate::policy::origin_host(origin), 80);
     let n = crate::policy::SELLER_PER_MIN;
     tf!(
-        "같은 판매자({host})에 1분 동안 결제가 {n}건을 넘어 막았어요 — 아무것도 결제하지 않았어요. 잠시 뒤 다시 시도하세요.",
+        "같은 판매자({host})에 1분 동안 결제가 {n}건을 넘어 막았습니다 — 아무것도 결제하지 않았습니다. 잠시 뒤 다시 시도하십시오.",
         "Blocked: more than {n} payments to the same seller ({host}) within a minute — nothing was paid. Try again shortly."
     )
 }

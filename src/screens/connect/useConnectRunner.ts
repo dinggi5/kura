@@ -31,7 +31,7 @@ export function useConnectRunners(onDone: () => void): (id: AgentId) => Runner {
         const err = toConnectError(e);
         if (isSealBlocked(err.message)) {
           seal.block();
-          err.message = t("설정 보호를 먼저 확인하세요.", "Review settings protection first.");
+          err.message = t("설정 보호를 먼저 확인하십시오.", "Review settings protection first.");
         }
         setErrors((x) => ({ ...x, [id]: err }));
       }

@@ -88,7 +88,7 @@ fn set_aside_broken() -> Result<AddressBookFile, String> {
     ));
     fs::rename(&path, aside).map_err(|_| {
         ts!(
-            "주소록 파일을 읽지 못해 저장하지 않았어요.",
+            "주소록 파일을 읽지 못해 저장하지 않았습니다.",
             "Couldn't read the address book file, so nothing was saved."
         )
         .to_string()
@@ -134,7 +134,7 @@ pub(crate) fn set_name_for_owner(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => AddressBookFile::default(),
         Err(_) => {
             return Err(ts!(
-                "주소록 파일을 읽지 못해 저장하지 않았어요.",
+                "주소록 파일을 읽지 못해 저장하지 않았습니다.",
                 "Couldn't read the address book file, so nothing was saved."
             )
             .into())
@@ -145,7 +145,7 @@ pub(crate) fn set_name_for_owner(
         names.remove(&addr);
     } else {
         if !names.contains_key(&addr) && names.len() >= MAX_ENTRIES {
-            return Err(ts!("주소록이 가득 찼어요.", "The address book is full.").into());
+            return Err(ts!("주소록이 가득 찼습니다.", "The address book is full.").into());
         }
         names.insert(addr, name);
     }

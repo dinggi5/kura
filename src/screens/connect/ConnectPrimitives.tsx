@@ -28,9 +28,9 @@ export function StaleInstallNote({ installed, running }: { installed: string; ru
       <p className="text-sm leading-relaxed text-ink-900">
         {t(
           <>
-            지금 이 앱은 <b>{running}</b> 버전인데, 이 맥에 설치된 Kura는 <b>{installed}</b> 버전이에요.
-            어느 쪽으로 연결하든 AI는 <b>설치본</b>의 MCP를 실행해요 — 이 앱을{" "}
-            <b>응용 프로그램</b> 폴더에 덮어써서 두 버전을 맞춘 뒤 쓰는 게 좋아요.
+            지금 이 앱은 <b>{running}</b> 버전인데, 이 맥에 설치된 Kura는 <b>{installed}</b> 버전입니다.
+            어느 쪽으로 연결하든 AI는 <b>설치본</b>의 MCP를 실행합니다 — 이 앱을{" "}
+            <b>응용 프로그램</b> 폴더에 덮어써 두 버전을 맞추십시오.
           </>,
           <>
             This app is <b>{running}</b>, but the Kura installed on this Mac is <b>{installed}</b>.

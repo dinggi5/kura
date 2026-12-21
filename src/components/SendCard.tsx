@@ -114,10 +114,10 @@ export function SendCard({
       }
       if (f.msg.includes("REVIEW_CHANGED") || f.msg.includes("FEE_EXCEEDED") || f.msg.includes("ADDRESS_CONFIRMATION_REQUIRED")) {
         similar.refresh();
-        setError(t("송금 정보나 수수료가 바뀌었어요. 새 미리보기를 확인하세요.",
+        setError(t("송금 정보나 수수료가 바뀌었습니다. 새 미리보기를 확인하십시오.",
           "Transfer details or fees changed. Review the new preview."));
       } else if (f.msg.includes("SIMULATION_BLOCKED")) {
-        setError(t("최종 거래 검사를 통과하지 못했어요. 새 미리보기를 확인하세요.",
+        setError(t("최종 거래 검사를 통과하지 못했습니다. 새 미리보기를 확인하십시오.",
           "The final transaction check failed. Review the new preview."));
       } else setError(f.msg);
       // 확인 화면을 다시 열 때 이전 비밀번호와 미리보기를 재사용하지 않는다.

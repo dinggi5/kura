@@ -42,7 +42,7 @@ export function RevokeKey({ id, onChanged }: { id: AgentId; onChanged: () => voi
       {ask ? (
         <>
           <p className="text-sm leading-relaxed text-ink-700">
-            {t(`${name}의 키를 지울까요? 다음 요청부터 키 없는 연결이 되고, AI 예산도 더는 쓰지 않아요.`,
+            {t(`${name}의 키를 지우시겠습니까? 다음 요청부터 키 없는 연결이 되고, AI 예산도 더는 쓰지 않습니다.`,
               `Delete ${name}'s key? From the next request it's a keyless connection, and its AI budget no longer applies.`)}
           </p>
           <div className="grid grid-cols-2 gap-2">

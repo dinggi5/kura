@@ -155,13 +155,13 @@ pub(crate) fn get_wallet_status() -> Result<WalletStatus, String> {
     if legacy_path()?.exists() {
         let data = fs::read_to_string(legacy_path()?).map_err(|e| {
             tf!(
-                "지갑 파일 읽기 실패: {e}",
+                "지갑 파일을 읽지 못했습니다: {e}",
                 "Couldn't read the wallet file: {e}"
             )
         })?;
         let lw: LegacyWallet = serde_json::from_str(&data).map_err(|e| {
             tf!(
-                "지갑 파일 파싱 실패: {e}",
+                "지갑 파일을 해석하지 못했습니다: {e}",
                 "Couldn't parse the wallet file: {e}"
             )
         })?;
@@ -216,7 +216,7 @@ pub(crate) fn create_wallet(password: String) -> Result<WalletInfo, String> {
     let mut rng = rand::thread_rng();
     let mnemonic = Mnemonic::<English>::new_with_count(&mut rng, 12).map_err(|e| {
         tf!(
-            "니모닉 생성 실패: {e}",
+            "복구 문구를 만들지 못했습니다: {e}",
             "Couldn't generate a recovery phrase: {e}"
         )
     })?;
@@ -236,13 +236,13 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
     let legacy = legacy_path()?;
     let data = Zeroizing::new(fs::read_to_string(&legacy).map_err(|e| {
         tf!(
-            "기존 지갑 읽기 실패: {e}",
+            "기존 지갑을 읽지 못했습니다: {e}",
             "Couldn't read the existing wallet: {e}"
         )
     })?);
     let lw: LegacyWallet = serde_json::from_str(&data).map_err(|e| {
         tf!(
-            "기존 지갑 파싱 실패: {e}",
+            "기존 지갑을 해석하지 못했습니다: {e}",
             "Couldn't parse the existing wallet: {e}"
         )
     })?;
@@ -280,7 +280,7 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
     identity::verify_mnemonic_root(&again, &identity::root_owner_from_encrypted(&back)?)?;
     if *again != *mnemonic {
         return Err(ts!(
-            "암호화한 지갑을 다시 확인하지 못해 기존 파일을 남겼어요",
+            "암호화한 지갑을 다시 확인하지 못해 기존 파일을 남겼습니다",
             "Couldn't verify the encrypted wallet, so the existing file was kept"
         )
         .into());
@@ -298,7 +298,7 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
     }
     fs::remove_file(&legacy).map_err(|e| {
         tf!(
-            "기존 평문 파일 삭제 실패: {e}",
+            "암호화하지 않은 기존 파일을 지우지 못했습니다: {e}",
             "Couldn't delete the old unencrypted file: {e}"
         )
     })?;

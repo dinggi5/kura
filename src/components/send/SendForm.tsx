@@ -120,18 +120,18 @@ export function SendForm({
         {toOk && toName && <p className="mt-1.5 text-sm text-ink-700"><bdi>{toName}</bdi></p>}
         {toTouched && to.length > 0 && !toOk && (
           <FieldHint>
-            {t("0x로 시작하는 유효한 주소를 입력하세요.", "Enter a valid address starting with 0x.")}
+            {t("0x로 시작하는 유효한 주소를 입력하십시오.", "Enter a valid address starting with 0x.")}
           </FieldHint>
         )}
         {toOk && similar.loading && <p className="mt-1.5 text-sm text-ink-500">{t("주소 확인 중…", "Checking address…")}</p>}
         {toOk && similar.failed && (
           <FieldHint>
-            {t("주소를 확인하지 못했어요.", "Couldn't check the address.")}{" "}
+            {t("주소를 확인하지 못했습니다.", "Couldn't check the address.")}{" "}
             <button type="button" className="underline" onClick={similar.refresh}>{t("다시 확인", "Check again")}</button>
           </FieldHint>
         )}
         {toOk && similar.needsAddrConfirm && (
-          <FieldHint>{t("다음 단계에서 주소 전체를 대조하세요.", "Check the full address in the next step.")}</FieldHint>
+          <FieldHint>{t("다음 단계에서 주소 전체를 대조하십시오.", "Check the full address in the next step.")}</FieldHint>
         )}
       </div>
 
@@ -151,9 +151,9 @@ export function SendForm({
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-sm text-ink-500">
           <span>
             {limitsBlocked
-              ? t("단일 한도 확인 필요", "Check per-payment limit")
+              ? t("건당 한도 확인 필요", "Check per-payment limit")
               : t(
-                  `단일 한도 ${singleUnlimited ? "무제한" : `${singleLabel ?? "—"} ${token}`}`,
+                  `건당 한도 ${singleUnlimited ? "무제한" : `${singleLabel ?? "—"} ${token}`}`,
                   `Per-payment limit ${singleUnlimited ? "unlimited" : `${singleLabel ?? "—"} ${token}`}`,
                 )}
           </span>
@@ -165,11 +165,11 @@ export function SendForm({
           <p className="mt-1.5 text-sm text-danger">
             {mainnetZeroLimit
               ? t(
-                  "메인넷에서는 한도를 0(무제한)으로 둘 수 없어요. 설정에서 한도를 0보다 크게 저장해 주세요.",
+                  "메인넷에서는 한도를 0(무제한)으로 둘 수 없습니다. 설정에서 한도를 0보다 크게 저장해 주십시오.",
                   "Base Mainnet doesn't allow a 0 (unlimited) limit. Save a limit greater than 0 in Settings.",
                 )
               : t(
-                  "설정에서 한도를 읽지 못해 보낼 수 없어요. 설정에서 한도를 다시 저장해 주세요.",
+                  "설정에서 한도를 읽지 못해 보낼 수 없습니다. 설정에서 한도를 다시 저장해 주십시오.",
                   "Limits couldn't be read from Settings. Save your limits again in Settings.",
                 )}
           </p>
@@ -185,9 +185,9 @@ export function SendForm({
         {amountTouched && amount.length > 0 && !limitsBlocked && !amountOk && (
           <FieldHint>
             {overSingle && singleLabel != null
-              ? t(`${singleLabel} ${token} 이하로 입력하세요.`, `Enter ${singleLabel} ${token} or less.`)
+              ? t(`${singleLabel} ${token} 이하로 입력하십시오.`, `Enter ${singleLabel} ${token} or less.`)
               : t(
-                  `0보다 큰 금액을 소수 ${cfg.decimals}자리 이내로 입력하세요.`,
+                  `0보다 큰 금액을 소수 ${cfg.decimals}자리 이내로 입력하십시오.`,
                   `Enter an amount greater than 0 (up to ${cfg.decimals} decimals).`,
                 )}
           </FieldHint>
@@ -195,20 +195,20 @@ export function SendForm({
         {amountTouched && amountOk && overDaily && remainingLabel != null && (
           <FieldHint>
             {t(
-              `오늘 한도를 넘어요 (남은 ${remainingLabel} ${token}).`,
+              `오늘 한도를 넘습니다 (남은 ${remainingLabel} ${token}).`,
               `That's over today's limit (${remainingLabel} ${token} left).`,
             )}
           </FieldHint>
         )}
         {amountTouched && amountOk && !overDaily && overBalance && (
           <FieldHint>
-            {t(`보유 ${token}보다 많아요.`, `That's more ${token} than you have.`)}
+            {t(`보유 ${token}보다 많습니다.`, `That's more ${token} than you have.`)}
           </FieldHint>
         )}
         {noGas && (
           <p className="mt-1.5 text-sm text-danger">
             {t(
-              "USDC를 보내려면 수수료로 쓸 ETH가 필요해요.",
+              "USDC를 보내려면 수수료로 쓸 ETH가 필요합니다.",
               "You need ETH to pay the network fee for USDC transfers.",
             )}
           </p>

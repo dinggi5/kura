@@ -36,14 +36,14 @@ pub(crate) fn humanize_chain_error(raw: &str, token: &str) -> String {
     let low = raw.to_lowercase();
     if low.contains("transfer amount exceeds balance") {
         return ts!(
-            "USDC 잔액이 부족해요. 충전 후 다시 시도하세요.",
+            "USDC 잔액이 부족합니다. 충전 후 다시 시도하십시오.",
             "Not enough USDC. Top up and try again."
         )
         .into();
     }
     if low.contains("insufficient funds") {
         return ts!(
-            "ETH가 부족해요(가스 포함). ETH를 조금 충전한 뒤 다시 시도하세요.",
+            "ETH가 부족합니다(가스 포함). ETH를 조금 충전한 뒤 다시 시도하십시오.",
             "Not enough ETH (gas included). Add a little ETH and try again."
         )
         .into();
@@ -51,12 +51,12 @@ pub(crate) fn humanize_chain_error(raw: &str, token: &str) -> String {
     // 일반 잔액 부족 메시지는 호출 토큰 문맥에 맞춰 안내한다.
     if low.contains("exceeds balance") {
         return tf!(
-            "{token} 잔액이 부족해요. 충전 후 다시 시도하세요.",
+            "{token} 잔액이 부족합니다. 충전 후 다시 시도하십시오.",
             "Not enough {token}. Top up and try again."
         );
     }
     ts!(
-        "전송이 체인에서 거부됐어요.",
+        "전송이 체인에서 거부되었습니다.",
         "The chain rejected the transfer."
     )
     .into()
@@ -68,7 +68,7 @@ fn rpc_chain_matches(got: u64, want: u64) -> Result<(), String> {
         return Ok(());
     }
     Err(tf!(
-        "지정한 RPC 가 다른 체인(id {got})에 붙어 있어요 — 고른 네트워크(id {want})와 달라서 잔액을 보여주지 않아요. 설정에서 RPC 를 비우거나 맞는 주소로 바꾸세요.",
+        "지정한 RPC 가 다른 체인(id {got})에 붙어 있습니다 — 고른 네트워크(id {want})와 달라서 잔액을 보여 주지 않습니다. 설정에서 RPC 를 비우거나 맞는 주소로 바꾸십시오.",
         "The custom RPC is on a different chain (id {got}) than the network you picked (id {want}), so the balance isn't shown. Clear the RPC in Settings or point it at the right chain."
     ))
 }
@@ -78,7 +78,7 @@ fn rpc_chain_matches(got: u64, want: u64) -> Result<(), String> {
 pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
     let addr: Address = addr_hex
         .parse()
-        .map_err(|e| tf!("주소 파싱 실패: {e}", "Couldn't read that address: {e}"))?;
+        .map_err(|e| tf!("주소를 읽지 못했습니다: {e}", "Couldn't read that address: {e}"))?;
 
     if crate::finance::FINANCE_GATE.seal_blocked() {
         return Err(crate::seal::gate::BLOCKED.into());
@@ -97,7 +97,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
     check_policy()?;
     let provider = ProviderBuilder::new().connect(&rpc).await.map_err(|e| {
         tf!(
-            "RPC 연결 실패: {}",
+            "RPC 서버에 연결하지 못했습니다: {}",
             "Couldn't reach the RPC server: {}",
             redact_urls(&e.to_string())
         )
@@ -110,7 +110,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
         async {
             let got = provider.get_chain_id().await.map_err(|e| {
                 tf!(
-                    "RPC 체인 확인 실패: {}",
+                    "RPC의 체인을 확인하지 못했습니다: {}",
                     "Couldn't check the RPC's chain: {}",
                     redact_urls(&e.to_string())
                 )
@@ -120,7 +120,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
         async {
             provider.get_balance(addr).await.map_err(|e| {
                 tf!(
-                    "ETH 잔액 조회 실패: {}",
+                    "ETH 잔액을 불러오지 못했습니다: {}",
                     "Couldn't read your ETH balance: {}",
                     redact_urls(&e.to_string())
                 )
@@ -129,7 +129,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
         async {
             usdc_contract.balanceOf(addr).call().await.map_err(|e| {
                 tf!(
-                    "USDC 잔액 조회 실패: {}",
+                    "USDC 잔액을 불러오지 못했습니다: {}",
                     "Couldn't read your USDC balance: {}",
                     redact_urls(&e.to_string())
                 )
@@ -141,7 +141,7 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
     let eth = format_ether(wei);
     let usdc = format_units(raw, chain.usdc_decimals).map_err(|e| {
         tf!(
-            "USDC 단위 변환 실패: {e}",
+            "USDC 금액을 변환하지 못했습니다: {e}",
             "Couldn't convert the USDC amount: {e}"
         )
     })?;
@@ -165,14 +165,14 @@ pub(crate) fn parse_to_addr(to: &str) -> Result<Address, String> {
 fn ensure_seen_target(chain_id: u64, account: u32) -> Result<(), String> {
     if chain_id != active_chain().chain_id {
         return Err(ts!(
-            "보내기 화면을 연 뒤 네트워크가 바뀌었어요. 아무것도 보내지 않았습니다 — 다시 열어 확인하세요.",
+            "보내기 화면을 연 뒤 네트워크가 바뀌었습니다. 아무것도 보내지 않았습니다 — 다시 열어 확인하십시오.",
             "The network changed after you opened Send. Nothing was sent — open it again and check."
         )
         .into());
     }
     if account != active_account_index() {
         return Err(ts!(
-            "보내기 화면을 연 뒤 계정이 바뀌었어요. 아무것도 보내지 않았습니다 — 다시 열어 확인하세요.",
+            "보내기 화면을 연 뒤 계정이 바뀌었습니다. 아무것도 보내지 않았습니다 — 다시 열어 확인하십시오.",
             "The account changed after you opened Send. Nothing was sent — open it again and check."
         )
         .into());

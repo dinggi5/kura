@@ -72,7 +72,7 @@ export function ProjectBudgetPicker({
     {
       m: "once",
       title: t("이 결제만", "Just this one"),
-      sub: open ? t("열린 예산은 그대로", "Open budget stays") : t("다음에도 물어봐요", "Asks again next time"),
+      sub: open ? t("열린 예산은 그대로", "Open budget stays") : t("다음에도 물어봅니다", "Asks again next time"),
     },
     {
       m: "project",
@@ -125,13 +125,13 @@ export function ProjectBudgetPicker({
             <p className={cn("text-sm leading-snug", bad ? "text-danger" : "text-ink-500")}>
               {bad
                 ? open
-                  ? t("이미 쓴 금액과 이번 결제를 합친 금액 이상을 넣어 주세요.", "Enter at least what's spent plus this payment.")
-                  : t("이번 결제 금액 이상을 넣어 주세요.", "Enter at least this payment's amount.")
-                : t("그 사이 예산이 바뀌어 기본값으로 되돌렸어요.", "The budget changed meanwhile, so this was reset.")}
+                  ? t("이미 쓴 금액과 이번 결제를 합친 금액 이상을 넣어 주십시오.", "Enter at least what's spent plus this payment.")
+                  : t("이번 결제 금액 이상을 넣어 주십시오.", "Enter at least this payment's amount.")
+                : t("그 사이 예산이 바뀌어 기본값으로 되돌렸습니다.", "The budget changed meanwhile, so this was reset.")}
             </p>
           )}
           <p className="text-sm leading-snug text-ink-500">
-            {t("자율 결제가 켜져 있는 동안, 이 예산 안에서 승인한 판매자에게 하는 같은 AI의 결제는 묻지 않아요.",
+            {t("자율 결제가 켜져 있는 동안, 이 예산 안에서 승인한 판매자에게 하는 같은 AI의 결제는 묻지 않습니다.",
               "While autopay is on, this AI's payments to sellers you approved go through without asking, within this budget.")}
           </p>
         </>

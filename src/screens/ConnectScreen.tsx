@@ -84,7 +84,7 @@ export function ConnectScreen({ onClose }: { onClose: () => void }) {
         {health.data && health.data !== "ok" && <LedgerRepair health={health.data} onChanged={refreshAll} />}
         {agents.error && (
           <p role="alert" className="text-sm text-danger break-words">
-            {t("에이전트 키 상태를 읽지 못했어요. ", "Couldn't read agent key status. ")}
+            {t("AI 키 상태를 읽지 못했습니다. ", "Couldn't read AI key status. ")}
             {agents.error}
           </p>
         )}

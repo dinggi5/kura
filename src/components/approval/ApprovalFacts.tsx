@@ -31,8 +31,8 @@ export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, who
         <dd>{chainMismatch ? (
           <span className="text-danger">
             {isLegacyArcChain(request.chain_id)
-              ? t("지원이 끝난 Arc 요청이에요.", "Arc is no longer supported.")
-              : t(`현재 네트워크와 달라요. 체인 ${request.chain_id}`, `Wrong network. Chain ${request.chain_id}`)}
+              ? t("지원이 끝난 Arc 요청입니다.", "Arc is no longer supported.")
+              : t(`현재 네트워크와 다릅니다. 체인 ${request.chain_id}`, `Wrong network. Chain ${request.chain_id}`)}
           </span>
         ) : <>{chain.name}{!chain.testnet && t(" · 실제 자금", " · real funds")}</>}</dd>
         <dt className="text-ink-500">{t("보내는 계정", "From")}</dt>
@@ -59,8 +59,8 @@ export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, who
       </dl>
       {trusted.data != null && showTrust && (
         <p className="text-ink-700">{trusted.data
-          ? t("신뢰 주소에 등록돼 있어요.", "This address is on your trusted list.")
-          : t("신뢰 주소에 없는 주소예요.", "This address isn't on your trusted list.")}</p>
+          ? t("신뢰 주소로 등록되어 있습니다.", "This address is on your trusted list.")
+          : t("신뢰 주소가 아닙니다.", "This address isn't on your trusted list.")}</p>
       )}
       {request.agent && <AgentTrustLines agent={request.agent} />}
     </section>
@@ -75,6 +75,6 @@ function RequestAgent({ who }: { who: RequestAgentView }) {
   }
   if (who.verdict === "keyless") return <span className="text-ink-500">{t("키 없는 연결", "Keyless connection")}</span>;
   return <span className="text-danger">{who.verdict === "unregistered"
-    ? t("등록되지 않은 키예요", "Key isn't registered")
-    : t("서명이 맞지 않아요", "Signature doesn't match")}</span>;
+    ? t("등록되지 않은 키입니다", "Key isn't registered")
+    : t("서명이 맞지 않습니다", "Signature doesn't match")}</span>;
 }

@@ -99,7 +99,7 @@ function AppView() {
       <main className={shell}>
         <div />
         <p className="text-sm text-danger font-mono max-w-md text-center">
-          {t("지갑 상태 확인 실패: ", "Couldn't read wallet status: ")}
+          {t("지갑 상태를 읽지 못했습니다: ", "Couldn't read wallet status: ")}
           {statusError}
         </p>
         <div />

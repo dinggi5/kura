@@ -146,7 +146,7 @@ export function AddressBookModal({
         </div>
         <p className="mt-3 text-sm leading-relaxed text-ink-500">
           {t(
-            "이름은 이 기기에서 알아보기 위한 표시예요. 방패 표시는 비밀번호로 승인한 신뢰 주소이고, 철회하면 다음 결제 때 다시 비밀번호를 받아요.",
+            "이름은 이 기기에서 알아보기 위한 표시입니다. 방패 표시는 비밀번호로 승인한 신뢰 주소이고, 철회하면 다음 결제 때 다시 비밀번호를 받습니다.",
             "Names are just labels on this device. The shield marks addresses you approved with your password. Remove trust and the next payment asks again.",
           )}
         </p>
@@ -154,7 +154,7 @@ export function AddressBookModal({
 
         {entries.length === 0 ? (
           <p className="mt-5 mb-1 text-sm text-ink-500">
-            {t("아직 주소가 없어요.", "No addresses yet.")}
+            {t("아직 주소가 없습니다.", "No addresses yet.")}
           </p>
         ) : (
           <ul className="mt-4 max-h-72 overflow-y-auto flex flex-col gap-1 -mx-2">
@@ -238,7 +238,7 @@ function AddForm({ busy, onSave, onCancel }: {
         className={cn(inputBase, "h-9 font-mono text-sm")}
       />
       {touched && addr.length > 0 && !addrOk && (
-        <FieldHint>{t("0x로 시작하는 유효한 주소를 입력하세요.", "Enter a valid address starting with 0x.")}</FieldHint>
+        <FieldHint>{t("0x로 시작하는 유효한 주소를 입력하십시오.", "Enter a valid address starting with 0x.")}</FieldHint>
       )}
       <input
         value={name}

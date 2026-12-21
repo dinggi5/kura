@@ -22,7 +22,7 @@ pub(crate) const NEEDS_UNLOCK: &str = "SEAL_NEEDS_UNLOCK";
 fn invalid() -> String {
     ts!(
         "설정 보호 기록을 확인할 수 없습니다.",
-        "Couldn't verify the settings seal."
+        "Couldn't verify the settings protection record."
     )
     .into()
 }

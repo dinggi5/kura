@@ -36,7 +36,7 @@ fn read_trusted_checked_for(chain_id: u64) -> Result<(TrustedFileV2, Option<Stri
 fn verify_trusted_chain(active_chain_id: u64, expected_chain_id: u64) -> Result<(), String> {
     if active_chain_id != expected_chain_id {
         return Err(ts!(
-            "설정을 연 뒤 네트워크가 바뀌어 신뢰 주소를 철회하지 않았어요. 목록을 다시 불러왔으니 확인 후 다시 시도해 주세요.",
+            "설정을 연 뒤 네트워크가 바뀌어 신뢰 주소를 철회하지 않았습니다. 목록을 다시 불러왔으니 확인 후 다시 시도해 주십시오.",
             "The network changed after you opened Settings, so nothing was removed. The list has been refreshed — check it and try again."
         )
         .into());
@@ -108,7 +108,7 @@ pub(crate) fn revoke_trusted_for_owner(
     verify_trusted_chain(active_chain().chain_id, chain_id)?;
     let (mut file, _) = read_trusted_checked_for(chain_id).map_err(|e| {
         tf!(
-            "신뢰 주소 목록을 읽지 못해 지우지 못했어요: {e}",
+            "신뢰 주소 목록을 읽지 못해 지우지 못했습니다: {e}",
             "Couldn't read the trusted-address list, so nothing was removed: {e}"
         )
     })?;

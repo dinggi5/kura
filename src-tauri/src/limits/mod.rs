@@ -120,7 +120,7 @@ pub(crate) const LIMIT_UNKNOWN: &str = "";
 
 fn mainnet_unlimited_err() -> String {
     ts!(
-        "메인넷에서는 한도를 0(무제한)으로 둘 수 없어 결제를 막았어요. 설정에서 한도를 0보다 크게 저장해 주세요.",
+        "메인넷에서는 한도를 0(무제한)으로 둘 수 없어 결제를 막았습니다. 설정에서 한도를 0보다 크게 저장해 주십시오.",
         "Payments are blocked because Base Mainnet doesn't allow a 0 (unlimited) limit. Save a limit greater than 0 in Settings."
     )
     .into()
@@ -148,7 +148,7 @@ pub(crate) fn parse_limit_eth(s: &str, allow_unlimited: bool) -> Result<U256, St
 fn limit_known(s: &str) -> Result<(), String> {
     if s.trim() == LIMIT_UNKNOWN {
         return Err(ts!(
-            "설정에서 한도를 읽지 못해 결제를 막았어요. 설정에서 한도를 다시 저장해 주세요.",
+            "설정에서 한도를 읽지 못해 결제를 막았습니다. 설정에서 한도를 다시 저장해 주십시오.",
             "Payments are blocked because your limits couldn't be read. Save your limits again in Settings."
         )
         .into());
@@ -166,7 +166,7 @@ fn check_decimals(s: &str, dec: u8) -> Result<(), String> {
         || !body.bytes().all(|b| b.is_ascii_digit() || b == b'.')
         || body.matches('.').count() > 1
     {
-        return Err(ts!("숫자로 입력해 주세요", "Enter a number").into());
+        return Err(ts!("숫자로 입력해 주십시오", "Enter a number").into());
     }
     let frac = t
         .split_once('.')
@@ -174,7 +174,7 @@ fn check_decimals(s: &str, dec: u8) -> Result<(), String> {
         .unwrap_or("");
     if frac.len() > dec as usize {
         return Err(tf!(
-            "소수점 아래는 {dec}자리까지만 쓸 수 있어요",
+            "소수점 아래는 {dec}자리까지만 쓸 수 있습니다",
             "Use at most {dec} digits after the decimal point"
         ));
     }
@@ -182,7 +182,7 @@ fn check_decimals(s: &str, dec: u8) -> Result<(), String> {
     let int = t.split_once('.').map_or(t, |(i, _)| i);
     let int = int.trim_start_matches(['+', '-']).trim_start_matches('0');
     if int.len() + dec as usize > 77 {
-        return Err(ts!("금액이 너무 커요", "That amount is too large").into());
+        return Err(ts!("금액이 너무 큽니다", "That amount is too large").into());
     }
     Ok(())
 }
@@ -193,7 +193,7 @@ pub(crate) fn parse_usdc_nonneg(s: &str, dec: u8) -> Result<U256, String> {
     check_decimals(s, dec)?;
     let pu = parse_units(s.trim(), dec).map_err(|e| {
         tf!(
-            "금액 형식 오류: {e}",
+            "금액 형식이 올바르지 않습니다: {e}",
             "That amount isn't a valid number: {e}"
         )
     })?;
@@ -220,7 +220,7 @@ pub(crate) fn parse_eth_nonneg(s: &str) -> Result<U256, String> {
     check_decimals(t, 18)?;
     parse_ether(t).map_err(|e| {
         tf!(
-            "금액 형식 오류: {e}",
+            "금액 형식이 올바르지 않습니다: {e}",
             "That amount isn't a valid number: {e}"
         )
     })
@@ -249,7 +249,7 @@ pub(crate) fn enforce_caps_with_policy(
     if !single_cap.is_zero() && amount > single_cap {
         let s = format_units(single_cap, decimals).unwrap_or_default();
         return Err(tf!(
-            "단일 거래 한도({s} {unit})를 초과했습니다",
+            "건당 한도({s} {unit})를 넘었습니다",
             "Over the per-payment limit ({s} {unit})"
         ));
     }
@@ -257,7 +257,7 @@ pub(crate) fn enforce_caps_with_policy(
         let remaining = daily_cap.saturating_sub(spent_today);
         let r = format_units(remaining, decimals).unwrap_or_default();
         return Err(tf!(
-            "오늘 한도를 초과했습니다 — 남은 한도 {r} {unit}",
+            "하루 한도를 넘었습니다. 오늘 남은 한도 {r} {unit}",
             "Over today's limit — {r} {unit} left"
         ));
     }

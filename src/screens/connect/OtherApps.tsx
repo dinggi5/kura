@@ -20,7 +20,7 @@ export function OtherApps({ status, mcpPath, tempNoPath }: { status: ConnectStat
       await invoke("connect_claude_desktop");
       setMsg({
         ok: true,
-        text: t("Claude 데스크톱에 설치 창이 떴어요. 거기서 '설치'를 누르면 끝나요.",
+        text: t("Claude 데스크톱에 설치 창이 떴습니다. 거기서 «설치»를 누르면 끝납니다.",
           "Claude desktop opened its installer. Press Install there and you're done."),
       });
     } catch (e) {
@@ -44,7 +44,7 @@ export function OtherApps({ status, mcpPath, tempNoPath }: { status: ConnectStat
       {open && (
         <div className="space-y-6">
           <p className="text-sm leading-relaxed text-ink-500">
-            {t("여기로 붙인 앱은 키 없는 연결이라 AI 예산과 프로젝트 예산을 쓸 수 없어요.",
+            {t("여기로 붙인 앱은 키 없는 연결이라 AI 예산과 프로젝트 예산을 쓸 수 없습니다.",
               "Apps connected this way have no key, so AI and project budgets don't apply.")}
           </p>
           <ClaudeDesktopCard status={status} busy={busy} msg={msg} onConnect={() => void connectDesktop()} />

@@ -121,10 +121,10 @@ export function NotifySection({ s, onToggle }: { s: Settings; onToggle: (key: Bo
     <Section icon={<Bell size={15} className="text-ok" />} title={t("알림", "Notifications")}>
       <RowGroup first>
         <ToggleRow
-          title={t("자동 결제 완료", "Autopay completed")}
+          title={t("자동 승인 결제 완료", "Auto-approved payments")}
           desc={t(
-            "자율 결제나 프로젝트 예산으로 자동 승인된 결제를 알립니다.",
-            "Notifies you after an automatic payment completes.",
+            "자율 결제나 프로젝트 예산으로 자동 승인된 결제가 끝나면 알립니다.",
+            "Notifies you when a payment approved by autopay or a project budget completes.",
           )}
           checked={s.notify_auto}
           onToggle={() => onToggle("notify_auto")}
@@ -167,8 +167,8 @@ export function SecuritySection({
           <ToggleRow
             title={t("자리 비우면 자동 잠금", "Lock when you step away")}
             desc={t(
-              "다른 앱으로 전환하거나 화면이 전환되면 세션을 즉시 잠가 보호합니다.",
-              "Switching to another app or another screen locks the session at once.",
+              "다른 앱이나 다른 화면으로 넘어가면 자율 결제를 바로 잠급니다.",
+              "Switching to another app or another screen locks autopay right away.",
             )}
             checked={s.lock_on_blur}
             onToggle={() => onToggle("lock_on_blur")}

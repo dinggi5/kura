@@ -48,7 +48,7 @@ pub(super) fn begin_approval_with(
     // 업데이트 설치로 곧 재시작하므로 새 승인을 시작하지 않는다.
     if crate::update::is_installing() {
         return Err(ts!(
-            "업데이트를 설치하는 중이에요. 앱이 다시 켜진 뒤 승인하세요.",
+            "업데이트를 설치하는 중입니다. 앱이 다시 켜진 뒤 승인하십시오.",
             "An update is installing. Approve once the app has restarted."
         )
         .into());
@@ -58,7 +58,7 @@ pub(super) fn begin_approval_with(
         .map_err(|e| e.user_message())?;
     let _lock = APPROVAL_ARBITER.lock().map_err(|_| {
         ts!(
-            "승인을 시작할 수 없어요. 앱을 다시 시작해 주세요.",
+            "승인을 시작할 수 없습니다. 앱을 다시 시작해 주십시오.",
             "Couldn't start the approval. Please restart the app."
         )
     })?;
@@ -72,14 +72,14 @@ pub(super) fn begin_approval_with(
     verify()?;
     let Ok(prev) = read_attempt(&req.id) else {
         return Err(ts!(
-            "이 결제의 처리 기록을 읽지 못했어요. 이미 나갔을 수 있어 다시 승인하지 않습니다 — 내역을 확인하세요.",
+            "이 결제의 처리 기록을 읽지 못했습니다. 이미 나갔을 수 있어 다시 승인하지 않습니다 — 내역을 확인하십시오.",
             "Couldn't read this payment's processing record. It may already have gone out, so it won't be approved again — check the history."
         )
         .into());
     };
     if !crate::policy::attempt_allows_retry(prev.as_ref()) {
         return Err(ts!(
-            "이 결제는 이미 처리됐거나, 나갔는지 확인하지 못한 상태예요. 다시 승인하지 않습니다 — 내역을 확인하세요.",
+            "이 결제는 이미 처리됐거나, 나갔는지 확인하지 못한 상태입니다. 다시 승인하지 않습니다 — 내역을 확인하십시오.",
             "This payment was already processed, or its outcome couldn't be confirmed. It won't be approved again — check the history."
         )
         .into());
@@ -109,7 +109,7 @@ pub(super) fn begin_approval_with(
 /// 동시 승인 거절 문구.
 fn in_flight_message() -> String {
     ts!(
-        "결제를 아직 처리하는 중이에요. 끝난 뒤 다시 시도하세요. 한참 이대로면 앱을 다시 시작해 주세요.",
+        "결제를 아직 처리하는 중입니다. 끝난 뒤 다시 시도하십시오. 한참 이대로면 앱을 다시 시작해 주십시오.",
         "A payment is still being processed. Try again once it finishes — and if it stays this way, restart the app."
     )
     .into()
@@ -255,7 +255,7 @@ pub(super) fn dead_window_result(id: String) -> Option<(PaymentResult, bool)> {
                 status: "failed".into(),
                 tx_hash: String::new(),
                 detail: ts!(
-                    "지갑 앱 화면이 응답하지 않아 승인 창을 띄우지 못했어요. 앱을 다시 시작한 뒤 다시 요청하세요.",
+                    "지갑 앱 화면이 응답하지 않아 승인 창을 띄우지 못했습니다. 앱을 다시 시작한 뒤 다시 요청하십시오.",
                     "The wallet app's window isn't responding, so the approval prompt couldn't be shown. Restart the app and try again."
                 )
                 .into(),

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 fn durable(path: Option<PathBuf>, record: &impl serde::Serialize) -> Result<(), String> {
     let path = path.ok_or(ts!(
-        "결제 요청 번호가 올바르지 않아요.",
+        "결제 요청 번호가 올바르지 않습니다.",
         "That payment request id isn't valid."
     ))?;
     let bytes = serde_json::to_vec(record).map_err(|e| e.to_string())?;
@@ -26,7 +26,7 @@ pub(super) fn restore_attempt(id: &str, previous: Option<&AttemptRecord>) -> Res
     }
     let dir = jigap_dir()?;
     let path = policy::attempt_path(&dir, id).ok_or(ts!(
-        "결제 요청 번호가 올바르지 않아요.",
+        "결제 요청 번호가 올바르지 않습니다.",
         "That payment request id isn't valid."
     ))?;
     fs::remove_file(path)

@@ -126,7 +126,7 @@ export function WalletHeader({
               label={
                 locked
                   ? t("긴급 잠금 해제", "Turn off emergency lock")
-                  : t("긴급 잠금 (모든 송금 차단)", "Emergency lock (blocks every payment)")
+                  : t("긴급 잠금 (모든 결제·송금 차단)", "Emergency lock (blocks all payments and transfers)")
               }
               tone={locked ? "danger" : "default"}
             >
@@ -137,7 +137,7 @@ export function WalletHeader({
             </HeaderIconButton>
             <HeaderIconButton
               onClick={unlessSending(onOpenBackup)}
-              label={t("시드 백업", "Back up your words")}
+              label={t("복구 문구 백업", "Back up recovery phrase")}
               tone={backedUp ? "default" : "danger"}
             >
               <KeyRound size={14} />

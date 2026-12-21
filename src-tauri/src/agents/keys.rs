@@ -25,8 +25,8 @@ pub(super) fn address_of(signer: &PrivateKeySigner) -> String {
 
 fn save_failed() -> String {
     ts!(
-        "에이전트 키를 저장하지 못했어요.",
-        "Couldn't save the agent key."
+        "AI 키를 저장하지 못했습니다.",
+        "Couldn't save the AI key."
     )
     .into()
 }
@@ -167,8 +167,8 @@ pub(super) fn revoke(id: &str, password: Option<String>) -> Result<(), String> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(_) => Err(ts!(
-            "에이전트 키를 지우지 못했어요.",
-            "Couldn't delete the agent key."
+            "AI 키를 지우지 못했습니다.",
+            "Couldn't delete the AI key."
         )
         .into()),
     }

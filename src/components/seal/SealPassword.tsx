@@ -23,7 +23,7 @@ export function SealPassword({ title, onCancel, onConfirm, busy = false }: {
       <section ref={ref} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
         className={cn(modalCard, "space-y-4 p-6 outline-none")}>
         <h2 className="text-lg font-semibold break-words [overflow-wrap:anywhere]">{title}</h2>
-        <p className="text-md text-ink-700">{t("지갑 비밀번호를 다시 입력하세요.", "Re-enter your wallet password.")}</p>
+        <p className="text-md text-ink-700">{t("지갑 비밀번호를 다시 입력하십시오.", "Re-enter your wallet password.")}</p>
         <fieldset disabled={busy}>
           <PwInput autoFocus value={password} onChange={setPassword} onEnter={confirm}
             placeholder={t("비밀번호", "Password")} />

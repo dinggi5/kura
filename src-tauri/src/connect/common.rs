@@ -201,7 +201,7 @@ pub(super) fn try_guard(
         Err(std::sync::TryLockError::Poisoned(e)) => Ok(e.into_inner()),
         Err(std::sync::TryLockError::WouldBlock) => Err(bare(
             ts!(
-                "다른 등록 작업이 진행 중이에요. 잠시 뒤 다시 눌러 주세요.",
+                "다른 등록 작업이 진행 중입니다. 잠시 뒤 다시 눌러 주십시오.",
                 "Another registration is in progress. Try again in a moment."
             )
             .into(),
@@ -214,8 +214,8 @@ pub(super) fn missing_mcp_message(temp: bool) -> String {
     if temp {
         // 마운트 해제·재실행 시 무효화되는 임시 경로 등록을 차단한다.
         return ts!(
-            "앱이 임시 위치(디스크 이미지 등)에서 실행 중이라 등록할 경로가 없어요. \
-             Kura 를 응용 프로그램 폴더로 옮겨서 실행한 뒤 다시 연결하세요.",
+            "앱이 임시 위치(디스크 이미지 등)에서 실행 중이라 등록할 경로가 없습니다. \
+             Kura 를 응용 프로그램 폴더로 옮겨서 실행한 뒤 다시 연결하십시오.",
             "The app is running from a temporary location (a disk image, for example), so \
              there's no path worth registering. Move Kura to your Applications folder, \
              open it from there, and connect again."
@@ -223,7 +223,7 @@ pub(super) fn missing_mcp_message(temp: bool) -> String {
         .into();
     }
     ts!(
-        "이 빌드에 kura-mcp 가 없어요. 앱을 다시 설치해 보세요.",
+        "이 빌드에 kura-mcp 가 없습니다. 앱을 다시 설치해 보십시오.",
         "This build has no kura-mcp. Try reinstalling the app."
     )
     .into()
@@ -232,7 +232,7 @@ pub(super) fn missing_mcp_message(temp: bool) -> String {
 /// CLI를 찾지 못했을 때의 안내.
 pub(super) fn missing_cli_message(name: &str) -> String {
     tf!(
-        "{name} 명령을 찾지 못했어요. 아래 수동 등록 명령을 터미널에서 실행하세요.",
+        "{name} 명령을 찾지 못했습니다. 아래 수동 등록 명령을 터미널에서 실행하십시오.",
         "Couldn't find the {name} command. Run the manual command below in a terminal."
     )
 }

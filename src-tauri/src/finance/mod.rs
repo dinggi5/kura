@@ -45,15 +45,15 @@ impl GateError {
     pub(crate) fn user_message(&self) -> String {
         use GateError::*;
         match self {
-            Busy(_) => ts!("다른 작업을 처리 중이에요.", "Another task is in progress."),
-            Restarting => ts!("Kura를 다시 시작하고 있어요.", "Kura is restarting."),
-            Exiting => ts!("Kura를 종료하고 있어요.", "Kura is closing."),
-            AppLockMissing => ts!("지갑 폴더 잠금에 실패했어요.", "Wallet folder lock failed."),
-            EmergencyLocked => ts!("긴급 잠금 상태예요.", "Emergency lock is on."),
+            Busy(_) => ts!("다른 작업을 처리 중입니다.", "Another task is in progress."),
+            Restarting => ts!("Kura를 다시 시작하고 있습니다.", "Kura is restarting."),
+            Exiting => ts!("Kura를 종료하고 있습니다.", "Kura is closing."),
+            AppLockMissing => ts!("지갑 폴더 잠금에 실패했습니다.", "Wallet folder lock failed."),
+            EmergencyLocked => ts!("긴급 잠금 상태입니다.", "Emergency lock is on."),
             SealBlocked => "SEAL_BLOCKED",
-            SessionInvalidated => ts!("세션이 만료됐어요.", "Your session has expired."),
-            WalletChanged => ts!("지갑이 바뀌었어요.", "The wallet has changed."),
-            Poisoned => ts!("Kura를 다시 시작해 주세요.", "Please restart Kura."),
+            SessionInvalidated => ts!("세션이 만료되었습니다.", "Your session has expired."),
+            WalletChanged => ts!("지갑이 바뀌었습니다.", "The wallet has changed."),
+            Poisoned => ts!("Kura를 다시 시작해 주십시오.", "Please restart Kura."),
         }
         .into()
     }

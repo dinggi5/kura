@@ -124,7 +124,7 @@ where
 
 pub(crate) fn invalid() -> String {
     ts!(
-        "AI 사용액 장부의 형식이나 금액을 확인하지 못했어요.",
+        "AI 사용액 장부의 형식이나 금액을 확인하지 못했습니다.",
         "Couldn't verify the format or amounts of the AI spending ledger."
     )
     .into()
@@ -133,7 +133,7 @@ pub(crate) fn invalid() -> String {
 /// 장부를 읽거나 해석하지 못했을 때. 사용자가 AI 연결 화면에서 새로 시작할 수 있다.
 pub(crate) fn damaged() -> String {
     ts!(
-        "AI 사용액 장부를 읽지 못해 등록된 AI의 결제를 막고 있어요. AI 연결 화면에서 장부를 새로 시작할 수 있어요.",
+        "AI 사용액 장부를 읽지 못해 등록된 AI의 결제를 막고 있습니다. AI 연결 화면에서 장부를 새로 시작할 수 있습니다.",
         "Couldn't read the AI spending ledger, so payments from registered AIs are blocked. You can start the ledger over in Connect."
     )
     .into()
@@ -142,7 +142,7 @@ pub(crate) fn damaged() -> String {
 /// 장부의 마지막 기록이 기기 시계의 오늘보다 늦을 때.
 pub(crate) fn clock_behind() -> String {
     ts!(
-        "기기 시계가 AI 사용액 장부의 마지막 기록보다 이르게 맞춰져 있어 등록된 AI의 결제를 막고 있어요. 시계를 맞추거나 AI 연결 화면에서 기록을 지금 날짜로 맞춰 주세요.",
+        "기기 시계가 AI 사용액 장부의 마지막 기록보다 이르게 맞춰져 있어 등록된 AI의 결제를 막고 있습니다. 시계를 맞추거나 AI 연결 화면에서 기록을 지금 날짜로 맞춰 주십시오.",
         "The Mac's clock is earlier than the last entry in the AI spending ledger, so payments from registered AIs are blocked. Fix the clock, or move the entries to today in Connect."
     )
     .into()

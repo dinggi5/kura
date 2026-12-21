@@ -140,7 +140,7 @@ async fn require_password(password: Option<String>) -> Result<(), String> {
 
 fn amount_changed() -> String {
     crate::i18n::ts!(
-        "그 사이 확인 못 한 결제 금액이 바뀌었어요. 내역을 다시 확인해 주세요.",
+        "그 사이 확인하지 못한 결제 금액이 바뀌었습니다. 내역을 다시 확인해 주십시오.",
         "The unconfirmed amount changed meanwhile. Check the history again."
     )
     .into()

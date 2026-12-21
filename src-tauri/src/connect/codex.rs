@@ -222,11 +222,11 @@ fn reregister(
     let failure = match run_add(cli, keyed, env, mcp) {
         Ok(out) if out.status.success() => return Ok(()),
         Ok(out) => tf!(
-            "등록 실패: {}",
+            "등록하지 못했습니다: {}",
             "Registration failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ),
-        Err(e) => tf!("codex 실행 실패: {e}", "Couldn't run codex: {e}"),
+        Err(e) => tf!("codex를 실행하지 못했습니다: {e}", "Couldn't run codex: {e}"),
     };
     let restore_command = old.and_then(|o| {
         let cmd = o.command.as_deref()?;
@@ -256,7 +256,7 @@ fn register(password: Option<String>) -> Result<(), ConnectError> {
     let _one = try_guard(&LOCK)?;
     let text = read_config_text().map_err(|e| {
         bare(tf!(
-            "Codex 설정(config.toml)을 읽지 못해 등록을 멈췄어요: {e}",
+            "Codex 설정(config.toml)을 읽지 못해 등록을 멈췄습니다: {e}",
             "Couldn't read Codex config.toml, so registration was stopped: {e}"
         ))
     })?;
@@ -264,7 +264,7 @@ fn register(password: Option<String>) -> Result<(), ConnectError> {
         Ok(o) => o.flatten(),
         Err(e) => {
             return Err(bare(tf!(
-                "Codex 설정(config.toml) 형식이 손상돼 등록을 멈췄어요: {e}",
+                "Codex 설정(config.toml) 형식이 손상돼 등록을 멈췄습니다: {e}",
                 "Codex config.toml is malformed, so registration was stopped: {e}"
             )))
         }
@@ -272,7 +272,7 @@ fn register(password: Option<String>) -> Result<(), ConnectError> {
     if old.as_ref().is_some_and(|o| o.command.is_none()) {
         return Err(bare(
             ts!(
-                "기존 Codex kura 설정을 해석하지 못해 안전을 위해 등록을 멈췄어요. config.toml 의 [mcp_servers.kura] 를 확인해 주세요.",
+                "기존 Codex kura 설정을 해석하지 못해 안전을 위해 등록을 멈췄습니다. config.toml 의 [mcp_servers.kura] 를 확인해 주십시오.",
                 "Couldn't read the existing Codex kura entry, so registration was stopped to avoid data loss. Check [mcp_servers.kura] in config.toml."
             )
             .into(),
@@ -299,7 +299,7 @@ fn heal(ours: &Path) -> Option<String> {
     Some(
         match reregister(&cli, old.keyed, &old.extra_env, ours, Some(&old)) {
             Ok(()) => format!(
-                "Codex 등록을 이 앱으로 고쳤어요: {cmd} → {}",
+                "Codex 등록을 이 앱으로 고쳤습니다: {cmd} → {}",
                 ours.display()
             ),
             Err(e) => format!("Codex 등록 고치기 실패(옛 등록 유지 시도): {}", e.message),

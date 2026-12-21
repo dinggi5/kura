@@ -114,7 +114,7 @@ pub(crate) fn agent_contradicts(agent: Option<&AgentTrust>) -> bool {
 pub(crate) fn ensure_request_chain(req: &PaymentRequest) -> Result<(), String> {
     if req.chain_id != 0 && req.chain_id != crate::chain::active_chain().chain_id {
         return Err(
-            ts!("결제 요청이 만들어진 네트워크와 현재 네트워크가 달라요 — 네트워크를 확인하고 다시 요청하세요.", "This request was made on a different network than the one you're on now — check the network and ask again.")
+            ts!("결제 요청이 만들어진 네트워크와 현재 네트워크가 다릅니다 — 네트워크를 확인하고 다시 요청하십시오.", "This request was made on a different network than the one you're on now — check the network and ask again.")
                 .into(),
         );
     }
@@ -128,7 +128,7 @@ pub(crate) fn ensure_request_account(req: &PaymentRequest) -> Result<(), String>
         if let Ok(w) = crate::wallet::read_encrypted() {
             if w.active_account().index != 0 {
                 return Err(ts!(
-                    "이 결제 요청엔 계정 정보가 없어요(옛 AI 연결). 계정 1로 바꾸거나, AI 연결을 다시 한 뒤 요청하세요.",
+                    "이 결제 요청에는 계정 정보가 없습니다(옛 AI 연결). 계정 1로 바꾸거나, AI 연결을 다시 한 뒤 요청하십시오.",
                     "This request carries no account (an older AI connection made it). Switch to Account 1, or reconnect the AI and ask again."
                 )
                 .into());
@@ -139,7 +139,7 @@ pub(crate) fn ensure_request_account(req: &PaymentRequest) -> Result<(), String>
     let active = crate::wallet::active_account()?;
     if active.index != req.account || !active.address.eq_ignore_ascii_case(&req.from) {
         return Err(ts!(
-            "결제 요청이 만들어진 계정과 지금 계정이 달라요 — 계정을 확인하고 다시 요청하세요.",
+            "결제 요청이 만들어진 계정과 지금 계정이 다릅니다 — 계정을 확인하고 다시 요청하십시오.",
             "This request was made for a different account than the one that's active now — check the account and ask again."
         )
         .into());

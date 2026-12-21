@@ -111,10 +111,10 @@ export function BackupFlow({
             <KeyRound size={22} />
           </FlowIcon>
           <h1 className="mt-5 text-center text-lg font-semibold tracking-tight text-ink-900">
-            {t("시드 단어 보기", "Show your recovery words")}
+            {t("복구 문구 보기", "Show recovery phrase")}
           </h1>
           <p className="mt-2 text-center text-md leading-relaxed text-ink-500">
-            {t("키를 복호화하려면 비밀번호가 필요해요.", "Your password is needed to decrypt the key.")}
+            {t("키를 복호화하려면 비밀번호가 필요합니다.", "Your password is needed to decrypt the key.")}
           </p>
           <div className="mt-7">
             <PwInput
@@ -136,7 +136,7 @@ export function BackupFlow({
       {step === "loading" && (
         <div className="flex flex-col items-center py-10">
           <Loader2 size={26} className="animate-spin text-ok" />
-          <p className="mt-4 text-md text-ink-500">{t("시드 준비 중…", "Getting your words…")}</p>
+          <p className="mt-4 text-md text-ink-500">{t("복구 문구를 불러오는 중…", "Loading recovery phrase…")}</p>
           {error && <p className="mt-4 text-sm text-danger font-mono break-all">{error}</p>}
         </div>
       )}
@@ -147,14 +147,14 @@ export function BackupFlow({
             <KeyRound size={22} />
           </FlowIcon>
           <h1 className="mt-5 text-center text-lg font-semibold tracking-tight text-ink-900">
-            {t("복구 시드 백업", "Back up your recovery words")}
+            {t("복구 문구 백업", "Back up recovery phrase")}
           </h1>
           <p className="mt-3 text-center text-md leading-relaxed text-ink-500">
             {t(
               <>
                 이 {n}단어가 자산의 <b className="font-semibold text-ink-900">진짜 소유 증명</b>
-                이에요. 비밀번호를 잊어도 이 단어만 있으면 가져오기나 다른 표준 지갑에서 자산을
-                되찾을 수 있어요.
+                입니다. 비밀번호를 잊어도 이 단어만 있으면 가져오기나 다른 표준 지갑에서 자산을
+                되찾을 수 있습니다.
               </>,
               <>
                 These {n} words are{" "}
@@ -165,9 +165,9 @@ export function BackupFlow({
             )}
           </p>
           <ul className="mt-5 space-y-2 text-sm leading-relaxed text-ink-500">
-            <li>{t("• 종이에 적어 안전한 곳에 보관하세요.", "• Write them on paper and keep it somewhere safe.")}</li>
-            <li>{t("• 누구에게도 보여주지 마세요 — 단어 = 자산.", "• Never show them to anyone — the words are the money.")}</li>
-            <li>{t("• 스크린샷·캡처는 피하세요.", "• Avoid screenshots and screen recordings.")}</li>
+            <li>{t("• 종이에 적어 안전한 곳에 보관하십시오.", "• Write them on paper and keep it somewhere safe.")}</li>
+            <li>{t("• 누구에게도 보여 주지 마십시오. 이 단어가 곧 자산입니다.", "• Never show them to anyone. These words are the funds.")}</li>
+            <li>{t("• 스크린샷·캡처는 피하십시오.", "• Avoid screenshots and screen recordings.")}</li>
           </ul>
           <button type="button" onClick={() => setStep("words")} className={cn(primaryBtn, "mt-7")}>
             <Eye size={15} />
@@ -180,7 +180,7 @@ export function BackupFlow({
         <>
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium text-ink-500">
-              {t(`복구 시드 (${n}단어)`, `Recovery phrase (${n} words)`)}
+              {t(`복구 문구 (${n}단어)`, `Recovery phrase (${n} words)`)}
             </p>
             <button
               type="button"
@@ -215,7 +215,7 @@ export function BackupFlow({
                 className="absolute inset-0 flex items-center justify-center text-md text-ink-900"
               >
                 <span className="inline-flex items-center gap-2 px-4 py-2 rounded-[var(--radius-pill)] bg-bg border border-line shadow-[var(--shadow-lift)]">
-                  <Eye size={14} /> {t("탭해서 보기", "Tap to reveal")}
+                  <Eye size={14} /> {t("눌러서 보기", "Click to reveal")}
                 </span>
               </button>
             )}
@@ -223,7 +223,7 @@ export function BackupFlow({
 
           <p className="mt-4 text-center text-sm leading-relaxed text-ink-500">
             {t(
-              "번호 순서대로 종이에 적어 주세요 — 복구엔 순서까지 맞아야 해요.",
+              "번호 순서대로 종이에 적으십시오. 복구할 때는 순서까지 맞아야 합니다.",
               "Write them on paper in numbered order — recovery needs the order too.",
             )}
           </p>
@@ -237,7 +237,7 @@ export function BackupFlow({
               }}
               className={cn(primaryBtn, "mt-5")}
             >
-              {t("적었어요, 확인하기", "I wrote them down — check me")}
+              {t("다 적었습니다", "I've written them down")}
             </button>
           )}
         </>
@@ -257,7 +257,7 @@ export function BackupFlow({
           {error && <p role="alert" className="mt-4 text-sm text-danger font-mono break-all">{error}</p>}
           <button type="button" onClick={finish} disabled={busy} className={cn(primaryBtn, "mt-5")}>
             {busy ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-            {busy ? t("저장 중…", "Saving…") : error ? t("다시 시도", "Retry") : t("확인했어요", "Done")}
+            {busy ? t("저장 중…", "Saving…") : error ? t("다시 시도", "Retry") : t("확인했습니다", "Done")}
           </button>
         </>
       )}
@@ -268,7 +268,7 @@ export function BackupFlow({
     return (
       <SubPageShell
         icon={<KeyRound size={isWindow ? 18 : 13} />}
-        title={t("시드 백업", "Back up your words")}
+        title={t("복구 문구 백업", "Back up recovery phrase")}
         onClose={isWindow ? undefined : onExit}
         closeDisabled={busy && step === "words"}
       >
@@ -282,7 +282,7 @@ export function BackupFlow({
       <header className="w-full max-w-md flex items-center justify-between text-sm text-ink-500">
         <span className="flex items-center gap-2 font-medium text-ink-900">
           <KeyRound size={13} className="text-ok" />
-          {t("시드 백업", "Back up your words")}
+          {t("복구 문구 백업", "Back up recovery phrase")}
         </span>
         <button
           type="button"
@@ -376,7 +376,7 @@ function BackupQuiz({
 
       {wrong && (
         <p className="mt-4 text-center text-sm text-danger">
-          {t("틀렸어요. 다시 확인하고 골라주세요.", "Not that one. Check your notes and pick again.")}
+          {t("틀렸습니다. 적은 단어를 보고 다시 고르십시오.", "Not that one. Check your notes and pick again.")}
         </p>
       )}
     </div>

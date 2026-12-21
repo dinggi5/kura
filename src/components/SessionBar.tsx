@@ -77,12 +77,12 @@ export function SessionBar({
       <Zap size={16} className="shrink-0 text-ink-300" />
       <p className="flex-1 min-w-0 text-sm leading-snug text-ink-500">
         {session.verification_required ? t(
-          "지갑을 확인하면 설정한 한도 내에서 자율 결제를 시작해요.",
+          "지갑을 확인하면 설정한 한도 내에서 자율 결제를 시작합니다.",
           "Verify your wallet to start autopay within your saved limit.",
         ) : t(
           <>
-            자율 결제 잠김 — 해제하면 <span className="num">{limit}</span> USDC까지 AI가 비번 없이
-            결제해요.
+            자율 결제 잠김 — 해제하면 <span className="num">{limit}</span> USDC까지 AI가 비밀번호 없이
+            결제합니다.
           </>,
           <>
             Autopay is locked — unlock it and AI can pay up to <span className="num">{limit}</span>{" "}
@@ -163,12 +163,12 @@ export function UnlockSessionModal({
         </span>
         <p className="mt-4 text-md leading-relaxed text-ink-700">
           {verify ? t(
-            "비밀번호로 지갑과 저장된 설정을 확인하고 자율 결제를 시작해요. 이후 AI는 설정한 한도까지 비밀번호 없이 결제할 수 있어요.",
-            "Your password verifies your wallet and saved settings, then unlocks autopay. AI can pay up to your saved limit without asking again.",
+            "비밀번호로 지갑과 저장된 설정을 확인하고 자율 결제를 시작합니다. 이후 AI는 설정한 한도까지 비밀번호 없이 결제할 수 있습니다.",
+            "Your password verifies your wallet and saved settings, then starts autopay. AI can then pay up to your limit without your password.",
           ) : t(
             <>
               비밀번호를 한 번 입력하면, <span className="num font-medium text-ink-900">{fmtExact(autoLimit)}</span>{" "}
-              USDC 이하의 AI 결제는 비번 없이 자동 승인돼요.
+              USDC 이하의 AI 결제를 비밀번호 없이 자동 승인합니다.
             </>,
             <>
               Enter your password once, and AI payments of{" "}
@@ -180,7 +180,7 @@ export function UnlockSessionModal({
         <p className="mt-2.5 flex items-center gap-1.5 text-sm text-ink-500">
           <Clock size={12} className="shrink-0 text-ink-300" />
           {t(
-            "앱 종료·긴급 잠금·유휴 시간이 지나면 자동으로 다시 잠겨요.",
+            "앱을 종료하거나 긴급 잠금을 켜거나 유휴 시간이 지나면 다시 잠깁니다.",
             "It locks again when you quit the app, hit emergency lock, or leave it idle.",
           )}
         </p>

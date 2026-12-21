@@ -71,11 +71,11 @@ export function MandatePanel({
           {/* 확인하지 못한 판은 새로 서명해 사슬을 다시 시작하는 것이 복구 경로라 버튼은 늘 둔다. */}
           {!view.mandate_error && (
             <p className="mb-4 text-md leading-relaxed text-ink-500">
-              {t("AI 예산이 없습니다. 필요에 따라 예산을 설정하십시오.", "No AI budget. Set one if you need it.")}
+              {t("AI 예산이 없습니다. 필요하면 예산을 정하십시오.", "No AI budget. Set one if you need it.")}
             </p>
           )}
           <button type="button" onClick={() => setMode("edit")} className={pill}>
-            {view.mandate_error ? t("AI 예산 다시 정하기", "Set the AI budget again") : t("AI 예산 주기", "Give an AI budget")}
+            {view.mandate_error ? t("AI 예산 다시 정하기", "Set the AI budget again") : t("AI 예산 정하기", "Set an AI budget")}
           </button>
         </>
       )}
@@ -116,7 +116,7 @@ function MandateFacts({
       {m.stale && (
         <p role="alert" className="mt-3 text-sm leading-relaxed text-danger">
           {t(
-            "다시 등록해 키가 바뀌었습니다. 이 AI 예산은 예전 키에 묶여 있어 이 AI의 결제를 모두 막고 있습니다 — «수정» 으로 다시 서명하십시오.",
+            "다시 등록해 키가 바뀌었습니다. 이 AI 예산은 예전 키에 묶여 있어 이 AI의 결제를 모두 막고 있습니다. «수정»으로 다시 서명하십시오.",
             "The key changed when you re-registered. This AI budget is bound to the old key, so every payment from this AI is blocked — use Edit to re-sign it.",
           )}
         </p>
@@ -128,7 +128,7 @@ function MandateFacts({
       )}
       {expired && (
         <p role="alert" className="mt-3 text-sm leading-relaxed text-danger">
-          {t("기간이 끝났습니다 — 이 AI의 결제는 지금 모두 막힙니다.", "It has expired — every payment from this AI is blocked now.")}
+          {t("기간이 끝났습니다. 지금은 이 AI의 결제를 모두 막습니다.", "It has expired — every payment from this AI is blocked now.")}
         </p>
       )}
       {m.sellers.length > 0 && (

@@ -745,24 +745,24 @@ fn humanize_maps_common_chain_errors() {
                ERC20: transfer amount exceeds balance, data: \"0x08c379a0...\"";
     assert_eq!(
         humanize_chain_error(raw, "USDC"),
-        "USDC 잔액이 부족해요. 충전 후 다시 시도하세요."
+        "USDC 잔액이 부족합니다. 충전 후 다시 시도하십시오."
     );
     assert!(
         humanize_chain_error("insufficient funds for gas * price + value", "ETH")
-            .starts_with("ETH가 부족해요")
+            .starts_with("ETH가 부족합니다")
     );
     assert_eq!(
         humanize_chain_error("transaction cost exceeds balance", "ETH"),
-        "ETH 잔액이 부족해요. 충전 후 다시 시도하세요."
+        "ETH 잔액이 부족합니다. 충전 후 다시 시도하십시오."
     );
     let other = "execution reverted: Pausable: paused, data: \"0xdeadbeef\"";
     assert_eq!(
         humanize_chain_error(other, "USDC"),
-        "전송이 체인에서 거부됐어요."
+        "전송이 체인에서 거부되었습니다."
     );
     assert_eq!(
         humanize_chain_error("server returned an error response: nonce too low", "ETH"),
-        "전송이 체인에서 거부됐어요."
+        "전송이 체인에서 거부되었습니다."
     );
 }
 

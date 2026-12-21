@@ -47,7 +47,7 @@ pub(crate) fn signer_for_account(phrase: &str, index: u32) -> Result<PrivateKeyS
         .and_then(|b| b.build())
         .map_err(|e| {
             tf!(
-                "니모닉에서 키 파생 실패: {e}",
+                "복구 문구에서 키를 만들지 못했습니다: {e}",
                 "Couldn't derive the key from the recovery phrase: {e}"
             )
         })
@@ -76,21 +76,21 @@ pub(super) fn derive_key(
     // 비정상적으로 큰 KDF 파라미터로 인한 과다 할당·OOM 을 방지한다.
     if m > KDF_M_MAX || t > KDF_T_MAX || p > KDF_P_MAX {
         return Err(ts!(
-            "지갑 파일의 암호 설정이 비정상적으로 커요. 파일이 손상됐을 수 있습니다 — 복구 문구로 복원하세요.",
+            "지갑 파일의 암호 설정이 비정상적으로 큽니다. 파일이 손상되었을 수 있습니다. 복구 문구로 복원하십시오.",
             "The wallet file's key-derivation settings are abnormally large. The file may be damaged — restore from your recovery phrase."
         )
         .into());
     }
     let params = Params::new(m, t, p, Some(32)).map_err(|e| {
         tf!(
-            "KDF 파라미터 오류: {e}",
+            "키 유도 설정이 올바르지 않습니다: {e}",
             "Key-derivation parameters are invalid: {e}"
         )
     })?;
     let mut key = Zeroizing::new([0u8; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(password.as_bytes(), salt, &mut *key)
-        .map_err(|e| tf!("키 유도 실패: {e}", "Couldn't derive the key: {e}"))?;
+        .map_err(|e| tf!("키를 유도하지 못했습니다: {e}", "Couldn't derive the key: {e}"))?;
     Ok(key)
 }
 
@@ -124,7 +124,7 @@ pub(super) fn encrypt_with(
 
     let key = derive_key(password, &salt, m, t, p)?;
     let cipher = Aes256Gcm::new_from_slice(&*key)
-        .map_err(|e| tf!("암호기 생성 실패: {e}", "Couldn't set up encryption: {e}"))?;
+        .map_err(|e| tf!("암호화를 준비하지 못했습니다: {e}", "Couldn't set up encryption: {e}"))?;
     let nonce = Nonce::from_slice(&nonce_bytes);
     let ciphertext = cipher
         .encrypt(
@@ -134,7 +134,7 @@ pub(super) fn encrypt_with(
                 aad: &aad,
             },
         )
-        .map_err(|e| tf!("암호화 실패: {e}", "Encryption failed: {e}"))?;
+        .map_err(|e| tf!("암호화하지 못했습니다: {e}", "Encryption failed: {e}"))?;
 
     let mut wallet = EncryptedWallet {
         accounts_sig: None,
@@ -193,13 +193,13 @@ pub(crate) fn decrypt_protected(
     let aad = protection.aad(&w.address)?;
     let salt = B64
         .decode(&w.salt)
-        .map_err(|e| tf!("솔트 디코드 실패: {e}", "Couldn't decode the salt: {e}"))?;
+        .map_err(|e| tf!("솔트를 읽지 못했습니다: {e}", "Couldn't decode the salt: {e}"))?;
     let nonce_bytes = B64
         .decode(&w.nonce)
-        .map_err(|e| tf!("논스 디코드 실패: {e}", "Couldn't decode the nonce: {e}"))?;
+        .map_err(|e| tf!("논스를 읽지 못했습니다: {e}", "Couldn't decode the nonce: {e}"))?;
     let ciphertext = B64.decode(&w.ciphertext).map_err(|e| {
         tf!(
-            "암호문 디코드 실패: {e}",
+            "암호문을 읽지 못했습니다: {e}",
             "Couldn't decode the ciphertext: {e}"
         )
     })?;
@@ -207,11 +207,11 @@ pub(crate) fn decrypt_protected(
     // 파일에 기록된 파라미터로 키 유도(v2 파일은 serde 기본값 사용).
     let key = derive_key(password, &salt, w.kdf_m, w.kdf_t, w.kdf_p)?;
     let cipher = Aes256Gcm::new_from_slice(&*key)
-        .map_err(|e| tf!("암호기 생성 실패: {e}", "Couldn't set up encryption: {e}"))?;
+        .map_err(|e| tf!("암호화를 준비하지 못했습니다: {e}", "Couldn't set up encryption: {e}"))?;
     // `Nonce::from_slice` 는 길이가 12 가 아니면 패닉하므로 먼저 검증한다.
     if nonce_bytes.len() != 12 {
         return Err(ts!(
-            "지갑 파일이 손상됐어요(논스 길이).",
+            "지갑 파일이 손상되었습니다(논스 길이).",
             "The wallet file is damaged (nonce length)."
         )
         .into());
@@ -233,7 +233,7 @@ pub(crate) fn decrypt_protected(
         .map(Zeroizing::new)
         .map_err(|e| {
             tf!(
-                "복호화 데이터 손상: {e}",
+                "복호화한 데이터가 손상되었습니다: {e}",
                 "The decrypted data is damaged: {e}"
             )
         })?;
@@ -264,14 +264,14 @@ pub(super) fn build_imported_wallet(
     let count = normalized.split_whitespace().count();
     if !matches!(count, 12 | 15 | 18 | 21 | 24) {
         return Err(tf!(
-            "복구 문구는 12·15·18·21·24단어 중 하나여야 해요 (지금 {count}개)",
+            "복구 문구는 12·15·18·21·24단어 중 하나여야 합니다 (지금 {count}개)",
             "A recovery phrase has 12, 15, 18, 21, or 24 words (this one has {count})"
         ));
     }
     // BIP-39 단어·체크섬 검증 및 주소 파생(내부 파생 에러 문구는 노출하지 않는다).
     let address = derive_address(&normalized).map_err(|_| {
         ts!(
-            "복구 문구가 올바르지 않아요. 단어와 순서를 다시 확인해주세요.",
+            "복구 문구가 올바르지 않습니다. 단어와 순서를 다시 확인해 주십시오.",
             "That recovery phrase isn't valid. Check the words and their order."
         )
         .to_string()

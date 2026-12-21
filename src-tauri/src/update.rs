@@ -48,7 +48,7 @@ impl<T> Candidate<T> {
     fn publish(&mut self, id: u64, update: Option<T>) -> Result<(), String> {
         if self.check_id != id {
             return Err(ts!(
-                "새 업데이트 확인이 진행 중이에요.",
+                "새 업데이트 확인이 진행 중입니다.",
                 "A newer check has started."
             )
             .into());
@@ -68,7 +68,7 @@ impl DownloadGuard {
         DOWNLOADING
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map(|_| Self)
-            .map_err(|_| ts!("이미 업데이트 중이에요.", "An update is in progress.").into())
+            .map_err(|_| ts!("이미 업데이트 중입니다.", "An update is in progress.").into())
     }
 }
 
@@ -97,7 +97,7 @@ impl<T> Drop for Download<T> {
 }
 
 fn broken() -> String {
-    ts!("업데이트 상태가 깨졌어요", "The update state is broken").into()
+    ts!("업데이트 상태가 올바르지 않습니다", "The update state is broken").into()
 }
 
 /// 프론트엔드에 전달하는 업데이트 정보.
@@ -125,7 +125,7 @@ pub(crate) async fn check_update(
     let id = state.0.lock().map_err(|_| broken())?.start_check();
     let updater = app.updater().map_err(|e| {
         tf!(
-            "업데이트 확인을 준비하지 못했어요: {e}",
+            "업데이트 확인을 준비하지 못했습니다: {e}",
             "Couldn't get ready to check for updates: {e}"
         )
     })?;
@@ -133,7 +133,7 @@ pub(crate) async fn check_update(
     let found = updater
         .check()
         .await
-        .map_err(|e| tf!("업데이트 확인 실패: {e}", "Couldn't check for updates: {e}"))?;
+        .map_err(|e| tf!("업데이트를 확인하지 못했습니다: {e}", "Couldn't check for updates: {e}"))?;
 
     let info = found.as_ref().map(|update| UpdateInfo {
         version: update.version.clone(),
@@ -151,7 +151,7 @@ pub(crate) fn is_installing() -> bool {
 
 fn busy() -> String {
     ts!(
-        "처리 중인 작업이 끝난 뒤 업데이트하세요.",
+        "처리 중인 작업이 끝난 뒤 업데이트하십시오.",
         "Finish the current task before updating."
     )
     .into()
@@ -164,7 +164,7 @@ fn take_candidate(
     let guard = DownloadGuard::start()?;
     if crate::transfer::is_sending() {
         return Err(ts!(
-            "송금이 끝난 뒤 업데이트하세요.",
+            "송금이 끝난 뒤 업데이트하십시오.",
             "Wait for the transfer to finish."
         )
         .into());
@@ -175,14 +175,14 @@ fn take_candidate(
     let mut slot = state.0.lock().map_err(|_| broken())?;
     let update = slot.update.as_ref().ok_or_else(|| {
         ts!(
-            "설치할 업데이트가 없어요. 다시 확인해 주세요.",
+            "설치할 업데이트가 없습니다. 다시 확인해 주십시오.",
             "There's no update to install. Check again."
         )
         .to_string()
     })?;
     if version.is_some_and(|v| v != update.version) {
         return Err(ts!(
-            "업데이트 정보를 다시 확인하세요.",
+            "업데이트 정보를 다시 확인하십시오.",
             "Check the update details again."
         )
         .into());
@@ -218,7 +218,7 @@ pub(crate) async fn install_update(
         .await
         .map_err(|e| {
             tf!(
-                "업데이트 내려받기 실패: {e}",
+                "업데이트를 내려받지 못했습니다: {e}",
                 "Couldn't download the update: {e}"
             )
         })?;
@@ -250,7 +250,7 @@ async fn install_and_restart(
             .and_then(|update| {
                 update.install(bytes).map_err(|e| {
                     tf!(
-                        "업데이트 설치 실패: {e}",
+                        "업데이트를 설치하지 못했습니다: {e}",
                         "Couldn't install the update: {e}"
                     )
                 })

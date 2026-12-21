@@ -87,7 +87,7 @@ export async function withSealPassword<T>(
       return await run(password);
     } catch (again) {
       if (isSealNeedsUnlock(errText(again))) {
-        throw t("비밀번호가 맞지 않아요.", "That password didn't match.");
+        throw t("비밀번호가 맞지 않습니다.", "That password didn't match.");
       }
       throw again;
     }
@@ -99,7 +99,7 @@ export function friendlyError(e: unknown, onBlocked: () => void): string {
   const text = errText(e);
   if (isSealBlocked(text)) {
     onBlocked();
-    return t("설정 보호를 먼저 확인하세요.", "Review settings protection first.");
+    return t("설정 보호를 먼저 확인하십시오.", "Review settings protection first.");
   }
   return text;
 }

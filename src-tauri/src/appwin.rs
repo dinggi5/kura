@@ -36,7 +36,7 @@ pub(crate) fn open<R: Runtime>(app: &AppHandle<R>) {
         Ok(w) => {
             let _ = w.set_focus();
         }
-        Err(e) => eprintln!("[kura] 창을 못 열었어요: {e}"),
+        Err(e) => eprintln!("[kura] 창을 못 열었습니다: {e}"),
     }
 }
 

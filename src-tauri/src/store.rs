@@ -14,7 +14,7 @@ pub(crate) fn jigap_dir() -> Result<PathBuf, String> {
         return Ok(dir);
     }
     let home = dirs::home_dir().ok_or(ts!(
-        "홈 디렉터리를 찾을 수 없습니다",
+        "홈 폴더를 찾지 못했습니다",
         "Couldn't find your home folder"
     ))?;
     Ok(policy::jigap_dir_in(&home))
@@ -52,11 +52,11 @@ fn unique_tmp(path: &Path) -> PathBuf {
 /// 쓰기 전에 권한을 좁혀 임시 파일이 느슨한 umask로 노출되는 창을 없앤다.
 pub(crate) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or(ts!(
-        "경로에 부모 디렉터리가 없습니다",
+        "경로에 상위 폴더가 없습니다",
         "That path has no parent folder"
     ))?;
     fs::create_dir_all(dir)
-        .map_err(|e| tf!("디렉터리 생성 실패: {e}", "Couldn't create the folder: {e}"))?;
+        .map_err(|e| tf!("폴더를 만들지 못했습니다: {e}", "Couldn't create the folder: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -69,7 +69,7 @@ pub(crate) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
     }
     let tmp = unique_tmp(path);
     write_file_private(&tmp, bytes)?;
-    fs::rename(&tmp, path).map_err(|e| tf!("파일 교체 실패: {e}", "Couldn't replace the file: {e}"))
+    fs::rename(&tmp, path).map_err(|e| tf!("파일을 바꾸지 못했습니다: {e}", "Couldn't replace the file: {e}"))
 }
 
 /// 내구성 있는 원자적 쓰기 실패 구분.
@@ -97,14 +97,14 @@ fn write_durable(path: &PathBuf, bytes: &[u8], replace: bool) -> Result<(), Dura
     let not = |e: String| DurableError::NotWritten(e);
     let dir = path.parent().ok_or_else(|| {
         not(ts!(
-            "경로에 부모 디렉터리가 없습니다",
+            "경로에 상위 폴더가 없습니다",
             "That path has no parent folder"
         )
         .into())
     })?;
     fs::create_dir_all(dir).map_err(|e| {
         not(tf!(
-            "디렉터리 생성 실패: {e}",
+            "폴더를 만들지 못했습니다: {e}",
             "Couldn't create the folder: {e}"
         ))
     })?;
@@ -123,18 +123,18 @@ fn write_durable(path: &PathBuf, bytes: &[u8], replace: bool) -> Result<(), Dura
     write_file_private(&tmp, bytes).map_err(not)?;
     fs::File::open(&tmp)
         .and_then(|f| f.sync_all())
-        .map_err(|e| not(tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}")))?;
+        .map_err(|e| not(tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}")))?;
     if replace {
         fs::rename(&tmp, path)
-            .map_err(|e| not(tf!("파일 교체 실패: {e}", "Couldn't replace the file: {e}")))?;
+            .map_err(|e| not(tf!("파일을 바꾸지 못했습니다: {e}", "Couldn't replace the file: {e}")))?;
     } else {
         let linked = fs::hard_link(&tmp, path);
         let _ = fs::remove_file(&tmp);
         linked.map_err(|e| {
             not(if e.kind() == std::io::ErrorKind::AlreadyExists {
-                ts!("이미 파일이 있어요", "The file already exists").into()
+                ts!("이미 파일이 있습니다", "The file already exists").into()
             } else {
-                tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}")
+                tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}")
             })
         })?;
     }
@@ -143,7 +143,7 @@ fn write_durable(path: &PathBuf, bytes: &[u8], replace: bool) -> Result<(), Dura
         return Err(DurableError::NotDurable("주입된 실패".into()));
     }
     fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| {
-        DurableError::NotDurable(tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}"))
+        DurableError::NotDurable(tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))
     })
 }
 
@@ -231,21 +231,21 @@ fn write_file_private(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
         .truncate(true)
         .mode(0o600)
         .open(path)
-        .map_err(|e| tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}"))?;
+        .map_err(|e| tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))?;
     // 기존 파일이 남아 있어 create 시 mode가 무시된 경우에도 0600을 보장한다.
     let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
     f.write_all(bytes)
-        .map_err(|e| tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}"))
+        .map_err(|e| tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))
 }
 
 #[cfg(not(unix))]
 fn write_file_private(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
-    fs::write(path, bytes).map_err(|e| tf!("파일 저장 실패: {e}", "Couldn't save the file: {e}"))
+    fs::write(path, bytes).map_err(|e| tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))
 }
 
 pub(crate) fn write_json<T: Serialize>(path: PathBuf, value: &T) -> Result<(), String> {
     let json = serde_json::to_string_pretty(value)
-        .map_err(|e| tf!("직렬화 실패: {e}", "Couldn't serialize the data: {e}"))?;
+        .map_err(|e| tf!("데이터를 변환하지 못했습니다: {e}", "Couldn't serialize the data: {e}"))?;
     write_atomic(&path, json.as_bytes())
 }
 

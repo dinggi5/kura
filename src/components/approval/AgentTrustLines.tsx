@@ -14,7 +14,7 @@ function comparison(agent: AgentTrust): { warn: boolean; text: string } {
     return {
       warn: true,
       text: t(
-        "받는 주소·기재 도메인이 모두 온체인 기록과 달라요",
+        "받는 주소·기재 도메인이 모두 온체인 기록과 다릅니다",
         "Both the address and the listed domain differ from the record",
       ),
     };
@@ -22,7 +22,7 @@ function comparison(agent: AgentTrust): { warn: boolean; text: string } {
     return {
       warn: true,
       text: t(
-        "받는 주소가 온체인 등록 지갑과 달라요",
+        "받는 주소가 온체인 등록 지갑과 다릅니다",
         "The address differs from the registered wallet",
       ),
     };
@@ -30,7 +30,7 @@ function comparison(agent: AgentTrust): { warn: boolean; text: string } {
     return {
       warn: true,
       text: t(
-        `기재 도메인이 실제 요청 주소(${agent.resource_domain})와 달라요`,
+        `기재 도메인이 실제 요청 주소(${agent.resource_domain})와 다릅니다`,
         `The listed domain differs from the address actually being paid (${agent.resource_domain})`,
       ),
     };
@@ -58,7 +58,7 @@ export function AgentTrustLines({ agent }: { agent: AgentTrust }) {
       <p className={warnCls}>
         <AlertTriangle size={12} className="shrink-0" />
         {t(
-          `온체인에 없는 에이전트 번호예요 · #${agent.agent_id}`,
+          `온체인에 없는 에이전트 번호입니다 · #${agent.agent_id}`,
           `No agent #${agent.agent_id} exists on-chain`,
         )}
       </p>

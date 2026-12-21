@@ -196,9 +196,9 @@ fn watchdog(app: tauri::AppHandle) {
         }
         if told_dead {
             crate::notify::show_notification(
-                ts!("지갑 화면이 응답하지 않아요", "The wallet window isn't responding"),
+                ts!("지갑 화면이 응답하지 않습니다", "The wallet window isn't responding"),
                 ts!(
-                    "결제 승인 창을 띄우지 못했어요. 앱을 완전히 종료했다 다시 켜 주세요.",
+                    "결제 승인 창을 띄우지 못했습니다. 앱을 완전히 종료한 뒤 다시 여십시오.",
                     "A payment approval prompt couldn't be shown. Quit the app completely and open it again."
                 ),
             );

@@ -155,7 +155,7 @@ fn unlock(
 fn store_session(key: SessionKey) -> Result<(), String> {
     let mut g = SESSION
         .lock()
-        .map_err(|_| ts!("세션 상태 잠금 실패", "Couldn't read the session state").to_string())?;
+        .map_err(|_| ts!("세션 상태를 읽지 못했습니다", "Couldn't read the session state").to_string())?;
     if FINANCE_GATE.wallet_epoch() != key.wallet_epoch
         || read_encrypted()?.fingerprint() != key.fingerprint
         || current_root_owner()? != key.root_owner

@@ -53,14 +53,14 @@ export function SendUnknownView({ amount, token, txHash, explorerName, explorerT
     <div className="mt-6 flex flex-col items-center py-4">
       <AlertTriangle size={30} strokeWidth={1.75} className="text-danger" />
       <p className="mt-4 text-lg font-semibold tracking-tight text-ink-900">
-        {t("보냈는지 아직 몰라요", "Not sure it went out yet")}
+        {t("보냈는지 아직 모릅니다", "Not sure it went out yet")}
       </p>
       <p className="mt-1 text-md text-ink-500 num">
         {fmtExact(amount)} {token}
       </p>
       <p className="mt-4 text-center text-sm leading-relaxed text-ink-500">
         {t(
-          "나갔을 수 있어요. 다시 보내기 전에 내역이나 익스플로러에서 먼저 확인하세요.",
+          "나갔을 수 있습니다. 다시 보내기 전에 내역이나 익스플로러에서 먼저 확인하십시오.",
           "It may have gone through. Check History or the explorer before sending again.",
         )}
       </p>

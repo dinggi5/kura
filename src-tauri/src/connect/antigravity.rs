@@ -61,21 +61,21 @@ fn parse_root(old: &str) -> Result<Value, String> {
     } else {
         serde_json::from_str(old).map_err(|e| {
             tf!(
-                "mcp_config.json 을 읽지 못했어요: {e}",
+                "mcp_config.json 을 읽지 못했습니다: {e}",
                 "Couldn't parse mcp_config.json: {e}"
             )
         })?
     };
     let Some(obj) = root.as_object() else {
         return Err(ts!(
-            "mcp_config.json 의 모양이 예상과 달라요(객체가 아님).",
+            "mcp_config.json 의 모양이 예상과 다릅니다(객체가 아님).",
             "mcp_config.json isn't a JSON object."
         )
         .into());
     };
     if obj.get("mcpServers").is_some_and(|s| !s.is_object()) {
         return Err(ts!(
-            "mcp_config.json 의 mcpServers 가 객체가 아니에요.",
+            "mcp_config.json 의 mcpServers 가 객체가 아닙니다.",
             "mcpServers in mcp_config.json isn't an object."
         )
         .into());
@@ -141,7 +141,7 @@ fn read_config(real: &Path) -> Result<(Option<Vec<u8>>, String), String> {
         Ok(b) => {
             let text = String::from_utf8(b.clone()).map_err(|e| {
                 tf!(
-                    "mcp_config.json 을 읽지 못했어요: {e}",
+                    "mcp_config.json 을 읽지 못했습니다: {e}",
                     "Couldn't read mcp_config.json: {e}"
                 )
             })?;
@@ -149,7 +149,7 @@ fn read_config(real: &Path) -> Result<(Option<Vec<u8>>, String), String> {
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((None, String::new())),
         Err(e) => Err(tf!(
-            "mcp_config.json 을 읽지 못했어요: {e}",
+            "mcp_config.json 을 읽지 못했습니다: {e}",
             "Couldn't read mcp_config.json: {e}"
         )),
     }
@@ -158,7 +158,7 @@ fn read_config(real: &Path) -> Result<(Option<Vec<u8>>, String), String> {
 fn write_config(real: &Path, old: Option<&[u8]>, next: &str) -> Result<(), String> {
     write_replace_checked(real, old, next).map_err(|e| {
         tf!(
-            "mcp_config.json 을 쓰지 못했어요: {e}",
+            "mcp_config.json 을 쓰지 못했습니다: {e}",
             "Couldn't write mcp_config.json: {e}"
         )
     })
@@ -172,7 +172,7 @@ fn register(password: Option<String>) -> Result<(), ConnectError> {
     else {
         return Err(bare(
             ts!(
-                "이 맥에서 Antigravity 를 찾지 못했어요.",
+                "이 맥에서 Antigravity 를 찾지 못했습니다.",
                 "Couldn't find Antigravity on this Mac."
             )
             .into(),
@@ -201,7 +201,7 @@ fn heal(ours: &Path) -> Option<String> {
     let next = config_with_command(&old, ours).ok()??;
     Some(match write_config(&real, Some(&old_bytes), &next) {
         Ok(()) => format!(
-            "Antigravity 등록을 이 앱으로 고쳤어요: {cmd} → {}",
+            "Antigravity 등록을 이 앱으로 고쳤습니다: {cmd} → {}",
             ours.display()
         ),
         Err(e) => format!("Antigravity 등록 고치기 실패: {e}"),

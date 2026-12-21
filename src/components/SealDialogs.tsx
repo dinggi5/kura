@@ -21,7 +21,7 @@ export function SealDialogs() {
   useEffect(() => {
     if (choice && !action) {
       setChoice(undefined);
-      setMessage(t("검토 중 설정이 바뀌었어요. 다시 확인하세요.", "Settings changed during review. Check them again."));
+      setMessage(t("검토 중 설정이 바뀌었습니다. 다시 확인하십시오.", "Settings changed during review. Check them again."));
     }
   }, [choice, action]);
 
@@ -34,10 +34,10 @@ export function SealDialogs() {
       seal.recovered(next);
     } catch (e) {
       if (isSealStale(e)) {
-        setMessage(t("검토 중 설정이 바뀌었어요. 다시 확인하세요.", "Settings changed during review. Check them again."));
+        setMessage(t("검토 중 설정이 바뀌었습니다. 다시 확인하십시오.", "Settings changed during review. Check them again."));
         await seal.reload();
       } else {
-        setMessage(t("설정을 적용하지 못했어요. 비밀번호와 설정을 확인하세요.",
+        setMessage(t("설정을 적용하지 못했습니다. 비밀번호와 설정을 확인하십시오.",
           "Couldn't apply the settings. Check your password and settings."));
       }
     } finally {
@@ -71,8 +71,8 @@ export function SealBanner() {
   return (
     <div role="alert" className="mx-auto flex w-full max-w-md items-center gap-3 rounded-[var(--radius-card)] bg-danger-tint px-4 py-3 text-sm text-danger">
       <p className="min-w-0 flex-1">{seal.openError
-        ? t("복구 창을 열지 못했어요.", "Couldn't open recovery.")
-        : t("설정 보호를 확인할 때까지 결제를 중지했어요.", "Payments are paused until you review settings.")}</p>
+        ? t("복구 창을 열지 못했습니다.", "Couldn't open recovery.")
+        : t("설정 보호를 확인할 때까지 결제를 중지했습니다.", "Payments are paused until you review settings.")}</p>
       <button type="button" onClick={seal.show} className="shrink-0 font-medium underline">
         {t("복구 화면 열기", "Open recovery")}
       </button>

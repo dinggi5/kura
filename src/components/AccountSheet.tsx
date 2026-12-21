@@ -194,7 +194,7 @@ export function AccountSheet({
           <div className="mt-5">
             <p className="text-sm leading-relaxed text-ink-500">
               {t(
-                "같은 12단어에서 다음 계정을 만들어요. 백업은 지금 그대로예요 — 그 12단어로 이 계정도 다시 나와요.",
+                "같은 복구 문구에서 다음 계정을 만듭니다. 백업은 그대로이며, 그 복구 문구로 이 계정도 다시 나옵니다.",
                 "Makes the next account from the same 12 words. Your backup stays the same — those words bring this account back too.",
               )}
             </p>
@@ -244,8 +244,8 @@ export function AccountSheet({
             {accounts.length === 1 && (
               <p className="mt-3 text-sm leading-relaxed text-ink-500">
                 {t(
-                  "전에 쓰던 계정이 더 있다면 다 나올 때까지 「새 계정」을 눌러 주세요 — 같은 주소가 같은 순서로 돌아와요.",
-                  "If you had more accounts before, tap 「New account」 until they are all back — the same addresses come back in the same order.",
+                  "전에 쓰던 계정이 더 있다면 모두 나올 때까지 «새 계정»을 누르십시오. 같은 주소가 같은 순서로 돌아옵니다.",
+                  "If you had more accounts before, click «New account» until they are all back. The same addresses come back in the same order.",
                 )}
               </p>
             )}

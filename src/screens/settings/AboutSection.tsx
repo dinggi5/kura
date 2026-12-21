@@ -106,7 +106,7 @@ function UpdateBlock({
               ? t("확인 중…", "Checking…")
               : upToDate
                 ? t("최신 버전을 사용 중입니다.", "You're on the latest version.")
-                : t("서명된 공식 릴리스만 확인해 설치합니다.", "You can check for an update.")}
+                : t("서명된 공식 릴리스만 확인해 설치합니다.", "Only signed official releases are checked and installed.")}
           </p>
           <button
             type="button"
@@ -134,7 +134,7 @@ function UpdateBlock({
           </p>
           <p className="mt-0.5 text-sm leading-snug text-ink-500">
             {t(
-              "앱을 켤 때 새 버전이 있는지 깃허브에 확인합니다(현재 버전과 IP가 그쪽에 남습니다).",
+              "앱을 켤 때 새 버전이 있는지 GitHub에 확인합니다(현재 버전과 IP가 GitHub에 남습니다).",
               "On launch, Kura asks GitHub whether a new version exists (your current version and IP show up there).",
             )}
           </p>
@@ -186,7 +186,7 @@ export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCh
 
       <p className="mt-4 text-sm leading-relaxed text-ink-500">
         {t(
-          "Kura는 코드가 오픈 소스로 공개되어 있습니다. 키와 돈을 다루는 코드를 직접 읽어 확인하고, 직접 빌드해서 쓸 수 있습니다.",
+          "Kura는 MIT 라이선스로 소스가 공개되어 있습니다. 키와 돈을 다루는 코드를 직접 읽고, 직접 빌드해 쓸 수 있습니다.",
           "Kura's source is public under the MIT license. You can read the code that handles your key and your money, and build it yourself.",
         )}
       </p>

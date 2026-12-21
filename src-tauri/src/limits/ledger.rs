@@ -46,7 +46,7 @@ pub(crate) struct SpendFileV2 {
 
 fn invalid() -> String {
     ts!(
-        "사용액 장부의 날짜나 금액, 파일 형식을 확인해 주세요.",
+        "사용액 장부의 날짜나 금액, 파일 형식을 확인해 주십시오.",
         "Check the dates, amounts and format of the spending ledger."
     )
     .into()
