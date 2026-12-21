@@ -66,13 +66,16 @@ export function MandatePanel({
           onEnd={() => setMode("end")}
           onChanged={onChanged}
         />
-      ) : view.mandate_error ? null : (
+      ) : (
         <>
-          <p className="text-md leading-relaxed text-ink-500">
-            {t("AI 예산이 없습니다. 필요에 따라 예산을 설정하십시오.", "No AI budget. Set one if you need it.")}
-          </p>
-          <button type="button" onClick={() => setMode("edit")} className={cn(pill, "mt-4")}>
-            {t("AI 예산 주기", "Give an AI budget")}
+          {/* 확인하지 못한 판은 새로 서명해 사슬을 다시 시작하는 것이 복구 경로라 버튼은 늘 둔다. */}
+          {!view.mandate_error && (
+            <p className="mb-4 text-md leading-relaxed text-ink-500">
+              {t("AI 예산이 없습니다. 필요에 따라 예산을 설정하십시오.", "No AI budget. Set one if you need it.")}
+            </p>
+          )}
+          <button type="button" onClick={() => setMode("edit")} className={pill}>
+            {view.mandate_error ? t("AI 예산 다시 정하기", "Set the AI budget again") : t("AI 예산 주기", "Give an AI budget")}
           </button>
         </>
       )}
