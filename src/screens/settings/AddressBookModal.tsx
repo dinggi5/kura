@@ -32,9 +32,11 @@ export function AddressBookModal({
   const [active, setActive] = useState<{ addr: string; mode: RowMode } | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [refocus, setRefocus] = useState<string | null>(null);
+  const [refocus, setRefocus] = useState<{ addr: string; index: number } | "add" | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const addBtnRef = useRef<HTMLButtonElement>(null);
   const actionRefs = useRef(new Map<string, HTMLButtonElement>());
+  const entriesRef = useRef<Entry[]>([]);
 
   const entries = useMemo<Entry[]>(() => {
     const trusted = new Set(trustedAddrs);
@@ -44,29 +46,41 @@ export function AddressBookModal({
       .sort((a, b) => (a.name && b.name ? a.name.localeCompare(b.name)
         : a.name ? -1 : b.name ? 1 : a.addr.localeCompare(b.addr)));
   }, [names, trustedAddrs]);
+  entriesRef.current = entries;
 
   function finish(addr: string) {
     setActive(null);
-    setRefocus(addr);
+    setRefocus({ addr, index: entriesRef.current.findIndex((e) => e.addr === addr) });
   }
 
-  async function run(addr: string, task: () => Promise<void>) {
-    if (busy) return;
+  function closeAdd() {
+    setAdding(false);
+    setRefocus("add");
+  }
+
+  // 실패하면 편집·확인 상태를 그대로 두어 입력을 잃지 않게 한다.
+  async function run(task: () => Promise<void>): Promise<boolean> {
+    if (busy) return false;
     setBusy(true);
     setError(null);
     try {
       await task();
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     } finally {
       setBusy(false);
-      finish(addr);
     }
+  }
+
+  async function act(addr: string, task: () => Promise<void>) {
+    if (await run(task)) finish(addr);
   }
 
   const dialogRef = useDialogFocus(() => {
     if (active) finish(active.addr);
-    else if (adding) setAdding(false);
+    else if (adding) closeAdd();
     else onClose();
   });
   useEffect(() => {
@@ -74,9 +88,15 @@ export function AddressBookModal({
   }, [chainName]);
   useEffect(() => {
     if (!refocus) return;
+    const target = refocus;
     const frame = requestAnimationFrame(() => {
       setRefocus(null);
-      const el = actionRefs.current.get(refocus) ?? closeBtnRef.current;
+      const list = entriesRef.current;
+      const el = target === "add"
+        ? addBtnRef.current
+        : actionRefs.current.get(target.addr) ??
+          actionRefs.current.get(list[target.index]?.addr ?? list[target.index - 1]?.addr ?? "") ??
+          closeBtnRef.current;
       if (el && !el.closest("[inert]")) el.focus();
     });
     return () => cancelAnimationFrame(frame);
@@ -147,8 +167,8 @@ export function AddressBookModal({
                 onEdit={() => setActive({ addr: e.addr, mode: "edit" })}
                 onAskRemove={() => setActive({ addr: e.addr, mode: "confirm" })}
                 onCancel={() => finish(e.addr)}
-                onSaveName={(name) => void run(e.addr, () => saveAddressName(e.addr, name))}
-                onConfirmRemove={() => void run(e.addr, () =>
+                onSaveName={(name) => void act(e.addr, () => saveAddressName(e.addr, name))}
+                onConfirmRemove={() => void act(e.addr, () =>
                   e.trusted ? onRevoke(e.addr) : saveAddressName(e.addr, ""))}
               />
             ))}
@@ -158,14 +178,17 @@ export function AddressBookModal({
         {adding ? (
           <AddForm
             busy={busy}
-            onCancel={() => setAdding(false)}
-            onSave={(addr, name) => run(addr, async () => {
-              await saveAddressName(addr, name);
-              setAdding(false);
-            })}
+            onCancel={closeAdd}
+            onSave={async (addr, name) => {
+              if (await run(() => saveAddressName(addr, name))) {
+                setAdding(false);
+                setRefocus({ addr, index: 0 });
+              }
+            }}
           />
         ) : (
           <button
+            ref={addBtnRef}
             type="button"
             onClick={() => {
               setActive(null);

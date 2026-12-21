@@ -79,6 +79,23 @@ fn read_checked() -> Result<AddressBookFile, String> {
     }
 }
 
+// 이름표는 결제 판단에 쓰지 않으므로, 손상된 파일은 옆으로 옮겨 두고 새로 시작해 저장이 막히지 않게 한다.
+fn set_aside_broken() -> Result<AddressBookFile, String> {
+    let path = book_path()?;
+    let aside = path.with_file_name(format!(
+        "address_book.broken-{}.json",
+        crate::store::now_secs()
+    ));
+    fs::rename(&path, aside).map_err(|_| {
+        ts!(
+            "주소록 파일을 읽지 못해 저장하지 않았어요.",
+            "Couldn't read the address book file, so nothing was saved."
+        )
+        .to_string()
+    })?;
+    Ok(AddressBookFile::default())
+}
+
 static BOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn book_guard() -> std::sync::MutexGuard<'static, ()> {
@@ -109,13 +126,10 @@ pub(crate) fn set_name_for_owner(
     let addr = policy::normalize_evm_address(addr)?;
     let name = clean_name(name);
     let _guard = book_guard();
-    let mut file = read_checked().map_err(|_| {
-        ts!(
-            "주소록 파일을 읽지 못해 저장하지 않았어요.",
-            "Couldn't read the address book file, so nothing was saved."
-        )
-        .to_string()
-    })?;
+    let mut file = match read_checked() {
+        Ok(file) => file,
+        Err(_) => set_aside_broken()?,
+    };
     let mut names = names_of(&file, owner);
     if name.is_empty() {
         names.remove(&addr);

@@ -26,39 +26,11 @@ export function AddressBookRow({
   onConfirmRemove: () => void;
   onCancel: () => void;
 }) {
-  const [draft, setDraft] = useState(name ?? "");
   const iconBtn = "shrink-0 p-1.5 rounded-[var(--radius-control)] text-ink-500 transition-colors disabled:opacity-45";
   const label = name ?? shortenAddress(addr);
 
   if (mode === "edit") {
-    return (
-      <li className="flex flex-col gap-2 rounded-[var(--radius-control)] px-2.5 py-2 bg-surface">
-        <span dir="ltr" className="num font-mono text-sm break-all text-ink-500 select-text">{addr}</span>
-        <form
-          className="flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            onSaveName(draft);
-          }}
-        >
-          <input
-            autoFocus
-            value={draft}
-            maxLength={24}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={t("이름", "Name")}
-            aria-label={t(`${addr} 이름`, `Name for ${addr}`)}
-            className={cn(inputBase, "h-9 text-sm")}
-          />
-          <button type="submit" disabled={busy} className="shrink-0 text-sm font-medium text-ok hover:underline disabled:opacity-45">
-            {t("저장", "Save")}
-          </button>
-          <button type="button" onClick={onCancel} className="shrink-0 text-sm text-ink-500 hover:underline">
-            {t("취소", "Cancel")}
-          </button>
-        </form>
-      </li>
-    );
+    return <EditRow addr={addr} name={name} busy={busy} onSave={onSaveName} onCancel={onCancel} />;
   }
 
   return (
@@ -126,6 +98,45 @@ export function AddressBookRow({
           </button>
         </span>
       )}
+    </li>
+  );
+}
+
+// 편집에 들어갈 때마다 새로 마운트해 지난 입력이 남지 않고 최신 이름에서 시작한다.
+function EditRow({ addr, name, busy, onSave, onCancel }: {
+  addr: string;
+  name: string | null;
+  busy: boolean;
+  onSave: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState(name ?? "");
+  return (
+    <li className="flex flex-col gap-2 rounded-[var(--radius-control)] px-2.5 py-2 bg-surface">
+      <span dir="ltr" className="num font-mono text-sm break-all text-ink-500 select-text">{addr}</span>
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(draft);
+        }}
+      >
+        <input
+          autoFocus
+          value={draft}
+          maxLength={24}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder={t("이름", "Name")}
+          aria-label={t(`${addr} 이름`, `Name for ${addr}`)}
+          className={cn(inputBase, "h-9 text-sm")}
+        />
+        <button type="submit" disabled={busy} className="shrink-0 text-sm font-medium text-ok hover:underline disabled:opacity-45">
+          {t("저장", "Save")}
+        </button>
+        <button type="button" onClick={onCancel} className="shrink-0 text-sm text-ink-500 hover:underline">
+          {t("취소", "Cancel")}
+        </button>
+      </form>
     </li>
   );
 }

@@ -45,13 +45,20 @@ fn names_are_scoped_per_owner_and_removable() {
 }
 
 #[test]
-fn broken_file_is_not_overwritten() {
+fn broken_file_is_set_aside_on_save() {
     let dir = test_dir::use_temp("address-book-broken");
     let path = dir.0.join("address_book.json");
     std::fs::write(&path, "{broken").unwrap();
     assert!(book_for_owner(&owner(OWNER_A)).names.is_empty());
-    assert!(set_name_for_owner(&owner(OWNER_A), PAYEE, "가게").is_err());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{broken");
+    let book = set_name_for_owner(&owner(OWNER_A), PAYEE, "가게").unwrap();
+    assert_eq!(book.names[PAYEE], "가게");
+    let aside: Vec<_> = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("address_book.broken-"))
+        .collect();
+    assert_eq!(aside.len(), 1);
+    assert_eq!(std::fs::read_to_string(aside[0].path()).unwrap(), "{broken");
 }
 
 #[test]
