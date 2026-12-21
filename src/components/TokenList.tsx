@@ -20,6 +20,7 @@ function fmtTokenAmount(s: string | null): string {
   const n = Number(s);
   if (!Number.isFinite(n)) return "—";
   if (n < 1e9) return fmtAmount(s, 4);
+  if (n >= 1e15) return n.toExponential(2);
   return n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 2 });
 }
 
