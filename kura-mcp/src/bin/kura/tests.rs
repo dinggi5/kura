@@ -18,12 +18,12 @@ use crate::format::{
 fn unknown_and_settlement_failure_keep_paid_guard() {
     let no_content = x402_outcome_json(&X402Outcome::PaidNoContent {
         reason: "unknown".into(),
-        notice: "정산됐을 수 있어요".into(),
+        notice: "정산됐을 수 있습니다".into(),
     });
     assert_eq!(no_content["paid"], true);
     assert_eq!(no_content["payment"], "unknown");
     assert_eq!(no_content["status"], "unknown");
-    assert_eq!(no_content["notice"], "정산됐을 수 있어요");
+    assert_eq!(no_content["notice"], "정산됐을 수 있습니다");
 
     let failed = x402_outcome_json(&X402Outcome::Paid {
         notice: String::new(),

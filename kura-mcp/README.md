@@ -20,7 +20,7 @@ RPC로 잔액을 조회하며, 결제는 GUI 앱에 "요청"만 한다. **비밀
 
 ## 기능 (MCP 도구 ↔ CLI 명령)
 
-| 기능 | MCP 도구 | CLI 명령 | 비번 |
+| 기능 | MCP 도구 | CLI 명령 | 비밀번호 |
 |------|----------|----------|------|
 | 지갑 상태·주소 | `get_wallet_status` | `kura status` | 불필요 |
 | USDC·가스 잔액 | `get_balances` | `kura balance` | 불필요 |
@@ -29,8 +29,8 @@ RPC로 잔액을 조회하며, 결제는 GUI 앱에 "요청"만 한다. **비밀
 | x402 유료 리소스 | `x402_fetch` (method·headers·body 선택) | `kura fetch <URL> [--method POST] [--data '{...}'] [--memo "사유"]` | **GUI 승인** |
 | 에이전트 신원 조회 | `lookup_agent` | (CLI 없음 — `pay`/`fetch` 의 `--agent N` 으로 대조) | 불필요 |
 
-읽기 명령은 즉시. 결제 명령(`pay`/`fetch`)은 지갑 앱이 팝업으로 사람 승인을 받아야만
-실행된다(최대 5분 대기). 단일/일일 한도·긴급잠금·화이트리스트는 GUI 가 강제한다.
+읽기 명령은 즉시. 결제 명령(`pay`/`fetch`)은 지갑 앱의 승인 창에서 사람이 승인해야만
+실행된다(최대 5분 대기). 건당·하루 한도·긴급 잠금·신뢰 주소는 GUI 가 강제한다.
 **비밀번호는 절대 MCP/CLI/인자로 받지 않는다 — GUI 입력칸에서만.**
 
 ## CLI 사용
@@ -48,7 +48,7 @@ kura balance
 kura history --limit 10
 kura balance --json                    # 스크립트용 JSON (MCP 와 동일 형태)
 
-# 결제 — 지갑 앱이 떠 있어야 하고, 팝업에서 비번 승인 필요
+# 결제 — 지갑 앱이 떠 있어야 하고, 승인 창에서 비밀번호로 승인 필요
 kura pay 0xRecipient... 1.5 --memo "데이터 API"
 kura fetch https://example.com/paid --memo "리포트 1건"
 kura fetch https://example.com/paid --agent 1   # ERC-8004 번호를 함께 넘겨 승인 창에서 대조
