@@ -1,5 +1,6 @@
 // 거래 한도 — 단일·일일 한도 검사 및 일일 사용액 장부(~/.jigap/spend.json).
 pub(crate) mod ledger;
+mod recover;
 mod storage;
 use storage::{read_ledger, spend_path};
 
@@ -15,7 +16,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 
 use crate::chain::active_chain;
-use crate::store::{current_day, write_json};
+use crate::store::current_day;
 
 /// 일일 사용액 장부(spend.json)의 읽기-검사-쓰기 직렬화 락.
 /// 동시 결제의 일일 한도 우회를 막되, 네트워크 전송은 락 밖에서 수행해 느린 RPC가 전체 결제를 막지 않게 한다.
@@ -34,7 +35,10 @@ pub(crate) async fn reserve_spend(
     let chain = active_chain();
     let day = current_day();
     let path = spend_path(chain.chain_id)?;
-    let mut file = read_ledger(&path, day)?;
+    let mut file = read_ledger(chain.chain_id, day)?;
+    if file.recovered_day == Some(day) && permit.op() == crate::finance::FinanceOp::AutoApproval {
+        return Err(recovered_message());
+    }
     let (usdc, eth) = ledger::effective_today_totals(&file, owner, day)?;
     let is_usdc = token == "USDC";
     enforce_caps_with_policy(
@@ -66,17 +70,35 @@ pub(crate) async fn reserve_spend(
     })
 }
 
-/// 예약한 장부를 디스크에 영속 기록한다.
+fn recovered_message() -> String {
+    ts!(
+        "사용액 장부가 앱 밖에서 바뀌어 거래 내역으로 오늘 사용액을 다시 셌습니다. 오늘은 자동 승인 없이 직접 승인한 결제만 진행합니다.",
+        "The spending ledger was changed outside the app, so today's spending was recounted from your activity. Only payments you approve yourself go through today."
+    )
+    .into()
+}
+
+/// 예약한 장부를 디스크에 영속 기록한다. 기준점도 함께 옮긴다.
 fn commit_reservation(path: &PathBuf, before: &str, after: &str) -> Result<(), String> {
-    match crate::store::write_atomic_durable(path, after.as_bytes()) {
-        Ok(()) => Ok(()),
-        Err(crate::store::DurableError::NotWritten(e)) => Err(e),
-        // 파일은 교체됐으나 디렉터리 fsync에 실패하면 예약 전 내용으로 롤백하고 결제를 거절한다.
-        Err(crate::store::DurableError::NotDurable(e)) => {
-            let _ = crate::store::write_atomic(path, before.as_bytes());
-            Err(e)
-        }
-    }
+    storage::write_anchored(
+        path,
+        after.as_bytes(),
+        || match crate::store::write_atomic_durable(path, after.as_bytes()) {
+            Ok(()) => Ok(()),
+            Err(crate::store::DurableError::NotWritten(e)) => Err(e),
+            // 파일은 교체됐으나 디렉터리 fsync에 실패하면 예약 전 내용으로 롤백하고 결제를 거절한다.
+            Err(crate::store::DurableError::NotDurable(e)) => {
+                let _ = storage::write_anchored(
+                    path,
+                    before.as_bytes(),
+                    || crate::store::write_atomic(path, before.as_bytes()),
+                    |e| e,
+                );
+                Err(e)
+            }
+        },
+        |e| e,
+    )
 }
 
 pub(crate) async fn refund_reservation(res: &Reservation) -> Result<bool, String> {
@@ -107,11 +129,17 @@ fn update_refund(
     apply: impl FnOnce(&mut SpendFileV2) -> Result<bool, String>,
 ) -> Result<bool, String> {
     let path = spend_path(chain_id)?;
-    let mut file = read_ledger(&path, current_day())?;
+    let mut file = read_ledger(chain_id, current_day())?;
     if !apply(&mut file)? {
         return Ok(false);
     }
-    write_json(path, &file)?;
+    let json = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    storage::write_anchored(
+        &path,
+        json.as_bytes(),
+        || crate::store::write_atomic(&path, json.as_bytes()),
+        |e| e,
+    )?;
     Ok(true)
 }
 
@@ -291,7 +319,7 @@ pub(crate) fn get_today_spend() -> Result<SpendView, String> {
     let owner = crate::wallet::identity::current_root_owner()?;
     let chain = active_chain();
     let today = current_day();
-    let file = read_ledger(&spend_path(chain.chain_id)?, today)?;
+    let file = read_ledger(chain.chain_id, today)?;
     let (usdc_raw, eth_raw) = ledger::effective_today_totals(&file, &owner, today)?;
     Ok(SpendView {
         usdc: format_units(usdc_raw, chain.usdc_decimals).unwrap_or_else(|_| "0".into()),
@@ -301,3 +329,7 @@ pub(crate) fn get_today_spend() -> Result<SpendView, String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "integrity_tests.rs"]
+mod integrity_tests;
