@@ -19,6 +19,20 @@ fn meta_rejects_lookalikes_and_bad_details() {
     assert_eq!(ok.symbol, "DEGEN");
     assert!(check_meta(TOKEN_A, "usdc", 6).is_err());
     assert!(check_meta(TOKEN_A, "Eth", 18).is_err());
+    // 보이지 않는 문자 · 모양이 같은 다른 문자 · 전각 · 기호 섞기로 꾸민 이름도 막는다.
+    for fake in [
+        "US\u{200B}DC",
+        "USD\u{0421}",
+        "\u{FF35}\u{FF33}\u{FF24}\u{FF23}",
+        "USDC.e",
+        "u-s-d-c",
+        "WETH",
+    ] {
+        assert!(check_meta(TOKEN_A, fake, 6).is_err(), "{fake}");
+    }
+    assert_eq!(check_meta(TOKEN_A, "cbBTC", 8).unwrap().symbol, "cbBTC");
+    assert_eq!(check_meta(TOKEN_A, "USDbC", 6).unwrap().symbol, "USDbC");
+    assert_eq!(check_meta(TOKEN_A, "ETHFI", 18).unwrap().symbol, "ETHFI");
     assert!(check_meta(TOKEN_A, " \n ", 18).is_err());
     assert!(check_meta(TOKEN_A, "BIG", MAX_DECIMALS + 1).is_err());
     assert_eq!(
