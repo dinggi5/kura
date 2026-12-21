@@ -41,7 +41,7 @@ pub(crate) async fn cmd_status(cli: &Cli) -> Result<(), String> {
             println!(
                 "{}",
                 tf!(
-                    "계정      {label} ({}개 중 현재)",
+                    "계정      {label} (전체 {}개 중 현재)",
                     "Account   {label} (active of {})",
                     s.accounts.len()
                 )
@@ -55,7 +55,7 @@ pub(crate) async fn cmd_status(cli: &Cli) -> Result<(), String> {
                 if s.backed_up {
                     ts!("완료", "done")
                 } else {
-                    ts!("안 됨 — 복구 문구 백업 권장", "not yet — back up your 12 words")
+                    ts!("안 됨 — 복구 문구 백업 권장", "not yet — back up your recovery phrase")
                 }
             )
         );

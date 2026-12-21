@@ -43,8 +43,8 @@ impl Loaded {
 
 fn broken_key() -> &'static str {
     ts!(
-        "이 AI 의 AI 키를 읽지 못했습니다. 아무것도 결제하지 않았습니다 — 지갑 앱의 AI 연결 화면에서 다시 연결하십시오.",
-        "Couldn't read this AI's connection key. Nothing was paid — reconnect it from the wallet app's AI connections screen."
+        "이 AI 의 키를 읽지 못했습니다. 아무것도 결제하지 않았습니다 — 지갑 앱의 AI 연결 화면에서 다시 연결하십시오.",
+        "Couldn't read this AI's key. Nothing was paid — reconnect it from the wallet app's AI connections screen."
     )
 }
 
