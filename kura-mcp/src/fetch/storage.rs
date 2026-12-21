@@ -14,6 +14,20 @@ pub fn mime_of(content_type: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// UTF-8과 다른 문자 집합을 선언했는지. 그런 본문은 바이트 그대로 훑으면 주소를 놓칠 수 있다.
+pub(super) fn foreign_charset(content_type: &str) -> bool {
+    content_type.split(';').skip(1).any(|param| {
+        let Some((key, value)) = param.split_once('=') else {
+            return false;
+        };
+        key.trim().eq_ignore_ascii_case("charset")
+            && !matches!(
+                value.trim().trim_matches('"').to_ascii_lowercase().as_str(),
+                "utf-8" | "utf8" | "us-ascii" | "ascii"
+            )
+    })
+}
+
 /// 텍스트 본문으로 반환할 MIME인지 판별한다.
 pub(super) fn is_textual(mime: &str) -> bool {
     mime.starts_with("text/")
