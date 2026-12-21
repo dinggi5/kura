@@ -202,6 +202,7 @@ fn plan(review: &Review, action: Action) -> Result<Plan, String> {
                 wallet_owner: Some(review.owner.to_string()),
                 chain_id,
                 lang: old.lang,
+                fiat: old.fiat,
                 autostart: old.autostart,
                 auto_check_update: old.auto_check_update,
                 ..Settings::default()

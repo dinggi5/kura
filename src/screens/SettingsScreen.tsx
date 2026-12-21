@@ -292,7 +292,7 @@ export function SettingsScreen({
         </motion.section>
       ) : (
         <fieldset disabled={busy} className={cn("flex flex-col border-0 p-0 m-0 min-w-0", !isWindow && "gap-3.5")}>
-          <AppSection autostart={autostart} dirty={dirty} onToggleAutostart={toggleAutostart} />
+          <AppSection autostart={autostart} dirty={dirty} fiat={current?.fiat} onToggleAutostart={toggleAutostart} />
           <NetworkSection
             s={s}
             currentChainId={current?.chain_id}

@@ -10,6 +10,7 @@ mod chain;
 mod confirm;
 mod connect;
 mod deposits;
+mod fiat;
 mod finance;
 mod history;
 mod i18n;
@@ -232,6 +233,8 @@ pub fn run() {
             settings::set_auto_check_update,
             settings::set_lang,
             settings::get_lang,
+            settings::set_fiat,
+            fiat::fiat_rate,
             update::check_update,
             update::install_update,
             connect::get_connect_status,

@@ -294,6 +294,7 @@ export function WalletScreen({
             onCopy={() => { if (receivingAddress) copy(receivingAddress); }}
             onVerify={sending ? undefined : () => setMode("receive")}
             balances={state.balances}
+            chainId={state.settings?.chain_id}
             balanceError={state.balanceError}
             refreshing={state.refreshing}
             onRefresh={state.refreshBalances}

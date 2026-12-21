@@ -158,6 +158,10 @@ pub(crate) struct Settings {
     /// 화면 언어 코드. `None` 이면 시스템 언어를 따른다(`set_lang` 이 별도 저장).
     #[serde(default)]
     pub(crate) lang: Option<String>,
+
+    /// 홈 잔액 옆 보조 통화 코드(USD·KRW 등). `None` 이면 꺼짐(기본, 시세 요청 없음).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fiat: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -195,6 +199,7 @@ impl Default for Settings {
             autostart: None,
             auto_check_update: false,
             lang: None,
+            fiat: None,
         }
     }
 }

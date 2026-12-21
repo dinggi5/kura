@@ -40,3 +40,16 @@ pub(crate) fn set_lang(app: tauri::AppHandle, lang: String) -> Result<(), String
 pub(crate) fn get_lang() -> String {
     crate::i18n::code(crate::i18n::lang()).to_string()
 }
+
+/// 보조 통화를 바꾸고 즉시 저장한다. `None`·모르는 코드는 끄기로 저장한다.
+#[tauri::command]
+pub(crate) fn set_fiat(code: Option<String>) -> Result<(), String> {
+    let _seal = crate::seal::gate::managed_guard()?;
+    let _guard = super::settings_guard();
+    let mut s = read_settings_for_update().ok_or(ts!(
+        "설정 파일을 읽지 못해서 저장하지 않았어요",
+        "Couldn't read the settings file, so nothing was saved."
+    ))?;
+    s.fiat = crate::fiat::normalize(code.as_deref()).map(str::to_string);
+    save_settings(&s)
+}

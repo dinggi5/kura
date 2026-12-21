@@ -402,12 +402,13 @@ fn corrupt_settings_are_never_overwritten() {
     .is_none());
 }
 
-// 폼 저장 시 앱 관리 필드(`autostart`, `auto_check_update`)가 기본값으로 덮이지 않는다.
+// 폼 저장 시 앱 관리 필드(`autostart`, `auto_check_update`, `fiat`)가 기본값으로 덮이지 않는다.
 #[test]
 fn form_save_does_not_wipe_app_managed_fields() {
     let on_disk = Settings {
         autostart: Some(true),
         auto_check_update: false,
+        fiat: Some("KRW".into()),
         ..Default::default()
     };
     let mut from_form = Settings {
@@ -420,6 +421,7 @@ fn form_save_does_not_wipe_app_managed_fields() {
 
     assert_eq!(from_form.autostart, Some(true));
     assert!(!from_form.auto_check_update);
+    assert_eq!(from_form.fiat.as_deref(), Some("KRW"));
     assert_eq!(from_form.single_usdc, "9");
 }
 
