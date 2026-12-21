@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAddressBook } from "@/lib/addressBook";
 import { useChain } from "@/lib/chain";
 import { cn } from "@/lib/cn";
 import { fmtExact, formatBaseUnits, isAddressLike, parseBaseUnits } from "@/lib/format";
@@ -26,6 +27,8 @@ export function SendForm({
   onNext: () => void;
 }) {
   const chain = useChain();
+  const book = useAddressBook();
+  const toName = book.nameOf(to);
   const [toTouched, setToTouched] = useState(false);
   const [amountTouched, setAmountTouched] = useState(false);
 
@@ -108,8 +111,13 @@ export function SendForm({
           onBlur={() => setToTouched(true)}
           placeholder={t("0x…", "0x…")}
           spellCheck={false}
+          list="send-address-book"
           className={cn(inputBase, "mt-1.5 font-mono text-md")}
         />
+        <datalist id="send-address-book">
+          {Object.entries(book.names).map(([addr, name]) => <option key={addr} value={addr} label={name} />)}
+        </datalist>
+        {toOk && toName && <p className="mt-1.5 text-sm text-ink-700"><bdi>{toName}</bdi></p>}
         {toTouched && to.length > 0 && !toOk && (
           <FieldHint>
             {t("0x로 시작하는 유효한 주소를 입력하세요.", "Enter a valid address starting with 0x.")}

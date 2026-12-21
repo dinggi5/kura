@@ -1,0 +1,233 @@
+// 주소록 — 받는 주소의 이름표와 체인별 신뢰 주소를 한 목록으로 보여 준다.
+// 이름은 표시용이고, 자율 결제 허용 여부는 봉인된 신뢰 주소만 따른다.
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
+import { BookUser, Plus, X } from "lucide-react";
+import { cn } from "@/lib/cn";
+import { isAddressLike } from "@/lib/format";
+import { saveAddressName, useAddressBook } from "@/lib/addressBook";
+import { modalCard, modalOverlay, inputBase, useDialogFocus, FieldHint } from "@/components/ui";
+import { t } from "@/lib/i18n";
+import { AddressBookRow, type RowMode } from "./AddressBookRow";
+
+type Entry = { addr: string; name: string | null; trusted: boolean };
+
+export function AddressBookModal({
+  chainName,
+  trustedAddrs,
+  error,
+  setError,
+  onRevoke,
+  onClose,
+}: {
+  chainName: string;
+  trustedAddrs: string[];
+  error: string | null;
+  setError: (error: string | null) => void;
+  onRevoke: (addr: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const { names } = useAddressBook();
+  const [active, setActive] = useState<{ addr: string; mode: RowMode } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [refocus, setRefocus] = useState<string | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const actionRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  const entries = useMemo<Entry[]>(() => {
+    const trusted = new Set(trustedAddrs);
+    const all = new Set([...trustedAddrs, ...Object.keys(names)]);
+    return [...all]
+      .map((addr) => ({ addr, name: names[addr] ?? null, trusted: trusted.has(addr) }))
+      .sort((a, b) => (a.name && b.name ? a.name.localeCompare(b.name)
+        : a.name ? -1 : b.name ? 1 : a.addr.localeCompare(b.addr)));
+  }, [names, trustedAddrs]);
+
+  function finish(addr: string) {
+    setActive(null);
+    setRefocus(addr);
+  }
+
+  async function run(addr: string, task: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await task();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+      finish(addr);
+    }
+  }
+
+  const dialogRef = useDialogFocus(() => {
+    if (active) finish(active.addr);
+    else if (adding) setAdding(false);
+    else onClose();
+  });
+  useEffect(() => {
+    setActive(null);
+  }, [chainName]);
+  useEffect(() => {
+    if (!refocus) return;
+    const frame = requestAnimationFrame(() => {
+      setRefocus(null);
+      const el = actionRefs.current.get(refocus) ?? closeBtnRef.current;
+      if (el && !el.closest("[inert]")) el.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [refocus, entries]);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      onClick={onClose}
+      className={modalOverlay}
+    >
+      <motion.section
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t(`주소록 · ${chainName}`, `Address book · ${chainName}`)}
+        initial={{ scale: 0.96, opacity: 0, y: 10 }}
+        animate={{ scale: 1, opacity: 1, y: 0 }}
+        exit={{ scale: 0.97, opacity: 0 }}
+        transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
+        onClick={(e) => e.stopPropagation()}
+        className={cn(modalCard, "px-7 py-6 outline-none")}
+      >
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-sm font-medium text-ink-900">
+            <BookUser size={14} />
+            {t(`주소록 · ${chainName}`, `Address book · ${chainName}`)}
+          </span>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            onClick={onClose}
+            aria-label={t("닫기", "Close")}
+            className="p-1.5 rounded-full text-ink-500 hover:text-ink-900 hover:bg-surface transition-colors"
+          >
+            <X size={14} />
+          </button>
+        </div>
+        <p className="mt-3 text-sm leading-relaxed text-ink-500">
+          {t(
+            "이름은 이 기기에서 알아보기 위한 표시예요. 방패 표시는 비밀번호로 승인한 신뢰 주소이고, 철회하면 다음 결제 때 다시 비밀번호를 받아요.",
+            "Names are just labels on this device. The shield marks addresses you approved with your password. Remove trust and the next payment asks again.",
+          )}
+        </p>
+        {error && <p role="alert" className="mt-2.5 text-sm leading-snug text-danger">{error}</p>}
+
+        {entries.length === 0 ? (
+          <p className="mt-5 mb-1 text-sm text-ink-500">
+            {t("아직 주소가 없어요.", "No addresses yet.")}
+          </p>
+        ) : (
+          <ul className="mt-4 max-h-72 overflow-y-auto flex flex-col gap-1 -mx-2">
+            {entries.map((e) => (
+              <AddressBookRow
+                key={e.addr}
+                {...e}
+                chainName={chainName}
+                mode={active?.addr === e.addr ? active.mode : "view"}
+                busy={busy}
+                actionRef={(el) => {
+                  if (el) actionRefs.current.set(e.addr, el);
+                  else actionRefs.current.delete(e.addr);
+                }}
+                onEdit={() => setActive({ addr: e.addr, mode: "edit" })}
+                onAskRemove={() => setActive({ addr: e.addr, mode: "confirm" })}
+                onCancel={() => finish(e.addr)}
+                onSaveName={(name) => void run(e.addr, () => saveAddressName(e.addr, name))}
+                onConfirmRemove={() => void run(e.addr, () =>
+                  e.trusted ? onRevoke(e.addr) : saveAddressName(e.addr, ""))}
+              />
+            ))}
+          </ul>
+        )}
+
+        {adding ? (
+          <AddForm
+            busy={busy}
+            onCancel={() => setAdding(false)}
+            onSave={(addr, name) => run(addr, async () => {
+              await saveAddressName(addr, name);
+              setAdding(false);
+            })}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setActive(null);
+              setAdding(true);
+            }}
+            className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-ok hover:underline"
+          >
+            <Plus size={14} />{t("주소 추가", "Add address")}
+          </button>
+        )}
+      </motion.section>
+    </motion.div>
+  );
+}
+
+function AddForm({ busy, onSave, onCancel }: {
+  busy: boolean;
+  onSave: (addr: string, name: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [addr, setAddr] = useState("");
+  const [name, setName] = useState("");
+  const [touched, setTouched] = useState(false);
+  const addrOk = isAddressLike(addr);
+  const ok = addrOk && name.trim().length > 0;
+  return (
+    <form
+      className="mt-4 space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ok && !busy) void onSave(addr.trim().toLowerCase(), name);
+      }}
+    >
+      <input
+        autoFocus
+        value={addr}
+        onChange={(e) => setAddr(e.target.value)}
+        onBlur={() => setTouched(true)}
+        placeholder="0x…"
+        spellCheck={false}
+        aria-label={t("주소", "Address")}
+        className={cn(inputBase, "h-9 font-mono text-sm")}
+      />
+      {touched && addr.length > 0 && !addrOk && (
+        <FieldHint>{t("0x로 시작하는 유효한 주소를 입력하세요.", "Enter a valid address starting with 0x.")}</FieldHint>
+      )}
+      <input
+        value={name}
+        maxLength={24}
+        onChange={(e) => setName(e.target.value)}
+        placeholder={t("이름", "Name")}
+        aria-label={t("이름", "Name")}
+        className={cn(inputBase, "h-9 text-sm")}
+      />
+      <div className="flex justify-end gap-3 pt-1">
+        <button type="button" onClick={onCancel} className="text-sm text-ink-500 hover:underline">
+          {t("취소", "Cancel")}
+        </button>
+        <button type="submit" disabled={!ok || busy} className="text-sm font-medium text-ok hover:underline disabled:text-ink-300">
+          {t("저장", "Save")}
+        </button>
+      </div>
+    </form>
+  );
+}

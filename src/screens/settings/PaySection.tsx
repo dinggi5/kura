@@ -1,6 +1,7 @@
-// 설정 «결제» 묶음 — 결제 한도 · 자율 결제 금액 · 신뢰 주소.
+// 설정 «결제» 묶음 — 결제 한도 · 자율 결제 금액 · 주소록(신뢰 주소 포함).
 
 import { CreditCard } from "lucide-react";
+import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
 import type { ChainConfig } from "@/lib/chain";
 import type { Settings, SpendView, TrustedAddrs } from "@/lib/types";
@@ -16,7 +17,7 @@ export function PaySection({
   trusted,
   onField,
   onToggle,
-  onOpenTrusted,
+  onOpenAddressBook,
 }: {
   s: Settings;
   chain: ChainConfig;
@@ -24,10 +25,12 @@ export function PaySection({
   trusted: TrustedAddrs | null;
   onField: (key: keyof Settings, value: string) => void;
   onToggle: (key: BoolSettingKey) => void;
-  onOpenTrusted: () => void;
+  onOpenAddressBook: () => void;
 }) {
-  // 신뢰 주소는 자율 결제에만 의미가 있어 금액이 0(꺼짐)이면 흐리게 둔다. 미리 맞춰 둘 수는 있다.
+  // 신뢰 주소 제한은 자율 결제에만 의미가 있어 금액이 0(꺼짐)이면 흐리게 둔다. 미리 맞춰 둘 수는 있다.
   const autopayOff = !(Number(s.auto_approve_usdc) > 0);
+  const { names } = useAddressBook();
+  const bookSize = trusted === null ? 0 : new Set([...trusted.addrs, ...Object.keys(names)]).size;
   return (
     <Section
       icon={<CreditCard size={15} className="text-ok" />}
@@ -88,27 +91,30 @@ export function PaySection({
             checked={s.auto_trusted_only}
             onToggle={() => onToggle("auto_trusted_only")}
           />
-          <Row
-            title={t("신뢰 주소", "Trusted addresses")}
-            desc={
-              trusted === null
-                ? t("불러오는 중…", "Loading…")
-                : trusted.addrs.length === 0
-                  ? t("아직 없습니다. 비밀번호로 승인하면 추가됩니다.", "None yet. Approving with your password adds one.")
-                  : t(`${trusted.addrs.length}곳`, `${trusted.addrs.length}`)
-            }
-          >
-            <button
-              type="button"
-              onClick={onOpenTrusted}
-              disabled={!trusted || trusted.addrs.length === 0}
-              className="shrink-0 text-sm font-medium text-ok disabled:text-ink-300 hover:underline transition-colors"
-            >
-              {t("주소 보기", "View")}
-            </button>
-          </Row>
         </RowGroup>
       </div>
+
+      <RowGroup>
+        <Row
+          title={t("주소록", "Address book")}
+          desc={
+            trusted === null
+              ? t("불러오는 중…", "Loading…")
+              : bookSize === 0
+                ? t("아직 없습니다. 비밀번호로 승인한 주소는 신뢰 주소로 추가됩니다.", "None yet. Addresses you approve with your password are added as trusted.")
+                : t(`${bookSize}곳 · 신뢰 ${trusted.addrs.length}곳`, `${bookSize} · ${trusted.addrs.length} trusted`)
+          }
+        >
+          <button
+            type="button"
+            onClick={onOpenAddressBook}
+            disabled={!trusted}
+            className="shrink-0 text-sm font-medium text-ok disabled:text-ink-300 hover:underline transition-colors"
+          >
+            {t("열기", "Open")}
+          </button>
+        </Row>
+      </RowGroup>
     </Section>
   );
 }

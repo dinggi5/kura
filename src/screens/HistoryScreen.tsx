@@ -15,6 +15,7 @@ import {
   Loader2,
   Undo2,
 } from "lucide-react";
+import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
 import { useChain } from "@/lib/chain";
 import { fmtAmount, fmtExact, fmtRelTime, shortenAddress } from "@/lib/format";
@@ -291,18 +292,19 @@ function HistoryTable({ entries }: { entries: HistoryEntry[] }) {
 
 function HistoryTableRow({ entry }: { entry: HistoryEntry }) {
   const { received, showReason } = rowFacts(entry);
+  const name = useAddressBook().nameOf(entry.to);
   return (
     <tr className="align-top hover:bg-surface transition-colors">
       <td className="py-3.5 pl-3 rounded-l-[var(--radius-control)] text-sm text-ink-500 num whitespace-nowrap">
         {fmtWhen(entry.ts)}
       </td>
       <td className="py-3.5 pr-4 min-w-0">
-        <p className="flex items-center gap-1.5 text-sm text-ink-700 font-mono truncate">
+        <p className={cn("flex items-center gap-1.5 text-sm text-ink-700 truncate", !name && "font-mono")}>
           <span className="shrink-0 text-ink-300">
             {received ? <ArrowDownLeft size={13} /> : <ArrowUpRight size={13} />}
           </span>
-          <span className="truncate select-text">
-            {entry.to || t("컨트랙트에서", "From a contract")}
+          <span className="truncate select-text" title={entry.to || undefined}>
+            {name ? <bdi>{name}</bdi> : entry.to || t("컨트랙트에서", "From a contract")}
           </span>
         </p>
         {showReason && <p className="mt-0.5 pl-[19px] text-sm text-ink-500 truncate">{entry.detail}</p>}
@@ -324,6 +326,7 @@ function HistoryTableRow({ entry }: { entry: HistoryEntry }) {
 
 function HistoryRow({ entry }: { entry: HistoryEntry }) {
   const { meta, received, showReason } = rowFacts(entry);
+  const name = useAddressBook().nameOf(entry.to);
 
   return (
     <li className="flex items-center gap-3 px-2 py-3 rounded-[var(--radius-control)] hover:bg-surface-hover win:hover:bg-surface transition-colors">
@@ -338,13 +341,14 @@ function HistoryRow({ entry }: { entry: HistoryEntry }) {
           </span>
           <span className="text-sm text-ink-500">{entry.token}</span>
         </div>
-        <p className="mt-0.5 flex items-center gap-1 text-sm text-ink-500 font-mono truncate">
+        <p className={cn("mt-0.5 flex items-center gap-1 text-sm text-ink-500 truncate", !name && "font-mono")}
+          title={entry.to || undefined}>
           {received ? (
             <ArrowDownLeft size={11} className="shrink-0 text-ink-300" />
           ) : (
             <ArrowUpRight size={11} className="shrink-0 text-ink-300" />
           )}
-          {entry.to ? shortenAddress(entry.to) : t("컨트랙트에서", "From a contract")}
+          {name ? <bdi className="truncate">{name}</bdi> : entry.to ? shortenAddress(entry.to) : t("컨트랙트에서", "From a contract")}
         </p>
         {showReason && <p className="mt-0.5 text-sm text-ink-500 truncate">{entry.detail}</p>}
         <EntryMeta entry={entry} />

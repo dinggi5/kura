@@ -1,5 +1,6 @@
 import type { RequestAgentView } from "@/lib/agentTypes";
 import { agentName } from "@/lib/agents";
+import { useAddressBook } from "@/lib/addressBook";
 import { useChain, isLegacyArcChain } from "@/lib/chain";
 import { accountName, fmtExact } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -15,6 +16,7 @@ export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, who
   showTrust: boolean;
 }) {
   const chain = useChain();
+  const toName = useAddressBook().nameOf(request.to);
   const from = accounts.find((a) => request.from
     ? a.address.toLowerCase() === request.from.toLowerCase()
     : a.index === (request.account ?? 0));
@@ -48,7 +50,10 @@ export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, who
         <dt className="text-ink-500">{t("결제 사유", "Reason")}</dt>
         <dd><bdi>{request.memo || t("사유 없음", "No reason given")}</bdi></dd>
         <dt className="text-ink-500">{t("받는 주소", "Recipient")}</dt>
-        <dd className="font-mono break-all select-text" dir="ltr">{request.to}</dd>
+        <dd>
+          {toName && <p className="text-ink-900"><bdi>{toName}</bdi></p>}
+          <p className="font-mono break-all select-text" dir="ltr">{request.to}</p>
+        </dd>
       </dl>
       {trusted.data != null && showTrust && (
         <p className="text-ink-700">{trusted.data

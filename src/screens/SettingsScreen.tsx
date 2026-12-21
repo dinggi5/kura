@@ -27,7 +27,7 @@ import {
   rpcPresets,
   type BoolSettingKey,
 } from "@/screens/settings/settingsForm";
-import { TrustedAddrsModal } from "@/screens/settings/TrustedAddrsModal";
+import { AddressBookModal } from "@/screens/settings/AddressBookModal";
 import { useTrustedAddrs } from "@/screens/settings/useTrustedAddrs";
 import { RailItem, RailPage } from "@/components/RailPage";
 
@@ -307,7 +307,7 @@ export function SettingsScreen({
             trusted={trusted}
             onField={field}
             onToggle={toggle}
-            onOpenTrusted={() => {
+            onOpenAddressBook={() => {
               setTrustedError(null);
               setShowTrusted(true);
             }}
@@ -367,10 +367,11 @@ export function SettingsScreen({
 
       <AnimatePresence>
         {showTrusted && trusted && (
-          <TrustedAddrsModal
+          <AddressBookModal
             chainName={chainFromId(trusted.chain_id).name}
-            addrs={trusted.addrs}
+            trustedAddrs={trusted.addrs}
             error={trustedError}
+            setError={setTrustedError}
             onRevoke={revokeTrusted}
             onClose={() => {
               setTrustedError(null);
