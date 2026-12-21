@@ -267,7 +267,19 @@ pub(crate) fn assess_with_policy_epoch(
     let to = policy::normalize_evm_address(&req.to).unwrap_or_default();
     let origin = target.as_ref().map(|(o, _)| o.as_str());
     if let Some(origin) = origin {
-        match history.known_pay_tos(origin) {
+        // 표시용 내역과 따로 지키는 고정 목록을 합친다. 목록이 어긋나면 내역만으로 판단하고 확인 불가를 알린다.
+        let known = history.known_pay_tos(origin).map(|mut known| {
+            match crate::history::pins::known(scope.chain_id, &scope.root_owner, origin) {
+                Ok(pinned) => {
+                    for (addr, id) in pinned {
+                        known.entry(addr).or_insert(id);
+                    }
+                }
+                Err(()) => unverified(&mut risks, History),
+            }
+            known
+        });
+        match known {
             Ok(known) if !known.is_empty() && !known.contains_key(&to) => {
                 evidence.extend(known.iter().map(|(addr, id)| format!("pay:{addr}:{id}")));
                 risks.push(Risk::PayToChanged {

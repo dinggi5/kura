@@ -60,7 +60,7 @@ pub(crate) fn log_signed_tagged(
         }
     }
     let tag = tag.filter(|t| !t.agent.is_empty());
-    log_entry_with(
+    let id = log_entry_with(
         from,
         token,
         to,
@@ -69,5 +69,13 @@ pub(crate) fn log_signed_tagged(
         Some(reservation),
         target,
         tag,
-    )
+    )?;
+    // 고정 목록을 쓰지 못해도 내역이 같은 근거를 갖고 있어 서명은 막지 않는다.
+    if let Some((origin, _)) = target {
+        if super::pins::remember(reservation.chain_id, &reservation.owner, origin, to, &id).is_err()
+        {
+            eprintln!("[pins] 수취 주소를 고정하지 못했습니다");
+        }
+    }
+    Ok(id)
 }
