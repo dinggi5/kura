@@ -1,4 +1,4 @@
-// 잔액 카드 — 메인 화면의 첫 면. 홈 잔액(text-hero) + 보조 통화 + 가스 한 줄 + 주소 복사.
+// 잔액 카드 — 메인 화면의 첫 면. 홈 잔액(text-hero) + 보조 통화 + 가스 한 줄 + 더한 토큰 + 주소 복사.
 
 import { motion } from "framer-motion";
 import { Check, Copy, Fuel, RefreshCw } from "lucide-react";
@@ -7,6 +7,7 @@ import { fmtFiat, useFiatRate } from "@/lib/fiat";
 import { fmtAmount, shortenAddress } from "@/lib/format";
 import type { Balances } from "@/lib/types";
 import { cardBase, enter } from "@/components/ui";
+import { TokenList } from "@/components/TokenList";
 import { t } from "@/lib/i18n";
 
 export function BalanceCard({
@@ -77,6 +78,10 @@ export function BalanceCard({
           </>
         )}
       </p>
+
+      {address && balances && !balanceError && (
+        <TokenList tokens={balances.tokens} disabled={refreshing} onChanged={onRefresh} />
+      )}
 
       {address ? <div className="mt-8">
         <button

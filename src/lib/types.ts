@@ -16,7 +16,9 @@ export type WalletStatus = {
   migration_pending?: boolean;
 };
 
-export type Balances = { eth: string; usdc: string };
+/** 홈에 더한 ERC-20 토큰 잔액. 이 토큰만 읽지 못했으면 balance 가 null 이다. */
+export type TokenBalance = { address: string; symbol: string; balance: string | null };
+export type Balances = { eth: string; usdc: string; tokens: TokenBalance[] };
 
 export type ChainLimits = {
   single_usdc: string;
