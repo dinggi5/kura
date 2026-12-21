@@ -39,7 +39,6 @@ mod keychain {
         set_generic_password(SERVICE, account, bytes).map_err(|_| failed())
     }
 
-    #[allow(dead_code)]
     pub(crate) fn delete(account: &str) -> Result<(), String> {
         match delete_generic_password(SERVICE, account) {
             Err(e) if e.code() != NOT_FOUND => Err(failed()),
@@ -119,7 +118,6 @@ mod fake {
         Ok(())
     }
 
-    #[allow(dead_code)]
     pub(crate) fn delete(account: &str) -> Result<(), String> {
         check_fail()?;
         items().remove(&key(account));
