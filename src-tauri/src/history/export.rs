@@ -1,10 +1,10 @@
 // 거래 내역 내보내기 — 활성 계정·현재 네트워크의 내역을 CSV 또는 인쇄용 정산서로 저장한다.
 // 형식 규칙은 kura-shared(`export`·`statement`)가 정본이고, 여기서는 읽기·저장·열기만 맡는다.
 
-use super::{history_path_for, redact_details};
+use super::{history_path_for, read_history_checked, redact_details, HistoryRead};
 use crate::i18n::{lang, tf, ts, Lang};
 use crate::policy::export::{
-    export_csv, export_projects, export_rows, local_datetime, ExportFilter,
+    export_csv, export_pending, export_projects, export_rows, local_datetime, ExportFilter,
 };
 use crate::policy::statement::{statement_html, StatementMeta};
 use crate::policy::HistoryEntry;
@@ -26,7 +26,18 @@ fn full_history() -> Result<(crate::wallet::Account, Vec<HistoryEntry>), String>
         .into());
     }
     let path = history_path_for(acc.index)?;
-    let sent = crate::policy::read_sent_history(&path, usize::MAX, &owner);
+    // 본 파일이 손상됐으면 보낸 돈이 빠진 정산서가 정상처럼 나오지 않게 멈춘다.
+    if matches!(read_history_checked(&path), HistoryRead::Unreadable) {
+        return Err(ts!(
+            "거래 내역 파일을 읽지 못해 내보내지 않았습니다",
+            "Couldn't read the history file, so nothing was exported"
+        )
+        .into());
+    }
+    let mut sent = crate::policy::read_sent_history(&path, usize::MAX, &owner);
+    // 보관 이동 중 멈추면 같은 항목이 본 파일과 보관 파일에 함께 남는다. 본 파일 쪽을 남긴다.
+    let mut seen = std::collections::HashSet::new();
+    sent.retain(|e| e.id.is_empty() || seen.insert(e.id.clone()));
     let list =
         crate::policy::merge_received(redact_details(sent), &crate::deposits::read_deposits());
     Ok((acc, list))
@@ -131,6 +142,8 @@ pub(crate) fn get_export_projects() -> Result<Vec<String>, String> {
 pub(crate) struct ExportResult {
     pub(crate) path: String,
     pub(crate) rows: usize,
+    /// 돈이 나갔는지 아직 몰라 빠진 항목 수.
+    pub(crate) pending: usize,
 }
 
 /// `kind` 는 `csv` 또는 `statement`. 기간은 `[from, to)` 유닉스 초, 0 은 끝 없음이다.
@@ -153,9 +166,19 @@ pub(crate) fn export_history(
             project: &project,
         },
     );
+    let pending = export_pending(
+        &list,
+        &ExportFilter {
+            from,
+            to,
+            project: &project,
+        },
+    );
     let names = address_names();
     let now = now_secs();
-    let stamp = local_datetime(now, local_offset(now)).replace([' ', ':'], "");
+    let stamp = local_datetime(now, local_offset(now))
+        .replace(' ', "-")
+        .replace(':', "");
     let chain = crate::chain::active_chain();
     let path = match kind.as_str() {
         "csv" => {
@@ -181,6 +204,7 @@ pub(crate) fn export_history(
                 period: &period,
                 project: &project,
                 generated_ts: now,
+                pending,
             };
             let body = statement_html(&rows, &meta, name_lookup(&names), local_offset);
             save_new(&format!("kura-statement-{stamp}"), "html", body.as_bytes())?
@@ -198,5 +222,6 @@ pub(crate) fn export_history(
     Ok(ExportResult {
         path: path.display().to_string(),
         rows: rows.len(),
+        pending,
     })
 }

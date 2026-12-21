@@ -241,6 +241,7 @@ export function SubPageShell({
               <span className="text-ok">{icon}</span>
               {title}
             </h1>
+            <span className="flex items-center gap-4">
             {action}
             {onClose && closeLabel && (
               <button
@@ -252,6 +253,7 @@ export function SubPageShell({
                 {closeLabel}
               </button>
             )}
+            </span>
           </header>
           {children}
         </div>

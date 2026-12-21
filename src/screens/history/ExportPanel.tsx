@@ -29,7 +29,7 @@ export function ExportPanel() {
   const [project, setProject] = useState("");
   const [projects, setProjects] = useState<string[]>([]);
   const [busy, setBusy] = useState<Kind | null>(null);
-  const [done, setDone] = useState<{ kind: Kind; path: string; rows: number } | null>(null);
+  const [done, setDone] = useState<{ kind: Kind; path: string; rows: number; pending: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -41,7 +41,7 @@ export function ExportPanel() {
     setError(null);
     setDone(null);
     try {
-      const r = await invoke<{ path: string; rows: number }>("export_history", {
+      const r = await invoke<{ path: string; rows: number; pending: number }>("export_history", {
         kind,
         ...periodRange(period),
         project: project || null,
@@ -55,11 +55,14 @@ export function ExportPanel() {
   }
 
   return (
-    <motion.section {...enter} className={cn(cardBase, "px-5 py-5", isWindow && "mb-6")}>
+    <motion.section {...enter} className={cn(isWindow ? cn(cardBase, "px-5 py-5 mb-6") : "px-1 py-1")}>
       <div className="flex flex-wrap items-center gap-3">
         <Segmented
           value={period}
-          onPick={(v) => setPeriod(v as Period)}
+          onPick={(v) => {
+            setPeriod(v as Period);
+            setDone(null);
+          }}
           options={[
             { value: "month", label: t("이번 달", "This month") },
             { value: "last", label: t("지난달", "Last month") },
@@ -71,9 +74,15 @@ export function ExportPanel() {
           <span className="relative inline-flex items-center">
             <select
               value={project}
-              onChange={(e) => setProject(e.target.value)}
+              onChange={(e) => {
+                setProject(e.target.value);
+                setDone(null);
+              }}
               aria-label={t("프로젝트", "Project")}
-              className="appearance-none h-9 max-w-[14rem] truncate rounded-[var(--radius-pill)] bg-bg pl-4 pr-9 text-sm text-ink-900 outline-none cursor-pointer hover:bg-surface-hover focus:ring-2 focus:ring-ok/40 transition-colors"
+              className={cn(
+                "appearance-none h-9 max-w-[14rem] truncate rounded-[var(--radius-pill)] pl-4 pr-9 text-sm text-ink-900 outline-none cursor-pointer hover:bg-surface-hover focus:ring-2 focus:ring-ok/40 transition-colors",
+                isWindow ? "bg-bg" : "bg-surface",
+              )}
             >
               <option value="">{t("모든 프로젝트", "All projects")}</option>
               {projects.map((p) => (
@@ -88,25 +97,30 @@ export function ExportPanel() {
       </div>
 
       <div className="mt-4 flex gap-2">
-        <button type="button" disabled={busy != null} onClick={() => run("csv")} className={cn(secondaryBtn, "flex-1 bg-bg")}>
+        <button type="button" disabled={busy != null} onClick={() => run("csv")} className={cn(secondaryBtn, "flex-1", isWindow && "bg-bg")}>
           {busy === "csv" ? <Loader2 size={15} className="animate-spin" /> : <FileSpreadsheet size={15} />}
           {t("CSV 저장", "Save CSV")}
         </button>
-        <button type="button" disabled={busy != null} onClick={() => run("statement")} className={cn(secondaryBtn, "flex-1 bg-bg")}>
+        <button type="button" disabled={busy != null} onClick={() => run("statement")} className={cn(secondaryBtn, "flex-1", isWindow && "bg-bg")}>
           {busy === "statement" ? <Loader2 size={15} className="animate-spin" /> : <FileText size={15} />}
           {t("정산서 열기", "Open statement")}
         </button>
       </div>
 
       {done ? (
-        <p className="mt-3 text-sm text-ink-500">
+        <p role="status" className="mt-3 text-sm text-ink-500">
           {done.kind === "csv"
             ? t(`${done.rows}건을 저장했습니다.`, `Saved ${done.rows} rows.`)
-            : t(`${done.rows}건으로 정산서를 열었습니다. ⌘P 로 PDF 저장할 수 있습니다.`, `Opened a statement with ${done.rows} rows. Press ⌘P to save as PDF.`)}
+            : t(`${done.rows}건으로 정산서를 열었습니다. ⌘P 를 눌러 PDF 로 저장할 수 있습니다.`, `Opened a statement with ${done.rows} rows. Press ⌘P to save as PDF.`)}
+          {done.pending > 0 &&
+            t(
+              ` 확인 필요 ${done.pending}건은 빠졌습니다. 내역에서 확인하십시오.`,
+              ` ${done.pending} unconfirmed item(s) were left out. Check them in History.`,
+            )}
           <span className="block mt-0.5 font-mono break-all select-text">{done.path}</span>
         </p>
       ) : error ? (
-        <p className="mt-3 text-sm text-danger break-all">{error}</p>
+        <p role="alert" className="mt-3 text-sm text-danger break-all">{error}</p>
       ) : (
         <p className="mt-3 text-sm text-ink-500">
           {t(

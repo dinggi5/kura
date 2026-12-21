@@ -49,7 +49,10 @@ fn rows_keep_only_moved_money() {
     );
     assert!(!rows[0].incoming && rows[1].incoming);
     assert_eq!(rows[2].tx, TX);
-    assert!(rows[2].unconfirmed, "판매자 보고만 있는 정산은 표시한다");
+    assert_eq!(rows[2].check, Check::Reported);
+    assert_eq!(rows[0].check, Check::Submitted);
+    assert_eq!(rows[1].check, Check::Confirmed);
+    assert_eq!(export_pending(&list, &ExportFilter::default()), 3);
     assert_eq!(rows[2].seller, "https://api.example");
 }
 
@@ -128,7 +131,7 @@ fn csv_has_header_and_safe_names() {
     assert!(csv.starts_with('\u{feff}'));
     let lines: Vec<&str> = csv.trim_start_matches('\u{feff}').split("\r\n").collect();
     assert_eq!(lines[0], CSV_HEADER.join(","));
-    assert!(lines[1].starts_with("1970-01-01 09:00:00,in,0x2222"));
+    assert!(lines[1].starts_with("1970-01-01T09:00:00+09:00,in,0x2222"));
     assert!(lines[1].contains(",'=cmd|' /C calc'!A0,"));
     assert!(lines[1].ends_with(",confirmed,0"));
 }
@@ -186,6 +189,7 @@ fn statement_escapes_and_blocks_requests() {
         period: "2026-12",
         project: "",
         generated_ts: 0,
+        pending: 2,
     };
     let html = statement_html(&rows, &meta, no_name, |_| 0);
     assert!(!html.contains("<img"));
@@ -197,4 +201,5 @@ fn statement_escapes_and_blocks_requests() {
     assert!(html.contains("판매자 보고"));
     assert!(html.contains("+3"));
     assert!(html.contains("−0.25"));
+    assert!(html.contains("확인 필요 2건"));
 }

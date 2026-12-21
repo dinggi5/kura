@@ -21,8 +21,27 @@ pub struct ExportRow {
     pub receipt_sha256: String,
     /// x402 판매자 origin.
     pub seller: String,
-    /// 판매자 보고만 있고 체인에서 아직 확인하지 않은 정산.
-    pub unconfirmed: bool,
+    pub check: Check,
+}
+
+/// 체인에서 결과를 확인했는지. 받은 돈은 체인 스캔으로만 기록되므로 늘 확인된 것이다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Check {
+    Confirmed,
+    /// 보낸 거래를 제출했지만 체인에서 아직 확인하지 않았다.
+    Submitted,
+    /// 판매자가 정산을 알렸지만 체인에서 아직 확인하지 않았다.
+    Reported,
+}
+
+impl Check {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Check::Confirmed => "confirmed",
+            Check::Submitted => "submitted",
+            Check::Reported => "reported",
+        }
+    }
 }
 
 /// 내보낼 범위. `from`·`to`는 유닉스 초 반열린 구간 `[from, to)`이고 `to == 0`은 끝 없음이다.
@@ -62,11 +81,24 @@ fn receipt_sha(e: &HistoryEntry) -> String {
 }
 
 /// 돈이 실제로 오간 항목만 행으로 바꾼다. 차단·실패·대기·취소·만료·되돌림은 빠진다.
-pub fn export_rows(list: &[HistoryEntry], filter: &ExportFilter) -> Vec<ExportRow> {
-    let mut rows: Vec<ExportRow> = list
-        .iter()
+fn in_range<'a>(
+    list: &'a [HistoryEntry],
+    filter: &'a ExportFilter,
+) -> impl Iterator<Item = &'a HistoryEntry> + 'a {
+    list.iter()
         .filter(|e| e.ts >= filter.from && (filter.to == 0 || e.ts < filter.to))
         .filter(|e| filter.project.is_empty() || e.project == filter.project)
+}
+
+/// 돈이 나갔는지 아직 모르는 항목 수(확인 필요·정산 대기·정산 미확인). 내보내기에서 빠진다.
+pub fn export_pending(list: &[HistoryEntry], filter: &ExportFilter) -> usize {
+    in_range(list, filter)
+        .filter(|e| matches!(e.status.as_str(), "unknown" | "signed" | "settle_failed"))
+        .count()
+}
+
+pub fn export_rows(list: &[HistoryEntry], filter: &ExportFilter) -> Vec<ExportRow> {
+    let mut rows: Vec<ExportRow> = in_range(list, filter)
         .filter_map(|e| {
             let tx = match e.status.as_str() {
                 "received" | "sent" => e.detail.trim(),
@@ -92,7 +124,11 @@ pub fn export_rows(list: &[HistoryEntry], filter: &ExportFilter) -> Vec<ExportRo
                 agent: e.agent.clone(),
                 receipt_sha256: receipt_sha(e),
                 seller: e.origin.clone(),
-                unconfirmed: e.status == "settled" && !e.checked,
+                check: match e.status.as_str() {
+                    _ if e.checked || e.status == "received" => Check::Confirmed,
+                    "settled" => Check::Reported,
+                    _ => Check::Submitted,
+                },
             })
         })
         .collect();
@@ -156,6 +192,18 @@ pub fn export_totals(rows: &[ExportRow]) -> BTreeMap<String, (String, String)> {
         *side = add_decimal(side, &r.amount);
     }
     m
+}
+
+/// 시간대를 붙인 ISO 8601(`2026-12-25T22:45:00+09:00`).
+pub fn iso_datetime(ts: u64, offset_secs: i64) -> String {
+    let sign = if offset_secs < 0 { '-' } else { '+' };
+    let off = offset_secs.unsigned_abs();
+    format!(
+        "{}{sign}{:02}:{:02}",
+        local_datetime(ts, offset_secs).replacen(' ', "T", 1),
+        off / 3600,
+        off % 3600 / 60
+    )
 }
 
 /// 유닉스 초와 UTC 오프셋(초)으로 `YYYY-MM-DD HH:MM:SS` 를 만든다.
@@ -228,13 +276,8 @@ pub fn export_csv(
     out.push_str("\r\n");
     for r in rows {
         let name = name_of(&r.counterparty).unwrap_or_default();
-        let status = if r.unconfirmed {
-            "reported"
-        } else {
-            "confirmed"
-        };
         let cells = [
-            local_datetime(r.ts, offset_of(r.ts)),
+            iso_datetime(r.ts, offset_of(r.ts)),
             (if r.incoming { "in" } else { "out" }).to_string(),
             r.counterparty.clone(),
             name,
@@ -245,7 +288,7 @@ pub fn export_csv(
             r.agent.clone(),
             r.receipt_sha256.clone(),
             r.seller.clone(),
-            status.to_string(),
+            r.check.as_str().to_string(),
             r.ts.to_string(),
         ];
         let line: Vec<String> = cells.iter().map(|c| csv_cell(c)).collect();

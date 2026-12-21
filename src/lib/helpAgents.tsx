@@ -124,7 +124,7 @@ export const HISTORY_HELP: HelpSection = {
       </p>
       <p>
         <b className={em}>내보내기</b>에서 기간과 프로젝트를 골라 CSV 로 저장하거나 인쇄용 정산서를 열 수
-        있습니다. 실제로 오간 돈만 담으며 세금 계산은 하지 않습니다. 파일은 다운로드 폴더의 Kura 에 저장됩니다.
+        있습니다. 실제로 오간 돈만 담으며 세금 계산은 하지 않습니다. 파일은 보통 다운로드 폴더의 Kura 에 저장됩니다.
       </p>
       <p className="text-ink-500">
         AI가 방금 산 결과를 다시 부르면, 판매자가 허락한 시간 안에서는 저장해 둔 결과를 돌려주고 돈은
@@ -143,7 +143,7 @@ export const HISTORY_HELP: HelpSection = {
       <p>
         Use <b className={em}>Export</b> to pick a period and project, then save a CSV or open a
         printable statement. Only money that actually moved is included, and tax isn't calculated.
-        Files go to the Kura folder in Downloads.
+        Files usually go to the Kura folder in Downloads.
       </p>
       <p className="text-ink-500">
         If the AI asks again for something it just bought, Kura returns the saved result while the
