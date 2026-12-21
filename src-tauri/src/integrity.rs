@@ -104,6 +104,11 @@ pub(crate) fn commit<E>(
     Ok(())
 }
 
+/// 사람이 확인하고 새로 시작할 때 기준점을 지워 최초 실행 상태로 되돌린다.
+pub(crate) fn forget(path: &Path) -> Result<(), String> {
+    crate::secure_store::delete(&account(path)).map_err(|_| unavailable())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

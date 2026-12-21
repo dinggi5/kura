@@ -2,6 +2,7 @@
 // 서명 전에 예약하고, 확실히 나가지 않았거나 온체인에서 미지출이 확정되면 같은 요청 id당 한 번만 돌려준다.
 
 mod ledger;
+mod rebuild;
 pub(crate) mod reconcile;
 pub(crate) mod repair;
 #[cfg(test)]
@@ -9,6 +10,7 @@ mod tests;
 
 pub(crate) use ledger::*;
 
+use crate::integrity::Check;
 use crate::policy::WalletOwner;
 use crate::store::{current_day, jigap_dir, now_secs, write_atomic_durable, DurableError};
 use std::path::{Path, PathBuf};
@@ -56,16 +58,18 @@ pub(crate) fn parse_format(raw: &str) -> Result<AgentSpendFile, String> {
     Ok(file)
 }
 
+/// 키체인 기준점과 어긋난 장부(삭제·되돌림·수정)는 손상과 같이 막고 사람의 «새로 시작» 을 기다린다.
 pub(crate) fn read_raw(path: &Path) -> Result<Option<String>, String> {
-    match std::fs::metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+    let raw = match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => return Err(damaged()),
         Ok(m) if !m.is_file() || m.len() > LEDGER_MAX_BYTES => return Err(damaged()),
-        Ok(_) => {}
+        Ok(_) => Some(std::fs::read_to_string(path).map_err(|_| damaged())?),
+    };
+    match crate::integrity::check(path, raw.as_deref().map(str::as_bytes)) {
+        Ok(Check::Broken) | Err(_) => Err(damaged()),
+        Ok(_) => Ok(raw),
     }
-    std::fs::read_to_string(path)
-        .map(Some)
-        .map_err(|_| damaged())
 }
 
 pub(crate) fn read_ledger(path: &Path, today: u64) -> Result<AgentSpendFile, String> {
@@ -80,22 +84,32 @@ pub(crate) fn serialize(file: &AgentSpendFile) -> Result<String, String> {
 }
 
 /// 디렉터리 동기화까지 끝나야 성공이다. 교체만 되고 동기화에 실패하면 이전 내용으로 되돌린다.
+/// 키체인 기준점도 함께 옮긴다.
 pub(crate) fn commit(path: &PathBuf, before: Option<&str>, after: &str) -> Result<(), String> {
-    match write_atomic_durable(path, after.as_bytes()) {
+    let write = || match write_atomic_durable(path, after.as_bytes()) {
         Ok(()) => Ok(()),
         Err(DurableError::NotWritten(e)) => Err(e),
         Err(DurableError::NotDurable(e)) => {
             match before {
                 Some(b) => {
-                    let _ = crate::store::write_atomic(path, b.as_bytes());
+                    let _ = crate::integrity::commit(
+                        path,
+                        b.as_bytes(),
+                        || crate::store::write_atomic(path, b.as_bytes()),
+                        |e| e,
+                    );
                 }
+                // 파일이 없던 상태로 돌아가므로 기준점도 함께 지운다.
                 None => {
-                    let _ = std::fs::remove_file(path);
+                    if std::fs::remove_file(path).is_ok() {
+                        let _ = crate::integrity::forget(path);
+                    }
                 }
             }
             Err(e)
         }
-    }
+    };
+    crate::integrity::commit(path, after.as_bytes(), write, |e| e)
 }
 
 /// 미지출 확정·끊긴 예약을 반영하고 오래된 기록을 지운다.
@@ -189,3 +203,7 @@ pub(crate) fn usdc_text(v: alloy::primitives::U256, decimals: u8) -> String {
         None => s,
     }
 }
+
+#[cfg(test)]
+#[path = "integrity_tests.rs"]
+mod integrity_tests;

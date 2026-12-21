@@ -11,6 +11,13 @@ pub(crate) fn reserved_on(
     owner: &WalletOwner,
     day: u64,
 ) -> Result<Vec<HistoryEntry>, ()> {
+    let mut rows = reserved_by(chain_id, owner)?;
+    rows.retain(|e| e.reserved_day == day);
+    Ok(rows)
+}
+
+/// `owner` 한도로 예약된 모든 항목(날짜 무관).
+pub(crate) fn reserved_by(chain_id: u64, owner: &WalletOwner) -> Result<Vec<HistoryEntry>, ()> {
     let wallet = wallet::read_encrypted().map_err(|_| ())?;
     if wallet::identity::root_owner_from_encrypted(&wallet).map_err(|_| ())? != *owner {
         return Err(());
@@ -31,8 +38,7 @@ pub(crate) fn reserved_on(
     }
     let owner = owner.as_str();
     rows.retain(|e| {
-        e.reserved_day == day
-            && !e.id.is_empty()
+        !e.id.is_empty()
             && e.spend_owner
                 .as_deref()
                 .and_then(|raw| WalletOwner::parse(raw).ok())

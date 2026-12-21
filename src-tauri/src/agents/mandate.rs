@@ -248,3 +248,32 @@ pub(crate) fn mandate_for(
         None => Ok(None),
     }
 }
+
+/// 쓸 수 있는 위임장 줄기마다 그 줄기에 속한 판 id 들. 내역의 위임장 표지로 줄기 사용액을 다시 셀 때 쓴다.
+pub(crate) fn stem_members(
+    chain_id: u64,
+    owner: &WalletOwner,
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
+    let sealed = crate::seal::gate::sealed_agents()?;
+    if &sealed.owner != owner {
+        return Err(STALE.into());
+    }
+    let store = match read_store(chain_id)? {
+        Loaded::Missing => Store::default(),
+        Loaded::Parsed(store) => store,
+        Loaded::Damaged => return Err(rolled_back()),
+    };
+    let mut out = std::collections::BTreeMap::new();
+    for (agent, entry) in &sealed.agents {
+        let Some(active) = active_in(entry, agent, chain_id, owner)? else {
+            continue;
+        };
+        let bodies = chain_of(store.notes(owner, agent), owner, agent, chain_id)?;
+        let start = bodies.iter().rposition(|b| b.revoked).map_or(0, |i| i + 1);
+        out.insert(
+            active.stem,
+            bodies[start..].iter().map(|b| b.id.clone()).collect(),
+        );
+    }
+    Ok(out)
+}
