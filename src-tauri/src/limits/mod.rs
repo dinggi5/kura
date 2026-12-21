@@ -257,7 +257,7 @@ pub(crate) fn enforce_caps_with_policy(
         let remaining = daily_cap.saturating_sub(spent_today);
         let r = format_units(remaining, decimals).unwrap_or_default();
         return Err(tf!(
-            "하루 한도를 넘었습니다(오늘 남은 한도 {r} {unit})",
+            "하루 한도를 넘었습니다 (오늘 남은 한도 {r} {unit})",
             "Over today's limit — {r} {unit} left"
         ));
     }
