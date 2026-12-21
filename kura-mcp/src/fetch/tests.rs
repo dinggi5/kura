@@ -175,3 +175,23 @@ fn mime_parsing() {
     assert_eq!(extension_for("application/vnd.api+json"), "json");
     assert_eq!(extension_for("application/x-whatever"), "bin");
 }
+
+#[test]
+fn only_utf8_compatible_charsets_count_as_readable() {
+    use super::storage::foreign_charset;
+    for ct in [
+        "text/plain",
+        "text/plain; charset=utf-8",
+        "application/json; Charset=\"UTF-8\"",
+        "text/html; charset=us-ascii",
+    ] {
+        assert!(!foreign_charset(ct), "{ct}");
+    }
+    for ct in [
+        "text/plain; charset=utf-16",
+        "text/html; charset=\"Shift_JIS\"",
+        "application/json; q=1; charset=utf-7",
+    ] {
+        assert!(foreign_charset(ct), "{ct}");
+    }
+}
