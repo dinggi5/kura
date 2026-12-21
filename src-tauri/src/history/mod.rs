@@ -10,6 +10,7 @@ pub(crate) mod guard;
 mod pending;
 mod receipt;
 mod repeat;
+pub(crate) mod pins;
 pub(crate) mod reserved;
 pub(crate) mod savings;
 mod settle;
