@@ -570,7 +570,7 @@ fn seller_rate_blocks_the_tenth_payment_within_a_minute() {
     history(&dir.0, &list);
     let err = check().unwrap_err();
     assert!(
-        err.contains("Nothing was paid") || err.contains("결제하지 않았어요"),
+        err.contains("Nothing was paid") || err.contains("결제하지 않았습니다"),
         "{err}"
     );
     let other = Url::parse("https://other.example/x").unwrap();

@@ -46,7 +46,7 @@ pub async fn run_payment_with(
     let token = token.trim().to_uppercase();
     if token != "USDC" && token != "ETH" {
         return Err(ts!(
-            "token은 USDC 또는 ETH 여야 합니다",
+            "token은 USDC 또는 ETH 여야 합니다.",
             "token must be either USDC or ETH"
         )
         .into());
@@ -58,7 +58,7 @@ pub async fn run_payment_with(
     // single-flight: 이미 대기 중인 요청이 있으면 거절한다.
     if payment::has_pending() {
         return Err(ts!(
-            "이미 승인 대기 중인 결제가 있어요. 먼저 처리한 뒤 다시 요청하세요.",
+            "승인 대기 중인 결제가 있습니다. 먼저 처리한 뒤 다시 요청하십시오.",
             "A payment is already waiting for approval. Let the user handle it, then ask again."
         )
         .into());
@@ -72,7 +72,7 @@ pub async fn run_payment_with(
         None => None,
         Some(_) if !erc8004::lookup_enabled() => {
             agent_note = ts!(
-                "에이전트 신원 조회가 설정에서 꺼져 있어요.",
+                "에이전트 신원 조회가 설정에서 꺼져 있습니다.",
                 "Agent identity lookup is turned off in the wallet settings."
             )
             .to_string();
@@ -122,7 +122,7 @@ pub async fn run_payment_with(
         }
         // None은 미전송 확정 시에만 반환된다(전송 중 타임아웃이면 status "unknown").
         None => Err(ts!(
-            "승인 시간 초과(5분). 사용자가 응답하지 않았어요.",
+            "승인 시간(5분)이 지났습니다. 사용자가 응답하지 않았습니다.",
             "Approval timed out after 5 minutes — the user didn't respond."
         )
         .into()),

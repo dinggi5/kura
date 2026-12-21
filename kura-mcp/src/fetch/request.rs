@@ -72,13 +72,13 @@ impl FetchRequest {
                 let up = m.trim().to_ascii_uppercase();
                 if !METHODS.contains(&up.as_str()) {
                     return Err(tf!(
-                        "method 는 GET·POST·PUT·PATCH·DELETE 중 하나여야 해요: {m:?}",
+                        "method 는 GET·POST·PUT·PATCH·DELETE 중 하나여야 합니다: {m:?}",
                         "method must be one of GET, POST, PUT, PATCH, DELETE: {m:?}"
                     ));
                 }
                 Method::from_bytes(up.as_bytes()).map_err(|_| {
                     tf!(
-                        "method 를 읽지 못했어요: {m:?}",
+                        "method 를 읽지 못했습니다: {m:?}",
                         "Couldn't read the method: {m:?}"
                     )
                 })?
@@ -90,20 +90,20 @@ impl FetchRequest {
             Some(v @ serde_json::Value::Object(_)) => {
                 if method == Method::GET {
                     return Err(ts!(
-                        "GET 요청엔 body 를 실을 수 없어요. body 를 보내려면 method 를 POST 등으로 지정하세요.",
+                        "GET 요청에는 body 를 실을 수 없습니다. body 를 보내려면 method 를 POST 등으로 지정하십시오.",
                         "A GET request can't carry a body. Set method (for example POST) to send one."
                     )
                     .into());
                 }
                 let bytes = serde_json::to_vec(v).map_err(|e| {
                     tf!(
-                        "body 를 JSON 으로 만들지 못했어요: {e}",
+                        "body 를 JSON 으로 만들지 못했습니다: {e}",
                         "Couldn't serialize the body as JSON: {e}"
                     )
                 })?;
                 if bytes.len() > MAX_REQUEST_BODY_BYTES {
                     return Err(tf!(
-                        "body 가 너무 커요({} 바이트, 최대 {}).",
+                        "body 가 너무 큽니다({} 바이트, 최대 {}).",
                         "The body is too large ({} bytes, max {}).",
                         bytes.len(),
                         MAX_REQUEST_BODY_BYTES
@@ -113,7 +113,7 @@ impl FetchRequest {
             }
             Some(_) => {
                 return Err(ts!(
-                    "body 는 JSON 객체({ ... })여야 해요.",
+                    "body 는 JSON 객체({ ... })여야 합니다.",
                     "body must be a JSON object ({ ... })."
                 )
                 .into())
@@ -124,27 +124,27 @@ impl FetchRequest {
         for (k, v) in headers {
             let name = HeaderName::from_bytes(k.trim().as_bytes()).map_err(|_| {
                 tf!(
-                    "헤더 이름을 읽지 못했어요: {k:?}",
+                    "헤더 이름을 읽지 못했습니다: {k:?}",
                     "Invalid header name: {k:?}"
                 )
             })?;
             if RESERVED_HEADERS.contains(&name.as_str()) {
                 return Err(tf!(
-                    "이 헤더는 지갑이 정해요 — 빼고 다시 요청하세요: {}",
+                    "이 헤더는 지갑이 정합니다 — 빼고 다시 요청하십시오: {}",
                     "This header is set by the wallet — leave it out and try again: {}",
                     name.as_str()
                 ));
             }
             if out.iter().any(|(n, _)| *n == name) {
                 return Err(tf!(
-                    "같은 헤더가 두 번 왔어요: {}",
+                    "같은 헤더가 두 번 왔습니다: {}",
                     "The same header was given twice: {}",
                     name.as_str()
                 ));
             }
             let value = HeaderValue::from_str(v.trim()).map_err(|_| {
                 tf!(
-                    "헤더 값을 읽지 못했어요({}): 줄바꿈·제어 문자는 넣을 수 없어요.",
+                    "헤더 값을 읽지 못했습니다({}): 줄바꿈·제어 문자는 넣을 수 없습니다.",
                     "Invalid value for header {}: no line breaks or control characters.",
                     name.as_str()
                 )

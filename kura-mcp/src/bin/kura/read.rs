@@ -18,11 +18,11 @@ pub(crate) async fn cmd_status(cli: &Cli) -> Result<(), String> {
     let state = match s.state.as_str() {
         "encrypted" => ts!("암호화됨 ✓", "encrypted ✓"),
         "legacy" => ts!(
-            "평문 (앱에서 비번 설정 필요)",
+            "암호화 안 됨 (앱에서 비밀번호 설정 필요)",
             "unencrypted (set a password in the app)"
         ),
         _ => ts!(
-            "없음 (앱에서 지갑을 먼저 만드세요)",
+            "없음 (앱에서 지갑을 먼저 만드십시오)",
             "none (create a wallet in the app first)"
         ),
     };
@@ -41,7 +41,7 @@ pub(crate) async fn cmd_status(cli: &Cli) -> Result<(), String> {
             println!(
                 "{}",
                 tf!(
-                    "계정      {label} ({}개 중 활성)",
+                    "계정      {label} ({}개 중 현재)",
                     "Account   {label} (active of {})",
                     s.accounts.len()
                 )
@@ -55,7 +55,7 @@ pub(crate) async fn cmd_status(cli: &Cli) -> Result<(), String> {
                 if s.backed_up {
                     ts!("완료", "done")
                 } else {
-                    ts!("안 됨 — 시드 백업 권장", "not yet — back up your 12 words")
+                    ts!("안 됨 — 복구 문구 백업 권장", "not yet — back up your 12 words")
                 }
             )
         );
@@ -75,7 +75,7 @@ pub(crate) async fn cmd_balance(cli: &Cli) -> Result<(), String> {
     let s = wallet::wallet_status()?;
     let addr = s.address.ok_or_else(|| {
         ts!(
-            "지갑이 아직 없어요. 앱에서 먼저 만드세요.",
+            "지갑이 아직 없습니다. 앱에서 먼저 만드십시오.",
             "There's no wallet yet. Create one in the app first."
         )
         .to_string()
@@ -114,7 +114,7 @@ pub(crate) async fn cmd_history(cli: &Cli) -> Result<(), String> {
     let limit = match cli.opts.get("limit") {
         Some(v) => v.parse::<usize>().map_err(|_| {
             tf!(
-                "--limit 은 0 이상의 정수여야 해요: {v}",
+                "--limit 은 0 이상의 정수여야 합니다: {v}",
                 "--limit must be a whole number, 0 or more: {v}"
             )
         })?,
@@ -128,7 +128,7 @@ pub(crate) async fn cmd_history(cli: &Cli) -> Result<(), String> {
     if list.is_empty() {
         println!(
             "{}",
-            ts!("아직 거래 내역이 없어요.", "No transactions yet.")
+            ts!("아직 거래 내역이 없습니다.", "No transactions yet.")
         );
         return Ok(());
     }
