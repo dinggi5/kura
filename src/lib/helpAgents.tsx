@@ -122,6 +122,10 @@ export const HISTORY_HELP: HelpSection = {
         나갔는지 바로 확인되지 않은 결제는 <b className={em}>확인 필요</b>로 남고, 앱이 체인에서 다시 확인해
         바로잡습니다. 다시 보내기 전에 먼저 내역을 확인하십시오.
       </p>
+      <p>
+        <b className={em}>내보내기</b>에서 기간과 프로젝트를 골라 CSV 로 저장하거나 인쇄용 정산서를 열 수
+        있습니다. 실제로 오간 돈만 담으며 세금 계산은 하지 않습니다. 파일은 다운로드 폴더의 Kura 에 저장됩니다.
+      </p>
       <p className="text-ink-500">
         AI가 방금 산 결과를 다시 부르면, 판매자가 허락한 시간 안에서는 저장해 둔 결과를 돌려주고 돈은
         나가지 않습니다. 이렇게 아낀 금액은 내역 맨 위에 보입니다.
@@ -135,6 +139,11 @@ export const HISTORY_HELP: HelpSection = {
       <p>
         A payment that can't be confirmed right away is marked <b className={em}>Unconfirmed</b>, and
         the app rechecks it on-chain and sets it right. Check History before sending again.
+      </p>
+      <p>
+        Use <b className={em}>Export</b> to pick a period and project, then save a CSV or open a
+        printable statement. Only money that actually moved is included, and tax isn't calculated.
+        Files go to the Kura folder in Downloads.
       </p>
       <p className="text-ink-500">
         If the AI asks again for something it just bought, Kura returns the saved result while the

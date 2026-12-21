@@ -215,6 +215,8 @@ pub fn run() {
             lock::set_locked,
             history::get_history,
             history::recent_same_payment_secs,
+            history::export::export_history,
+            history::export::get_export_projects,
             ipc::get_pending_request,
             ipc::approve_payment,
             ipc::reject_payment,

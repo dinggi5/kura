@@ -1,7 +1,8 @@
 // 거래 내역 화면 — 구분선 없는 여백 위계. 넓은 창(768px 이상)에서는 절대 시각과 전체 주소를 표로 표시한다.
 
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useState } from "react";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -9,6 +10,7 @@ import {
   Ban,
   Check,
   Clock,
+  Download,
   ExternalLink,
   FileSignature,
   History,
@@ -25,6 +27,7 @@ import { SubPageShell } from "@/components/WindowShell";
 import { locale, t } from "@/lib/i18n";
 import { isWindow, useWide } from "@/lib/win";
 import { EntryMeta, SavingsLine } from "@/screens/history/HistoryExtras";
+import { ExportPanel } from "@/screens/history/ExportPanel";
 
 export function HistoryScreen({
   entries,
@@ -41,6 +44,7 @@ export function HistoryScreen({
   onClose: () => void;
 }) {
   const wide = useWide();
+  const [exporting, setExporting] = useState(false);
 
   return (
     <SubPageShell
@@ -48,7 +52,22 @@ export function HistoryScreen({
       title={t("거래 내역", "History")}
       onClose={isWindow ? undefined : onClose}
       wide
+      action={
+        <button
+          type="button"
+          onClick={() => setExporting((v) => !v)}
+          aria-expanded={exporting}
+          className={cn(
+            "inline-flex items-center gap-1.5 text-sm transition-colors",
+            exporting ? "text-ok" : "text-ink-500 hover:text-ink-900",
+          )}
+        >
+          <Download size={13} />
+          {t("내보내기", "Export")}
+        </button>
+      }
     >
+      <AnimatePresence initial={false}>{exporting && <ExportPanel key="export" />}</AnimatePresence>
       <SavingsLine />
       <motion.section
         {...enter}
