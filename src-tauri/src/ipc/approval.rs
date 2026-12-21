@@ -301,6 +301,7 @@ fn release_authorization(
     let _lock = APPROVAL_ARBITER.lock().map_err(|_| in_flight_message())?;
     let slot = acquire_slot()?;
     admit_approval(live_locked(&slot).as_ref(), req, false)?;
+    let _release = crate::session::release_guard();
     FINANCE_GATE
         .validate_before_commit(permit, auto)
         .map_err(|e| e.user_message())?;

@@ -67,6 +67,38 @@ fn invalidation_between_decryption_and_storage_discards_the_key() {
 }
 
 #[test]
+fn idle_expiry_seen_by_a_check_ends_the_session_generation() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let _dir = crate::store::test_dir::use_temp("session-idle-check");
+    let _wallet = crate::wallet::fixture_wallet();
+    unlock(Zeroizing::new("pw".into()), unlock_epochs().unwrap()).unwrap();
+    let epoch = FINANCE_GATE.session_epoch();
+    assert!(is_live(epoch));
+    {
+        let mut g = SESSION.lock().unwrap();
+        let key = g.as_mut().unwrap();
+        key.idle = 60;
+        key.last_active -= std::time::Duration::from_secs(60);
+    }
+    assert!(!is_live(epoch));
+    assert!(SESSION.lock().unwrap().is_none());
+    assert_ne!(FINANCE_GATE.session_epoch(), epoch);
+}
+
+#[test]
+fn clear_waits_for_a_release_in_progress() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let release = release_guard();
+    let epoch = FINANCE_GATE.session_epoch();
+    let locking = std::thread::spawn(clear);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(FINANCE_GATE.session_epoch(), epoch);
+    drop(release);
+    locking.join().unwrap();
+    assert_ne!(FINANCE_GATE.session_epoch(), epoch);
+}
+
+#[test]
 fn idle_boundary_and_wallet_replacement_invalidate_session() {
     let _serial = crate::finance::TEST_GATE.blocking_lock();
     let dir = crate::store::test_dir::use_temp("session-idle");

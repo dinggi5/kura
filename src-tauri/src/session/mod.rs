@@ -32,6 +32,13 @@ pub(crate) const NEEDS_PASSWORD: &str = "NEEDS_PASSWORD";
 
 static SESSION: Mutex<Option<SessionKey>> = Mutex::new(None);
 
+/// 세션 끊기와 자율 결제 서명 공개를 직렬화한다. 잠금이 끝난 뒤에는 앞서 확인을 통과한 공개도 나가지 않는다.
+static RELEASE: Mutex<()> = Mutex::new(());
+
+pub(crate) fn release_guard() -> std::sync::MutexGuard<'static, ()> {
+    RELEASE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct SessionKey {
     root_owner: WalletOwner,
     fingerprint: [u8; 32],
@@ -91,7 +98,21 @@ pub(crate) fn session_signer(owner: &WalletOwner, idle: u64) -> Option<VerifiedS
     w.signers(&phrase, active_account_index()).ok()
 }
 
+/// 유휴 시간이 지난 세션을 지우고 세대를 올린다. 조회만 하는 경로도 만료를 남겨 다음 해제가 새 세대로 시작하게 한다.
+fn expire(g: &mut Option<SessionKey>, now: Instant) {
+    if g
+        .as_ref()
+        .is_some_and(|key| !key.valid(&key.root_owner, now, key.idle))
+    {
+        FINANCE_GATE.bump_session_epoch();
+        *g = None;
+    }
+}
+
 fn unlock_epochs() -> Result<(u64, u64), String> {
+    if let Ok(mut g) = SESSION.lock() {
+        expire(&mut g, Instant::now());
+    }
     if crate::lock::is_locked() {
         return Err(GateError::EmergencyLocked.user_message());
     }
@@ -166,10 +187,9 @@ pub(crate) fn unlock_for_test() -> Result<(), String> {
 }
 
 pub(crate) fn is_live(epoch: u64) -> bool {
-    SESSION.lock().is_ok_and(|session| {
-        session.as_ref().is_some_and(|key| {
-            key.session_epoch == epoch && key.valid(&key.root_owner, Instant::now(), key.idle)
-        })
+    SESSION.lock().is_ok_and(|mut session| {
+        expire(&mut session, Instant::now());
+        session.as_ref().is_some_and(|key| key.session_epoch == epoch)
     })
 }
 
@@ -185,6 +205,7 @@ fn record_activity(epoch: u64) {
 }
 
 pub(crate) fn clear() {
+    let _release = release_guard();
     FINANCE_GATE.bump_session_epoch();
     *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
