@@ -138,10 +138,17 @@ pub fn statement_html(
     if rows.is_empty() {
         h.push_str(&format!(
             "<p class=\"empty\">{}</p>",
-            t(
-                "이 기간에 오간 돈이 없습니다.",
-                "No money moved in this period."
-            )
+            if meta.pending > 0 {
+                t(
+                    "이 기간에 확인된 거래가 없습니다.",
+                    "No confirmed transactions in this period.",
+                )
+            } else {
+                t(
+                    "이 기간에 오간 돈이 없습니다.",
+                    "No money moved in this period.",
+                )
+            }
         ));
     } else {
         h.push_str(&format!(
