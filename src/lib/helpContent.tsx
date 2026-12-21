@@ -122,12 +122,12 @@ const FUND: HelpSection = {
         고르십시오. 다른 네트워크로 보내면 자금을 잃을 수 있습니다.
       </p>
       <p>
-        x402 결제의 수수료(가스)는 퍼실리테이터가 대신 냅니다. 보내기로 직접 송금할 때만 ETH가 조금
-        듭니다.
+        x402 결제는 수수료(가스)를 따로 내지 않습니다. 일반 송금(보내기 화면이나 AI의 송금 요청)에는
+        ETH가 조금 듭니다.
       </p>
       <p className="text-ink-500">
-        테스트넷에서는 받기 화면의 Faucet으로 무료 테스트 코인을 받아 연습할 수 있습니다. 설정 → 앱 →
-        보조 통화를 켜면 잔액 아래에 대략 금액이 보입니다.
+        메인넷에서는 설정 → 앱 → 보조 통화에서 통화를 고르면 잔액 아래에 대략 금액이 보입니다.
+        테스트넷에서는 받기 화면의 Faucet으로 무료 테스트 코인을 받아 연습할 수 있습니다.
       </p>
     </div>,
     <div className="space-y-2.5">
@@ -141,12 +141,12 @@ const FUND: HelpSection = {
         can lose the funds.
       </p>
       <p>
-        With x402 the facilitator covers the network fee (gas). Only a direct transfer from Send needs
+        x402 payments need no gas from you. Regular transfers, from Send or requested by an AI, need
         a little ETH.
       </p>
       <p className="text-ink-500">
-        On testnet, the Faucet buttons on the Receive screen give free test coins to practice with.
-        Turn on Settings → App → Secondary currency to see a rough amount under your balance.
+        On mainnet, pick a currency in Settings → App → Secondary currency to see a rough amount under
+        your balance. On testnet, the Faucet buttons on the Receive screen give free test coins.
       </p>
     </div>,
   ),
@@ -172,7 +172,7 @@ const CONNECT: HelpSection = {
           키를 받습니다. 그래서 어느 AI가 결제를 요청했는지 알 수 있습니다.
         </li>
         <li>
-          <b className={em}>Claude 데스크톱</b> — 연결 화면의 «다른 앱»에서 확장을 설치합니다.
+          <b className={em}>Claude 데스크톱</b> — AI 연결 화면의 «다른 앱»에서 확장을 설치합니다.
         </li>
       </ul>
       <p>
@@ -180,7 +180,7 @@ const CONNECT: HelpSection = {
         때 깨우고, 앱을 옮기거나 업데이트해도 Kura가 등록을 스스로 바로잡습니다.
       </p>
       <p className="text-ink-500">
-        Cursor 같은 다른 앱은 연결 화면의 서버 경로로 붙일 수 있습니다. 자세한 방법은 GitHub 문서에
+        Cursor 같은 다른 앱은 AI 연결 화면의 서버 경로로 붙일 수 있습니다. 자세한 방법은 GitHub 문서에
         있습니다.
       </p>
     </div>,
@@ -199,7 +199,7 @@ const CONNECT: HelpSection = {
           and gives each AI a key of its own, so you know which AI asked to pay.
         </li>
         <li>
-          <b className={em}>Claude desktop</b> — install the extension from «Other apps» on the connect
+          <b className={em}>Claude desktop</b> — install the extension from «Other apps» on the Connect an AI
           screen.
         </li>
       </ul>
@@ -208,7 +208,7 @@ const CONNECT: HelpSection = {
         when it needs to pay, and if you move or update the app, Kura fixes the entry itself.
       </p>
       <p className="text-ink-500">
-        Other apps like Cursor can use the server path on the connect screen. The GitHub docs have the
+        Other apps like Cursor can use the server path on the Connect an AI screen. The GitHub docs have the
         details.
       </p>
     </div>,
@@ -235,7 +235,7 @@ const FLOW: HelpSection = {
       </li>
       <li className="pt-1 text-ink-500">5분 안에 승인하지 않으면 자동으로 거부됩니다.</li>
       <li className="text-ink-500">
-        승인 창의 경고는 받는 주소가 아는 주소와 비슷하거나, 외부 응답에서 이어진 결제일 때 뜹니다.
+        승인 창의 경고는 받는 주소가 아는 주소와 비슷하거나, 외부 응답에서 이어진 결제일 때 등에 뜹니다.
       </li>
     </ol>,
     <ol className="space-y-1.5">
@@ -254,7 +254,7 @@ const FLOW: HelpSection = {
       <li className="pt-1 text-ink-500">If you don't approve within five minutes, it's rejected.</li>
       <li className="text-ink-500">
         The approval window warns you when the recipient looks like a known address, or when the
-        payment came from an external response.
+        payment came from an external response, among other cases.
       </li>
     </ol>,
   ),
@@ -310,7 +310,7 @@ const BACKUP: HelpSection = {
   body: t(
     <div className="space-y-2.5">
       <p>
-        복구 문구 12단어가 자산의 <b className={em}>진짜 소유 증명</b>입니다. 비밀번호를 잊으면 이
+        복구 문구(보통 12단어)가 자산의 <b className={em}>진짜 소유 증명</b>입니다. 비밀번호를 잊으면 이
         복구 문구로만 자산을 되찾을 수 있습니다.
       </p>
       <p>
@@ -329,7 +329,7 @@ const BACKUP: HelpSection = {
     </div>,
     <div className="space-y-2.5">
       <p>
-        Your 12-word recovery phrase is <b className={em}>the real proof that the funds are yours</b>.
+        Your recovery phrase (usually 12 words) is <b className={em}>the real proof that the funds are yours</b>.
         If you forget your password, it's the only way back to them.
       </p>
       <p>
