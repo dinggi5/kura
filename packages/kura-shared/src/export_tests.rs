@@ -1,0 +1,200 @@
+use crate::export::*;
+use crate::statement::{html_escape, statement_html, StatementMeta};
+use crate::{HistoryEntry, SignedNote};
+
+const TX: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
+const SHA: &str = "ab00000000000000000000000000000000000000000000000000000000000000";
+
+fn entry(ts: u64, status: &str, amount: &str, detail: &str) -> HistoryEntry {
+    HistoryEntry {
+        ts,
+        token: "USDC".into(),
+        to: "0x2222222222222222222222222222222222222222".into(),
+        amount: amount.into(),
+        status: status.into(),
+        detail: detail.into(),
+        ..Default::default()
+    }
+}
+
+fn no_name(_: &str) -> Option<String> {
+    None
+}
+
+/// 돈이 오간 항목만 남기고 시각 오름차순으로 정렬한다.
+#[test]
+fn rows_keep_only_moved_money() {
+    let mut x402 = entry(30, "settled", "0.01", "0xnonce");
+    x402.settle_tx = TX.into();
+    x402.agent = "claude-code".into();
+    x402.project = "alpha".into();
+    x402.origin = "https://api.example".into();
+    let list = vec![
+        x402,
+        entry(20, "received", "5", TX),
+        entry(10, "sent", "1.5", TX),
+        entry(11, "blocked", "9", "한도 초과"),
+        entry(12, "failed", "9", "rpc"),
+        entry(13, "signed", "9", "0xnonce"),
+        entry(14, "unknown", "9", TX),
+        entry(15, "reverted", "9", TX),
+        entry(16, "canceled", "9", "0xnonce"),
+        entry(17, "expired", "9", "0xnonce"),
+        entry(18, "settle_failed", "9", "0xnonce"),
+    ];
+    let rows = export_rows(&list, &ExportFilter::default());
+    assert_eq!(
+        rows.iter().map(|r| r.ts).collect::<Vec<_>>(),
+        vec![10, 20, 30]
+    );
+    assert!(!rows[0].incoming && rows[1].incoming);
+    assert_eq!(rows[2].tx, TX);
+    assert!(rows[2].unconfirmed, "판매자 보고만 있는 정산은 표시한다");
+    assert_eq!(rows[2].seller, "https://api.example");
+}
+
+/// 기간은 반열린 구간이고 프로젝트를 고르면 그 프로젝트만 남는다.
+#[test]
+fn rows_follow_period_and_project() {
+    let mut a = entry(100, "sent", "1", TX);
+    a.project = "alpha".into();
+    let b = entry(200, "sent", "2", TX);
+    let list = vec![a, b, entry(300, "sent", "3", TX)];
+    let f = ExportFilter {
+        from: 100,
+        to: 300,
+        project: "",
+    };
+    assert_eq!(export_rows(&list, &f).len(), 2);
+    let f = ExportFilter {
+        from: 0,
+        to: 0,
+        project: "alpha",
+    };
+    let rows = export_rows(&list, &f);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].amount, "1");
+    assert_eq!(export_projects(&list), vec!["alpha".to_string()]);
+}
+
+/// 해시가 아닌 detail·이상한 금액은 내보내지 않는다.
+#[test]
+fn rows_drop_malformed_values() {
+    let list = vec![
+        entry(1, "sent", "1", "not-a-hash"),
+        entry(2, "sent", "-1", TX),
+        entry(3, "sent", "=1+1", TX),
+        entry(4, "sent", "1.", TX),
+    ];
+    let rows = export_rows(&list, &ExportFilter::default());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tx, "");
+}
+
+/// 서명된 영수증의 SHA-256을 꺼낸다.
+#[test]
+fn rows_carry_receipt_hash() {
+    let mut e = entry(1, "settled", "0.5", "0xnonce");
+    e.receipt = Some(SignedNote {
+        message: format!("{{\"sha256\":\"{SHA}\"}}"),
+        signer: String::new(),
+        sig: String::new(),
+    });
+    let rows = export_rows(&[e], &ExportFilter::default());
+    assert_eq!(rows[0].receipt_sha256, SHA);
+}
+
+/// 수식으로 읽힐 수 있는 첫 글자는 작은따옴표로 막고 따옴표·쉼표는 감싼다.
+#[test]
+fn csv_cells_resist_formula_injection() {
+    assert_eq!(csv_cell("=HYPERLINK(\"x\")"), "\"'=HYPERLINK(\"\"x\"\")\"");
+    assert_eq!(csv_cell("+1"), "'+1");
+    assert_eq!(csv_cell("-1"), "'-1");
+    assert_eq!(csv_cell("@SUM(A1)"), "'@SUM(A1)");
+    assert_eq!(csv_cell("\tx"), "'\tx");
+    assert_eq!(csv_cell("＝1"), "'＝1");
+    assert_eq!(csv_cell("a,b"), "\"a,b\"");
+    assert_eq!(csv_cell("line\nbreak"), "\"line\nbreak\"");
+    assert_eq!(csv_cell("plain"), "plain");
+}
+
+/// 머리글·BOM·CRLF 를 지키고 주소록 이름에 든 수식도 막는다.
+#[test]
+fn csv_has_header_and_safe_names() {
+    let mut e = entry(0, "received", "5", TX);
+    e.to = "0x2222222222222222222222222222222222222222".into();
+    let rows = export_rows(&[e], &ExportFilter::default());
+    let csv = export_csv(&rows, |_| Some("=cmd|' /C calc'!A0".into()), |_| 9 * 3600);
+    assert!(csv.starts_with('\u{feff}'));
+    let lines: Vec<&str> = csv.trim_start_matches('\u{feff}').split("\r\n").collect();
+    assert_eq!(lines[0], CSV_HEADER.join(","));
+    assert!(lines[1].starts_with("1970-01-01 09:00:00,in,0x2222"));
+    assert!(lines[1].contains(",'=cmd|' /C calc'!A0,"));
+    assert!(lines[1].ends_with(",confirmed,0"));
+}
+
+/// 십진 덧셈은 자리 올림과 끝 0 정리를 정확히 한다.
+#[test]
+fn decimal_addition_is_exact() {
+    assert_eq!(add_decimal("0.1", "0.2"), "0.3");
+    assert_eq!(add_decimal("999.999999", "0.000001"), "1000");
+    assert_eq!(add_decimal("0", "0"), "0");
+    assert_eq!(
+        add_decimal("12", "0.000000000000000001"),
+        "12.000000000000000001"
+    );
+    let rows = export_rows(
+        &[
+            entry(1, "sent", "0.1", TX),
+            entry(2, "sent", "0.2", TX),
+            entry(3, "received", "7", TX),
+        ],
+        &ExportFilter::default(),
+    );
+    let t = export_totals(&rows);
+    assert_eq!(t["USDC"], ("7".to_string(), "0.3".to_string()));
+}
+
+/// 윤년·음수 오프셋·세기 경계 날짜를 맞게 바꾼다.
+#[test]
+fn local_datetime_matches_calendar() {
+    assert_eq!(local_datetime(0, 0), "1970-01-01 00:00:00");
+    assert_eq!(local_datetime(0, -3600), "1969-12-31 23:00:00");
+    assert_eq!(local_datetime(951_782_400, 0), "2000-02-29 00:00:00");
+    assert_eq!(
+        local_datetime(1_798_206_300, 9 * 3600),
+        "2026-12-25 22:45:00"
+    );
+}
+
+/// 정산서는 사용자 문자열을 모두 이스케이프하고 외부 요청을 막는다.
+#[test]
+fn statement_escapes_and_blocks_requests() {
+    let mut e = entry(1, "settled", "0.25", "0xnonce");
+    e.project = "<img src=x onerror=alert(1)>".into();
+    e.settle_tx = TX.into();
+    let rows = export_rows(
+        &[e, entry(2, "received", "3", TX)],
+        &ExportFilter::default(),
+    );
+    let meta = StatementMeta {
+        ko: true,
+        account: "0xabc",
+        account_label: "\"계정\"",
+        chain: "Base",
+        explorer_tx: "https://basescan.org/tx/",
+        period: "2026-12",
+        project: "",
+        generated_ts: 0,
+    };
+    let html = statement_html(&rows, &meta, no_name, |_| 0);
+    assert!(!html.contains("<img"));
+    assert!(html.contains(&html_escape("<img src=x onerror=alert(1)>")));
+    assert!(html.contains("&quot;계정&quot;"));
+    assert!(html.contains("default-src 'none'"));
+    assert!(!html.contains("<script"));
+    assert!(html.contains(&format!("https://basescan.org/tx/{TX}")));
+    assert!(html.contains("판매자 보고"));
+    assert!(html.contains("+3"));
+    assert!(html.contains("−0.25"));
+}

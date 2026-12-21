@@ -213,10 +213,13 @@ export function SubPageShell({
   closeLabel,
   closeDisabled,
   wide,
+  action,
   children,
 }: {
   icon: React.ReactNode;
   title: string;
+  /** 제목 오른쪽에 두는 보조 동작(예: 내보내기). */
+  action?: React.ReactNode;
   onClose?: () => void;
   closeLabel?: string;
   closeDisabled?: boolean;
@@ -238,6 +241,7 @@ export function SubPageShell({
               <span className="text-ok">{icon}</span>
               {title}
             </h1>
+            {action}
             {onClose && closeLabel && (
               <button
                 type="button"
@@ -262,6 +266,8 @@ export function SubPageShell({
           <span className="text-ok">{icon}</span>
           {title}
         </span>
+        <span className="flex items-center gap-4">
+        {action}
         {onClose && (
           <button
             type="button"
@@ -272,6 +278,7 @@ export function SubPageShell({
             {closeLabel ?? t("닫기", "Close")}
           </button>
         )}
+        </span>
       </header>
       <SealBanner />
       <div className="w-full max-w-md flex flex-col gap-4 pb-4">{children}</div>

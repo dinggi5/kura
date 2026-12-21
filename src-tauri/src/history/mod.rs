@@ -5,6 +5,7 @@
 
 mod archive;
 pub(crate) mod corpus;
+pub(crate) mod export;
 pub(crate) mod guard;
 mod pending;
 mod receipt;
