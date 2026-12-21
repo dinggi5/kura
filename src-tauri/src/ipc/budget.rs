@@ -67,7 +67,7 @@ pub(crate) fn outside_message(o: &Outside, decimals: u8) -> String {
         )
         .to_string(),
         Outside::Token => ts!(
-            "AI 예산은 USDC 결제만 덮습니다",
+            "AI 예산은 USDC 결제에만 적용됩니다",
             "The AI budget only covers USDC payments"
         )
         .to_string(),

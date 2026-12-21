@@ -195,7 +195,7 @@ export function AccountSheet({
             <p className="text-sm leading-relaxed text-ink-500">
               {t(
                 "같은 복구 문구에서 다음 계정을 만듭니다. 백업은 그대로이며, 그 복구 문구로 이 계정도 다시 나옵니다.",
-                "Makes the next account from the same 12 words. Your backup stays the same — those words bring this account back too.",
+                "Makes the next account from the same recovery phrase. Your backup stays the same, and that phrase brings this account back too.",
               )}
             </p>
             <div className="mt-3">

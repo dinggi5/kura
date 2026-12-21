@@ -195,7 +195,7 @@ const HISTORY_META: Record<
   canceled: {
     icon: <Ban size={15} />,
     ring: "bg-surface-hover text-ink-500",
-    label: t("승인 취소 · 나가지 않음", "Canceled · not paid"),
+    label: t("결제 취소 · 나가지 않음", "Canceled · not paid"),
     labelColor: "text-ink-500",
   },
   expired: {

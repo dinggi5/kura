@@ -195,7 +195,7 @@ export function SendForm({
         {amountTouched && amountOk && overDaily && remainingLabel != null && (
           <FieldHint>
             {t(
-              `오늘 한도를 넘습니다 (남은 ${remainingLabel} ${token}).`,
+              `하루 한도를 넘습니다 (오늘 남은 한도 ${remainingLabel} ${token}).`,
               `That's over today's limit (${remainingLabel} ${token} left).`,
             )}
           </FieldHint>

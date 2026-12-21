@@ -257,7 +257,7 @@ export function BackupFlow({
           {error && <p role="alert" className="mt-4 text-sm text-danger font-mono break-all">{error}</p>}
           <button type="button" onClick={finish} disabled={busy} className={cn(primaryBtn, "mt-5")}>
             {busy ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-            {busy ? t("저장 중…", "Saving…") : error ? t("다시 시도", "Retry") : t("확인했습니다", "Done")}
+            {busy ? t("저장 중…", "Saving…") : error ? t("다시 시도", "Retry") : t("완료", "Done")}
           </button>
         </>
       )}

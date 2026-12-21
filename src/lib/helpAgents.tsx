@@ -56,7 +56,7 @@ export const AUTOPAY_HELP: HelpSection[] = [
           방패 표시로 보이고, 이름을 붙여 둘 수 있습니다. 신뢰를 철회할 때는 비밀번호를 다시 묻습니다.
         </p>
         <p className="text-ink-500">
-          같은 곳에 같은 금액을 10분 안에 또 보내면 그때는 묻습니다. 마지막 결제 뒤 자동 잠금 시간이
+          승인 창에 경고가 뜨는 결제(예: 같은 곳에 같은 금액을 10분 안에 또 보낼 때)와 ETH 결제는 그때도 묻습니다. 마지막 결제 뒤 자동 잠금 시간이
           지나거나, 앱을 종료하거나, 긴급 잠금을 켜면 다시 잠깁니다.
         </p>
       </div>,
@@ -72,7 +72,7 @@ export const AUTOPAY_HELP: HelpSection[] = [
           trust asks for your password again.
         </p>
         <p className="text-ink-500">
-          The same amount to the same place again within ten minutes asks you instead. Autopay locks
+          Payments that raise a warning (such as the same amount to the same place within ten minutes) and ETH payments still ask. Autopay locks
           again after the auto-lock time since your last payment, when you quit, or with emergency
           lock.
         </p>
