@@ -6,9 +6,22 @@ import { Plus, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmtAmount, shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { isSealBlocked } from "@/lib/seal";
 import { notifySync } from "@/lib/sync";
 import type { TokenBalance } from "@/lib/types";
 import { inputBase } from "@/components/ui";
+
+// src-tauri tokens::MAX_TOKENS 와 같게 둔다.
+const MAX_TOKENS = 20;
+
+// 흔한 사기 토큰은 아주 큰 수량을 뿌리므로, 자릿수가 잘려 단위를 잘못 읽지 않게 줄여 쓴다.
+function fmtTokenAmount(s: string | null): string {
+  if (s == null) return "—";
+  const n = Number(s);
+  if (!Number.isFinite(n)) return "—";
+  if (n < 1e9) return fmtAmount(s, 4);
+  return n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 2 });
+}
 
 export function TokenList({
   tokens,
@@ -29,6 +42,18 @@ export function TokenList({
     notifySync();
   };
 
+  // 봉인 차단은 잔액을 다시 읽으면 확인 흐름이 열리므로 문구 대신 그쪽으로 넘긴다.
+  const fail = (e: unknown) => {
+    if (isSealBlocked(e)) onChanged();
+    else setError(String(e));
+  };
+
+  const close = () => {
+    setAdding(false);
+    setDraft("");
+    setError(null);
+  };
+
   const add = async () => {
     if (busy || !draft.trim()) return;
     setBusy(true);
@@ -39,7 +64,7 @@ export function TokenList({
       setAdding(false);
       done();
     } catch (e) {
-      setError(String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -51,7 +76,7 @@ export function TokenList({
       await invoke("remove_token", { address });
       done();
     } catch (e) {
-      setError(String(e));
+      fail(e);
     }
   };
 
@@ -60,15 +85,15 @@ export function TokenList({
       {tokens.length > 0 && (
         <ul className="space-y-2.5">
           {tokens.map((tok) => (
-            <li key={tok.address} className="group flex items-center gap-3 min-w-0 text-md">
-              <span className="font-medium text-ink-900 tracking-tight" title={tok.address}>
+            <li key={tok.address} className="group flex items-center gap-3 min-w-0 text-sm">
+              <span className="font-medium text-ink-700 tracking-tight" title={tok.address}>
                 {tok.symbol}
               </span>
-              <span className="text-sm text-ink-300 font-mono tracking-tight">
+              <span className="text-ink-300 font-mono tracking-tight">
                 {shortenAddress(tok.address)}
               </span>
-              <span className="ml-auto num text-ink-900 truncate">
-                {tok.balance == null ? "—" : fmtAmount(tok.balance, 4)}
+              <span className="ml-auto num text-ink-700 truncate">
+                {fmtTokenAmount(tok.balance)}
               </span>
               <button
                 type="button"
@@ -102,10 +127,10 @@ export function TokenList({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setAdding(false);
-                setError(null);
-              }
+              if (e.key === "Escape") close();
+            }}
+            onBlur={() => {
+              if (!draft.trim() && !busy) close();
             }}
             placeholder={t("토큰 계약 주소 0x…", "Token contract address 0x…")}
             aria-label={t("토큰 계약 주소", "Token contract address")}
@@ -130,7 +155,7 @@ export function TokenList({
         <button
           type="button"
           onClick={() => setAdding(true)}
-          disabled={disabled || tokens.length >= 20}
+          disabled={disabled || tokens.length >= MAX_TOKENS}
           className={cn(
             "inline-flex items-center gap-1.5 text-sm text-ink-500",
             "hover:text-ink-900 transition-colors duration-[var(--duration-base)]",
