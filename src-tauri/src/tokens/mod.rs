@@ -1,0 +1,300 @@
+// 홈에 더 보여 줄 ERC-20 토큰 — 체인별로 계약 주소 · 기호 · 소수 자릿수를 저장하고 잔액만 읽는다.
+// 결제 · 한도 · 보내기는 USDC 그대로라 이 목록은 표시에만 쓴다.
+
+use crate::chain::{active_chain, chain_file_name, ChainConfig, IERC20};
+use crate::i18n::{tf, ts};
+use crate::policy;
+use crate::settings::{effective_rpc, redact_urls};
+use crate::store::{jigap_dir, write_json};
+use alloy::primitives::{utils::format_units, Address};
+use alloy::providers::{Provider, ProviderBuilder};
+use alloy::sol;
+use futures_util::future::join_all;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+// 잔액을 읽을 때마다 토큰 수만큼 RPC 를 부르므로 목록 길이를 묶는다.
+pub(crate) const MAX_TOKENS: usize = 20;
+const SYMBOL_MAX_CHARS: usize = 12;
+// 실제 ERC-20 은 대부분 18 이하이며, 이보다 크면 표시 금액이 의미를 잃는다.
+const MAX_DECIMALS: u8 = 36;
+
+sol! {
+    #[sol(rpc)]
+    interface IERC20Meta {
+        function decimals() external view returns (uint8);
+        function symbol() external view returns (string);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Token {
+    pub(crate) address: String,
+    pub(crate) symbol: String,
+    pub(crate) decimals: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TokensFile {
+    v: u8,
+    tokens: Vec<Token>,
+}
+
+/// 홈에 보여 줄 토큰 한 줄. 이 토큰만 읽지 못했으면 `balance` 가 비고 나머지 잔액은 그대로 보인다.
+#[derive(Debug, Serialize)]
+pub(crate) struct TokenBalance {
+    address: String,
+    symbol: String,
+    balance: Option<String>,
+}
+
+pub(crate) fn clean_symbol(raw: &str) -> String {
+    policy::sanitize_display_label(raw.trim(), SYMBOL_MAX_CHARS)
+}
+
+// 홈에 이미 있는 ETH · USDC 와 같은 이름의 토큰은 진짜와 헷갈리게 하므로 받지 않는다.
+fn check_meta(addr: &str, symbol: &str, decimals: u8) -> Result<Token, String> {
+    let symbol = clean_symbol(symbol);
+    if symbol.is_empty() || decimals > MAX_DECIMALS {
+        return Err(ts!(
+            "이 계약은 ERC-20 토큰 정보를 돌려주지 않습니다.",
+            "This contract doesn't report ERC-20 token details."
+        )
+        .into());
+    }
+    let upper = symbol.to_uppercase();
+    if upper == "ETH" || upper == "USDC" {
+        return Err(tf!(
+            "{symbol} 은 홈에 이미 있는 이름이라 다른 계약으로는 추가할 수 없습니다.",
+            "{symbol} is already on Home, so a different contract with that name can't be added."
+        ));
+    }
+    Ok(Token {
+        address: addr.to_string(),
+        symbol,
+        decimals,
+    })
+}
+
+fn usdc_of(chain: ChainConfig) -> String {
+    chain.usdc_address.to_string().to_lowercase()
+}
+
+// 앱 밖에서 고친 값도 화면에 닿기 전에 같은 규칙으로 걸러 낸다.
+fn parse(raw: &str, chain: ChainConfig) -> Result<Vec<Token>, String> {
+    let file: TokensFile = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    if file.v != 1 {
+        return Err(ts!(
+            "지원하지 않는 토큰 목록 파일 버전입니다.",
+            "Unsupported token list file version."
+        )
+        .into());
+    }
+    let mut out: Vec<Token> = Vec::new();
+    for t in file.tokens {
+        let Ok(addr) = policy::normalize_evm_address(&t.address) else {
+            continue;
+        };
+        if addr == usdc_of(chain) || out.iter().any(|o| o.address == addr) {
+            continue;
+        }
+        if let Ok(token) = check_meta(&addr, &t.symbol, t.decimals) {
+            out.push(token);
+        }
+        if out.len() == MAX_TOKENS {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+fn list_path(chain: ChainConfig) -> Result<PathBuf, String> {
+    Ok(jigap_dir()?.join(chain_file_name(chain.chain_id, "tokens")))
+}
+
+static LIST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn list_guard() -> std::sync::MutexGuard<'static, ()> {
+    LIST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn read_unlocked(chain: ChainConfig) -> Result<Vec<Token>, String> {
+    match fs::read_to_string(list_path(chain)?) {
+        Ok(text) => parse(&text, chain),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+// 저장할 때 손상된 파일을 빈 목록으로 덮어쓰지 않는다. 표시 전용이라 읽을 때는 빈 목록으로 넘긴다.
+fn read_for_save(chain: ChainConfig) -> Result<Vec<Token>, String> {
+    read_unlocked(chain).map_err(|_| {
+        ts!(
+            "토큰 목록 파일을 읽지 못해 저장하지 않았습니다.",
+            "Couldn't read the token list file, so nothing was saved."
+        )
+        .into()
+    })
+}
+
+fn write(chain: ChainConfig, tokens: Vec<Token>) -> Result<Vec<Token>, String> {
+    write_json(
+        list_path(chain)?,
+        &TokensFile {
+            v: 1,
+            tokens: tokens.clone(),
+        },
+    )?;
+    Ok(tokens)
+}
+
+pub(crate) fn tokens_for(chain: ChainConfig) -> Vec<Token> {
+    let _guard = list_guard();
+    read_unlocked(chain).unwrap_or_default()
+}
+
+fn normalize_new(chain: ChainConfig, addr: &str) -> Result<String, String> {
+    let addr = policy::normalize_evm_address(addr).map_err(|_| {
+        ts!(
+            "토큰 계약 주소가 올바르지 않습니다.",
+            "That token contract address isn't valid."
+        )
+        .to_string()
+    })?;
+    if addr == usdc_of(chain) {
+        return Err(ts!("USDC 는 이미 홈에 있습니다.", "USDC is already on Home.").into());
+    }
+    let current = tokens_for(chain);
+    if current.iter().any(|t| t.address == addr) {
+        return Err(ts!(
+            "이미 추가한 토큰입니다.",
+            "You've already added this token."
+        )
+        .into());
+    }
+    if current.len() >= MAX_TOKENS {
+        return Err(tf!(
+            "토큰은 {MAX_TOKENS}개까지 추가할 수 있습니다.",
+            "You can add up to {MAX_TOKENS} tokens."
+        ));
+    }
+    Ok(addr)
+}
+
+pub(crate) fn insert(chain: ChainConfig, token: Token) -> Result<Vec<Token>, String> {
+    let _guard = list_guard();
+    let mut tokens = read_for_save(chain)?;
+    if tokens.iter().any(|t| t.address == token.address) {
+        return Ok(tokens);
+    }
+    if tokens.len() >= MAX_TOKENS {
+        return Err(tf!(
+            "토큰은 {MAX_TOKENS}개까지 추가할 수 있습니다.",
+            "You can add up to {MAX_TOKENS} tokens."
+        ));
+    }
+    tokens.push(token);
+    write(chain, tokens)
+}
+
+pub(crate) fn remove(chain: ChainConfig, addr: &str) -> Result<Vec<Token>, String> {
+    let addr = policy::normalize_evm_address(addr)?;
+    let _guard = list_guard();
+    let mut tokens = read_for_save(chain)?;
+    let before = tokens.len();
+    tokens.retain(|t| t.address != addr);
+    if tokens.len() == before {
+        return Ok(tokens);
+    }
+    write(chain, tokens)
+}
+
+fn rpc_error(e: impl std::fmt::Display) -> String {
+    tf!(
+        "RPC 서버에 연결하지 못했습니다: {}",
+        "Couldn't reach the RPC server: {}",
+        redact_urls(&e.to_string())
+    )
+}
+
+/// 계약에서 `decimals` · `symbol` 을 읽어 실제 ERC-20 인지 확인한 뒤 활성 체인 목록에 더한다.
+#[tauri::command]
+pub(crate) async fn add_token(address: String) -> Result<Vec<Token>, String> {
+    if crate::finance::FINANCE_GATE.seal_blocked() {
+        return Err(crate::seal::gate::BLOCKED.into());
+    }
+    let chain = active_chain();
+    let addr = normalize_new(chain, &address)?;
+    let contract: Address = addr.parse().map_err(|e| format!("{e}"))?;
+    let provider = ProviderBuilder::new()
+        .connect(&effective_rpc(chain)?)
+        .await
+        .map_err(rpc_error)?;
+    let got = provider.get_chain_id().await.map_err(rpc_error)?;
+    if got != chain.chain_id {
+        return Err(tf!(
+            "지정한 RPC 가 다른 체인(id {got})에 붙어 있어 토큰을 확인하지 않았습니다.",
+            "The custom RPC is on a different chain (id {got}), so the token wasn't checked."
+        ));
+    }
+    let meta = IERC20Meta::new(contract, &provider);
+    let not_token = |_| -> String {
+        ts!(
+            "이 주소에서 ERC-20 토큰 정보를 읽지 못했습니다. 지금 네트워크의 토큰 계약 주소인지 확인하십시오.",
+            "Couldn't read ERC-20 token details at this address. Check that it's a token contract on the current network."
+        )
+        .into()
+    };
+    let (decimals, symbol) = tokio::try_join!(
+        async { meta.decimals().call().await.map_err(not_token) },
+        async { meta.symbol().call().await.map_err(not_token) },
+    )?;
+    let token = check_meta(&addr, &symbol, decimals)?;
+    if active_chain().chain_id != chain.chain_id {
+        return Err(ts!(
+            "확인하는 동안 네트워크가 바뀌어 추가하지 않았습니다.",
+            "The network changed while checking, so the token wasn't added."
+        )
+        .into());
+    }
+    insert(chain, token)
+}
+
+#[tauri::command]
+pub(crate) fn remove_token(address: String) -> Result<Vec<Token>, String> {
+    remove(active_chain(), &address)
+}
+
+/// 저장한 토큰 잔액을 한꺼번에 읽는다. 한 토큰이 실패해도 나머지는 그대로 돌려준다.
+pub(crate) async fn balances_of<P: Provider>(
+    provider: &P,
+    chain: ChainConfig,
+    owner: Address,
+) -> Vec<TokenBalance> {
+    let tokens = tokens_for(chain);
+    let reads = tokens.iter().map(|t| async move {
+        let contract: Address = t.address.parse().ok()?;
+        let raw = IERC20::new(contract, provider)
+            .balanceOf(owner)
+            .call()
+            .await
+            .ok()?;
+        format_units(raw, t.decimals).ok()
+    });
+    let results = join_all(reads).await;
+    tokens
+        .into_iter()
+        .zip(results)
+        .map(|(t, balance)| TokenBalance {
+            address: t.address,
+            symbol: t.symbol,
+            balance,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;
