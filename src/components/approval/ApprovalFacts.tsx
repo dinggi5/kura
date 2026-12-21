@@ -16,12 +16,14 @@ export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, who
   showTrust: boolean;
 }) {
   const chain = useChain();
-  const toName = useAddressBook().nameOf(request.to);
   const from = accounts.find((a) => request.from
     ? a.address.toLowerCase() === request.from.toLowerCase()
     : a.index === (request.account ?? 0));
   const trusted = useReviewQuery<boolean>("is_trusted_addr",
     showTrust && !chainMismatch ? { to: request.to } : null, String(chain.id));
+  // 이름표는 봉인 밖 파일이라, 승인 창에서는 비밀번호로 승인한 신뢰 주소일 때만 이름을 붙인다.
+  const label = useAddressBook().nameOf(request.to);
+  const toName = trusted.data === true ? label : null;
   return (
     <section className="space-y-2 text-sm">
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-ink-700 [overflow-wrap:anywhere]">

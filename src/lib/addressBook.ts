@@ -3,7 +3,8 @@
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { notifySync, useSync } from "@/lib/sync";
+import { listen } from "@tauri-apps/api/event";
+import { notifySync } from "@/lib/sync";
 
 type Names = Record<string, string>;
 type Book = { names: Names };
@@ -11,6 +12,7 @@ type Book = { names: Names };
 let names: Names = {};
 let loading: Promise<void> | null = null;
 let loaded = false;
+let stopWatching: (() => void) | null = null;
 const listeners = new Set<() => void>();
 
 function publish(next: Names) {
@@ -29,14 +31,42 @@ export function reloadAddressBook(): Promise<void> {
   return loading;
 }
 
-function subscribe(fn: () => void) {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
+// 행마다 훅을 써도 창 하나에 리스너는 한 벌만 둔다.
+function watch(): () => void {
+  const off = listen("kura-sync", () => void reloadAddressBook());
+  const onReturn = () => {
+    if (!document.hidden) void reloadAddressBook();
+  };
+  window.addEventListener("focus", onReturn);
+  document.addEventListener("visibilitychange", onReturn);
+  return () => {
+    void off.then((f) => f());
+    window.removeEventListener("focus", onReturn);
+    document.removeEventListener("visibilitychange", onReturn);
+  };
 }
 
-export function nameOf(book: Names, addr: string | null | undefined): string | null {
-  if (!addr) return null;
-  return book[addr.trim().toLowerCase()] ?? null;
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  stopWatching ??= watch();
+  return () => {
+    listeners.delete(fn);
+    if (listeners.size === 0 && stopWatching) {
+      stopWatching();
+      stopWatching = null;
+    }
+  };
+}
+
+// 같은 이름이 여러 주소에 붙어 있으면 어느 쪽인지 오인할 수 있어 이름을 보여 주지 않는다.
+function uniqueNames(book: Names): Names {
+  const count = new Map<string, number>();
+  for (const name of Object.values(book)) {
+    const key = name.normalize("NFKC").toLowerCase();
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  return Object.fromEntries(Object.entries(book)
+    .filter(([, name]) => count.get(name.normalize("NFKC").toLowerCase()) === 1));
 }
 
 export async function saveAddressName(addr: string, name: string): Promise<void> {
@@ -45,12 +75,22 @@ export async function saveAddressName(addr: string, name: string): Promise<void>
   notifySync();
 }
 
+let uniqueCache: { from: Names; to: Names } | null = null;
+function unique(book: Names): Names {
+  if (uniqueCache?.from !== book) uniqueCache = { from: book, to: uniqueNames(book) };
+  return uniqueCache.to;
+}
+
+/** names 는 주소록 화면용 원본, shown·nameOf 는 중복 이름을 뺀 표시용이다. */
 export function useAddressBook() {
   const book = useSyncExternalStore(subscribe, () => names);
   useEffect(() => {
     if (!loaded) void reloadAddressBook();
   }, []);
-  useSync(reloadAddressBook);
-  const lookup = useCallback((addr: string | null | undefined) => nameOf(book, addr), [book]);
-  return { names: book, nameOf: lookup };
+  const shown = unique(book);
+  const nameOf = useCallback(
+    (addr: string | null | undefined) => (addr ? shown[addr.trim().toLowerCase()] ?? null : null),
+    [shown],
+  );
+  return { names: book, shown, nameOf };
 }

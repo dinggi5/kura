@@ -115,7 +115,7 @@ export function SendForm({
           className={cn(inputBase, "mt-1.5 font-mono text-md")}
         />
         <datalist id="send-address-book">
-          {Object.entries(book.names).map(([addr, name]) => <option key={addr} value={addr} label={name} />)}
+          {Object.entries(book.shown).map(([addr, name]) => <option key={addr} value={addr} label={name} />)}
         </datalist>
         {toOk && toName && <p className="mt-1.5 text-sm text-ink-700"><bdi>{toName}</bdi></p>}
         {toTouched && to.length > 0 && !toOk && (
