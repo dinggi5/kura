@@ -54,11 +54,11 @@ fn load(owner: &WalletOwner) -> Loaded {
     let Ok(dir) = jigap_dir() else {
         return Loaded::Failed;
     };
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let key = (dir, owner.clone());
-    if let Some(hit) = cache.get(&key) {
+    if let Some(hit) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return hit.clone();
     }
+    // 키체인 호출은 사용자 확인을 기다릴 수 있으므로 캐시 잠금 밖에서 한다.
     let loaded = match secure_store::get(&account(owner)) {
         Ok(None) => Loaded::Absent,
         Ok(Some(bytes)) => serde_json::from_slice::<Anchor>(&bytes)
@@ -67,7 +67,13 @@ fn load(owner: &WalletOwner) -> Loaded {
             .map_or(Loaded::Failed, Loaded::Present),
         Err(_) => Loaded::Failed,
     };
-    cache.insert(key, loaded.clone());
+    // 읽지 못한 결과는 남기지 않아 키체인이 회복되면 다음 확인에서 다시 읽는다.
+    if !matches!(loaded, Loaded::Failed) {
+        CACHE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, loaded.clone());
+    }
     loaded
 }
 
@@ -89,7 +95,9 @@ pub(super) fn verdict(
         return match loaded {
             Loaded::Present(a) if a.min_wallet_version < WALLET_VERSION_SEALED => Verdict::Fresh,
             Loaded::Absent => Verdict::Fresh,
-            Loaded::Present(_) | Loaded::Failed => Verdict::Rollback,
+            Loaded::Present(_) => Verdict::Rollback,
+            // 구형 지갑은 업그레이드 때 검토를 거치게만 한다.
+            Loaded::Failed => Verdict::Unanchored,
         };
     };
     let Some(record) = record else {
@@ -105,7 +113,7 @@ pub(super) fn verdict(
                 Verdict::Fresh
             }
         }
-        Loaded::Absent if !autonomous(&record.snapshot) => Verdict::Fresh,
+        Loaded::Absent | Loaded::Failed if !autonomous(&record.snapshot) => Verdict::Fresh,
         Loaded::Absent | Loaded::Failed => Verdict::Unanchored,
     }
 }

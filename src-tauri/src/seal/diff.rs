@@ -227,10 +227,13 @@ impl Review {
             owner: Some(owner.clone()),
             digest: Some(digest.to_string()),
             // 기준이 없으면 비교할 이전 값이 없으므로 현재 정책 전체를 보여 준다.
-            items: items(baseline.filter(|_| !unanchored), snapshot),
+            items: items(
+                baseline.filter(|_| state != SealState::Unanchored),
+                snapshot,
+            ),
             can_reset: !matches!(state, SealState::Unreadable),
             can_restore: record.is_some()
-                && !unanchored
+                && state != SealState::Unanchored
                 && disk.can_write_trusted()
                 && !matches!(state, SealState::Unreadable),
             can_accept: current.is_some() && !matches!(state, SealState::Unreadable),
