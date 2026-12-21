@@ -15,11 +15,12 @@ export function useWindowHidden(onHidden: () => void): void {
   }, []);
 }
 
-/** 창이 보이고 포커스를 가진 동안만 참이다. */
+/** 창이 보이는 동안 참이고, 포커스를 잃으면 다시 포커스를 받을 때까지 거짓이다. */
 export function useWindowFocused(): boolean {
-  const [focused, setFocused] = useState(() => !document.hidden && document.hasFocus());
+  // 웹뷰가 첫 응답자가 아니면 창이 앞에 있어도 hasFocus()가 거짓일 수 있어 시작값은 가시성만 본다.
+  const [focused, setFocused] = useState(() => !document.hidden);
   useEffect(() => {
-    const update = () => setFocused(!document.hidden && document.hasFocus());
+    const update = () => setFocused(!document.hidden);
     const away = () => setFocused(false);
     window.addEventListener("focus", update);
     window.addEventListener("blur", away);

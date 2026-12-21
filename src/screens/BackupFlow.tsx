@@ -354,7 +354,7 @@ function BackupQuiz({
       {/* 보기도 복구 단어라 창이 포커스를 잃으면 함께 가린다. */}
       <div
         aria-hidden={hidden || undefined}
-        className={cn("mt-5 grid grid-cols-2 gap-2.5 select-none transition-all", hidden && "blur-sm pointer-events-none")}
+        className={cn("mt-5 grid grid-cols-2 gap-2.5 select-none transition-all", hidden && "blur-sm")}
       >
         {c.options.map((opt) => (
           <button
