@@ -60,7 +60,7 @@ export function HistoryScreen({
               <AlertTriangle size={20} />
             </div>
             <p className="mt-4 text-md font-medium text-ink-900">
-              {t("거래 내역을 불러오지 못했어요.", "Couldn't load transaction history.")}
+              {t("거래 내역을 불러오지 못했습니다.", "Couldn't load transaction history.")}
             </p>
             <p className="mt-1.5 text-sm text-ink-500 break-all">{error}</p>
             {onRetry && (
@@ -84,12 +84,12 @@ export function HistoryScreen({
               <History size={20} />
             </div>
             <p className="mt-4 text-md text-ink-700">
-              {t("아직 거래 내역이 없어요.", "No transactions yet.")}
+              {t("아직 거래 내역이 없습니다.", "No transactions yet.")}
             </p>
             <p className="mt-1 text-sm text-ink-500">
               {t(
-                "받은 돈과 보낸 송금, 차단된 시도가 여기에 쌓여요.",
-                "Money you receive, payments you send, and blocked attempts show up here.",
+                "받은 돈, 보낸 결제와 송금, 막힌 시도가 여기에 쌓입니다.",
+                "Money you receive, payments and transfers you send, and blocked attempts show up here.",
               )}
             </p>
           </div>
@@ -195,13 +195,13 @@ const HISTORY_META: Record<
   canceled: {
     icon: <Ban size={15} />,
     ring: "bg-surface-hover text-ink-500",
-    label: t("인가 취소 · 미지출", "Canceled · not spent"),
+    label: t("승인 취소 · 나가지 않음", "Canceled · not paid"),
     labelColor: "text-ink-500",
   },
   expired: {
     icon: <Clock size={15} />,
     ring: "bg-surface-hover text-ink-500",
-    label: t("만료 · 안 나감", "Expired · not paid"),
+    label: t("만료 · 나가지 않음", "Expired · not paid"),
     labelColor: "text-ink-500",
   },
 };

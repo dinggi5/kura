@@ -33,28 +33,28 @@ pub(super) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Resu
     // 음수 입력을 거부해 U256 언더플로나 비정상 한도를 차단한다.
     let single_usdc = parse_usdc_nonneg(&limits.single_usdc, dec).map_err(|_| {
         ts!(
-            "단일 USDC 한도가 올바르지 않습니다 (음수 불가)",
+            "건당 USDC 한도가 올바르지 않습니다 (음수는 쓸 수 없습니다)",
             "The per-payment USDC limit isn't valid (no negatives)"
         )
         .to_string()
     })?;
     let daily_usdc = parse_usdc_nonneg(&limits.daily_usdc, dec).map_err(|_| {
         ts!(
-            "일일 USDC 한도가 올바르지 않습니다 (음수 불가)",
+            "하루 USDC 한도가 올바르지 않습니다 (음수는 쓸 수 없습니다)",
             "The daily USDC limit isn't valid (no negatives)"
         )
         .to_string()
     })?;
     let single_eth = parse_eth_nonneg(&limits.single_eth).map_err(|_| {
         ts!(
-            "단일 ETH 한도가 올바르지 않습니다 (음수 불가)",
+            "건당 ETH 한도가 올바르지 않습니다 (음수는 쓸 수 없습니다)",
             "The per-payment ETH limit isn't valid (no negatives)"
         )
         .to_string()
     })?;
     let daily_eth = parse_eth_nonneg(&limits.daily_eth).map_err(|_| {
         ts!(
-            "일일 ETH 한도가 올바르지 않습니다 (음수 불가)",
+            "하루 ETH 한도가 올바르지 않습니다 (음수는 쓸 수 없습니다)",
             "The daily ETH limit isn't valid (no negatives)"
         )
         .to_string()
@@ -62,7 +62,7 @@ pub(super) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Resu
     // 자율 결제 한도 0은 비활성(항상 비밀번호 승인)이므로 메인넷에서도 허용한다.
     parse_usdc_nonneg(&limits.auto_approve_usdc, dec).map_err(|_| {
         ts!(
-            "자율 결제 한도가 올바르지 않습니다 (음수 불가)",
+            "자율 결제 한도가 올바르지 않습니다 (음수는 쓸 수 없습니다)",
             "The autopay limit isn't valid (no negatives)"
         )
         .to_string()
@@ -71,28 +71,28 @@ pub(super) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Resu
     if !chain.testnet {
         if single_usdc.is_zero() {
             return Err(ts!(
-                "Base 메인넷에서는 단일 USDC 한도를 0(무제한)으로 둘 수 없습니다",
+                "Base 메인넷에서는 건당 USDC 한도를 0(무제한)으로 둘 수 없습니다",
                 "Base Mainnet doesn't allow 0 (unlimited) for the per-payment USDC limit"
             )
             .into());
         }
         if daily_usdc.is_zero() {
             return Err(ts!(
-                "Base 메인넷에서는 일일 USDC 한도를 0(무제한)으로 둘 수 없습니다",
+                "Base 메인넷에서는 하루 USDC 한도를 0(무제한)으로 둘 수 없습니다",
                 "Base Mainnet doesn't allow 0 (unlimited) for the daily USDC limit"
             )
             .into());
         }
         if single_eth.is_zero() {
             return Err(ts!(
-                "Base 메인넷에서는 단일 ETH 한도를 0(무제한)으로 둘 수 없습니다",
+                "Base 메인넷에서는 건당 ETH 한도를 0(무제한)으로 둘 수 없습니다",
                 "Base Mainnet doesn't allow 0 (unlimited) for the per-payment ETH limit"
             )
             .into());
         }
         if daily_eth.is_zero() {
             return Err(ts!(
-                "Base 메인넷에서는 일일 ETH 한도를 0(무제한)으로 둘 수 없습니다",
+                "Base 메인넷에서는 하루 ETH 한도를 0(무제한)으로 둘 수 없습니다",
                 "Base Mainnet doesn't allow 0 (unlimited) for the daily ETH limit"
             )
             .into());
@@ -154,7 +154,7 @@ pub(super) fn validate_for_save(
     }
     settings.auto_lock_mins.trim().parse::<u64>().map_err(|_| {
         ts!(
-            "자동 잠금(분)은 정수로 입력하세요",
+            "자동 잠금(분)은 정수로 입력하십시오",
             "Auto-lock minutes must be a whole number"
         )
         .to_string()
@@ -297,13 +297,13 @@ pub(super) fn merge_edit(
     let changed_rpc = changed.iter().any(|k| k == "rpc_url");
     if !changed_chain && cur.chain_id != base_chain_id {
         return Err(ts!(
-            "설정을 연 뒤 다른 창에서 네트워크가 바뀌었어요. 저장하지 않았습니다 — 설정을 닫았다 다시 열어 주세요.",
+            "설정을 연 뒤 다른 창에서 네트워크가 바뀌었습니다. 저장하지 않았습니다 — 설정을 닫았다 다시 열어 주십시오.",
             "The network was changed in another window after you opened Settings. Nothing was saved — close and reopen Settings."
         )
         .into());
     }
     let cur_hydrated = cur.clone().hydrated();
-    let bad = || ts!("설정을 합치지 못했어요", "Couldn't merge the settings").to_string();
+    let bad = || ts!("설정을 합치지 못했습니다.", "Couldn't merge the settings").to_string();
     let mut out = serde_json::to_value(cur).map_err(|_| bad())?;
     let src = serde_json::to_value(form).map_err(|_| bad())?;
     let (Some(o), Some(f)) = (out.as_object_mut(), src.as_object()) else {

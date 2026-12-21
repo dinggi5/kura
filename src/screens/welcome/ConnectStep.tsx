@@ -41,7 +41,7 @@ function StepRow({
         <span className="shrink-0 text-right text-sm leading-snug text-ink-500">{hint}</span>
       ) : done ? (
         <span className="shrink-0 inline-flex items-center gap-1 text-sm font-medium text-ok">
-          <Check size={13} /> {doneLabel ?? t("돼 있어요", "Done")}
+          <Check size={13} /> {doneLabel ?? t("완료", "Done")}
         </span>
       ) : (
         <Switch checked={checked} onToggle={onToggle} label={title} />
@@ -51,9 +51,9 @@ function StepRow({
 }
 
 const DESC: Record<AgentId, [string, string]> = {
-  antigravity: ["설정 파일에 바로 등록해요", "Registers straight into its settings"],
-  "claude-code": ["어느 폴더에서 claude를 켜도 붙어요", "Attaches in any folder you run claude in"],
-  codex: ["어느 폴더에서 codex를 켜도 붙어요", "Attaches in any folder you run codex in"],
+  antigravity: ["설정 파일에 바로 등록합니다", "Registers straight into its settings"],
+  "claude-code": ["어느 폴더에서 claude를 켜도 붙습니다", "Attaches in any folder you run claude in"],
+  codex: ["어느 폴더에서 codex를 켜도 붙습니다", "Attaches in any folder you run codex in"],
 };
 
 /** 투어 내 원클릭 AI 연결 단계. 사용자가 "연결하기"를 누를 때만 설정을 바꾼다. */
@@ -124,11 +124,11 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
         });
         if (!declined) ok.push(id);
       } catch (e) {
-        const msg = isSealNeedsUnlock(errText(e)) ? t("비밀번호가 맞지 않아요.", "That password didn't match.") : errText(e);
+        const msg = isSealNeedsUnlock(errText(e)) ? t("비밀번호가 맞지 않습니다.", "That password didn't match.") : errText(e);
         errors.push(`${AGENT_NAME[id]}: ${msg}`);
       }
     }
-    if (declined) errors.push(t("비밀번호를 넣지 않아 연결하지 않았어요.", "No password was entered, so nothing was connected."));
+    if (declined) errors.push(t("비밀번호를 넣지 않아 연결하지 않았습니다.", "No password was entered, so nothing was connected."));
     password = null;
     await invoke<ConnectStatus>("get_connect_status").then(setStatus).catch(() => {});
     setResult({ errors, ok });
@@ -141,7 +141,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
       <p>
         {t(
           <>
-            한 번 연결해 두면 <b className={em}>다시 누를 일이 없어요.</b> AI를 켤 때마다 알아서 붙어요.
+            한 번 연결해 두면 <b className={em}>다시 누를 일이 없습니다.</b> AI를 켤 때마다 알아서 붙습니다.
           </>,
           <>
             Connect once and <b className={em}>you never have to again.</b> The AI attaches every time you open it.
@@ -162,7 +162,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
         ))}
         <StepRow
           title={t("로그인할 때 Kura 켜기", "Open Kura at login")}
-          desc={t("메뉴 막대에 조용히 떠 있어요", "Sits quietly in the menu bar")}
+          desc={t("메뉴 막대에 조용히 떠 있습니다", "Sits quietly in the menu bar")}
           done={autostartOn}
           checked={pickAutostart}
           onToggle={() => setPickAutostart((v) => !v)}
@@ -171,9 +171,9 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
 
       <p className="text-sm text-ink-500">
         {tempNoPath
-          ? t("Kura를 응용 프로그램 폴더로 옮겨서 열면 연결할 수 있어요.", "Move Kura to Applications and open it from there to connect.")
+          ? t("Kura를 응용 프로그램 폴더로 옮겨서 열면 연결할 수 있습니다.", "Move Kura to Applications and open it from there to connect.")
           : shown.length < AGENT_IDS.length
-            ? t("나머지는 나중에 AI 연결에서 할 수 있어요.", "You can do the rest later in Connect an AI.")
+            ? t("나머지는 나중에 AI 연결에서 할 수 있습니다.", "You can do the rest later in Connect an AI.")
             : null}
       </p>
 
@@ -182,7 +182,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
           {result.errors.length === 0 ? (
             <p className="flex items-center justify-center gap-1.5 text-sm font-medium text-ok">
               <Check size={14} />
-              {t("연결했어요.", "Connected.")}
+              {t("연결했습니다.", "Connected.")}
             </p>
           ) : (
             <>
@@ -192,7 +192,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
                 </p>
               ))}
               <p className="text-sm text-ink-500">
-                {t("나머지는 AI 연결 화면에서 다시 할 수 있어요.", "You can finish from the Connect an AI screen.")}
+                {t("나머지는 AI 연결 화면에서 다시 할 수 있습니다.", "You can finish from the Connect an AI screen.")}
               </p>
             </>
           )}

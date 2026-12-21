@@ -54,7 +54,7 @@ export function AddressBookRow({
       {mode === "confirm" ? (
         <span className="flex items-center justify-end gap-2.5">
           <span className="text-sm text-ink-500">
-            {trusted ? t("신뢰를 철회할까요?", "Remove trust?") : t("주소록에서 지울까요?", "Delete from address book?")}
+            {trusted ? t("신뢰를 철회하시겠습니까?", "Remove trust?") : t("주소록에서 지우시겠습니까?", "Delete from address book?")}
           </span>
           <button
             type="button"

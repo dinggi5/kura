@@ -148,7 +148,7 @@ pub(super) fn validate_kind(req: &PaymentRequest) -> Result<(), String> {
             req.token
         )),
         other => Err(tf!(
-            "이 앱이 모르는 결제 방식이에요({other}). 지갑 앱을 최신 버전으로 업데이트해 주세요.",
+            "이 앱이 모르는 결제 방식입니다({other}). 지갑 앱을 최신 버전으로 업데이트해 주십시오.",
             "This app doesn't know that payment kind ({other}). Please update the wallet app."
         )),
     }
@@ -195,13 +195,13 @@ pub(crate) async fn execute_payment(
 pub(crate) fn reject_payment(id: String, reason: Option<String>) -> Result<(), String> {
     let _lock = APPROVAL_ARBITER.lock().map_err(|_| {
         ts!(
-            "거부를 처리할 수 없어요. 앱을 다시 시작해 주세요.",
+            "거부를 처리할 수 없습니다. 앱을 다시 시작해 주십시오.",
             "Couldn't process the rejection. Please restart the app."
         )
     })?;
     if approval_in_flight() {
         return Err(ts!(
-            "결제를 처리하는 중이라 지금은 거부할 수 없어요. 한참 이대로면 앱을 다시 시작해 주세요.",
+            "결제를 처리하는 중이라 지금은 거부할 수 없습니다. 한참 이대로면 앱을 다시 시작해 주십시오.",
             "That payment is being processed right now, so it can't be rejected — and if it stays this way, restart the app."
         )
         .into());
@@ -222,14 +222,14 @@ pub(crate) fn reject_payment(id: String, reason: Option<String>) -> Result<(), S
         Ok(Some(r)) => {
             resolve_request(&req, &r)?;
             return Err(ts!(
-                "이 결제는 이미 처리돼서 거부할 수 없어요. 처리 결과를 AI 에게 다시 전했어요 — 내역을 확인하세요.",
+                "이 결제는 이미 처리되어 거부할 수 없습니다. 처리 결과를 AI 에게 다시 전했습니다 — 내역을 확인하십시오.",
                 "This payment was already processed, so it can't be rejected. Its result was passed to the AI again — check the history."
             )
             .into());
         }
         Err(()) => {
             return Err(ts!(
-                "이 결제는 나갔는지 확인하지 못한 상태라 거부할 수 없어요 — 내역을 확인하세요.",
+                "이 결제는 나갔는지 확인하지 못한 상태라 거부할 수 없습니다 — 내역을 확인하십시오.",
                 "This payment's outcome couldn't be confirmed, so it can't be rejected — check the history."
             )
             .into());

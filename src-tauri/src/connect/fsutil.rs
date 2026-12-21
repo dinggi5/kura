@@ -100,7 +100,7 @@ pub(super) fn write_replace_checked(
     }
     let conflict = || {
         ts!(
-            "설정 파일이 그 사이 바뀌었어요. 다시 시도해 주세요.",
+            "설정 파일이 그 사이 바뀌었습니다. 다시 시도해 주십시오.",
             "The config file changed in the meantime. Please try again."
         )
         .to_string()

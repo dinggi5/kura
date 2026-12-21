@@ -46,7 +46,7 @@ fn read_claude_json() -> Option<String> {
 pub(in crate::connect) fn strict_entry_from(text: &str) -> Result<Option<Value>, String> {
     let root: Value = serde_json::from_str(text).map_err(|e| {
         tf!(
-            ".claude.json 형식이 손상돼 등록을 멈췄어요: {e}",
+            ".claude.json 형식이 손상돼 등록을 멈췄습니다: {e}",
             ".claude.json is malformed, so registration was stopped: {e}"
         )
     })?;
@@ -66,7 +66,7 @@ pub(super) fn read_claude_entry_strict() -> Result<Option<Value>, String> {
         Ok(t) => strict_entry_from(&t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(tf!(
-            ".claude.json 을 읽지 못해 등록을 멈췄어요: {e}",
+            ".claude.json 을 읽지 못해 등록을 멈췄습니다: {e}",
             "Couldn't read .claude.json, so registration was stopped: {e}"
         )),
     }

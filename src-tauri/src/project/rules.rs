@@ -51,7 +51,7 @@ pub(crate) fn close_stale(o: &mut OwnerAgentSpend, now: u64, idle: u64, session:
 fn nothing_paid(msg: &str) -> String {
     format!(
         "{msg} {}",
-        ts!("아무것도 결제하지 않았어요.", "Nothing was paid.")
+        ts!("아무것도 결제하지 않았습니다.", "Nothing was paid.")
     )
 }
 
@@ -59,31 +59,31 @@ fn nothing_paid(msg: &str) -> String {
 pub(crate) fn open_check(f: Option<&Facts>, budget: U256) -> Result<(), String> {
     let Some(f) = f else {
         return Err(nothing_paid(ts!(
-            "등록된 AI의 결제에만 프로젝트 예산을 열 수 있어요.",
+            "등록된 AI의 결제에만 프로젝트 예산을 열 수 있습니다.",
             "A project budget can only be opened for a registered AI's payment."
         )));
     };
     if !crate::policy::project_ok(f.project) {
         return Err(nothing_paid(ts!(
-            "프로젝트 이름이 없는 결제라 프로젝트 예산을 열 수 없어요.",
+            "프로젝트 이름이 없는 결제라 프로젝트 예산을 열 수 없습니다.",
             "This payment has no project name, so a project budget can't be opened."
         )));
     }
     if f.kind != KIND_X402 || f.token != "USDC" || f.seller.is_empty() {
         return Err(nothing_paid(ts!(
-            "프로젝트 예산은 USDC로 사는 x402 결제에만 열 수 있어요.",
+            "프로젝트 예산은 USDC로 사는 x402 결제에만 열 수 있습니다.",
             "A project budget only covers x402 payments in USDC."
         )));
     }
     if !f.taint_clean {
         return Err(nothing_paid(ts!(
-            "다른 곳의 응답에서 이어졌을 수 있는 결제라 프로젝트 예산을 열 수 없어요. 이 결제만 승인해 주세요.",
+            "다른 곳의 응답에서 이어졌을 수 있는 결제라 프로젝트 예산을 열 수 없습니다. 이 결제만 승인해 주십시오.",
             "This payment may have been prompted by another site's response, so a project budget can't be opened. Approve just this payment."
         )));
     }
     if budget.is_zero() || budget < f.amount {
         return Err(nothing_paid(ts!(
-            "프로젝트 예산이 이번 결제 금액보다 작아요.",
+            "프로젝트 예산이 이번 결제 금액보다 작습니다.",
             "The project budget is smaller than this payment."
         )));
     }
@@ -120,7 +120,7 @@ pub(crate) fn open_or_raise(
         .map_or(Ok(U256::ZERO), |p| decimal(&p.spent))?;
     if spent.saturating_add(f.amount) > budget {
         return Err(nothing_paid(ts!(
-            "프로젝트 예산이 이미 쓴 금액과 이번 결제를 합친 것보다 작아요.",
+            "프로젝트 예산이 이미 쓴 금액과 이번 결제를 합친 것보다 작습니다.",
             "The project budget is smaller than what's already spent plus this payment."
         )));
     }

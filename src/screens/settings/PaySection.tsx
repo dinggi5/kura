@@ -39,9 +39,9 @@ export function PaySection({
     >
       <p className="text-sm leading-relaxed text-ink-500">
         {chain.testnet
-          ? t("한도를 넘으면 결제를 막아줍니다. (0으로 두면 한도 무제한)", "Payments over a limit are blocked. (0 means no limit.)")
+          ? t("한도를 넘는 결제는 막습니다. (0이면 무제한)", "Payments over a limit are blocked. (0 means no limit.)")
           : t(
-              "한도를 넘으면 결제를 막아줍니다. (메인넷은 0으로 둘 수 없습니다)",
+              "한도를 넘는 결제는 막습니다. (메인넷에서는 0으로 둘 수 없습니다)",
               "Payments over a limit are blocked. (0 isn't allowed on mainnet.)",
             )}
       </p>
@@ -67,13 +67,13 @@ export function PaySection({
 
       <p className="mt-7 text-sm leading-relaxed text-ink-500">
         {t(
-          "설정 금액 이하의 결제를 자동으로 승인합니다. (0으로 두면 상시 비밀번호)",
+          "이 금액 이하의 결제를 자동으로 승인합니다. (0이면 항상 비밀번호를 묻습니다)",
           "Payments up to the amount you set are approved automatically. (0 means always ask for the password.)",
         )}
       </p>
       <div className="mt-3 max-w-[calc(50%-6px)]">
         <UnitInput
-          label={t("자율 결제 금액", "Autopay amount")}
+          label={t("자율 결제 한도", "Autopay limit")}
           unit="USDC"
           value={s.auto_approve_usdc}
           onChange={(v) => onField("auto_approve_usdc", v)}

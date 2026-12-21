@@ -266,17 +266,17 @@ export function AgentBadge({
   const title =
     state === "live"
       ? t(
-          `${name}가 지금 이 지갑을 쓰고 있어요. 결제를 요청하면 승인 창이 떠요.`,
+          `${name}에서 지금 이 지갑을 쓰고 있습니다. 결제를 요청하면 승인 창이 뜹니다.`,
           `${name} is using this wallet right now. When it asks to pay, an approval window opens.`,
         )
       : state === "ready"
         ? t(
-            "연결은 끝나 있어요. AI를 켜면 알아서 붙고, Kura가 꺼져 있어도 결제를 요청할 때 깨워요.",
+            "연결되어 있습니다. AI를 켜면 자동으로 붙고, Kura가 꺼져 있어도 결제를 요청할 때 깨웁니다.",
             "You're connected. Open your AI and it attaches on its own — it even wakes Kura when it needs to pay.",
           )
         : t(
-            "아직 이 앱과 연결된 AI가 없어요. 누르면 한 번에 연결할 수 있어요.",
-            "No AI is connected to this app yet. Tap to connect in one step.",
+            "아직 이 앱과 연결된 AI가 없습니다. 누르면 한 번에 연결할 수 있습니다.",
+            "No AI is connected to this app yet. Click to connect in one step.",
           );
   const className = cn(
     "inline-flex max-w-full min-w-0 items-center gap-1.5 px-3 py-1 rounded-[var(--radius-pill)]",
@@ -302,7 +302,7 @@ export function AgentBadge({
         <>
           <span className="inline-flex w-1.5 h-1.5 shrink-0 rounded-full bg-ok opacity-75" aria-hidden />
           <span className="truncate">
-            {t("준비됨 · AI를 켜면 자동으로 붙어요", "Ready · attaches when you open your AI")}
+            {t("준비됨 · AI를 켜면 자동으로 붙습니다", "Ready · attaches when you open your AI")}
           </span>
         </>
       ) : (

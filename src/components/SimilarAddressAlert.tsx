@@ -36,12 +36,12 @@ export function SimilarAddressAlert({
     <section className="space-y-3 rounded-[var(--radius-card)] border border-line bg-bg p-4 text-sm">
       {!!matches.length && (
         <p className="font-medium text-danger">
-          {t("기존 주소와 비슷해요. 다른 글자를 확인하세요.", "This looks like a known address. Check the highlighted characters.")}
+          {t("기존 주소와 비슷합니다. 다른 글자를 확인하십시오.", "This looks like a known address. Check the highlighted characters.")}
         </p>
       )}
       {unreadable && (
         <p className="text-danger">
-          {t("기존 주소를 모두 불러오지 못했어요. 받는 사람에게 주소를 직접 확인하세요.",
+          {t("기존 주소를 모두 불러오지 못했습니다. 받는 사람에게 주소를 직접 확인하십시오.",
             "Some saved addresses couldn't be checked. Verify the full address with the recipient.")}
         </p>
       )}

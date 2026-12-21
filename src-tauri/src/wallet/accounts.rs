@@ -30,7 +30,7 @@ pub(crate) fn active_account() -> Result<Account, String> {
         .find(|a| a.index == index)
         .ok_or_else(|| {
             ts!(
-                "이 지갑에 없는 계정이에요",
+                "이 지갑에 없는 계정입니다",
                 "That account doesn't exist in this wallet"
             )
             .to_string()
@@ -50,7 +50,7 @@ fn ensure_no_pending_payment(target: Option<u32>) -> Result<(), String> {
     if let Some(req) = crate::ipc::live_request() {
         if target != Some(crate::ipc::request_account_index(&req)) {
             return Err(ts!(
-                "승인 대기 중인 결제가 있어요. 먼저 처리한 뒤 계정을 바꾸세요.",
+                "승인 대기 중인 결제가 있습니다. 먼저 처리한 뒤 계정을 바꾸십시오.",
                 "A payment is waiting for approval. Handle it first, then switch accounts."
             )
             .into());
@@ -130,7 +130,7 @@ pub(crate) fn switch_account(index: u32) -> Result<WalletStatus, String> {
     let mut w = read_encrypted()?;
     if !w.accounts().iter().any(|a| a.index == index) {
         return Err(ts!(
-            "이 지갑에 없는 계정이에요",
+            "이 지갑에 없는 계정입니다",
             "That account doesn't exist in this wallet"
         )
         .into());
@@ -164,7 +164,7 @@ pub(crate) fn rename_account(index: u32, label: String) -> Result<WalletStatus, 
     let mut accounts = w.accounts();
     let Some(a) = accounts.iter_mut().find(|a| a.index == index) else {
         return Err(ts!(
-            "이 지갑에 없는 계정이에요",
+            "이 지갑에 없는 계정입니다",
             "That account doesn't exist in this wallet"
         )
         .into());

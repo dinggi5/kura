@@ -122,7 +122,7 @@ export function PaymentApprovalModal({
       if (String(e).includes("REVIEW_CHANGED") || String(e).includes("FEE_EXCEEDED")) data.refreshReview();
       else if (String(e).includes("SIMULATION_BLOCKED")) {
         data.refreshReview(false);
-        setError(t("최종 거래 검사를 통과하지 못했어요. 새 미리보기를 확인하세요.",
+        setError(t("최종 거래 검사를 통과하지 못했습니다. 새 미리보기를 확인하십시오.",
           "The final transaction check failed. Review the new preview."));
       } else if (isSealBlocked(e)) onSealBlocked();
       else setError(String(e));
@@ -175,21 +175,21 @@ export function PaymentApprovalModal({
         </div>
         <ApprovalFacts request={request} who={who} accounts={accounts} chainMismatch={chainMismatch}
           showTrust={riskReady && !data.unreadable && !data.risks.some((r) => r.kind === "pay_to_changed")} />
-        {locked && <p className="text-sm text-danger">{t("긴급 잠금을 먼저 해제하세요.", "Turn off emergency lock first.")}</p>}
-        {!tokenOk && <p className="text-sm text-danger">{t("지원하지 않는 결제 방식 또는 토큰이에요.", "Unsupported payment type or token.")}</p>}
-        {insufficient && <p className="text-sm text-danger">{t(`${request.token} 잔액이 부족해요.`, `Insufficient ${request.token} balance.`)}</p>}
+        {locked && <p className="text-sm text-danger">{t("긴급 잠금을 먼저 해제하십시오.", "Turn off emergency lock first.")}</p>}
+        {!tokenOk && <p className="text-sm text-danger">{t("지원하지 않는 결제 방식 또는 토큰입니다.", "Unsupported payment type or token.")}</p>}
+        {insufficient && <p className="text-sm text-danger">{t(`${request.token} 잔액이 부족합니다.`, `Insufficient ${request.token} balance.`)}</p>}
         {(data.changed || reviewChanged) && <p role="alert" className="text-sm text-danger">
-          {t("결제 정보나 수수료가 바뀌었어요. 새 미리보기를 확인하세요.", "Payment details or fees changed. Review the new preview.")}
+          {t("결제 정보나 수수료가 바뀌었습니다. 새 미리보기를 확인하십시오.", "Payment details or fees changed. Review the new preview.")}
         </p>}
         {simulationBlocked && <p role="alert" className="text-sm text-danger">
-          {t("자율 결제 검사를 통과하지 못했어요. 미리보기를 확인하세요.", "The autopay check failed. Review the preview.")}
+          {t("자율 결제 검사를 통과하지 못했습니다. 미리보기를 확인하십시오.", "The autopay check failed. Review the preview.")}
         </p>}
         {valid && !riskReady && (data.riskFailed ? (
           <div role="alert" className="space-y-2 text-sm text-danger">
-            <p>{t("결제 위험을 확인하지 못했어요.", "Couldn't check payment risks.")}</p>
+            <p>{t("결제 위험을 확인하지 못했습니다.", "Couldn't check payment risks.")}</p>
             <button type="button" onClick={() => data.refreshReview(false)} className="underline">{t("다시 확인", "Check again")}</button>
           </div>
-        ) : <p className="text-sm text-ink-500">{t("결제 정보를 확인하고 있어요.", "Checking payment details…")}</p>)}
+        ) : <p className="text-sm text-ink-500">{t("결제 정보를 확인하고 있습니다.", "Checking payment details…")}</p>)}
         {riskReady && <>
           <RiskWarnings risks={data.risks} request={request} />
           <SimilarAddressAlert address={request.to.trim()} matches={data.matches} unreadable={data.unreadable}

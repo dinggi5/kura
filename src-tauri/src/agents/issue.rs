@@ -47,7 +47,7 @@ pub(super) fn clean_sellers(list: &[String]) -> Result<Vec<String>, String> {
     for raw in list.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
         let seller = normalize_seller(raw).map_err(|_| {
             tf!(
-                "판매자 주소가 올바르지 않아요: {raw}",
+                "판매자 주소가 올바르지 않습니다: {raw}",
                 "That seller isn't valid: {raw}"
             )
         })?;
@@ -57,7 +57,7 @@ pub(super) fn clean_sellers(list: &[String]) -> Result<Vec<String>, String> {
     out.dedup();
     if out.len() > MANDATE_MAX_SELLERS {
         return Err(tf!(
-            "허용 판매자는 {}곳까지예요.",
+            "허용 판매자는 {}곳까지입니다.",
             "Up to {} allowed sellers.",
             MANDATE_MAX_SELLERS
         ));
@@ -76,7 +76,7 @@ pub(super) fn write(
     }
     if let Edit::Set { expires_days, .. } = &edit {
         if *expires_days > MANDATE_MAX_DAYS {
-            return Err(ts!("기간이 너무 길어요.", "That period is too long.").into());
+            return Err(ts!("기간이 너무 깁니다.", "That period is too long.").into());
         }
     }
     let _lock = write_lock();
@@ -91,7 +91,7 @@ pub(super) fn write(
     let entry = agents
         .get(agent)
         .cloned()
-        .ok_or_else(|| ts!("먼저 이 AI를 연결해 주세요.", "Connect this AI first."))?;
+        .ok_or_else(|| ts!("먼저 이 AI를 연결해 주십시오.", "Connect this AI first."))?;
     let (mut store, damaged) = match read_store(chain)? {
         Loaded::Parsed(store) => (store, false),
         Loaded::Damaged => (Store::default(), true),
@@ -123,7 +123,7 @@ pub(super) fn write(
         } => {
             if !units_ok(&budget) || budget == "0" || !units_ok(&daily) {
                 return Err(ts!(
-                    "AI 예산 총액은 0보다 커야 해요.",
+                    "AI 예산 총액은 0보다 커야 합니다.",
                     "The AI budget must be more than 0."
                 )
                 .into());
@@ -132,7 +132,7 @@ pub(super) fn write(
                 (true, Some(prev)) => prev.expires_at,
                 (true, None) => {
                     return Err(ts!(
-                        "편집하는 사이 AI 예산이 바뀌었어요. 다시 열어 확인해 주세요.",
+                        "편집하는 사이 AI 예산이 바뀌었습니다. 다시 열어 확인해 주십시오.",
                         "The AI budget changed while editing. Reopen it and try again."
                     )
                     .into())
@@ -208,7 +208,7 @@ pub(super) fn write(
     prefix.push(note);
     if prefix.len() > MAX_NOTES {
         return Err(ts!(
-            "AI 예산 기록이 너무 많아요.",
+            "AI 예산 기록이 너무 많습니다.",
             "There are too many AI budget records."
         )
         .into());

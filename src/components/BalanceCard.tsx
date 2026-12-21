@@ -99,7 +99,7 @@ export function BalanceCard({
         </button>
       </div> : (
         <div className="mt-8 flex flex-wrap items-center justify-between gap-2 text-sm text-ink-700">
-          <p>{t("받기에서 지갑 주소를 먼저 확인하세요.", "Verify your wallet address in Receive first.")}</p>
+          <p>{t("받기에서 지갑 주소를 먼저 확인하십시오.", "Verify your wallet address in Receive first.")}</p>
           {onVerify && (
             <button type="button" onClick={onVerify} className="font-medium text-ink-900 underline">
               {t("주소 확인", "Verify")}

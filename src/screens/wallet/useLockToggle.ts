@@ -37,7 +37,7 @@ export function useLockToggle(sendBusy: React.RefObject<boolean>, onResetMode: (
       if (actual && !locked && !sendBusy.current) onResetMode();
       const message = actual && next
         ? t(
-            "긴급 잠금은 켜졌지만 파일에 저장하지 못했어요. 다시 저장해 주세요.",
+            "긴급 잠금은 켜졌지만 파일에 저장하지 못했습니다. 다시 저장해 주십시오.",
             "Emergency lock is on, but couldn't be saved. Try saving again.",
           )
         : String(e);

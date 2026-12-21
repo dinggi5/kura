@@ -96,15 +96,15 @@ export function WelcomeTour({
                   <Sparkles size={22} />
                 </FlowIcon>
                 <h1 className="mt-5 text-lg font-semibold tracking-tight text-ink-900">
-                  {t("Kura에 오신 걸 환영해요", "Welcome to Kura")}
+                  {t("Kura에 오신 것을 환영합니다", "Welcome to Kura")}
                 </h1>
                 <p className="mt-3 text-md leading-relaxed text-ink-500">
                   {t(
                     <>
                       AI가 결제를 <b className="font-semibold text-ink-900">요청</b>하고, 당신이{" "}
-                      <b className="font-semibold text-ink-900">비밀번호로 승인</b>하는 지갑이에요.
+                      <b className="font-semibold text-ink-900">비밀번호로 승인</b>하는 지갑입니다.
                       <br />
-                      열쇠는 이 컴퓨터를 떠나지 않아요.
+                      열쇠는 이 컴퓨터를 떠나지 않습니다.
                     </>,
                     <>
                       A wallet where the AI <b className="font-semibold text-ink-900">asks</b> and you{" "}
@@ -115,7 +115,7 @@ export function WelcomeTour({
                   )}
                 </p>
                 <p className="mt-4 text-sm text-ink-500">
-                  {t("몇 가지만 짚고 시작할게요.", "A few things before you start.")}
+                  {t("몇 가지만 짚고 시작하겠습니다.", "A few things before you start.")}
                 </p>
               </div>
             )}
@@ -133,7 +133,7 @@ export function WelcomeTour({
             {page.kind === "connect" && (
               <div>
                 <h1 className="text-center text-lg font-semibold tracking-tight text-ink-900">
-                  {t("AI와 연결할까요?", "Connect your AI?")}
+                  {t("AI와 연결하시겠습니까?", "Connect your AI?")}
                 </h1>
                 <div className="mt-4 text-sm leading-relaxed text-ink-500">
                   <ConnectStep onSettled={() => setConnectSettled(true)} />
@@ -147,15 +147,15 @@ export function WelcomeTour({
                   <Check size={22} />
                 </FlowIcon>
                 <h1 className="mt-5 text-lg font-semibold tracking-tight text-ink-900">
-                  {t("준비됐어요", "You're set")}
+                  {t("준비되었습니다", "You're set")}
                 </h1>
                 <p className="mt-3 text-md leading-relaxed text-ink-500">
                   {t(
                     <>
-                      받기로 코인을 채우면 바로 쓸 수 있어요.
+                      받기로 USDC를 채우면 바로 쓸 수 있습니다.
                       <br />
                       궁금하면 언제든 <b className="font-semibold text-ink-900">도움말</b>을
-                      열어 볼 수 있어요.
+                      열어 볼 수 있습니다.
                     </>,
                     <>
                       Top up from Receive and you're ready to go.

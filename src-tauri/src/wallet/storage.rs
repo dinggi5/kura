@@ -72,7 +72,7 @@ pub(super) fn create_encrypted(w: &EncryptedWallet) -> Result<(), String> {
 fn write_wallet_file(w: &EncryptedWallet, replace: bool) -> Result<(), crate::store::DurableError> {
     let json = serde_json::to_string_pretty(w).map_err(|e| {
         crate::store::DurableError::NotWritten(tf!(
-            "직렬화 실패: {e}",
+            "지갑을 변환하지 못했습니다: {e}",
             "Couldn't serialize the wallet: {e}"
         ))
     })?;
@@ -87,13 +87,13 @@ fn write_wallet_file(w: &EncryptedWallet, replace: bool) -> Result<(), crate::st
 pub(crate) fn read_encrypted() -> Result<EncryptedWallet, String> {
     let data = fs::read_to_string(enc_path()?).map_err(|e| {
         tf!(
-            "지갑 파일 읽기 실패: {e}",
+            "지갑 파일을 읽지 못했습니다: {e}",
             "Couldn't read the wallet file: {e}"
         )
     })?;
     let w: EncryptedWallet = serde_json::from_str(&data).map_err(|e| {
         tf!(
-            "지갑 파일 파싱 실패: {e}",
+            "지갑 파일을 해석하지 못했습니다: {e}",
             "Couldn't parse the wallet file: {e}"
         )
     })?;
