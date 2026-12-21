@@ -43,7 +43,7 @@ pub(super) fn path(chain_id: u64) -> Result<PathBuf, String> {
 
 pub(super) fn unreadable() -> String {
     ts!(
-        "AI 예산 파일을 읽지 못해 이 AI의 결제를 막고 있어요.",
+        "AI 예산 파일을 읽지 못해 이 AI의 결제를 막고 있습니다.",
         "Couldn't read the AI budget file, so this AI's payments are blocked."
     )
     .into()
@@ -51,8 +51,8 @@ pub(super) fn unreadable() -> String {
 
 fn rolled_back() -> String {
     ts!(
-        "AI 예산 기록이 봉인과 맞지 않아 이 AI의 결제를 막고 있어요. AI 연결 화면에서 AI 예산을 다시 정해 주세요.",
-        "The AI budget record doesn't match the seal, so this AI's payments are blocked. Set the AI budget again in Connect."
+        "AI 예산 기록이 설정 보호 기록과 맞지 않아 이 AI의 결제를 막고 있습니다. AI 연결 화면에서 AI 예산을 다시 정해 주십시오.",
+        "The AI budget record doesn't match the settings protection record, so this AI's payments are blocked. Set the AI budget again in Connect."
     )
     .into()
 }
@@ -92,7 +92,7 @@ pub(super) fn write_store(chain_id: u64, store: &Store) -> Result<(), String> {
     let bytes = serde_json::to_vec(store).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > STORE_MAX_BYTES {
         return Err(ts!(
-            "AI 예산 기록이 너무 많아요.",
+            "AI 예산 기록이 너무 많습니다.",
             "There are too many AI budget records."
         )
         .into());

@@ -29,8 +29,8 @@ export function BackupNag({ onBackup }: { onBackup: () => void }) {
       <AlertTriangle size={16} className="shrink-0 text-danger" />
       <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
-          "시드 12단어를 아직 백업 안 했어요. 비번을 잊으면 복구 못 해요.",
-          "You haven't backed up your 12 words yet. If you forget your password, there's no way back in.",
+          "복구 문구 12단어를 아직 백업하지 않았습니다. 비밀번호를 잊으면 되찾을 수 없습니다.",
+          "You haven't backed up your 12-word recovery phrase. If you forget your password, there's no way back in.",
         )}
       </p>
       <button type="button" onClick={onBackup} className={dangerPillBtn}>
@@ -47,7 +47,7 @@ export function LegacyArcBanner({ onOpenSettings }: { onOpenSettings: () => void
       <AlertTriangle size={16} className="shrink-0 text-danger" />
       <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
-          "Arc 네트워크 지원이 종료되어 안전을 위해 Base Sepolia(테스트넷)로 동작 중이에요. 설정에서 Base 네트워크를 골라 저장하세요.",
+          "Arc 네트워크 지원이 종료되어 안전을 위해 Base Sepolia(테스트넷)로 동작 중입니다. 설정에서 Base 네트워크를 골라 저장하십시오.",
           "Arc network support has ended, so Kura is safely on Base Sepolia (testnet). Pick a Base network in Settings and save.",
         )}
       </p>
@@ -65,7 +65,7 @@ export function SettingsBrokenBanner() {
       <AlertTriangle size={16} className="shrink-0 text-danger" />
       <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
-          "설정 파일(~/.jigap/settings.json)을 읽지 못했어요. 한도·옵션은 기본값이고, 체인과 RPC는 지금 화면에 보이는 대로예요. 파일을 고치거나 지우면 돌아와요.",
+          "설정 파일(~/.jigap/settings.json)을 읽지 못했습니다. 한도·옵션은 기본값이고, 체인과 RPC는 지금 화면에 보이는 대로입니다. 파일을 고치거나 지우면 돌아옵니다.",
           "Couldn't read the settings file (~/.jigap/settings.json). Limits and options are at their defaults; the chain and RPC are what the screens show. Fix or delete the file to get the rest back.",
         )}
       </p>
@@ -89,7 +89,7 @@ export function UpdateBanner({
       <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
           <>
-            새 버전 <span className="num font-mono">{version}</span> 이 나왔어요.
+            새 버전 <span className="num font-mono">{version}</span> 이 나왔습니다.
           </>,
           <>
             Version <span className="num font-mono">{version}</span> is available.
@@ -121,8 +121,8 @@ export function LockBanner({ onUnlock }: { onUnlock: () => void }) {
       <ShieldAlert size={16} className="shrink-0 text-danger" />
       <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
-          "긴급 잠금이 켜져 있어요. 모든 송금이 차단돼요.",
-          "Emergency lock is on. Every payment is blocked.",
+          "긴급 잠금이 켜져 있습니다. 모든 결제와 송금을 막습니다.",
+          "Emergency lock is on. All payments and transfers are blocked.",
         )}
       </p>
       <button type="button" onClick={onUnlock} className={dangerPillBtn}>
@@ -138,7 +138,7 @@ export function ApprovalElsewhereBanner() {
     <motion.div {...enter} className={okBanner}>
       <Wallet size={16} className="shrink-0 text-ok" />
       <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
-        {t("결제 승인을 기다리는 요청이 있어요.", "A payment is waiting for your approval.")}
+        {t("결제 승인을 기다리는 요청이 있습니다.", "A payment is waiting for your approval.")}
       </p>
       <button
         type="button"

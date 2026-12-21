@@ -108,11 +108,11 @@ fn reregister(cli: &Path, json: &str, old: Option<Value>) -> Result<(), ConnectE
     ) {
         Ok(out) if out.status.success() => return Ok(()),
         Ok(out) => tf!(
-            "등록 실패: {}",
+            "등록하지 못했습니다: {}",
             "Registration failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ),
-        Err(e) => tf!("claude 실행 실패: {e}", "Couldn't run claude: {e}"),
+        Err(e) => tf!("claude를 실행하지 못했습니다: {e}", "Couldn't run claude: {e}"),
     };
     let Some(old) = old else {
         return Err(bare(failure));
@@ -134,22 +134,22 @@ fn reregister(cli: &Path, json: &str, old: Option<Value>) -> Result<(), ConnectE
             .is_ok();
     let note = if restored {
         ts!(
-            " 기존 등록은 그대로 되돌려 놨어요.",
+            " 기존 등록은 그대로 되돌려 놓았습니다.",
             " Your previous entry was put back."
         )
     } else if backup_saved {
         ts!(
-            " 기존 kura 등록을 되돌리지 못했어요 — 비밀 값은 가렸고 원본은 ~/.jigap/claude_mcp_backup.json 에 저장했어요.",
+            " 기존 kura 등록을 되돌리지 못했습니다 — 비밀 값은 가렸고 원본은 ~/.jigap/claude_mcp_backup.json 에 저장했습니다.",
             " Couldn't restore your previous kura entry — secrets are hidden below and the original was saved to ~/.jigap/claude_mcp_backup.json."
         )
     } else if redacted {
         ts!(
-            " 기존 kura 등록을 되돌리지 못했어요 — 비밀 값은 가렸어요(원본 백업은 저장하지 못했어요).",
+            " 기존 kura 등록을 되돌리지 못했습니다 — 비밀 값은 가렸습니다(원본 백업은 저장하지 못했습니다).",
             " Couldn't restore your previous kura entry — secrets are hidden below (the backup couldn't be saved)."
         )
     } else {
         ts!(
-            " 기존 kura 등록을 되돌리지 못했어요 — 아래 명령으로 직접 등록하세요.",
+            " 기존 kura 등록을 되돌리지 못했습니다 — 아래 명령으로 직접 등록하십시오.",
             " Couldn't restore your previous kura entry — register it yourself with the command below."
         )
     };
@@ -185,7 +185,7 @@ fn heal(ours: &Path) -> Option<String> {
     next["command"] = Value::String(ours.to_string_lossy().into_owned());
     Some(match reregister(&cli, &next.to_string(), Some(entry)) {
         Ok(()) => format!(
-            "Claude Code 등록을 이 앱으로 고쳤어요: {old} → {}",
+            "Claude Code 등록을 이 앱으로 고쳤습니다: {old} → {}",
             ours.display()
         ),
         Err(e) => format!(

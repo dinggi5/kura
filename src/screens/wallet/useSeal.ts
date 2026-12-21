@@ -126,14 +126,14 @@ export function useSeal() {
     } catch (e) {
       if (isSealBlocked(e)) {
         block();
-        throw t("설정 보호를 먼저 확인하세요.", "Review settings protection first.");
+        throw t("설정 보호를 먼저 확인하십시오.", "Review settings protection first.");
       }
       if (isSealNeedsUnlock(e)) {
-        throw t("설정을 저장하지 못했어요. 비밀번호를 확인하세요.", "Couldn't save settings. Check your password.");
+        throw t("설정을 저장하지 못했습니다. 비밀번호를 확인하십시오.", "Couldn't save settings. Check your password.");
       }
       if (isSealStale(e)) {
         void reload();
-        throw t("설정이 바뀌었어요. 다시 확인하세요.", "Settings changed. Review them again.");
+        throw t("설정이 바뀌었습니다. 다시 확인하십시오.", "Settings changed. Review them again.");
       }
       throw e;
     }

@@ -7,7 +7,7 @@ pub(crate) fn set_auto_check_update(enabled: bool) -> Result<(), String> {
     let _seal = crate::seal::gate::managed_guard()?;
     let _guard = super::settings_guard();
     let mut s = read_settings_for_update().ok_or(ts!(
-        "설정 파일을 읽지 못해서 저장하지 않았어요",
+        "설정 파일을 읽지 못해 저장하지 않았습니다.",
         "Couldn't read the settings file, so nothing was saved."
     ))?;
     s.auto_check_update = enabled;
@@ -21,7 +21,7 @@ pub(crate) fn set_lang(app: tauri::AppHandle, lang: String) -> Result<(), String
     let _seal = crate::seal::gate::managed_guard()?;
     let _guard = super::settings_guard();
     let mut s = read_settings_for_update().ok_or(ts!(
-        "설정 파일을 읽지 못해서 저장하지 않았어요",
+        "설정 파일을 읽지 못해 저장하지 않았습니다.",
         "Couldn't read the settings file, so nothing was saved."
     ))?;
     s.lang = Some(crate::i18n::code(parsed).to_string());
@@ -47,7 +47,7 @@ pub(crate) fn set_fiat(code: Option<String>) -> Result<(), String> {
     let _seal = crate::seal::gate::managed_guard()?;
     let _guard = super::settings_guard();
     let mut s = read_settings_for_update().ok_or(ts!(
-        "설정 파일을 읽지 못해서 저장하지 않았어요",
+        "설정 파일을 읽지 못해 저장하지 않았습니다.",
         "Couldn't read the settings file, so nothing was saved."
     ))?;
     s.fiat = crate::fiat::normalize(code.as_deref()).map(str::to_string);

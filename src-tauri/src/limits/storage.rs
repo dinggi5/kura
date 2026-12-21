@@ -21,7 +21,7 @@ pub(super) fn read_ledger(path: &std::path::Path, today: u64) -> Result<SpendFil
         .map(|d| d.as_secs() / 86_400);
     judge_spend(raw, mtime, today).ok_or_else(|| {
         ts!(
-            "사용액 장부를 읽지 못해 결제를 차단했어요.",
+            "사용액 장부를 읽지 못해 결제를 차단했습니다.",
             "Payments are blocked because the spending ledger couldn't be read."
         )
         .to_string()

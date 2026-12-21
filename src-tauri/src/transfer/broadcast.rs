@@ -203,7 +203,7 @@ async fn submit(
     if !on_signed(&hash) {
         return Err(SendError::Failed(
             ts!(
-                "내역에 기록하지 못해 보내지 않았어요. 아무것도 보내지 않았습니다 — 디스크 공간을 확인하세요.",
+                "내역에 기록하지 못해 보내지 않았습니다. 아무것도 보내지 않았습니다 — 디스크 공간을 확인하십시오.",
                 "Couldn't write to the history, so nothing was sent. Check your disk space."
             )
             .into(),
@@ -254,7 +254,7 @@ async fn submit(
 /// 불명 상태 시 사용자·AI 에 반환하는 안내 문구.
 pub(crate) fn unknown_send_message(hash: &str, why: &str) -> String {
     tf!(
-        "전송이 체인에 들어갔는지 확인하지 못했어요({why}). tx {hash} — 나갔을 수 있으니 **다시 보내기 전에** 익스플로러나 내역에서 먼저 확인하세요.",
+        "전송이 체인에 들어갔는지 확인하지 못했습니다({why}). tx {hash} — 나갔을 수 있으니 **다시 보내기 전에** 익스플로러나 내역에서 먼저 확인하십시오.",
         "Couldn't confirm whether the transfer reached the chain ({why}). tx {hash} — it may have gone through, so check the explorer or history **before sending again**."
     )
 }
@@ -287,7 +287,7 @@ pub(crate) async fn settle_broadcast(
             crate::notify::show_notification(
                 ts!("전송 확인 필요", "Transfer needs checking"),
                 ts!(
-                    "보낸 결제가 체인에 들어갔는지 확인하지 못했어요. 다시 보내기 전에 내역을 먼저 확인하세요.",
+                    "보낸 결제가 체인에 들어갔는지 확인하지 못했습니다. 다시 보내기 전에 내역을 먼저 확인하십시오.",
                     "A payment's arrival on-chain couldn't be confirmed. Check the history before sending again."
                 ),
             );

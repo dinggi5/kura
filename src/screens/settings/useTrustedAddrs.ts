@@ -38,7 +38,7 @@ export function useTrustedAddrs(currentChainId: number | undefined, closed: RefO
         async () => {
           const fresh = await invoke<TrustedAddrs>("get_trusted_addrs");
           if (closed.current || fresh.chain_id !== trusted.chain_id || !fresh.addrs.includes(addr)) {
-            throw t("신뢰 주소 목록이 바뀌었습니다. 다시 확인해 주십시오.", "Trusted addresses changed. Check again.");
+            throw t("신뢰 주소 목록이 바뀌었습니다. 다시 확인하십시오.", "Trusted addresses changed. Check again.");
           }
         },
       );

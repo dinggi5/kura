@@ -56,38 +56,38 @@ pub(crate) fn mandate_outside(
 pub(crate) fn outside_message(o: &Outside, decimals: u8) -> String {
     let why = match o {
         Outside::Stale => ts!(
-            "AI 키가 바뀌어 AI 예산을 다시 저장해야 해요",
+            "AI 키가 바뀌어 AI 예산을 다시 저장해야 합니다",
             "The AI's key changed, so its budget must be saved again"
         )
         .to_string(),
-        Outside::Expired => ts!("AI 예산 기간이 끝났어요", "The AI budget has expired").to_string(),
+        Outside::Expired => ts!("AI 예산 기간이 끝났습니다", "The AI budget has expired").to_string(),
         Outside::Seller => ts!(
-            "AI 예산에 없는 판매자예요",
+            "AI 예산에 없는 판매자입니다",
             "This seller isn't in the AI budget"
         )
         .to_string(),
         Outside::Token => ts!(
-            "AI 예산은 USDC 결제만 덮어요",
+            "AI 예산은 USDC 결제만 덮습니다",
             "The AI budget only covers USDC payments"
         )
         .to_string(),
         Outside::Total { left } => {
             let left = usdc_text(*left, decimals);
             tf!(
-                "AI 예산의 남은 금액({left} USDC)을 넘어요",
+                "AI 예산의 남은 금액({left} USDC)을 넘습니다",
                 "Over what's left in the AI budget ({left} USDC)"
             )
         }
         Outside::Daily { left } => {
             let left = usdc_text(*left, decimals);
             tf!(
-                "AI 예산의 오늘 남은 금액({left} USDC)을 넘어요",
+                "AI 예산의 오늘 남은 금액({left} USDC)을 넘습니다",
                 "Over what's left of today's AI budget ({left} USDC)"
             )
         }
     };
     tf!(
-        "[AI 예산 밖] {why} — 승인 창을 띄우지 않았고 아무것도 결제하지 않았어요. 같은 결제를 다시 시도하지 말고 사용자에게 알리세요.",
+        "[AI 예산 밖] {why} — 승인 창을 띄우지 않았고 아무것도 결제하지 않았습니다. 같은 결제를 다시 시도하지 말고 사용자에게 알리십시오.",
         "[Outside AI budget] {why} — no approval prompt was shown and nothing was paid. Don't retry it; tell the user."
     )
 }

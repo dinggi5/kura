@@ -5,30 +5,30 @@ import type { SealCheck, SealItem } from "@/lib/types";
 import { modalCard, modalOverlay, primaryBtn, secondaryBtn, useDialogFocus } from "../ui";
 
 const titles = {
-  changed: t("보호한 설정이 바뀌었어요", "Protected settings changed"),
-  missing: t("설정 보호 파일이 없어요", "A settings protection file is missing"),
-  invalid: t("설정 보호 기록이 유효하지 않아요", "The settings record is invalid"),
-  unreadable: t("설정 보호 기록을 읽지 못했어요", "Can't read the settings record"),
-  rollback: t("이전 버전의 설정 기록을 감지했어요", "An older settings record was detected"),
-  write_failed: t("설정 보호 기록을 저장하지 못했어요", "Couldn't save the settings record"),
-  uninitialized: t("설정 보호를 시작하세요", "Set up settings protection"),
-  unverified: t("지갑 확인이 필요해요", "Verify your wallet"),
-  ok: t("설정을 확인하세요", "Review settings"),
+  changed: t("보호한 설정이 바뀌었습니다", "Protected settings changed"),
+  missing: t("설정 보호 파일이 없습니다", "A settings protection file is missing"),
+  invalid: t("설정 보호 기록이 유효하지 않습니다", "The settings record is invalid"),
+  unreadable: t("설정 보호 기록을 읽지 못했습니다", "Can't read the settings record"),
+  rollback: t("이전 버전의 설정 기록을 감지했습니다", "An older settings record was detected"),
+  write_failed: t("설정 보호 기록을 저장하지 못했습니다", "Couldn't save the settings record"),
+  uninitialized: t("설정 보호를 시작하십시오", "Set up settings protection"),
+  unverified: t("지갑 확인이 필요합니다", "Verify your wallet"),
+  ok: t("설정을 확인하십시오", "Review settings"),
 };
 
 const fields: Record<string, string> = {
-  single_usdc: t("건당 한도", "Per payment"),
+  single_usdc: t("건당 한도", "Per-payment limit"),
   daily_usdc: t("하루 한도", "Daily limit"),
-  single_eth: t("건당 한도", "Per payment"),
+  single_eth: t("건당 한도", "Per-payment limit"),
   daily_eth: t("하루 한도", "Daily limit"),
   auto_approve_usdc: t("자율 결제 한도", "Autopay limit"),
   chain_id: t("네트워크", "Network"),
   auto_lock_mins: t("자동 잠금", "Auto-lock"),
-  lock_on_blur: t("창을 벗어나면 잠금", "Lock on blur"),
+  lock_on_blur: t("자리 비우면 자동 잠금", "Lock when you step away"),
   auto_trusted_only: t("신뢰 주소만 자율 결제", "Autopay to trusted addresses only"),
-  notify_auto: t("자율 결제 알림", "Autopay notifications"),
-  notify_hide_amount: t("알림에서 금액 숨기기", "Hide notification amounts"),
-  agent_lookup: t("에이전트 신원 대조", "Agent identity lookup"),
+  notify_auto: t("자동 승인 결제 완료 알림", "Auto-approved payment notifications"),
+  notify_hide_amount: t("알림에 금액 표시 숨기기", "Hide amounts in notifications"),
+  agent_lookup: t("에이전트 신원 조회", "Agent identity lookup"),
   rpc_hash: t("RPC 지문", "RPC fingerprint"),
   rpc_url: t("RPC 주소", "RPC endpoint"),
   agent: t("AI 서명 키", "AI signing key"),
@@ -99,16 +99,16 @@ export function recoveryActions(check: SealCheck): Recovery[] {
 
 function resetNotice(check: SealCheck) {
   if (!check.digest || (!check.can_reset && check.state === "unreadable")) {
-    return t("보호 기록을 읽지 못해 초기화할 수 없어요. 파일 접근 권한을 확인한 뒤 다시 확인하세요.",
+    return t("보호 기록을 읽지 못해 초기화할 수 없습니다. 파일 접근 권한을 확인한 뒤 다시 확인하십시오.",
       "Can't reset because the protection record couldn't be read. Check file permissions and try again.");
   }
   if (!check.can_reset) {
-    return t("설정 파일을 안전하게 초기화할 수 없어요. 이전 에이전트 설정 파일이 남아 있거나 신뢰 주소 파일이 너무 큰지 확인하세요.",
+    return t("설정 파일을 안전하게 초기화할 수 없습니다. 이전 에이전트 설정 파일이 남아 있거나 신뢰 주소 파일이 너무 큰지 확인하십시오.",
       "Can't reset settings safely. Check for a legacy agent settings file or an oversized trusted address file.");
   }
   const target = chainFromId(check.reset_chain_id).name;
   return t(
-    `초기화하면 ${target} 네트워크로 설정하고 한도를 기본값으로 되돌리며 이 지갑의 신뢰 주소를 모두 지워요.`,
+    `초기화하면 ${target} 네트워크로 설정하고 한도를 기본값으로 되돌리며 이 지갑의 신뢰 주소를 모두 지웁니다.`,
     `Resetting sets the network to ${target}, restores default limits, and clears this wallet's trusted addresses.`,
   );
 }
@@ -134,9 +134,9 @@ export function SealAlert({ check, choose, dismiss, reload, message }: {
         <h2 className="text-lg font-semibold text-ink-900">{title}</h2>
         <p className="text-md text-ink-700">
           {check.can_restore
-            ? t("설정을 확인할 때까지 결제를 중지했어요. 서명으로 확인한 이전 설정을 복구할 수 있어요.",
+            ? t("설정을 확인할 때까지 결제를 중지했습니다. 서명으로 확인한 이전 설정을 복구할 수 있습니다.",
               "Payments are paused. You can restore the previously signed settings.")
-            : t("설정 보호를 확인할 때까지 결제를 중지했어요.", "Payments are paused until you review settings protection.")}
+            : t("설정 보호를 확인할 때까지 결제를 중지했습니다.", "Payments are paused until you review settings protection.")}
         </p>
         <p className="text-sm text-ink-700">{resetNotice(check)}</p>
         {message && <p role="alert" className="text-sm text-danger">{message}</p>}
@@ -151,7 +151,7 @@ export function SealAlert({ check, choose, dismiss, reload, message }: {
           </div>
         )}
         {check.can_restore && check.items.some((i) => i.field.startsWith("rpc")) && (
-          <p className="text-sm text-ink-700">{t("이전 RPC 주소가 없으면 공식 RPC로 복구해요.",
+          <p className="text-sm text-ink-700">{t("이전 RPC 주소가 없으면 공식 RPC로 복구합니다.",
             "If the previous RPC endpoint is missing, recovery uses the official endpoint.")}</p>
         )}
         <div className="grid gap-2">

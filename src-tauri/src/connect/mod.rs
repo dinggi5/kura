@@ -207,7 +207,7 @@ pub(crate) fn connect_claude_desktop(app: tauri::AppHandle) -> Result<(), String
     use tauri::Manager;
     if !desktop_installed() {
         return Err(ts!(
-            "Claude 데스크톱이 설치돼 있지 않아요. claude.ai/download 에서 먼저 설치하세요.",
+            "Claude 데스크톱이 설치돼 있지 않습니다. claude.ai/download 에서 먼저 설치하십시오.",
             "The Claude desktop app isn't installed. Get it from claude.ai/download first."
         )
         .into());
@@ -217,13 +217,13 @@ pub(crate) fn connect_claude_desktop(app: tauri::AppHandle) -> Result<(), String
         .resolve("kura.mcpb", BaseDirectory::Resource)
         .map_err(|e| {
             tf!(
-                "동봉된 확장을 찾지 못했어요: {e}",
+                "동봉된 확장을 찾지 못했습니다: {e}",
                 "Couldn't find the bundled extension: {e}"
             )
         })?;
     if !mcpb.is_file() {
         return Err(ts!(
-            "동봉된 확장(kura.mcpb)이 이 빌드에 없어요. 앱을 다시 설치해 보세요.",
+            "동봉된 확장(kura.mcpb)이 이 빌드에 없습니다. 앱을 다시 설치해 보십시오.",
             "This build has no bundled extension (kura.mcpb). Try reinstalling the app."
         )
         .into());
@@ -235,13 +235,13 @@ pub(crate) fn connect_claude_desktop(app: tauri::AppHandle) -> Result<(), String
         .output()
         .map_err(|e| {
             tf!(
-                "Claude 데스크톱을 열지 못했어요: {e}",
+                "Claude 데스크톱을 열지 못했습니다: {e}",
                 "Couldn't open the Claude desktop app: {e}"
             )
         })?;
     if !out.status.success() {
         return Err(tf!(
-            "Claude 데스크톱을 열지 못했어요: {}",
+            "Claude 데스크톱을 열지 못했습니다: {}",
             "Couldn't open the Claude desktop app: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ));

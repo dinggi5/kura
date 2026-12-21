@@ -125,7 +125,7 @@ fn usdc_units(raw: &str) -> Result<String, String> {
     let units = crate::limits::parse_usdc_nonneg(raw, 6)?;
     u64::try_from(units)
         .map(|u| u.to_string())
-        .map_err(|_| ts!("금액이 너무 커요", "That amount is too large").into())
+        .map_err(|_| ts!("금액이 너무 큽니다", "That amount is too large").into())
 }
 
 /// 위임장을 쓰거나 바꾼다. 발급·확대는 비밀번호가 필요하고, 좁히기는 열린 세션으로도 된다.

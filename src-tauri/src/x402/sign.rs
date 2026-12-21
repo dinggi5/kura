@@ -30,7 +30,7 @@ pub(super) fn sign(
     };
     let sig = signer
         .sign_hash_sync(&auth.eip712_signing_hash(&domain))
-        .map_err(|e| tf!("서명 실패: {e}", "Couldn't sign: {e}"))?;
+        .map_err(|e| tf!("서명하지 못했습니다: {e}", "Couldn't sign: {e}"))?;
     let bytes = Zeroizing::new(sig.as_bytes());
     verify_local_x402_signature(
         chain,

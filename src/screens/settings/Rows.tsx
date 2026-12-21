@@ -112,9 +112,9 @@ export function LanguageRow({ dirty }: { dirty: boolean }) {
       tone={failed ? "danger" : undefined}
       desc={
         failed
-          ? t("언어를 저장하지 못했습니다. 그대로 뒀습니다.", "Couldn't save the language, so nothing changed.")
+          ? t("언어를 저장하지 못해 그대로 두었습니다.", "Couldn't save the language, so nothing changed.")
           : dirty
-            ? t("저장하지 않은 변경이 있습니다. 저장 후 다시 시도해 주십시오.", "You have unsaved changes. Please save and try again.")
+            ? t("저장하지 않은 변경이 있습니다. 저장한 뒤 다시 시도하십시오.", "You have unsaved changes. Please save and try again.")
             : undefined
       }
     >
@@ -191,8 +191,8 @@ export function LimitGroup({
         </span>
       </div>
       <div className="mt-2 grid grid-cols-2 gap-3">
-        <UnitInput label={t("결제당 한도", "Per payment")} unit={token} value={single} onChange={onSingle} />
-        <UnitInput label={t("하루 한도", "Per day")} unit={token} value={daily} onChange={onDaily} />
+        <UnitInput label={t("건당 한도", "Per-payment limit")} unit={token} value={single} onChange={onSingle} />
+        <UnitInput label={t("하루 한도", "Daily limit")} unit={token} value={daily} onChange={onDaily} />
       </div>
     </div>
   );

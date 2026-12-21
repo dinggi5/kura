@@ -18,25 +18,25 @@ const quietBtn = isWindow ? cn(secondaryBtn, "w-full") : cn(secondaryBtn, "w-ful
 
 function summary(id: AgentId, state: AgentState, reg: Registration, view: AgentView | null): string {
   if (state === "stale") {
-    return t("옛 설치 경로를 가리키고 있어요. 다시 등록하면 이 앱으로 바로잡아요.",
+    return t("옛 설치 경로를 가리키고 있습니다. 다시 등록하면 이 앱으로 바로잡습니다.",
       "It points at an older install. Register again to point it at this app.");
   }
   if (state === "keyless") {
     return view?.alive && !view.keyed && reg.keyed
-      ? t("실행 중인 AI가 키를 읽지 못했어요. AI를 다시 시작하세요.", "The running AI couldn't read its key. Restart the AI.")
-      : t("키 없이 등록된 연결이에요. 다시 등록하면 이 AI만의 키가 생겨요.",
+      ? t("실행 중인 AI가 키를 읽지 못했습니다. AI를 다시 시작하십시오.", "The running AI couldn't read its key. Restart the AI.")
+      : t("키 없이 등록된 연결입니다. 다시 등록하면 이 AI만의 키가 생깁니다.",
         "It's registered without a key. Register again to give this AI a key of its own.");
   }
   if (state === "live" || state === "set") {
-    return t("이 AI의 키로 서명한 요청만 이 AI의 결제로 봐요.", "Only requests signed with this AI's key count as its payments.");
+    return t("이 AI의 키로 서명한 요청만 이 AI의 결제로 봅니다.", "Only requests signed with this AI's key count as its payments.");
   }
   if (!reg.tool) {
     return id === "antigravity"
-      ? t("이 맥에서 Antigravity를 찾지 못했어요. 직접 등록할 수도 있어요.", "Antigravity isn't on this Mac. You can still register it yourself.")
-      : t(`${id === "codex" ? "codex" : "claude"} 명령을 찾지 못했어요. 직접 등록할 수도 있어요.`,
+      ? t("이 맥에서 Antigravity를 찾지 못했습니다. 직접 등록할 수도 있습니다.", "Antigravity isn't on this Mac. You can still register it yourself.")
+      : t(`${id === "codex" ? "codex" : "claude"} 명령을 찾지 못했습니다. 직접 등록할 수도 있습니다.`,
         `Couldn't find the ${id === "codex" ? "codex" : "claude"} command. You can still register it yourself.`);
   }
-  return t("한 번 누르면 등록하고 이 AI만의 키를 만들어요.", "One press registers it and gives this AI a key of its own.");
+  return t("한 번 누르면 등록하고 이 AI만의 키를 만듭니다.", "One press registers it and gives this AI a key of its own.");
 }
 
 export function AgentDetail({
@@ -76,7 +76,7 @@ export function AgentDetail({
         </p>
         {tempNoPath ? (
           <p className="text-sm leading-relaxed text-ink-500">
-            {t("Kura를 응용 프로그램 폴더로 옮겨서 연 뒤 연결하세요.", "Move Kura to Applications and open it from there, then connect.")}
+            {t("Kura를 응용 프로그램 폴더로 옮겨서 연 뒤 연결하십시오.", "Move Kura to Applications and open it from there, then connect.")}
           </p>
         ) : (
           state && reg.tool && (
@@ -96,7 +96,7 @@ export function AgentDetail({
             {restore && (
               <>
                 <p className="text-sm leading-relaxed text-ink-500">
-                  {t("직접 등록이 또 실패하면 아래 명령으로 원래 등록을 되돌릴 수 있어요.",
+                  {t("직접 등록이 또 실패하면 아래 명령으로 원래 등록을 되돌릴 수 있습니다.",
                     "If registering by hand fails too, this command puts the old entry back.")}
                 </p>
                 <CodeBox text={restore} />

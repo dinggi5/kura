@@ -86,7 +86,7 @@ export function SendConfirm({ intent, similar, error, onSealBlocked, onSend }: {
       {error && <p role="alert" className="text-sm text-danger break-all">{error}</p>}
       {!error && changedNotice && !preview.error && (
         <p role="alert" className="text-sm text-danger">
-          {t("송금 정보나 수수료가 바뀌었어요. 새 미리보기를 확인하세요.",
+          {t("송금 정보나 수수료가 바뀌었습니다. 새 미리보기를 확인하십시오.",
             "Transfer details or fees changed. Review the new preview.")}
         </p>
       )}
@@ -111,7 +111,7 @@ export function SendConfirm({ intent, similar, error, onSealBlocked, onSend }: {
         </>
       ) : similar.failed ? (
         <button type="button" className="text-sm text-danger underline" onClick={similar.refresh}>
-          {t("주소를 확인하지 못했어요. 다시 확인", "Couldn't check this address. Check again")}
+          {t("주소를 확인하지 못했습니다. 다시 확인", "Couldn't check this address. Check again")}
         </button>
       ) : <p className="text-sm text-ink-500">{t("주소 확인 중…", "Checking address…")}</p>}
       <button type="button" onClick={submit} disabled={!canSend()} className={primaryBtn}>

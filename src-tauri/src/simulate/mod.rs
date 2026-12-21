@@ -140,7 +140,7 @@ impl SimError {
             ),
             "USDC_BALANCE" => ts!("USDC 잔액이 부족합니다.", "Not enough USDC."),
             "INVALID_PAYMENT" => ts!(
-                "보내는 주소와 받는 주소, 금액을 확인하세요.",
+                "보내는 주소와 받는 주소, 금액을 확인하십시오.",
                 "Check the sender, recipient and amount."
             ),
             "PAUSED" | "BLACKLISTED" => ts!(
@@ -152,7 +152,7 @@ impl SimError {
                 "Cannot verify how much ETH this contract retains."
             ),
             _ if self.status == SimulationStatus::Unavailable => ts!(
-                "네트워크 상태를 확인할 수 없습니다. 다시 확인하세요.",
+                "네트워크 상태를 확인할 수 없습니다. 다시 확인하십시오.",
                 "Cannot verify network state. Check again."
             ),
             _ => ts!(

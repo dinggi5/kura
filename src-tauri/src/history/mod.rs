@@ -337,7 +337,7 @@ fn get_history_for(
     let owner = acc.address.trim();
     if owner.is_empty() {
         return Err(ts!(
-            "활성 계정 주소를 확인할 수 없어요",
+            "현재 계정 주소를 확인하지 못했습니다",
             "Couldn't determine the active account address"
         )
         .into());

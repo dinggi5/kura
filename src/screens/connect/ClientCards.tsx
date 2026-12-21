@@ -45,7 +45,7 @@ export function ClaudeDesktopCard({
         <div className="space-y-3">
           <p>
             {t(
-              "Claude 데스크톱 앱이 이 맥에 없어요. 먼저 설치하고 다시 오세요.",
+              "Claude 데스크톱 앱이 이 맥에 없습니다. 먼저 설치하고 다시 오십시오.",
               "The Claude desktop app isn't on this Mac. Install it first, then come back.",
             )}
           </p>
@@ -62,11 +62,11 @@ export function ClaudeDesktopCard({
           <p>
             {status?.desktop_ext_disabled
               ? t(
-                  "확장은 깔려 있는데 꺼져 있어요. Claude 설정 → 확장 프로그램에서 Kura를 켜면 돼요.",
+                  "확장이 설치되어 있지만 꺼져 있습니다. Claude 설정 → 확장 프로그램에서 Kura를 켜십시오.",
                   "The extension is installed but turned off. Turn Kura on in Claude's Settings → Extensions.",
                 )
               : t(
-                  "버튼을 누르면 Claude에 확장 설치 창이 떠요. 거기서 '설치'만 누르면 돼요.",
+                  "버튼을 누르면 Claude에 확장 설치 창이 뜹니다. 거기서 «설치»를 누르십시오.",
                   "Press the button and Claude opens its extension installer. Press Install there.",
                 )}
           </p>
@@ -107,14 +107,14 @@ export function OtherClientsCard({
   return (
     <ClientCard
       icon={<Bot size={15} />}
-      title={t("다른 AI 앱 (Cursor 등)", "Other AI apps (Cursor and friends)")}
+      title={t("다른 AI 앱 (Cursor 등)", "Other AI apps (such as Cursor)")}
     >
       {tempNoPath ? (
         <p>
           {t(
             <>
-              앱이 임시 위치(디스크 이미지 등)에서 실행 중이에요. Kura를{" "}
-              <b className={em}>응용 프로그램</b> 폴더로 옮겨서 실행하면 등록할 경로가 생겨요.
+              앱이 임시 위치(디스크 이미지 등)에서 실행 중입니다. Kura를{" "}
+              <b className={em}>응용 프로그램</b> 폴더로 옮겨서 실행하면 등록할 경로가 생깁니다.
             </>,
             <>
               The app is running from a temporary location (a disk image, for example). Move Kura to{" "}
@@ -127,7 +127,7 @@ export function OtherClientsCard({
         <div className="space-y-3">
           <p>
             {t(
-              "MCP를 지원하는 앱이면 어디든 붙어요. 서버로 이 경로를 등록하면 돼요:",
+              "MCP를 지원하는 앱이면 어디든 붙일 수 있습니다. 이 경로를 서버로 등록하십시오:",
               "Any app that speaks MCP can use this. Register this path as the server:",
             )}
           </p>
