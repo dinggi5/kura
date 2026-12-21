@@ -126,9 +126,19 @@ pub(crate) fn set_name_for_owner(
     let addr = policy::normalize_evm_address(addr)?;
     let name = clean_name(name);
     let _guard = book_guard();
-    let mut file = match read_checked() {
-        Ok(file) => file,
-        Err(_) => set_aside_broken()?,
+    let mut file = match fs::read_to_string(book_path()?) {
+        Ok(text) => match parse(&text) {
+            Ok(file) => file,
+            Err(_) => set_aside_broken()?,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => AddressBookFile::default(),
+        Err(_) => {
+            return Err(ts!(
+                "주소록 파일을 읽지 못해 저장하지 않았어요.",
+                "Couldn't read the address book file, so nothing was saved."
+            )
+            .into())
+        }
     };
     let mut names = names_of(&file, owner);
     if name.is_empty() {
