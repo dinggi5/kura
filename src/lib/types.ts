@@ -257,7 +257,7 @@ export type BalanceChange = {
 };
 export type SimulationPreview = {
   status: SimulationStatus;
-  evidence: "rpc_simulated" | "precheck";
+  evidence: "local_evm" | "rpc_simulated" | "precheck";
   blockNumber: string;
   blockHash: string;
   blockTimestamp?: number;

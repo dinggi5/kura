@@ -203,8 +203,32 @@ impl Snapshot {
         quantity(&self.state("eth_getBalance", address).await?)
     }
 
+    pub(super) async fn code(&self, address: Address) -> Result<Bytes, SimError> {
+        bytes(self.state("eth_getCode", address).await?)
+    }
+
+    pub(super) async fn nonce_at(&self, address: Address) -> Result<u64, SimError> {
+        number(&self.state("eth_getTransactionCount", address).await?)
+    }
+
+    pub(super) async fn slot(&self, address: Address, slot: U256) -> Result<U256, SimError> {
+        quantity(
+            &request(
+                &self.provider,
+                self.policy_epoch,
+                "eth_getStorageAt",
+                json!([
+                    address,
+                    B256::from(slot),
+                    format!("{:#x}", self.head.number)
+                ]),
+            )
+            .await?,
+        )
+    }
+
     pub(super) async fn has_code(&self, address: Address) -> Result<bool, SimError> {
-        Ok(!bytes(self.state("eth_getCode", address).await?)?.is_empty())
+        Ok(!self.code(address).await?.is_empty())
     }
 
     pub(super) async fn call(&self, tx: &TransactionRequest) -> Result<Bytes, SimError> {

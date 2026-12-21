@@ -1,5 +1,5 @@
 use super::{
-    eval, fees,
+    eval, fees, local,
     rpc::{pinned, Rpc, Snapshot},
     validate_payment, SimError, SimulationPreview,
 };
@@ -113,6 +113,15 @@ pub(crate) async fn checked_transfer(
             check_call(&at, &tx, intent.asset),
             fees::quote(&at, &tx, estimate)
         )?;
+        match intent.asset {
+            Asset::Eth => {
+                local::eth_transfer(&at, chain, intent.from, intent.to, intent.amount).await?
+            }
+            Asset::Usdc => {
+                let payment = (intent.from, intent.to, intent.amount);
+                local::usdc_transfer(&at, chain, payment, (sender, recipient)).await?;
+            }
+        }
         let changes = match intent.asset {
             Asset::Eth => eval::eth(sender, recipient, intent.amount, fees)?,
             Asset::Usdc => eval::usdc(sender, recipient, intent.amount, Some((eth, fees)))?,

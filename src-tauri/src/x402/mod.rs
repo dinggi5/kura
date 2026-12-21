@@ -12,7 +12,10 @@ use crate::{
     limits::{parse_limit_usdc, parse_usdc_nonneg, refund_reservation, reserve_spend},
     lock::is_locked,
     seal::gate::VerifiedPolicy,
-    simulate::authorization::{simulate_x402_presign, AuthorizationPrecheck as AuthorizationDraft},
+    simulate::authorization::{
+        simulate_x402_presign, verify_local_x402_execution,
+        AuthorizationPrecheck as AuthorizationDraft,
+    },
     store::now_secs,
     transfer::parse_to_addr,
 };
@@ -107,7 +110,7 @@ pub(crate) async fn do_sign_x402_tagged(
     let single = parse_limit_usdc(&policy.limits.single_usdc, dec, chain.testnet)?;
     let daily = parse_limit_usdc(&policy.limits.daily_usdc, dec, chain.testnet)?;
     policy.validate_payment(permit, Some(req))?;
-    Box::pin(simulate_x402_presign(&policy.rpc_url, chain, &draft, now))
+    let local = Box::pin(simulate_x402_presign(&policy.rpc_url, chain, &draft, now))
         .await
         .map_err(|e| e.to_string())?;
     policy.validate_payment(permit, Some(req))?;
@@ -117,6 +120,7 @@ pub(crate) async fn do_sign_x402_tagged(
     let signed = (|| {
         policy.validate_payment(permit, Some(req))?;
         let bytes = sign::sign(signer, &draft)?;
+        verify_local_x402_execution(&local, chain, &draft, &bytes)?;
         policy.validate_payment(permit, Some(req))?;
         Ok::<_, String>(bytes)
     })();

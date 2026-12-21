@@ -48,6 +48,9 @@ toml_edit = "0.25"
 sha2 = "0.10"
 # 보조 통화 시세 조회(고정 URL 하나, 표시 전용)
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# 서명 전 로컬 EVM 실행(고정 블록 상태만 읽고 실행 중 네트워크 없음). C 의존 암호 라이브러리는 끈다.
+revm = { version = "43", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros"] }

@@ -1,6 +1,7 @@
 // 인가 서명은 로컬 검증 함수만 받는다. RPC에서는 일반 transfer만 대리 호출한다.
 use super::{
     eval,
+    local::{self, LocalState},
     rpc::pinned,
     transfer::{check_call, require_false, usdc_state},
     validate_chain, validate_payment, SimError, SimulationPreview,
@@ -50,7 +51,7 @@ async fn precheck(
     chain: ChainConfig,
     intent: Intent,
     signing: Option<(AuthorizationPrecheck, u64)>,
-) -> Result<SimulationPreview, SimError> {
+) -> Result<(SimulationPreview, LocalState), SimError> {
     validate_payment(intent.from, intent.to, intent.amount)?;
     pinned(url, chain, |at| async move {
         if at.has_code(intent.from).await? {
@@ -61,7 +62,8 @@ async fn precheck(
         let separator = at
             .word(usdc, IERC20::DOMAIN_SEPARATORCall {}.abi_encode())
             .await?;
-        if separator != U256::from_be_bytes(domain(chain).separator().0) {
+        let expected = domain(chain).separator();
+        if separator != U256::from_be_bytes(expected.0) {
             return Err(SimError::mismatch("DOMAIN_SEPARATOR"));
         }
         if let Some((draft, now)) = signing {
@@ -74,8 +76,18 @@ async fn precheck(
             require_false(&at, usdc, state, "AUTHORIZATION_USED").await?;
         }
         check_call(&at, &intent.request(chain), Asset::Usdc).await?;
+        let rpc = (sender, recipient);
+        let state = match signing {
+            Some((draft, _)) => {
+                local::authorization_warmup(&at, chain, &draft, rpc, expected).await?
+            }
+            None => {
+                let payment = (intent.from, intent.to, intent.amount);
+                local::usdc_transfer(&at, chain, payment, rpc).await?
+            }
+        };
         let changes = eval::usdc(sender, recipient, intent.amount, None)?;
-        Ok(SimulationPreview::success(&at.head, changes, None))
+        Ok((SimulationPreview::success(&at.head, changes, None), state))
     })
     .await
 }
@@ -99,21 +111,35 @@ pub(crate) async fn simulate_x402_preview(
         None,
     )
     .await
+    .map(|(preview, _)| preview)
 }
 
+// 서명 뒤 오프라인 실행에 쓸 고정 블록 상태를 돌려준다.
 pub(crate) async fn simulate_x402_presign(
     rpc_url: &str,
     chain: ChainConfig,
     draft: &AuthorizationPrecheck,
     local_now: u64,
-) -> Result<SimulationPreview, SimError> {
+) -> Result<LocalState, SimError> {
     let intent = Intent {
         asset: Asset::Usdc,
         from: draft.from,
         to: draft.to,
         amount: draft.value,
     };
-    precheck(rpc_url, chain, intent, Some((*draft, local_now))).await
+    precheck(rpc_url, chain, intent, Some((*draft, local_now)))
+        .await
+        .map(|(_, state)| state)
+}
+
+// 실제 서명을 서명 전에 읽어 둔 상태 위에서만 실행한다. 이 단계는 네트워크를 쓰지 않는다.
+pub(crate) fn verify_local_x402_execution(
+    state: &LocalState,
+    chain: ChainConfig,
+    draft: &AuthorizationPrecheck,
+    sig_bytes: &[u8; 65],
+) -> Result<(), String> {
+    local::authorized_transfer(state, chain, draft, sig_bytes).map_err(|e| e.to_string())
 }
 
 #[allow(clippy::too_many_arguments)]

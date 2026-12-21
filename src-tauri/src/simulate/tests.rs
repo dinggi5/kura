@@ -198,7 +198,7 @@ pub(crate) async fn serve(f: impl Fn(&Value) -> Reply + Send + Sync + 'static) -
 
 const FROM: Address = Address::repeat_byte(0x11);
 const TO: Address = Address::repeat_byte(0x22);
-static BLOCK_TIME: LazyLock<u64> = LazyLock::new(now_secs);
+pub(crate) static BLOCK_TIME: LazyLock<u64> = LazyLock::new(now_secs);
 const ORACLE: &str = "0x420000000000000000000000000000000000000f";
 
 fn word(n: impl Into<U256>) -> Value {
@@ -230,15 +230,25 @@ pub(crate) fn normal(req: &Value, chain: ChainConfig) -> Reply {
         "eth_maxPriorityFeePerGas" => json!("0x2"),
         "eth_getTransactionByHash" => Value::Null,
         "eth_getCode" => {
-            if p[0] == json!(chain.usdc_address) || p[0] == ORACLE {
-                json!("0x6000")
-            } else {
-                json!("0x")
+            let address: Address = serde_json::from_value(p[0].clone()).unwrap();
+            match super::local::tests::chain_code(chain, address) {
+                Some(code) => json!(format!("0x{}", code.trim())),
+                None if p[0] == ORACLE => json!("0x6000"),
+                None => json!("0x"),
             }
+        }
+        "eth_getStorageAt" => {
+            let address: Address = serde_json::from_value(p[0].clone()).unwrap();
+            let slot: U256 = serde_json::from_value(p[1].clone()).unwrap();
+            word(super::local::tests::chain_storage(chain, address, slot))
         }
         "eth_call" => match data(req).get(..10).unwrap_or(data(req)) {
             "0x" => json!("0x"),
-            "0x70a08231" => word(U256::from(1_000_000)),
+            "0x70a08231" => {
+                let owner = &data(req)[34..74];
+                super::local::tests::hold(owner.parse().unwrap());
+                word(U256::from(super::local::tests::HOLDING))
+            }
             "0x3644e515" => json!(eip712_domain! {
                 name: chain.usdc_eip712_name, version: chain.usdc_eip712_version,
                 chain_id: chain.chain_id, verifying_contract: chain.usdc_address,
@@ -277,7 +287,9 @@ pub(crate) fn payment_rpc(
     Server { url, task: None }
 }
 
-async fn fixture(change: impl Fn(&Value) -> Option<Reply> + Send + Sync + 'static) -> Server {
+pub(crate) async fn fixture(
+    change: impl Fn(&Value) -> Option<Reply> + Send + Sync + 'static,
+) -> Server {
     serve(move |req| change(req).unwrap_or_else(|| normal(req, BASE_SEPOLIA))).await
 }
 
@@ -307,7 +319,7 @@ async fn eth_and_usdc_project_checked_deltas_and_l1_l2_fees() {
     let server = fixture(|_| None).await;
     let p = serde_json::to_value(eth(&server.url).await.unwrap()).unwrap();
     assert_eq!(p["status"], "ok");
-    assert_eq!(p["evidence"], "rpc_simulated");
+    assert_eq!(p["evidence"], "local_evm");
     assert_eq!(p["blockNumber"], "42");
     assert_eq!(p["blockTimestamp"], *BLOCK_TIME);
     assert_eq!(p["gasEstimate"], "21000");
@@ -316,7 +328,7 @@ async fn eth_and_usdc_project_checked_deltas_and_l1_l2_fees() {
     assert_eq!(p["changes"][0]["delta"], "-252018");
     assert_eq!(p["changes"][1]["delta"], "1");
     assert_eq!(p["changes"][1]["before"], "18446744073709551616");
-    assert_eq!(p["changes"][1]["estimated"], true);
+    assert_eq!(p["changes"][1]["estimated"], false);
     let p = usdc(&server.url).await.unwrap();
     assert_eq!(p.changes.len(), 3);
     assert_eq!(p.changes[0].delta, "-1");
@@ -370,7 +382,7 @@ async fn payment_validation_and_exact_fee_ceiling() {
     let f = fixture(|r| (r["method"] == "eth_getBalance").then(|| Reply::Ok(json!("0x0")))).await;
     assert_eq!(usdc(&f.url).await.unwrap_err().code, "ETH_BALANCE");
     let p = x402(&f.url).await.unwrap();
-    assert_eq!(p.evidence, "precheck");
+    assert_eq!(p.evidence, "local_evm");
     assert_eq!(p.estimated_fee_wei.as_deref(), Some("0"));
     assert_eq!(p.fee_ceiling_wei.as_deref(), Some("0"));
     assert_eq!(p.changes[1].role, "seller");
@@ -602,7 +614,15 @@ async fn rpc_only_sees_pinned_reads_and_unsigned_proxy_calls() {
             "eth_getBlockByNumber" => {
                 assert!(p == &json!(["latest", false]) || p == &json!(["0x2a", false]))
             }
-            "eth_getCode" => assert_eq!(p[1], "0x2a"),
+            "eth_getCode" | "eth_getBalance" | "eth_getTransactionCount" => {
+                assert_eq!(p.as_array().unwrap().len(), 2);
+                assert_eq!(p[1], "0x2a");
+            }
+            // 로컬 EVM 이 읽는 저장소 슬롯도 같은 고정 블록에서만 읽는다.
+            "eth_getStorageAt" => {
+                assert_eq!(p.as_array().unwrap().len(), 3);
+                assert_eq!(p[2], "0x2a");
+            }
             "eth_call" => {
                 assert_eq!(p[1], "0x2a");
                 assert_eq!(p[0]["to"], json!(BASE_SEPOLIA.usdc_address));

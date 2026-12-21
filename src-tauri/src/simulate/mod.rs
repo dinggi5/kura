@@ -2,6 +2,7 @@
 pub(crate) mod authorization;
 mod eval;
 pub(crate) mod fees;
+pub(crate) mod local;
 pub(crate) mod preview;
 pub(crate) mod rpc;
 #[cfg(test)]
@@ -54,18 +55,18 @@ pub(crate) struct SimulationPreview {
 }
 
 impl SimulationPreview {
+    // 성공은 로컬 EVM 실행까지 통과한 경우뿐이다. 수수료가 들어간 ETH 차감만 추정값으로 남는다.
     fn success(
         head: &rpc::BlockHead,
-        changes: Vec<BalanceChange>,
+        mut changes: Vec<BalanceChange>,
         fees: Option<fees::Fees>,
     ) -> Self {
+        for c in &mut changes {
+            c.estimated = c.token == "ETH" && c.role == "sender";
+        }
         Self {
             status: SimulationStatus::Ok,
-            evidence: if fees.is_some() {
-                "rpc_simulated"
-            } else {
-                "precheck"
-            },
+            evidence: "local_evm",
             block_number: head.number.to_string(),
             block_hash: head.hash.to_string(),
             block_timestamp: head.timestamp,
@@ -146,6 +147,14 @@ impl SimError {
             "PAUSED" | "BLACKLISTED" => ts!(
                 "USDC 전송이 제한된 상태입니다.",
                 "USDC transfers are restricted."
+            ),
+            "LOCAL_DIFF" => ts!(
+                "로컬 실행 결과가 예상한 잔액 변화와 다릅니다.",
+                "Local execution doesn't match the expected balance changes."
+            ),
+            "LOCAL_EXECUTION" => ts!(
+                "로컬 실행에서 거래가 실패했습니다.",
+                "The transaction failed in local execution."
             ),
             "CONTRACT_RECIPIENT" => ts!(
                 "컨트랙트의 ETH 수취액을 확인할 수 없습니다.",
