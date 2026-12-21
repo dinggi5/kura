@@ -1,4 +1,5 @@
 use super::{
+    anchor::{self, Verdict},
     model::{json_hash, SealSnapshot, SealV1},
     snapshot::{Current, Disk},
     storage::{self, FileData},
@@ -21,6 +22,7 @@ pub(crate) enum SealState {
     Invalid,
     Unreadable,
     Rollback,
+    Unanchored,
     WriteFailed,
 }
 
@@ -112,7 +114,9 @@ pub(crate) fn accounts_seal_verified(wallet: &EncryptedWallet) -> bool {
     if record.verify(&owner, id).is_err() || record.owner != owner || record.wallet_id.0 != id {
         return false;
     }
-    if storage::is_rollback_readonly(&record).unwrap_or(true) {
+    if storage::is_rollback_readonly(&record).unwrap_or(true)
+        || anchor::verdict(&owner, protection, Some(&record)) != Verdict::Fresh
+    {
         return false;
     }
     let Ok(runtime) = storage::status(&owner, id, wallet.fingerprint()) else {
@@ -162,10 +166,12 @@ impl Review {
             record.verify(&owner, id).ok()?;
             Some(record)
         });
+        let anchored = anchor::verdict(&owner, protection, signed.as_ref());
         let rollback = match &signed {
             Some(s) => !storage::observe(s)?,
             None => false,
-        };
+        } || anchored == Verdict::Rollback;
+        let unanchored = anchored == Verdict::Unanchored;
         let record = signed.filter(|_| !rollback);
         let snapshot = current.as_ref().map(|c| &c.snapshot);
         let baseline = record.as_ref().map(|r| &r.snapshot);
@@ -187,6 +193,8 @@ impl Review {
                 SealState::Invalid
             } else if snapshot != baseline {
                 SealState::Changed
+            } else if unanchored {
+                SealState::Unanchored
             } else {
                 runtime
             }
@@ -218,9 +226,11 @@ impl Review {
             blocked: state != SealState::Ok,
             owner: Some(owner.clone()),
             digest: Some(digest.to_string()),
-            items: items(baseline, snapshot),
+            // 기준이 없으면 비교할 이전 값이 없으므로 현재 정책 전체를 보여 준다.
+            items: items(baseline.filter(|_| !unanchored), snapshot),
             can_reset: !matches!(state, SealState::Unreadable),
             can_restore: record.is_some()
+                && !unanchored
                 && disk.can_write_trusted()
                 && !matches!(state, SealState::Unreadable),
             can_accept: current.is_some() && !matches!(state, SealState::Unreadable),

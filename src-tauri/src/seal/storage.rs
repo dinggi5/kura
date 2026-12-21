@@ -187,7 +187,9 @@ pub(super) fn authenticate(
         }
         s.authenticated = Some(fingerprint);
         Ok(())
-    })?
+    })??;
+    super::anchor::advance(record);
+    Ok(())
 }
 
 // 잘못된 헤더나 지갑 교체로 (owner, id)를 읽을 수 없어도 이전 인스턴스의 차단을 유지한다.
@@ -213,4 +215,11 @@ pub(super) fn invalidate_other_wallets(
         super::gate::notify(true);
     }
     Ok(())
+}
+
+/// 테스트에서 앱 재시작을 흉내 낸다: 현재 폴더의 실행 중 순번 감시를 비운다.
+#[cfg(test)]
+pub(super) fn forget_runtime() {
+    let dir = jigap_dir().unwrap();
+    SEEN.lock().unwrap().retain(|(path, _, _), _| *path != dir);
 }
