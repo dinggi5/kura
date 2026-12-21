@@ -396,6 +396,10 @@ fn response_before_display_and_header_remain_visible_to_later_payments() {
     headers.insert(CONTENT_TYPE, "text/plain".parse().unwrap());
     record_received(Some(TEST_ADDRESS), &b, &headers, b"abc", true).unwrap();
     assert_eq!(check(&[], ""), "partial:https://seller.example");
+    let encoded = url("https://encoded.example");
+    headers.insert(CONTENT_TYPE, "text/plain; charset=utf-7".parse().unwrap());
+    record_received(Some(TEST_ADDRESS), &encoded, &headers, b"+ADA-x", false).unwrap();
+    assert_eq!(check(&[], ""), "partial:https://encoded.example");
     for file in fs::read_dir(dir.join("taint")).unwrap().flatten() {
         if file.path().extension().unwrap() == "json" {
             let data = fs::read_to_string(file.path()).unwrap();

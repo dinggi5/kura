@@ -33,13 +33,13 @@ pub(crate) fn record_received(
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
     use reqwest::header::CONTENT_TYPE;
 
-    let mime = headers
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(mime_of)
-        .unwrap_or_default();
+    let declared = headers.get(CONTENT_TYPE).map(|v| v.to_str().ok());
+    let content_type = declared.flatten().unwrap_or_default();
+    let mime = mime_of(content_type);
     let prefix = &bytes[..bytes.len().min(kura_shared::TAINT_MAX_SCAN_BYTES)];
     let mut partial = incomplete
+        || declared.is_some_and(|v| v.is_none())
+        || storage::foreign_charset(content_type)
         || !storage::textual_bytes(&mime, prefix)
         || prefix.contains(&0)
         || headers.contains_key(reqwest::header::CONTENT_ENCODING);
