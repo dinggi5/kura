@@ -161,12 +161,12 @@ pub fn statement_html(
         String::new()
     } else if meta.ko {
         format!(
-            "<p>확인 필요 {}건은 돈이 나갔는지 아직 몰라 빠졌습니다. 앱의 거래 내역에서 확인하십시오.</p>",
+            "<p>결과를 아직 모르는 {}건은 빠졌습니다. 앱의 거래 내역에서 확인하십시오.</p>",
             meta.pending
         )
     } else {
         format!(
-            "<p>{} unconfirmed item(s) are left out because it isn't known yet whether money moved. Check History in the app.</p>",
+            "<p>{} item(s) with no final result yet are left out. Check History in the app.</p>",
             meta.pending
         )
     };

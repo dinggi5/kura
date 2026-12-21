@@ -201,5 +201,5 @@ fn statement_escapes_and_blocks_requests() {
     assert!(html.contains("판매자 보고"));
     assert!(html.contains("+3"));
     assert!(html.contains("−0.25"));
-    assert!(html.contains("확인 필요 2건"));
+    assert!(html.contains("결과를 아직 모르는 2건"));
 }
