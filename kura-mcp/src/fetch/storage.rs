@@ -29,6 +29,11 @@ pub(super) fn foreign_charset(content_type: &str) -> bool {
                 || matches!(
                     value.as_str(),
                     "unicode"
+                        | "unicodefffe"
+                        | "unicodefeff"
+                        | "csunicode"
+                        | "iso-10646-ucs-2"
+                        | "csiso2022kr"
                         | "hz-gb-2312"
                         | "ibm037"
                         | "ibm500"
