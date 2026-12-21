@@ -16,14 +16,14 @@ use crate::format::{
 pub(crate) async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> {
     let to = rest.first().ok_or_else(|| {
         ts!(
-            "받는 주소가 필요해요.\n\nkura pay <주소> <금액> [--token USDC|ETH] [--memo \"사유\"]",
+            "받는 주소가 필요합니다.\n\nkura pay <주소> <금액> [--token USDC|ETH] [--memo \"사유\"]",
             "A recipient address is required.\n\nkura pay <address> <amount> [--token USDC|ETH] [--memo \"reason\"]"
         )
         .to_string()
     })?;
     let amount = rest.get(1).ok_or_else(|| {
         ts!(
-            "금액이 필요해요.\n\nkura pay <주소> <금액> [--token USDC|ETH] [--memo \"사유\"]",
+            "금액이 필요합니다.\n\nkura pay <주소> <금액> [--token USDC|ETH] [--memo \"사유\"]",
             "An amount is required.\n\nkura pay <address> <amount> [--token USDC|ETH] [--memo \"reason\"]"
         )
         .to_string()
@@ -43,7 +43,7 @@ pub(crate) async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> 
                 std::io::stdout(),
                 "{}",
                 ts!(
-                    "지갑 앱 승인을 기다리는 중… (최대 5분, 앱 팝업에서 비번 입력)",
+                    "지갑 앱 승인을 기다리는 중… (최대 5분, 승인 창에서 비밀번호 입력)",
                     "Waiting for approval in the wallet app… (up to 5 minutes; type your password there)"
                 )
             );
@@ -84,14 +84,14 @@ pub(crate) async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> 
             }
             "rejected" => println!(
                 "{}",
-                ts!("✗ 사용자가 거부했어요.", "✗ The user rejected it.")
+                ts!("✗ 사용자가 거부했습니다.", "✗ The user rejected it.")
             ),
             // 전송 여부 불명 시 재송금을 막기 위해 실패와 구분해 tx를 먼저 안내한다.
             "unknown" => {
                 eprintln!(
                     "{}",
                     ts!(
-                        "△ 전송 결과를 확인하지 못했어요 — 나갔을 수 있어요. 다시 보내기 전에 내역을 확인하세요.",
+                        "△ 전송 결과를 확인하지 못했습니다 — 이미 나갔을 수 있습니다. 다시 보내기 전에 내역을 확인하십시오.",
                         "△ The transfer's outcome couldn't be confirmed — it may have gone through. Check the history before sending again."
                     )
                 );
@@ -108,7 +108,7 @@ pub(crate) async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> 
             _ => eprintln!(
                 "{}",
                 tf!(
-                    "✗ 실패: {}",
+                    "✗ 보내지 못했습니다: {}",
                     "✗ Failed: {}",
                     if out.detail.is_empty() {
                         ts!("알 수 없는 오류", "unknown error")
@@ -142,7 +142,7 @@ pub(crate) fn fetch_succeeded(out: &X402Outcome) -> bool {
 pub(crate) async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String> {
     let url = rest.first().ok_or_else(|| {
         ts!(
-            "URL 이 필요해요.\n\nkura fetch <URL> [--method POST] [--data '{...}'] [--memo \"사유\"]",
+            "URL 이 필요합니다.\n\nkura fetch <URL> [--method POST] [--data '{...}'] [--memo \"사유\"]",
             "A URL is required.\n\nkura fetch <URL> [--method POST] [--data '{...}'] [--memo \"reason\"]"
         )
         .to_string()
@@ -153,7 +153,7 @@ pub(crate) async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String
     let data = match cli.opts.get("data") {
         Some(d) => Some(serde_json::from_str::<serde_json::Value>(d).map_err(|e| {
             tf!(
-                "--data 가 JSON 이 아니에요: {e}",
+                "--data 가 JSON 이 아닙니다: {e}",
                 "--data isn't valid JSON: {e}"
             )
         })?),

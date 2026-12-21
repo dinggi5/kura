@@ -14,7 +14,7 @@ const CHAINS: [u64; 2] = [BASE_MAINNET_ID, BASE_SEPOLIA_ID];
 
 fn invalid() -> String {
     ts!(
-        "지갑 보호 기록을 확인할 수 없어 입금 주소를 표시하지 않습니다. 지갑 앱에서 설정 보호 상태를 확인하세요.",
+        "지갑 보호 기록을 확인할 수 없어 입금 주소를 표시하지 않습니다. 지갑 앱에서 설정 보호 상태를 확인하십시오.",
         "Couldn't verify the wallet seal. Deposit addresses are hidden until you check settings protection in the wallet app."
     )
     .into()

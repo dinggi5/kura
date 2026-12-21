@@ -46,7 +46,7 @@ async fn main() -> ExitCode {
         eprintln!(
             "{}",
             ts!(
-                "안내: Arc 네트워크 지원이 종료되어 안전을 위해 Base Sepolia(테스트넷)로 동작 중입니다. 지갑 앱 설정에서 Base 네트워크를 선택해 저장하세요.",
+                "안내: Arc 네트워크 지원이 종료되어 안전을 위해 Base Sepolia(테스트넷)로 동작 중입니다. 지갑 앱 설정에서 Base 네트워크를 골라 저장하십시오.",
                 "Notice: Arc network support has ended, so Kura is safely running on Base Sepolia (testnet). Pick a Base network in the wallet app Settings and save."
             )
         );
@@ -63,7 +63,7 @@ async fn main() -> ExitCode {
         other => {
             let help = help();
             Err(tf!(
-                "알 수 없는 명령: {other}\n\n{help}",
+                "알 수 없는 명령입니다: {other}\n\n{help}",
                 "Unknown command: {other}\n\n{help}"
             ))
         }

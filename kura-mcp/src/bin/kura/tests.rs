@@ -179,8 +179,8 @@ fn rel_time_buckets() {
 
 #[test]
 fn status_ko_maps_known_and_passthrough() {
-    assert_eq!(status_label("canceled", Lang::Ko), "인가 취소 · 미지출");
-    assert_eq!(status_label("canceled", Lang::En), "Canceled · not spent");
+    assert_eq!(status_label("canceled", Lang::Ko), "결제 취소 · 나가지 않음");
+    assert_eq!(status_label("canceled", Lang::En), "canceled · not paid");
     assert_eq!(status_label("sent", Lang::Ko), "보냄");
     assert_eq!(status_label("settled", Lang::Ko), "정산됨");
     assert_eq!(status_label("sent", Lang::En), "sent");
@@ -232,7 +232,7 @@ fn x402_unknown_plain_output_warns_without_claiming_failure() {
         "미확인 결과를 정산 실패로 단정함: {ko_all}"
     );
     assert!(ko_stderr.contains("HTTP 402"), "{ko_stderr}");
-    assert!(ko_stderr.contains("확인하지 못했어요"), "{ko_stderr}");
+    assert!(ko_stderr.contains("확인하지 못했습니다"), "{ko_stderr}");
     assert!(ko_stderr.contains("다시 결제하지 말고"), "{ko_stderr}");
     assert!(ko_stderr.contains("내역"), "{ko_stderr}");
 

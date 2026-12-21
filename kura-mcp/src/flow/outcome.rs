@@ -78,9 +78,9 @@ impl X402Outcome {
             } => {
                 use SettlementEvidence::*;
                 let warning = match (evidence, lang) {
-                    (Unverified, Lang::Ko) => "응답을 받았지만 정산 증빙을 확인하지 못했어요. 다시 결제하지 말고 지갑 내역을 확인하세요.",
+                    (Unverified, Lang::Ko) => "응답을 받았지만 정산 증빙을 확인하지 못했습니다. 다시 결제하지 말고 지갑 내역을 확인하십시오.",
                     (Unverified, Lang::En) => "Response received, but settlement could not be verified. Do not pay again. Check wallet history.",
-                    (Pending { .. }, Lang::Ko) => "판매자가 정산 대기 중이라고 알려 왔어요. 아직 온체인 정산을 확인하지 못했어요. 자동으로 재시도하지 마세요. 다시 결제하지 말고 지갑 내역을 확인하세요.",
+                    (Pending { .. }, Lang::Ko) => "판매자가 정산 대기 중이라고 알려 왔습니다. 아직 온체인 정산을 확인하지 못했습니다. 자동으로 재시도하지 마십시오. 다시 결제하지 말고 지갑 내역을 확인하십시오.",
                     (Pending { .. }, Lang::En) => "The seller reported that settlement is pending. Kura has not yet confirmed settlement on-chain. Never retry automatically. Do not pay again. Check wallet history.",
                     _ => return notice.clone(),
                 };
@@ -213,7 +213,7 @@ pub struct X402Result {
 
 pub(super) fn withheld_notice() -> String {
     crate::ts!(
-        "출처 기록에 실패해 응답을 숨겼어요. 이미 서명을 보냈으니 다시 결제하지 말고 지갑 내역을 확인하세요.",
+        "출처를 기록하지 못해 응답을 숨겼습니다. 이미 서명을 보냈으니 다시 결제하지 말고 지갑 내역을 확인하십시오.",
         "The response was withheld because source tracking failed. The signature was sent. Do not pay again. Check wallet history."
     ).into()
 }
