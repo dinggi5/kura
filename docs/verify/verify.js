@@ -310,10 +310,12 @@ export function evaluate({ chain, txFact, mandateNote = null, receiptNote = null
   }
 
   // 5) 결제 ↔ AI 예산 연결
+  let linkOk = false;
   if (mandate && receipt) {
     if (receipt.signer !== mandate.body.agent_address || receipt.body.agent !== mandate.body.agent) {
       push("link", "fail", "agent");
     } else {
+      linkOk = true;
       push("link", "ok", "receipt-signed", { agent: mandate.body.agent, signer: receipt.signer });
     }
   } else if (mandate && !receipt && receiptNote === null && !badReceipt) {
@@ -323,41 +325,43 @@ export function evaluate({ chain, txFact, mandateNote = null, receiptNote = null
   }
 
   // 6) AI 예산 범위 안
-  if (mandate && paymentOk) {
+  if (mandate) {
     const m = mandate.body;
-    const budget = BigInt(m.budget);
-    const daily = BigInt(m.daily);
     if (m.revoked) {
       push("scope", "fail", "revoked");
     } else if (m.chain_id !== chain.chainId) {
       push("scope", "fail", "chain");
-    } else if (txFact.token !== "USDC") {
-      push("scope", "fail", "token");
-    } else if (txFact.amount > budget) {
-      push("scope", "fail", "budget");
-    } else if (daily > 0n && txFact.amount > daily) {
-      push("scope", "fail", "daily");
-    } else if (txFact.blockTime === null) {
-      push("scope", "warn", "time");
-    } else if (txFact.blockTime + CLOCK_SKEW_SECS < m.issued_at) {
-      push("scope", "fail", "before");
-    } else if (m.expires_at > 0 && txFact.blockTime > m.expires_at + EXPIRY_SLACK_SECS) {
-      push("scope", "fail", "expired");
-    } else if (m.sellers.length > 0) {
-      // Kura 앱 규칙(agent_gate::seller_of)과 동일: x402는 리소스 origin, 직접 송금은 받는 주소만 대조한다.
-      if (txFact.kind === "x402") {
-        const originMatch = receiptOrigin !== null && m.sellers.includes(receiptOrigin);
-        const hasOriginRule = m.sellers.some((s) => !s.startsWith("0x"));
-        if (originMatch) push("scope", "ok", "");
-        else if (!receipt && hasOriginRule) push("scope", "warn", "seller-unknown");
-        else push("scope", "fail", "seller");
-      } else if (m.sellers.includes(txFact.payTo)) {
-        push("scope", "ok", "");
+    } else if (paymentOk) {
+      const budget = BigInt(m.budget);
+      const daily = BigInt(m.daily);
+      if (txFact.token !== "USDC") {
+        push("scope", "fail", "token");
+      } else if (txFact.amount > budget) {
+        push("scope", "fail", "budget");
+      } else if (daily > 0n && txFact.amount > daily) {
+        push("scope", "fail", "daily");
+      } else if (txFact.blockTime === null) {
+        push("scope", "warn", "time");
+      } else if (txFact.blockTime + CLOCK_SKEW_SECS < m.issued_at) {
+        push("scope", "fail", "before");
+      } else if (m.expires_at > 0 && txFact.blockTime > m.expires_at + EXPIRY_SLACK_SECS) {
+        push("scope", "fail", "expired");
+      } else if (m.sellers.length > 0) {
+        // Kura 앱 규칙(agent_gate::seller_of)과 동일: x402는 승인된 에이전트 영수증의 origin, 직접 송금은 받는 주소만 대조한다.
+        if (txFact.kind === "x402") {
+          const originMatch = linkOk && receiptOrigin !== null && m.sellers.includes(receiptOrigin);
+          const hasOriginRule = m.sellers.some((s) => !s.startsWith("0x"));
+          if (originMatch) push("scope", "ok", "");
+          else if (!linkOk && hasOriginRule) push("scope", "warn", "seller-unknown");
+          else push("scope", "fail", "seller");
+        } else if (m.sellers.includes(txFact.payTo)) {
+          push("scope", "ok", "");
+        } else {
+          push("scope", "fail", "seller");
+        }
       } else {
-        push("scope", "fail", "seller");
+        push("scope", "ok", "");
       }
-    } else {
-      push("scope", "ok", "");
     }
   }
 

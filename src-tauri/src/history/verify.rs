@@ -222,11 +222,16 @@ mod tests {
     fn rust_and_js_golden_vector_file_stays_in_sync() {
         let owner_s: PrivateKeySigner = OWNER_KEY.parse().unwrap();
         let agent_s: PrivateKeySigner = AGENT_KEY.parse().unwrap();
+        let other_s: PrivateKeySigner =
+            "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
+                .parse()
+                .unwrap();
         let agent_addr = agent_s.address().to_string().to_ascii_lowercase();
         let tx = format!("0x{}", "aa".repeat(32));
         let nonce = format!("0x{}", "bb".repeat(32));
         let mandate = signed_mandate(&owner_s, &agent_addr);
         let receipt = signed_receipt(&agent_s, &tx, &nonce);
+        let unlinked_receipt = signed_receipt(&other_s, &tx, &nonce);
         let link = build_verify_link(BASE_MAINNET_ID, &tx, Some(&mandate), Some(&receipt)).unwrap();
 
         let expected = serde_json::json!({
@@ -239,6 +244,7 @@ mod tests {
             "amountUnits": "250000",
             "mandate": mandate,
             "receipt": receipt,
+            "unlinkedReceipt": unlinked_receipt,
             "verifyLink": link,
         });
 
