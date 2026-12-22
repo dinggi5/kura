@@ -91,20 +91,20 @@ pub async fn run_payment_with(
     if agent_id.is_some() && !payment::app_alive() {
         return Err(app_unavailable());
     }
-    // 요청 작성 시점에 체인 필터를 통과한 대조 결과와 각인된 체인의 익스플로러 접두사를 그대로 사용해
-    // 승인 창 표시·응답·탐색기 링크가 대기 중 네트워크 전환으로 어긋나지 않게 한다.
-    let (id, agent, explorer_prefix) =
-        payment::write_request_agent_with(
-            &token,
-            to.trim(),
-            amount.trim(),
-            memo.trim(),
-            agent,
-            project,
-        )?;
+    // 요청 작성 시점에 고정된 폴더·체인·대조 결과와 익스플로러 접두사를 대기 종료까지 유지한다.
+    let claimed = payment::write_transfer_request_with(
+        &token,
+        to.trim(),
+        amount.trim(),
+        memo.trim(),
+        agent,
+        project,
+    )?;
+    let explorer_prefix = claimed.explorer;
+    let agent = claimed.agent;
     on_pending();
 
-    match payment::await_result(&id, payment::APPROVAL_TIMEOUT).await {
+    match payment::await_result_at(&claimed.dir, &claimed.id, payment::APPROVAL_TIMEOUT).await {
         Some(r) => {
             let explorer = if r.tx_hash.is_empty() {
                 String::new()

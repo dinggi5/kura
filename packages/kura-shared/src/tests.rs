@@ -498,6 +498,15 @@ fn settings_file_read_classifies_io() {
     assert!(!wallet_exists_in(&dir));
     std::fs::write(dir.join("wallet.json"), "{}").unwrap();
     assert!(wallet_exists_in(&dir));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        std::fs::remove_file(dir.join("wallet.json")).unwrap();
+        assert!(!wallet_exists_in(&dir));
+        symlink(dir.join("missing.enc"), dir.join("wallet.enc")).unwrap();
+        assert!(path_present(&dir.join("wallet.enc")));
+        assert!(wallet_exists_in(&dir));
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

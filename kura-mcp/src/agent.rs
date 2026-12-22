@@ -11,8 +11,11 @@ use kura_shared::{
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::ts;
+
+static LAST_AGENT_ALIVE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// 현재 사이드카의 에이전트 신원(키 파일이 유효할 때만 Some).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +150,15 @@ fn env_value() -> Option<String> {
     std::env::var_os(AGENT_ENV).map(|v| v.to_string_lossy().into_owned())
 }
 
+/// 지정 데이터 폴더에서 환경변수 기반 에이전트 키를 읽는다.
+fn load_dir(dir: &Path) -> Result<Option<Loaded>, String> {
+    let raw = env_value();
+    if raw.as_deref().map(str::trim).is_none_or(str::is_empty) {
+        return Ok(None);
+    }
+    load_in(dir, raw.as_deref())
+}
+
 /// 환경변수가 없거나 비었으면 홈 폴더를 찾지 않고 키 없는 연결로 본다.
 fn load() -> Result<Option<Loaded>, String> {
     let raw = env_value();
@@ -154,6 +166,14 @@ fn load() -> Result<Option<Loaded>, String> {
         return Ok(None);
     }
     load_in(&crate::wallet::data_dir()?, raw.as_deref())
+}
+
+/// 지정 데이터 폴더의 현재 에이전트 신원을 반환한다.
+pub(crate) fn current_in(dir: &Path) -> Option<AgentIdentity> {
+    load_dir(dir).ok().flatten().map(|me| AgentIdentity {
+        address: me.address(),
+        id: me.id,
+    })
 }
 
 /// 요청마다 키 파일을 다시 읽어 회수가 떠 있는 사이드카에도 바로 반영되게 한다.
@@ -170,6 +190,17 @@ fn sign_request_as(me: &Loaded, fields: &RequestFields) -> Result<AgentSig, Stri
         address: me.address(),
         sig: me.sign(&request_message(fields))?,
     })
+}
+
+/// 지정 데이터 폴더의 키로 요청에 서명한다.
+pub(crate) fn sign_request_in(
+    dir: &Path,
+    fields: &RequestFields,
+) -> Result<Option<AgentSig>, String> {
+    match load_dir(dir)? {
+        Some(me) => sign_request_as(&me, fields).map(Some),
+        None => Ok(None),
+    }
 }
 
 /// 키가 있으면 서명하고, 키가 있는데 서명하지 못하면 Err로 요청을 막는다.
@@ -192,6 +223,15 @@ fn sign_receipt_as(me: &Loaded, body: &ReceiptBody, expected: &str) -> Option<Si
         signer: address,
         sig,
     })
+}
+
+/// 지정 데이터 폴더의 키가 요청 서명 키와 같을 때만 영수증에 서명한다.
+pub(crate) fn sign_receipt_in(
+    dir: &Path,
+    body: &ReceiptBody,
+    expected_address: &str,
+) -> Option<SignedNote> {
+    sign_receipt_as(&load_dir(dir).ok()??, body, expected_address)
 }
 
 /// 요청을 서명한 키와 지금 키가 같을 때만 영수증에 서명한다.
@@ -237,8 +277,25 @@ fn write_alive_in(dir: &Path, raw: Option<&str>, now: u64) -> std::io::Result<bo
 
 /// MCP 하트비트 주기마다 호출한다(`KURA_AGENT`가 유효할 때만 쓴다).
 pub fn write_alive() {
-    if let Ok(dir) = crate::wallet::data_dir() {
-        let _ = write_alive_in(&dir, env_value().as_deref(), crate::payment::now_secs());
+    let raw = env_value();
+    let Ok(dir) = crate::wallet::data_dir() else {
+        return;
+    };
+    if matches!(
+        write_alive_in(&dir, raw.as_deref(), crate::payment::now_secs()),
+        Ok(true)
+    ) {
+        let prev = {
+            let mut g = LAST_AGENT_ALIVE_DIR
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let prev = g.as_ref().filter(|p| p.as_path() != dir.as_path()).cloned();
+            *g = Some(dir);
+            prev
+        };
+        if let Some(old_dir) = prev {
+            clear_alive_in(&old_dir, raw.as_deref());
+        }
     }
 }
 
@@ -248,10 +305,20 @@ fn clear_alive_in(dir: &Path, raw: Option<&str>) {
     }
 }
 
-/// MCP 종료 시 생존 표시를 지운다.
+/// MCP 종료 시 생존 표시를 지운다(실행 중 폴더가 바뀌었으면 이전 폴더 기록도 정리).
 pub fn clear_alive() {
+    let raw = env_value();
+    let last = LAST_AGENT_ALIVE_DIR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(ref dir) = last {
+        clear_alive_in(dir, raw.as_deref());
+    }
     if let Ok(dir) = crate::wallet::data_dir() {
-        clear_alive_in(&dir, env_value().as_deref());
+        if last.as_ref() != Some(&dir) {
+            clear_alive_in(&dir, raw.as_deref());
+        }
     }
 }
 

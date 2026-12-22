@@ -104,21 +104,34 @@ fn env_chain_id() -> Option<u64> {
     None
 }
 
+/// 지정 디렉터리의 settings.json이 지정한 체인 ID를 읽는다(환경변수 무시).
+fn settings_chain_id_in(dir: &std::path::Path) -> u64 {
+    // 단위 테스트는 로컬 ~/.kura/settings.json에 의존하지 않도록 Base Sepolia로 고정한다.
+    #[cfg(test)]
+    {
+        let _ = dir;
+        BASE_SEPOLIA.chain_id
+    }
+    #[cfg(not(test))]
+    {
+        // GUI와 동일한 `policy::chain_id_for`로 판정해 두 프로세스가 같은 체인을 보도록 유지한다.
+        let file = policy::SettingsFile::read(&dir.join("settings.json"));
+        policy::chain_id_for(&file, || policy::wallet_exists_in(dir))
+    }
+}
+
 /// settings.json이 지정한 체인 ID를 읽는다(환경변수 무시).
 fn settings_chain_id() -> u64 {
-    // 단위 테스트는 로컬 ~/.kura/settings.json에 의존하지 않도록 Base Sepolia로 고정한다.
     #[cfg(test)]
     {
         BASE_SEPOLIA.chain_id
     }
     #[cfg(not(test))]
     {
-        // GUI와 동일한 `policy::chain_id_for`로 판정해 두 프로세스가 같은 체인을 보도록 유지한다.
         let Ok(dir) = crate::wallet::data_dir() else {
             return BASE_SEPOLIA.chain_id;
         };
-        let file = policy::SettingsFile::read(&dir.join("settings.json"));
-        policy::chain_id_for(&file, || policy::wallet_exists_in(&dir))
+        settings_chain_id_in(&dir)
     }
 }
 
@@ -134,6 +147,19 @@ pub fn env_forces_other_chain() -> bool {
 /// settings.json의 체인이 `chain_id`와 다른지 판별한다(다른 체인의 커스텀 RPC 오용 방지).
 pub fn rpc_differs_from_chain(chain_id: u64) -> bool {
     settings_chain_id() != chain_id
+}
+
+/// 지정 데이터 폴더 기준으로 활성 체인과 Arc 안전 폴백 여부를 계산한다.
+pub(crate) fn active_chain_state_in(dir: &std::path::Path) -> (ChainConfig, bool) {
+    if let Some(id) = env_chain_id() {
+        return (chain_for(id), false);
+    }
+    chain_state_for_raw(settings_chain_id_in(dir))
+}
+
+/// 지정 데이터 폴더 기준 현재 활성 체인을 반환한다.
+pub(crate) fn active_chain_in(dir: &std::path::Path) -> ChainConfig {
+    active_chain_state_in(dir).0
 }
 
 /// 활성 체인과 Arc 안전 폴백 여부를 같은 설정 스냅샷에서 계산한다.
