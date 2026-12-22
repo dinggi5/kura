@@ -46,8 +46,8 @@ export type AgentUsage = {
   unresolved: string;
 };
 
-/** AI 사용액 장부 상태. clock = 기기 시계가 기록보다 이르다, damaged = 읽지 못했다. */
-export type SpendHealth = "ok" | "clock" | "damaged";
+/** AI 사용액 장부 상태. clock = 기기 시계가 기록보다 이르다, damaged = 읽지 못했다, keychain = 키체인 확인 불가. */
+export type SpendHealth = "ok" | "clock" | "damaged" | "keychain";
 
 export type RequestVerdict = "keyless" | "registered" | "unregistered" | "bad";
 

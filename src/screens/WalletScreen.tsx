@@ -160,6 +160,7 @@ export function WalletScreen({
           key={state.approvalKey}
           reviewChanged={state.reviewChanged}
           simulationBlocked={state.simulationBlocked}
+          spendRecovered={state.spendRecovered}
           onSealBlocked={seal.block}
           onHoldUnknown={state.holdPending}
           request={state.pending}

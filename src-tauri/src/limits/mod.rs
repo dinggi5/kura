@@ -2,10 +2,11 @@
 pub(crate) mod ledger;
 mod recover;
 mod storage;
-use storage::{read_ledger, spend_path};
+use storage::{read_ledger, read_ledger_loaded, spend_path};
 
 use crate::finance::{FinancePermit, FINANCE_GATE};
 use crate::i18n::{tf, ts};
+use crate::integrity::WriteErr;
 use crate::policy::WalletOwner;
 use alloy::primitives::{
     utils::{format_ether, format_units, parse_ether, parse_units},
@@ -18,9 +19,23 @@ use std::path::PathBuf;
 use crate::chain::active_chain;
 use crate::store::current_day;
 
+/// 사용액 장부가 기준점과 어긋나 당일 자동 승인이 정지된 상태의 오류 코드.
+pub(crate) const SPEND_RECOVERED: &str = "SPEND_RECOVERED";
+
 /// 일일 사용액 장부(spend.json)의 읽기-검사-쓰기 직렬화 락.
-/// 동시 결제의 일일 한도 우회를 막되, 네트워크 전송은 락 밖에서 수행해 느린 RPC가 전체 결제를 막지 않게 한다.
-static SPEND_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// 동기 I/O만 수행하므로 조회 경로도 같은 락 안에서 디스크·기준점을 원자적으로 대조한다.
+static SPEND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn spend_guard() -> std::sync::MutexGuard<'static, ()> {
+    SPEND_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 기준점 불일치로 오늘 자동 승인이 멈춰 있는지 확인한다. 키체인 접근 실패는 오류로 전파한다.
+pub(crate) fn is_autopay_recovered(chain_id: u64) -> Result<bool, String> {
+    let _g = spend_guard();
+    let day = current_day();
+    Ok(read_ledger(chain_id, day)?.recovered_day == Some(day))
+}
 
 pub(crate) async fn reserve_spend(
     permit: &FinancePermit<'_>,
@@ -31,11 +46,12 @@ pub(crate) async fn reserve_spend(
     daily: U256,
     decimals: u8,
 ) -> Result<Reservation, String> {
-    let _g = SPEND_LOCK.lock().await;
+    let _g = spend_guard();
     let chain = active_chain();
     let day = current_day();
     let path = spend_path(chain.chain_id)?;
-    let mut file = read_ledger(chain.chain_id, day)?;
+    let loaded = read_ledger_loaded(chain.chain_id, day)?;
+    let mut file = loaded.file;
     if file.recovered_day == Some(day) && permit.op() == crate::finance::FinanceOp::AutoApproval {
         return Err(recovered_message());
     }
@@ -50,7 +66,11 @@ pub(crate) async fn reserve_spend(
         decimals,
         chain.testnet,
     )?;
-    let before = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    let before = loaded
+        .existed
+        .then(|| serde_json::to_string_pretty(&file))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     ledger::apply_reserve(&mut file, owner, day, is_usdc, value)?;
     let json = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
     FINANCE_GATE
@@ -59,7 +79,7 @@ pub(crate) async fn reserve_spend(
             permit.op() == crate::finance::FinanceOp::AutoApproval,
         )
         .map_err(|e| e.user_message())?;
-    commit_reservation(&path, &before, &json)?;
+    commit_reservation(&path, before.as_deref(), &json)?;
     Ok(Reservation {
         id: crate::history::new_record_id(),
         owner: owner.clone(),
@@ -79,22 +99,34 @@ fn recovered_message() -> String {
 }
 
 /// 예약한 장부를 디스크에 영속 기록한다. 기준점도 함께 옮긴다.
-fn commit_reservation(path: &PathBuf, before: &str, after: &str) -> Result<(), String> {
+fn commit_reservation(path: &PathBuf, before: Option<&str>, after: &str) -> Result<(), String> {
     storage::write_anchored(
         path,
         after.as_bytes(),
         || match crate::store::write_atomic_durable(path, after.as_bytes()) {
             Ok(()) => Ok(()),
-            Err(crate::store::DurableError::NotWritten(e)) => Err(e),
-            // 파일은 교체됐으나 디렉터리 fsync에 실패하면 예약 전 내용으로 롤백하고 결제를 거절한다.
+            Err(crate::store::DurableError::NotWritten(e)) => Err(WriteErr::NotWritten(e)),
+            // 파일은 교체됐으나 디렉터리 fsync에 실패하면 예약 전 상태로 되돌리고 결제를 거절한다.
             Err(crate::store::DurableError::NotDurable(e)) => {
-                let _ = storage::write_anchored(
-                    path,
-                    before.as_bytes(),
-                    || crate::store::write_atomic(path, before.as_bytes()),
-                    |e| e,
-                );
-                Err(e)
+                match before {
+                    Some(b) => {
+                        let _ = storage::write_anchored(
+                            path,
+                            b.as_bytes(),
+                            || {
+                                crate::store::write_atomic(path, b.as_bytes())
+                                    .map_err(WriteErr::NotWritten)
+                            },
+                            |e| e,
+                        );
+                    }
+                    None => {
+                        if std::fs::remove_file(path).is_ok() {
+                            let _ = crate::integrity::forget(path);
+                        }
+                    }
+                }
+                Err(WriteErr::Uncertain(e))
             }
         },
         |e| e,
@@ -110,7 +142,7 @@ pub(crate) async fn refund_once(
     res: &Reservation,
     scan_epoch: Option<u64>,
 ) -> Result<bool, String> {
-    let _g = SPEND_LOCK.lock().await;
+    let _g = spend_guard();
     if scan_epoch
         .is_some_and(|epoch| FINANCE_GATE.seal_blocked() || epoch != FINANCE_GATE.policy_epoch())
     {
@@ -119,25 +151,32 @@ pub(crate) async fn refund_once(
     if res.day != current_day() {
         return Ok(false);
     }
-    update_refund(res.chain_id, |file| {
+    update_refund(res.chain_id, &res.id, |file| {
         ledger::apply_refund_once(file, &res.owner, res.day, &res.id, res.is_usdc, res.amount)
     })
 }
 
 fn update_refund(
     chain_id: u64,
+    res_id: &str,
     apply: impl FnOnce(&mut SpendFileV2) -> Result<bool, String>,
 ) -> Result<bool, String> {
     let path = spend_path(chain_id)?;
-    let mut file = read_ledger(chain_id, current_day())?;
-    if !apply(&mut file)? {
+    let mut loaded = read_ledger_loaded(chain_id, current_day())?;
+    // 내역 재집계 직후에는 합계에 실제로 포함되지 않은 미기록 예약을 차감하지 않는다.
+    if let Some(counted) = &loaded.recovered_counted {
+        if !counted.contains(res_id) {
+            return Ok(false);
+        }
+    }
+    if !apply(&mut loaded.file)? {
         return Ok(false);
     }
-    let json = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(&loaded.file).map_err(|e| e.to_string())?;
     storage::write_anchored(
         &path,
         json.as_bytes(),
-        || crate::store::write_atomic(&path, json.as_bytes()),
+        || crate::store::write_atomic(&path, json.as_bytes()).map_err(WriteErr::NotWritten),
         |e| e,
     )?;
     Ok(true)
@@ -319,6 +358,7 @@ pub(crate) fn get_today_spend() -> Result<SpendView, String> {
     let owner = crate::wallet::identity::current_root_owner()?;
     let chain = active_chain();
     let today = current_day();
+    let _g = spend_guard();
     let file = read_ledger(chain.chain_id, today)?;
     let (usdc_raw, eth_raw) = ledger::effective_today_totals(&file, &owner, today)?;
     Ok(SpendView {

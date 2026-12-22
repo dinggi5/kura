@@ -131,6 +131,7 @@ impl ManualSend {
                     &self.amount,
                     None,
                     Some(bound_fee),
+                    None,
                 )
                 .await;
                 if matches!(sent, Ok(_) | Err(SendError::Unknown { .. })) {
@@ -157,6 +158,7 @@ pub(crate) async fn do_send(
     amount: &str,
     req: Option<&PaymentRequest>,
     max_fee_wei: Option<U256>,
+    tag: Option<&crate::history::AgentTag>,
 ) -> Result<String, SendError> {
     let chain = active_chain();
     let to = to.trim();
@@ -197,7 +199,14 @@ pub(crate) async fn do_send(
     )
     .await
     .inspect_err(|e| log_attempt(token, to, amt, "blocked", e))?;
-    let journal = Journal::new(&signer.address().to_string(), token, to, amt, &reservation);
+    let journal = Journal::new(
+        &signer.address().to_string(),
+        token,
+        to,
+        amt,
+        &reservation,
+        tag,
+    );
     let sent = Box::pin(broadcast(permit, policy, signer, checked, &journal, req)).await;
     settle_broadcast(sent, &journal, &reservation).await
 }

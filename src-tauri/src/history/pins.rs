@@ -1,6 +1,6 @@
 // 판매자 수취 주소 고정 목록 — 표시용 내역과 따로 두고 키체인 기준점으로 지킨다.
 // 내역이 잘리거나 지워져도 출처별로 결제한 수취 주소가 남아 수취 주소 변경을 계속 알아챈다.
-use crate::integrity::{self, Check};
+use crate::integrity::{self, Check, WriteErr};
 use crate::policy::{owner::deserialize_by_owner, WalletOwner};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -10,12 +10,26 @@ use std::sync::Mutex;
 /// 출처 → 수취 주소 → 처음 결제한 기록 id.
 type Pins = BTreeMap<String, BTreeMap<String, String>>;
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PinsFile {
     v: u8,
+    /// 목록이 끊긴 뒤 재구성됐으면 true. 이후 확인되지 않은 판매자는 확인 불가로 남긴다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    incomplete: bool,
     #[serde(deserialize_with = "deserialize_by_owner")]
     by_owner: BTreeMap<String, Pins>,
+}
+
+/// 판매자 고정 목록 조회 결과.
+pub(crate) struct PinsLookup {
+    pub(crate) known: BTreeMap<String, String>,
+    /// 이전 목록 손실 이후 이 판매자가 아직 확인되지 않았는지 여부.
+    pub(crate) incomplete: bool,
 }
 
 static PINS_LOCK: Mutex<()> = Mutex::new(());
@@ -37,6 +51,11 @@ fn valid(file: &PinsFile) -> bool {
         })
 }
 
+/// 신규 파일이므로 기준점 없는 파일(`Unanchored`)도 비신뢰(`Broken`과 동일)로 취급한다.
+fn untrusted(check: Check) -> bool {
+    matches!(check, Check::Broken | Check::Unanchored)
+}
+
 /// 기준점과 맞는 목록만 돌려준다. 어긋나거나 읽지 못하면 `Err` 로 확인 불가를 알린다.
 fn load(path: &std::path::Path) -> Result<(PinsFile, Check), ()> {
     let bytes = match std::fs::read(path) {
@@ -46,7 +65,7 @@ fn load(path: &std::path::Path) -> Result<(PinsFile, Check), ()> {
     };
     let check = integrity::check(path, bytes.as_deref()).map_err(|_| ())?;
     let file = match (&check, bytes) {
-        (Check::Broken, _) => return Ok((PinsFile::default(), check)),
+        (c, _) if untrusted(*c) => return Ok((PinsFile::default(), check)),
         (_, None) => PinsFile {
             v: 1,
             ..Default::default()
@@ -59,26 +78,29 @@ fn load(path: &std::path::Path) -> Result<(PinsFile, Check), ()> {
     Ok((file, check))
 }
 
-/// `owner` 가 `origin` 에 결제한 수취 주소. 목록이 기준점과 어긋나면 `Err`.
+/// `owner` 가 `origin` 에 결제한 수취 주소. 목록이 기준점과 어긋나거나 비기준점 파일이면 `Err`.
 pub(crate) fn known(
     chain_id: u64,
     owner: &WalletOwner,
     origin: &str,
-) -> Result<BTreeMap<String, String>, ()> {
+) -> Result<PinsLookup, ()> {
     let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (file, check) = load(&path(chain_id)?)?;
-    if check == Check::Broken {
+    if untrusted(check) {
         return Err(());
     }
-    Ok(file
+    let known = file
         .by_owner
         .get(owner.as_str())
         .and_then(|p| p.get(origin))
         .cloned()
-        .unwrap_or_default())
+        .unwrap_or_default();
+    let incomplete = file.incomplete && known.is_empty();
+    Ok(PinsLookup { known, incomplete })
 }
 
-/// 서명한 결제의 수취 주소를 고정한다. 어긋난 목록은 내용을 믿지 않고 새로 시작한다.
+/// 서명한 결제의 수취 주소를 고정한다.
+/// 기준점과 어긋난 목록은 내용을 믿지 않고 남아 있는 내역으로 복원하되, 확인되지 않은 판매자를 위해 `incomplete` 를 남긴다.
 pub(crate) fn remember(
     chain_id: u64,
     owner: &WalletOwner,
@@ -93,11 +115,18 @@ pub(crate) fn remember(
     let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = path(chain_id)?;
     let (mut file, check) = load(&path)?;
-    if check == Check::Broken {
-        eprintln!("[pins] 고정 목록이 기준점과 달라 새로 시작합니다");
+    let reset = untrusted(check);
+    if reset {
+        eprintln!("[pins] 고정 목록이 기준점과 달라 내역에서 복원해 새로 시작합니다");
+        let restored = super::reserved::signed_pins(chain_id, owner);
+        let mut by_owner = BTreeMap::new();
+        if !restored.is_empty() {
+            by_owner.insert(owner.to_string(), restored);
+        }
         file = PinsFile {
             v: 1,
-            ..Default::default()
+            incomplete: true,
+            by_owner,
         };
     }
     let slot = file
@@ -106,7 +135,7 @@ pub(crate) fn remember(
         .or_default()
         .entry(origin.into())
         .or_default();
-    if slot.contains_key(&to) && check != Check::Broken {
+    if slot.contains_key(&to) && !reset {
         return Ok(());
     }
     slot.entry(to).or_insert_with(|| id.into());
@@ -114,7 +143,10 @@ pub(crate) fn remember(
     integrity::commit(
         &path,
         json.as_bytes(),
-        || crate::store::write_atomic(&path, json.as_bytes()).map_err(|_| ()),
+        || {
+            crate::store::write_atomic(&path, json.as_bytes())
+                .map_err(|_| WriteErr::NotWritten(()))
+        },
         |_| (),
     )
 }

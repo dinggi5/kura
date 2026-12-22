@@ -42,6 +42,7 @@ function useSealedAction(title: string, run: (password: string | null) => Promis
 
 export function LedgerRepair({ health, onChanged }: { health: Exclude<SpendHealth, "ok">; onChanged: () => void }) {
   const clock = health === "clock";
+  const keychain = health === "keychain";
   const action = useSealedAction(
     t("AI 사용액 장부 새로 시작", "Start the AI ledger over"),
     (password) => invoke("repair_agent_spend", { password }),
@@ -53,6 +54,9 @@ export function LedgerRepair({ health, onChanged }: { health: Exclude<SpendHealt
         {clock
           ? t("기기 시계가 AI 사용액 장부의 마지막 기록보다 일러서 등록된 AI의 결제를 막고 있습니다.",
             "The Mac's clock is earlier than the AI spending ledger's last entry, so registered AIs can't pay.")
+          : keychain
+          ? t("키체인에서 AI 사용액 장부 기준점을 확인하지 못해 등록된 AI의 결제를 막고 있습니다.",
+            "Couldn't verify the AI spending ledger checkpoint in Keychain, so registered AIs can't pay.")
           : t("AI 사용액 장부를 읽지 못해 등록된 AI의 결제를 막고 있습니다.",
             "Couldn't read the AI spending ledger, so registered AIs can't pay.")}
       </p>
@@ -60,13 +64,22 @@ export function LedgerRepair({ health, onChanged }: { health: Exclude<SpendHealt
         {clock
           ? t("시계를 맞추면 저절로 풀립니다. 지금 시계가 맞다면 기록 날짜를 오늘로 당기십시오. 금액은 그대로 남습니다.",
             "Fixing the clock clears this. If the clock is right now, move the entries to today. The amounts stay.")
-          : t("새로 시작하면 지금 파일은 옆에 보관하고, 지금까지 쓴 AI 예산은 0부터 다시 셉니다. 열린 프로젝트 예산과 자율 결제도 닫힙니다.",
-            "Starting over keeps the current file aside and counts AI budgets from 0 again. Open project budgets and autopay close too.")}
+          : keychain
+          ? t("키체인 잠금을 풀거나 접근을 허용한 뒤 잠시 후 다시 확인하십시오. 장부 파일은 그대로 유지됩니다.",
+            "Unlock Keychain or allow access, then check again shortly. Your ledger file stays intact.")
+          : t("새로 시작하면 지금 파일은 옆에 보관하고 거래 내역의 AI 예산 기록으로 사용액을 다시 셉니다. 내역에서 확인하지 못한 항목만 0부터 세며, 열린 프로젝트 예산과 자율 결제도 닫힙니다.",
+            "Starting over keeps the current file aside and recounts AI budgets from your activity. Only items missing from activity start at 0, and open project budgets and autopay close too.")}
       </p>
-      <button type="button" disabled={action.busy} onClick={() => void action.go()} className={pill}>
-        {action.busy && <Loader2 size={12} className="animate-spin" />}
-        {clock ? t("오늘로 당기기", "Move to today") : t("새로 시작", "Start over")}
-      </button>
+      {keychain ? (
+        <button type="button" onClick={onChanged} className={pill}>
+          {t("다시 확인", "Check again")}
+        </button>
+      ) : (
+        <button type="button" disabled={action.busy} onClick={() => void action.go()} className={pill}>
+          {action.busy && <Loader2 size={12} className="animate-spin" />}
+          {clock ? t("오늘로 당기기", "Move to today") : t("새로 시작", "Start over")}
+        </button>
+      )}
       {action.error && <p className="text-sm text-danger break-words">{action.error}</p>}
     </section>
   );

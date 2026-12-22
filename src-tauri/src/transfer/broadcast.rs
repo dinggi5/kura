@@ -104,6 +104,7 @@ pub(crate) struct Journal<'a> {
     to: String,
     amt: String,
     reservation: &'a Reservation,
+    tag: Option<&'a crate::history::AgentTag>,
     id: std::sync::Mutex<Option<String>>,
 }
 
@@ -114,6 +115,7 @@ impl<'a> Journal<'a> {
         to: &str,
         amt: &str,
         reservation: &'a Reservation,
+        tag: Option<&'a crate::history::AgentTag>,
     ) -> Self {
         Journal {
             from: from.into(),
@@ -121,6 +123,7 @@ impl<'a> Journal<'a> {
             to: to.into(),
             amt: amt.into(),
             reservation,
+            tag,
             id: std::sync::Mutex::new(None),
         }
     }
@@ -129,13 +132,14 @@ impl<'a> Journal<'a> {
     fn signed(&self, from: &str, hash: &str) -> bool {
         let reservation = self.reservation;
         // 디스크 동기화 실패(InPlace)여도 파일에 기록된 id 를 보관해 `finish("failed")` 로 정리한다.
-        let (id, ok) = match crate::history::log_pending(
+        let (id, ok) = match crate::history::log_pending_tagged(
             from,
             &self.token,
             &self.to,
             &self.amt,
             hash,
             reservation,
+            self.tag,
         ) {
             Ok(id) => (Some(id), true),
             Err(id) => (id, false),
@@ -155,13 +159,14 @@ impl<'a> Journal<'a> {
                 status,
                 detail,
             ),
-            None if status == "refund_pending" => crate::history::log_refund_pending(
+            None if status == "refund_pending" => crate::history::log_refund_pending_tagged(
                 &self.from,
                 &self.token,
                 &self.to,
                 &self.amt,
                 detail,
                 self.reservation,
+                self.tag,
             ),
             None => log_attempt(&self.token, &self.to, &self.amt, status, detail),
         }

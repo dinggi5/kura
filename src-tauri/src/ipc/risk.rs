@@ -267,29 +267,34 @@ pub(crate) fn assess_with_policy_epoch(
     let to = policy::normalize_evm_address(&req.to).unwrap_or_default();
     let origin = target.as_ref().map(|(o, _)| o.as_str());
     if let Some(origin) = origin {
-        // 표시용 내역과 따로 지키는 고정 목록을 합친다. 목록이 어긋나면 내역만으로 판단하고 확인 불가를 알린다.
-        let known = history.known_pay_tos(origin).map(|mut known| {
-            match crate::history::pins::known(scope.chain_id, &scope.root_owner, origin) {
-                Ok(pinned) => {
-                    for (addr, id) in pinned {
-                        known.entry(addr).or_insert(id);
-                    }
+        // 표시용 내역과 따로 지키는 고정 목록을 각각 독립 조회해 한쪽이 깨져도 다른 쪽 경고를 유지한다.
+        let mut known = std::collections::BTreeMap::new();
+        let mut degraded = false;
+        match history.known_pay_tos(origin) {
+            Ok(from_history) => known.extend(from_history),
+            Err(()) => degraded = true,
+        }
+        match crate::history::pins::known(scope.chain_id, &scope.root_owner, origin) {
+            Ok(lookup) => {
+                if lookup.incomplete {
+                    degraded = true;
                 }
-                Err(()) => unverified(&mut risks, History),
+                for (addr, id) in lookup.known {
+                    known.entry(addr).or_insert(id);
+                }
             }
-            known
-        });
-        match known {
-            Ok(known) if !known.is_empty() && !known.contains_key(&to) => {
-                evidence.extend(known.iter().map(|(addr, id)| format!("pay:{addr}:{id}")));
-                risks.push(Risk::PayToChanged {
-                    host: policy::sanitize_display_label(policy::origin_host(origin), 80),
-                    more: known.len().saturating_sub(3),
-                    known: known.into_keys().take(3).collect(),
-                });
-            }
-            Ok(_) => (),
-            Err(()) => unverified(&mut risks, History),
+            Err(()) => degraded = true,
+        }
+        if degraded {
+            unverified(&mut risks, History);
+        }
+        if !known.is_empty() && !known.contains_key(&to) {
+            evidence.extend(known.iter().map(|(addr, id)| format!("pay:{addr}:{id}")));
+            risks.push(Risk::PayToChanged {
+                host: policy::sanitize_display_label(policy::origin_host(origin), 80),
+                more: known.len().saturating_sub(3),
+                known: known.into_keys().take(3).collect(),
+            });
         }
     }
     match similar::inspect(&to, scope, &history) {

@@ -2,7 +2,7 @@
 use super::ledger::{OwnerSpend, SpendFileV2};
 use crate::history::HistoryEntry;
 use alloy::primitives::U256;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// 아직 한도에 남아 있어야 하는 예약인지 판정한다. 미지출 확정 건도 환불 확인이 따로 돌려주므로 센다.
 fn still_reserved(e: &HistoryEntry) -> bool {
@@ -23,11 +23,12 @@ fn amount(e: &HistoryEntry, usdc_decimals: u8) -> Result<(bool, U256), ()> {
     }
 }
 
-/// 같은 예약 id 의 사본 중 하나라도 아직 남아 있으면 센다. 나머지 id 는 이미 돌려준 것으로 보고 다시 환불하지 않는다.
+/// 같은 예약 id 의 사본 중 하나라도 아직 남아 있으면 센다.
+/// 반환: `(usdc, eth, 이미 환불된 id 목록, 합계에 포함된 예약 id 집합)`.
 pub(super) fn totals(
     rows: &[HistoryEntry],
     usdc_decimals: u8,
-) -> Result<(U256, U256, Vec<String>), ()> {
+) -> Result<(U256, U256, Vec<String>, HashSet<String>), ()> {
     let mut by_id = BTreeMap::<&str, (bool, U256, bool)>::new();
     for e in rows {
         let (is_usdc, value) = amount(e, usdc_decimals)?;
@@ -38,24 +39,28 @@ pub(super) fn totals(
         }
         slot.2 |= keep;
     }
-    let (mut usdc, mut eth, mut refunded) = (U256::ZERO, U256::ZERO, Vec::new());
+    let (mut usdc, mut eth) = (U256::ZERO, U256::ZERO);
+    let (mut refunded, mut counted) = (Vec::new(), HashSet::new());
     for (id, (is_usdc, value, keep)) in by_id {
         if !keep {
             refunded.push(id.to_string());
-        } else if is_usdc {
-            usdc = usdc.checked_add(value).ok_or(())?;
         } else {
-            eth = eth.checked_add(value).ok_or(())?;
+            counted.insert(id.to_string());
+            if is_usdc {
+                usdc = usdc.checked_add(value).ok_or(())?;
+            } else {
+                eth = eth.checked_add(value).ok_or(())?;
+            }
         }
     }
-    Ok((usdc, eth, refunded))
+    Ok((usdc, eth, refunded, counted))
 }
 
-pub(super) fn rebuild(chain_id: u64, today: u64) -> Result<SpendFileV2, ()> {
+pub(super) fn rebuild(chain_id: u64, today: u64) -> Result<(SpendFileV2, HashSet<String>), ()> {
     let chain = crate::chain::chain_by_id(chain_id).ok_or(())?;
     let owner = crate::wallet::identity::current_root_owner().map_err(|_| ())?;
     let rows = crate::history::reserved::reserved_on(chain_id, &owner, today)?;
-    let (usdc, eth, refunded) = totals(&rows, chain.usdc_decimals)?;
+    let (usdc, eth, refunded, counted) = totals(&rows, chain.usdc_decimals)?;
     let mut by_owner = BTreeMap::new();
     by_owner.insert(
         owner.to_string(),
@@ -66,10 +71,13 @@ pub(super) fn rebuild(chain_id: u64, today: u64) -> Result<SpendFileV2, ()> {
             refunded,
         },
     );
-    Ok(SpendFileV2 {
-        v: 2,
-        by_owner,
-        legacy_floor: None,
-        recovered_day: Some(today),
-    })
+    Ok((
+        SpendFileV2 {
+            v: 2,
+            by_owner,
+            legacy_floor: None,
+            recovered_day: Some(today),
+        },
+        counted,
+    ))
 }

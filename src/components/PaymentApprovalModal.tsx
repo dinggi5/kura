@@ -19,7 +19,7 @@ import { SimulationPreview } from "./SimulationPreview";
 import { SendUnknownView } from "./send/SendResultViews";
 
 export function PaymentApprovalModal({
-  request, locked, balances, accounts, onResolved, onSealBlocked, onHoldUnknown, simulationBlocked, reviewChanged,
+  request, locked, balances, accounts, onResolved, onSealBlocked, onHoldUnknown, simulationBlocked, spendRecovered, reviewChanged,
 }: {
   request: PaymentRequest;
   locked: boolean;
@@ -29,6 +29,7 @@ export function PaymentApprovalModal({
   onSealBlocked: () => void;
   onHoldUnknown?: () => void;
   simulationBlocked: boolean;
+  spendRecovered?: boolean;
   reviewChanged: boolean;
 }) {
   const chain = useChain();
@@ -183,6 +184,10 @@ export function PaymentApprovalModal({
         </p>}
         {simulationBlocked && <p role="alert" className="text-sm text-danger">
           {t("자율 결제 검사를 통과하지 못했습니다. 미리보기를 확인하십시오.", "The autopay check failed. Review the preview.")}
+        </p>}
+        {spendRecovered && <p role="alert" className="text-sm text-danger">
+          {t("사용액 장부가 앱 밖에서 바뀌어 거래 내역으로 오늘 사용액을 다시 셌습니다. 오늘은 자동 승인 없이 직접 승인한 결제만 진행합니다.",
+            "The spending ledger was changed outside the app, so today's spending was recounted from your activity. Only payments you approve yourself go through today.")}
         </p>}
         {valid && !riskReady && (data.riskFailed ? (
           <div role="alert" className="space-y-2 text-sm text-danger">

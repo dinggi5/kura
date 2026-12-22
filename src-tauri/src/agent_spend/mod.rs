@@ -10,16 +10,26 @@ mod tests;
 
 pub(crate) use ledger::*;
 
-use crate::integrity::Check;
+use crate::integrity::{Check, WriteErr};
 use crate::policy::WalletOwner;
 use crate::store::{current_day, jigap_dir, now_secs, write_atomic_durable, DurableError};
 use std::path::{Path, PathBuf};
 
-/// 장부 읽기-검사-쓰기를 직렬화한다. 네트워크 대기는 이 잠금 밖에서 한다.
-pub(crate) static LEDGER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// 장부 읽기-검사-쓰기를 직렬화한다. 동기 I/O만 수행하므로 조회·복구도 같은 락을 공유한다.
+pub(crate) static LEDGER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn ledger_guard() -> std::sync::MutexGuard<'static, ()> {
+    LEDGER_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// 장부 파일 상한(바이트). 넘으면 손상으로 보고 결제를 막는다.
 const LEDGER_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// 장부 원문 읽기 실패 구분 — 키체인 접근 불가와 파일 손상을 분리한다.
+pub(crate) enum RawError {
+    Damaged,
+    Keychain(String),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Clock {
@@ -58,18 +68,28 @@ pub(crate) fn parse_format(raw: &str) -> Result<AgentSpendFile, String> {
     Ok(file)
 }
 
-/// 키체인 기준점과 어긋난 장부(삭제·되돌림·수정)는 손상과 같이 막고 사람의 «새로 시작» 을 기다린다.
-pub(crate) fn read_raw(path: &Path) -> Result<Option<String>, String> {
-    let raw = match std::fs::metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err(damaged()),
-        Ok(m) if !m.is_file() || m.len() > LEDGER_MAX_BYTES => return Err(damaged()),
-        Ok(_) => Some(std::fs::read_to_string(path).map_err(|_| damaged())?),
+/// 키체인 기준점과 어긋난 장부(삭제·되돌림·수정)는 손상으로, 키체인 접근 오류는 별도 오류로 구분한다.
+pub(crate) fn read_raw_checked(path: &Path) -> Result<Option<String>, RawError> {
+    // 심볼릭 링크(깨진 링크 포함)를 파일 없음으로 오인하지 않도록 symlink_metadata로 일반 파일만 허용한다.
+    let read = match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+        Ok(m) if !m.is_file() || m.len() > LEDGER_MAX_BYTES => Err(()),
+        Ok(_) => std::fs::read_to_string(path).map(Some).map_err(|_| ()),
     };
-    match crate::integrity::check(path, raw.as_deref().map(str::as_bytes)) {
-        Ok(Check::Broken) | Err(_) => Err(damaged()),
-        Ok(_) => Ok(raw),
+    let bytes = read.as_ref().ok().and_then(|o| o.as_deref().map(str::as_bytes));
+    match crate::integrity::check(path, bytes) {
+        Err(e) => Err(RawError::Keychain(e)),
+        Ok(Check::Broken) => Err(RawError::Damaged),
+        Ok(_) => read.map_err(|()| RawError::Damaged),
     }
+}
+
+pub(crate) fn read_raw(path: &Path) -> Result<Option<String>, String> {
+    read_raw_checked(path).map_err(|e| match e {
+        RawError::Damaged => damaged(),
+        RawError::Keychain(msg) => msg,
+    })
 }
 
 pub(crate) fn read_ledger(path: &Path, today: u64) -> Result<AgentSpendFile, String> {
@@ -84,18 +104,21 @@ pub(crate) fn serialize(file: &AgentSpendFile) -> Result<String, String> {
 }
 
 /// 디렉터리 동기화까지 끝나야 성공이다. 교체만 되고 동기화에 실패하면 이전 내용으로 되돌린다.
-/// 키체인 기준점도 함께 옮긴다.
+/// 교체 전 실패(`NotWritten`)는 기준점을 원복해 빈 디스크에 고아 기준점이 남지 않게 한다.
 pub(crate) fn commit(path: &PathBuf, before: Option<&str>, after: &str) -> Result<(), String> {
     let write = || match write_atomic_durable(path, after.as_bytes()) {
         Ok(()) => Ok(()),
-        Err(DurableError::NotWritten(e)) => Err(e),
+        Err(DurableError::NotWritten(e)) => Err(WriteErr::NotWritten(e)),
         Err(DurableError::NotDurable(e)) => {
             match before {
                 Some(b) => {
                     let _ = crate::integrity::commit(
                         path,
                         b.as_bytes(),
-                        || crate::store::write_atomic(path, b.as_bytes()),
+                        || {
+                            crate::store::write_atomic(path, b.as_bytes())
+                                .map_err(WriteErr::NotWritten)
+                        },
                         |e| e,
                     );
                 }
@@ -106,7 +129,7 @@ pub(crate) fn commit(path: &PathBuf, before: Option<&str>, after: &str) -> Resul
                     }
                 }
             }
-            Err(e)
+            Err(WriteErr::Uncertain(e))
         }
     };
     crate::integrity::commit(path, after.as_bytes(), write, |e| e)
@@ -130,7 +153,7 @@ pub(crate) async fn update<T>(
     chain_id: u64,
     f: impl FnOnce(&mut OwnerAgentSpend, Clock) -> Result<T, String>,
 ) -> Result<T, String> {
-    let _g = LEDGER_LOCK.lock().await;
+    let _g = ledger_guard();
     update_locked(&ledger_path(chain_id)?, owner, Clock::now(), f)
 }
 
@@ -159,8 +182,9 @@ pub(crate) fn update_locked<T>(
     Ok(out)
 }
 
-/// 잠금 없이 읽은 사본(미지출 확정 반영). 원자 교체 파일이라 쓰는 도중의 내용을 보지 않는다.
+/// 잠금 안에서 읽은 사본(미지출 확정 반영). 기준점과 파일 읽기가 쓰기와 어긋나지 않게 직렬화한다.
 pub(crate) fn snapshot(owner: &WalletOwner, chain_id: u64) -> Result<OwnerAgentSpend, String> {
+    let _g = ledger_guard();
     let clock = Clock::now();
     let mut file = read_ledger(&ledger_path(chain_id)?, clock.today)?;
     let mut entry = file.by_owner.remove(owner.as_str()).unwrap_or_default();

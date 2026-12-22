@@ -1,8 +1,9 @@
-// 한도 예약의 두 번째 증거 — 사용액 장부가 기준점과 어긋나면 내역의 예약 표지로 당일 누계를 다시 센다.
+// 한도 예약과 판매자 고정의 두 번째 증거 — 장부·목록이 기준점과 어긋나면 내역에서 다시 세운다.
 use super::archive::{read_archive_checked, read_history_checked, HistoryRead};
-use super::{history_guard, HistoryEntry};
+use super::{corpus, guard, history_guard, HistoryEntry};
 use crate::policy::{self, WalletOwner};
 use crate::{store, wallet};
+use std::collections::BTreeMap;
 
 /// 현재 지갑 모든 계정의 내역(본 파일 + 보관 파일 전체)에서 `day` 에 `owner` 한도로 예약된 항목을 모은다.
 /// 한 계정이라도 읽지 못하면 일부만 센 누계를 내놓지 않는다.
@@ -45,4 +46,28 @@ pub(crate) fn reserved_by(chain_id: u64, owner: &WalletOwner) -> Result<Vec<Hist
                 .is_some_and(|o| o.as_str() == owner)
     });
     Ok(rows)
+}
+
+/// 고정 목록이 끊겼을 때 남아 있는 내역에서 `owner` 의 x402 출처별 수취 주소를 최대한 복원한다.
+pub(crate) fn signed_pins(
+    chain_id: u64,
+    owner: &WalletOwner,
+) -> BTreeMap<String, BTreeMap<String, String>> {
+    let Ok(rows) = reserved_by(chain_id, owner) else {
+        return BTreeMap::new();
+    };
+    let mut out: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for e in rows {
+        if !corpus::is_payment(&e) || !guard::is_normalized_origin(&e.origin) {
+            continue;
+        }
+        let Ok(to) = policy::normalize_evm_address(&e.to) else {
+            continue;
+        };
+        out.entry(e.origin)
+            .or_default()
+            .entry(to)
+            .or_insert(e.id);
+    }
+    out
 }

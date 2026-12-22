@@ -1,35 +1,54 @@
 use super::ledger::{self, SpendFileV2};
 use crate::i18n::ts;
-use crate::integrity::Check;
+use crate::integrity::{Check, WriteErr};
 use crate::store::jigap_dir;
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
+
+pub(super) struct LoadedLedger {
+    pub(super) file: SpendFileV2,
+    /// 기준점 불일치로 방금 내역에서 다시 세웠다면, 합계에 실제로 포함된 예약 id 집합.
+    pub(super) recovered_counted: Option<HashSet<String>>,
+    /// 디스크에 기존 장부 파일이 있었는지(최초 쓰기 `NotDurable` 복구 구분용).
+    pub(super) existed: bool,
+}
 
 pub(super) fn spend_path(chain_id: u64) -> Result<PathBuf, String> {
     Ok(jigap_dir()?.join(crate::policy::chain_file_name(chain_id, "spend")))
 }
 
 pub(super) fn read_ledger(chain_id: u64, today: u64) -> Result<SpendFileV2, String> {
+    read_ledger_loaded(chain_id, today).map(|l| l.file)
+}
+
+pub(super) fn read_ledger_loaded(chain_id: u64, today: u64) -> Result<LoadedLedger, String> {
     let path = &spend_path(chain_id)?;
     let bytes = match fs::read(path) {
         Ok(b) => Some(Ok(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => Some(Err(())),
     };
-    if let Some(Ok(b)) = &bytes {
-        if crate::integrity::check(path, Some(b))? == Check::Broken {
-            return recover(chain_id, today);
-        }
-    } else if bytes.is_none() && crate::integrity::check(path, None)? == Check::Broken {
+    let check = match &bytes {
+        Some(Ok(b)) => crate::integrity::check(path, Some(b))?,
+        None | Some(Err(())) => crate::integrity::check(path, None)?,
+    };
+    if check == Check::Broken {
         return recover(chain_id, today);
     }
+    let existed = bytes.is_some();
     let raw = bytes.map(|r| r.and_then(|b| String::from_utf8(b).map_err(|_| ())));
     let mtime = fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() / 86_400);
-    judge_spend(raw, mtime, today).ok_or_else(unreadable)
+    let file = judge_spend(raw, mtime, today).ok_or_else(unreadable)?;
+    Ok(LoadedLedger {
+        file,
+        recovered_counted: None,
+        existed,
+    })
 }
 
 fn unreadable() -> String {
@@ -41,16 +60,21 @@ fn unreadable() -> String {
 }
 
 /// 기준점과 어긋난 장부는 버리고 내역의 예약 표지로 당일 누계를 다시 센다.
-fn recover(chain_id: u64, today: u64) -> Result<SpendFileV2, String> {
+fn recover(chain_id: u64, today: u64) -> Result<LoadedLedger, String> {
     eprintln!("[limits] 사용액 장부가 기준점과 달라 내역으로 다시 셉니다");
-    super::recover::rebuild(chain_id, today).map_err(|_| unreadable())
+    let (file, counted) = super::recover::rebuild(chain_id, today).map_err(|_| unreadable())?;
+    Ok(LoadedLedger {
+        file,
+        recovered_counted: Some(counted),
+        existed: false,
+    })
 }
 
 /// 장부를 쓰기 전에 기준점을 함께 옮긴다.
 pub(super) fn write_anchored<E>(
     path: &std::path::Path,
     bytes: &[u8],
-    write: impl FnOnce() -> Result<(), E>,
+    write: impl FnOnce() -> Result<(), WriteErr<E>>,
     store_err: impl Fn(String) -> E,
 ) -> Result<(), E> {
     crate::integrity::commit(path, bytes, write, store_err)
@@ -83,7 +107,8 @@ pub(super) fn judge_spend(
                 }
             }
         }
-        Some(Err(())) => {}
+        // 읽기 권한 박탈·I/O 오류는 수정 시각과 무관하게 절대 0으로 초기화하지 않는다.
+        Some(Err(())) => return None,
     }
     mtime_day.is_some_and(|d| d < today).then(fresh)
 }
