@@ -248,6 +248,7 @@ ul.rows li {
   gap: 8px;
 }
 .file-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   height: 38px;
@@ -260,7 +261,21 @@ ul.rows li {
   cursor: pointer;
 }
 .file-btn:hover { background: var(--surface-hover); }
-.file-input { display: none; }
+.file-btn:focus-within {
+  outline: 2px solid var(--ok);
+  outline-offset: 1px;
+}
+.file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 .ghost-btn {
   height: 38px;

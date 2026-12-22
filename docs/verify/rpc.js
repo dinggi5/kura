@@ -1,6 +1,6 @@
 // Base JSON-RPC 직접 조회 — 선택한 체인 ID를 먼저 대조한 뒤 tx·영수증·블록을 읽는다.
 
-import { normalizeTxHash, verifyReceiptNote } from "./codec.js";
+import { normalizeBytes32, normalizeTxHash, verifyMandateNote, verifyReceiptNote } from "./codec.js";
 import { CHAINS, evaluate, parseHexInt, readTx } from "./verify.js";
 
 const RPC_TIMEOUT_MS = 12_000;
@@ -15,22 +15,32 @@ export function isValidRpcUrl(raw) {
   }
 }
 
-async function rpcCall(url, method, params, fetchImpl) {
+async function rpcCall(url, method, params, fetchImpl, signal) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), RPC_TIMEOUT_MS);
+  const onAbort = () => ctrl.abort();
+  if (signal) {
+    if (signal.aborted) ctrl.abort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
   try {
     const res = await fetchImpl(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       signal: ctrl.signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    if (data?.error) throw new Error(data.error.message || "RPC error");
+    if (!data || typeof data !== "object" || data.error || !Object.hasOwn(data, "result")) {
+      throw new Error(data?.error?.message || "Invalid JSON-RPC response");
+    }
     return data.result;
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -45,6 +55,7 @@ export async function verifyOnChain({
   badMandate = false,
   badReceipt = false,
   rpcUrl = null,
+  signal = null,
   fetchImpl = globalThis.fetch,
 }) {
   const chain = CHAINS[chainKey];
@@ -54,9 +65,9 @@ export async function verifyOnChain({
 
   let chainIdHex;
   try {
-    chainIdHex = await rpcCall(targetRpc, "eth_chainId", [], fetchImpl);
+    chainIdHex = await rpcCall(targetRpc, "eth_chainId", [], fetchImpl, signal);
   } catch {
-    return { error: "rpc" };
+    return { error: signal?.aborted ? "aborted" : "rpc" };
   }
   if (typeof chainIdHex !== "string" || chainIdHex.toLowerCase() !== chain.chainIdHex) {
     return { error: "chain-mismatch" };
@@ -66,18 +77,26 @@ export async function verifyOnChain({
   let receipt;
   try {
     [tx, receipt] = await Promise.all([
-      rpcCall(targetRpc, "eth_getTransactionByHash", [txHash], fetchImpl),
-      rpcCall(targetRpc, "eth_getTransactionReceipt", [txHash], fetchImpl),
+      rpcCall(targetRpc, "eth_getTransactionByHash", [txHash], fetchImpl, signal),
+      rpcCall(targetRpc, "eth_getTransactionReceipt", [txHash], fetchImpl, signal),
     ]);
   } catch {
-    return { error: "rpc" };
+    return { error: signal?.aborted ? "aborted" : "rpc" };
   }
   if (!tx) return { error: "not-found" };
-  if (!receipt || !receipt.blockHash || !receipt.blockNumber) return { error: "pending" };
+  if (!receipt || receipt.blockHash == null || receipt.blockNumber == null) {
+    return { error: "pending" };
+  }
+
+  const blockHash = normalizeBytes32(receipt.blockHash);
+  const blockNum = parseHexInt(receipt.blockNumber);
   if (
+    !blockHash ||
+    blockNum === null ||
     normalizeTxHash(tx.hash) !== txHash ||
     normalizeTxHash(receipt.transactionHash) !== txHash ||
-    (tx.blockHash && tx.blockHash.toLowerCase() !== receipt.blockHash.toLowerCase())
+    (tx.blockHash != null && normalizeBytes32(tx.blockHash) !== blockHash) ||
+    (tx.blockNumber != null && parseHexInt(tx.blockNumber) !== blockNum)
   ) {
     return { error: "rpc" };
   }
@@ -86,25 +105,34 @@ export async function verifyOnChain({
   let latestBlock = null;
   try {
     const [blk, latestHex] = await Promise.all([
-      rpcCall(targetRpc, "eth_getBlockByHash", [receipt.blockHash, false], fetchImpl),
-      rpcCall(targetRpc, "eth_blockNumber", [], fetchImpl),
+      rpcCall(targetRpc, "eth_getBlockByHash", [blockHash, false], fetchImpl, signal),
+      rpcCall(targetRpc, "eth_blockNumber", [], fetchImpl, signal),
     ]);
     if (
       blk &&
-      blk.hash?.toLowerCase() === receipt.blockHash.toLowerCase() &&
-      blk.number?.toLowerCase() === receipt.blockNumber.toLowerCase()
+      normalizeBytes32(blk.hash) === blockHash &&
+      parseHexInt(blk.number) === blockNum
     ) {
       block = blk;
     }
     latestBlock = parseHexInt(latestHex);
   } catch {
+    if (signal?.aborted) return { error: "aborted" };
     // 블록 시각 조회 실패는 evaluate에서 time 경고로 정직하게 반영한다.
   }
 
-  // 배치 정산 tx에서 특정 결제를 찾기 위해 검증 통과한 영수증의 nonce를 힌트로 넘긴다.
+  // 배치 정산 tx에서 특정 결제를 유일하게 좁히기 위해 검증 통과한 영수증·위임장 힌트를 넘긴다.
   const verifiedReceipt = receiptNote ? verifyReceiptNote(receiptNote) : null;
-  const expectedNonce = verifiedReceipt?.body.nonce ?? null;
-  const txFact = readTx({ tx, receipt, block, latestBlock }, chain, expectedNonce);
+  const verifiedMandate = mandateNote ? verifyMandateNote(mandateNote) : null;
+  const hint = verifiedReceipt
+    ? {
+        nonce: verifiedReceipt.body.nonce,
+        payer: verifiedMandate?.signer ?? null,
+        payTo: verifiedReceipt.body.pay_to,
+        amount: verifiedReceipt.body.amountUnits,
+      }
+    : null;
+  const txFact = readTx({ tx, receipt, block, latestBlock }, chain, hint);
   return {
     result: evaluate({ chain, txFact, mandateNote, receiptNote, badMandate, badReceipt }),
   };

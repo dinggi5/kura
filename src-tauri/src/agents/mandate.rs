@@ -261,8 +261,8 @@ pub(crate) fn mandate_for(
     }
 }
 
-/// 사슬 검증을 통과한 저장소에서 특정 판 ID(`id`)의 서명 원문(`SignedNote`)을 꺼낸다.
-/// 파일이 없거나 손상·사슬 불일치면 `None`을 반환한다.
+/// 봉인된 등록부(`mandate_heads`)와 사슬 검증을 모두 통과한 저장소에서 특정 판 ID(`id`)의 서명 원문을 꺼낸다.
+/// 봉인이 깨졌거나, 파일 끝 판이 봉인 머리와 다르거나, 해당 판이 해지 판이면 `None`을 반환한다.
 pub(crate) fn note_by_id(
     owner: &WalletOwner,
     agent: &str,
@@ -272,12 +272,21 @@ pub(crate) fn note_by_id(
     if id.is_empty() {
         return None;
     }
+    let sealed = crate::seal::gate::sealed_agents().ok()?;
+    if &sealed.owner != owner || sealed.chain_id != chain_id {
+        return None;
+    }
+    let head = sealed.agents.get(agent)?.mandate_heads.get(&chain_id)?;
     let Loaded::Parsed(store) = read_store(chain_id).ok()? else {
         return None;
     };
     let notes = store.notes(owner, agent);
+    let last = notes.last()?;
+    if &head_of(&last.message) != head {
+        return None;
+    }
     let bodies = chain_of(notes, owner, agent, chain_id).ok()?;
-    let idx = bodies.iter().position(|b| b.id == id)?;
+    let idx = bodies.iter().position(|b| b.id == id && !b.revoked)?;
     notes.get(idx).cloned()
 }
 
