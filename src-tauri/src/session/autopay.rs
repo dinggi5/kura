@@ -41,6 +41,9 @@ async fn auto_work(
     let owner = current_root_owner().map_err(|_| BLOCKED)?;
     let keys = session_signer(&owner, idle).ok_or(NEEDS_PASSWORD)?;
     let policy = VerifiedPolicy::for_payment(&keys)?;
+    if crate::limits::is_autopay_recovered(policy.chain_id)? {
+        return Err(crate::limits::SPEND_RECOVERED.into());
+    }
     let scope = GuardScope::active().map_err(|_| BLOCKED)?;
     let report =
         risk::assess_with_policy_epoch(&req, &scope, now_secs(), FINANCE_GATE.policy_epoch());

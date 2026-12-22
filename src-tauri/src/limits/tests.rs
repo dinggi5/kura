@@ -56,12 +56,12 @@ fn reservation_commit_failures_leave_old_ledger() {
     let path = dir.join("spend.json");
     crate::store::write_atomic(&path, b"before").unwrap();
     next(Fail::NotDurable);
-    assert!(commit_reservation(&path, "before", "after").is_err());
+    assert!(commit_reservation(&path, Some("before"), "after").is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "before");
     next(Fail::NotWritten);
-    assert!(commit_reservation(&path, "before", "after").is_err());
+    assert!(commit_reservation(&path, Some("before"), "after").is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "before");
-    assert!(commit_reservation(&path, "before", "after").is_ok());
+    assert!(commit_reservation(&path, Some("before"), "after").is_ok());
     assert_eq!(fs::read_to_string(&path).unwrap(), "after");
     let _ = fs::remove_dir_all(&dir);
 }

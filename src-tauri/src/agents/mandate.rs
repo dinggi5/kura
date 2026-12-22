@@ -197,19 +197,15 @@ pub(super) fn stem_of(bodies: &[MandateBody]) -> String {
     bodies.get(start).map(|b| b.id.clone()).unwrap_or_default()
 }
 
-/// 봉인 머리와 파일의 최신 판을 대조해 현재 판을 돌려준다(해지·없음은 None, 어긋나면 Err).
-pub(super) fn active_in(
+/// 이미 읽은 위임장 저장소 스냅샷으로 봉인 머리와 최신 판을 대조한다.
+fn active_in_store(
     entry: &RegisteredAgent,
     agent: &str,
     chain_id: u64,
     owner: &WalletOwner,
-) -> Result<Option<ActiveMandate>, String> {
+    store: &Store,
+) -> Result<Option<(ActiveMandate, Vec<MandateBody>)>, String> {
     let head = entry.mandate_heads.get(&chain_id);
-    let store = match read_store(chain_id)? {
-        Loaded::Missing => Store::default(),
-        Loaded::Parsed(store) => store,
-        Loaded::Damaged => return Err(rolled_back()),
-    };
     let notes = store.notes(owner, agent);
     let Some(last) = notes.last() else {
         return match head {
@@ -225,12 +221,28 @@ pub(super) fn active_in(
     if body.revoked {
         return Ok(None);
     }
-    Ok(Some(ActiveMandate {
+    let active = ActiveMandate {
         id: body.id.clone(),
         stem: stem_of(&bodies),
         stale: body.agent_address != entry.address,
         body,
-    }))
+    };
+    Ok(Some((active, bodies)))
+}
+
+/// 봉인 머리와 파일의 최신 판을 대조해 현재 판을 돌려준다(해지·없음은 None, 어긋나면 Err).
+pub(super) fn active_in(
+    entry: &RegisteredAgent,
+    agent: &str,
+    chain_id: u64,
+    owner: &WalletOwner,
+) -> Result<Option<ActiveMandate>, String> {
+    let store = match read_store(chain_id)? {
+        Loaded::Missing => Store::default(),
+        Loaded::Parsed(store) => store,
+        Loaded::Damaged => return Err(rolled_back()),
+    };
+    Ok(active_in_store(entry, agent, chain_id, owner, &store)?.map(|(a, _)| a))
 }
 
 /// 봉인된 등록부의 `mandate_heads[chain_id]`와 맞는 최신 판을 돌려준다(해지·없음은 None).
@@ -250,6 +262,7 @@ pub(crate) fn mandate_for(
 }
 
 /// 쓸 수 있는 위임장 줄기마다 그 줄기에 속한 판 id 들. 내역의 위임장 표지로 줄기 사용액을 다시 셀 때 쓴다.
+/// 에이전트 하나의 위임장 오류가 다른 정상 에이전트의 사용액 재집계를 막지 않도록 에이전트 단위로 격리한다.
 pub(crate) fn stem_members(
     chain_id: u64,
     owner: &WalletOwner,
@@ -265,10 +278,10 @@ pub(crate) fn stem_members(
     };
     let mut out = std::collections::BTreeMap::new();
     for (agent, entry) in &sealed.agents {
-        let Some(active) = active_in(entry, agent, chain_id, owner)? else {
+        let Ok(Some((active, bodies))) = active_in_store(entry, agent, chain_id, owner, &store)
+        else {
             continue;
         };
-        let bodies = chain_of(store.notes(owner, agent), owner, agent, chain_id)?;
         let start = bodies.iter().rposition(|b| b.revoked).map_or(0, |i| i + 1);
         out.insert(
             active.stem,

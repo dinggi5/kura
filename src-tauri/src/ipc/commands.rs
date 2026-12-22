@@ -184,6 +184,7 @@ pub(crate) async fn execute_payment(
         &req.amount,
         Some(req),
         max_fee_wei,
+        tag,
     )
     .await;
     result_from_send(&req.id, sent)

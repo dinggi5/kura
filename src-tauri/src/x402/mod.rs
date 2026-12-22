@@ -125,13 +125,14 @@ pub(crate) async fn do_sign_x402_tagged(
         Err(e) => {
             match refund_reservation(&reservation).await {
                 Ok(_) => log_attempt("USDC", to, amt, "blocked", &e),
-                Err(_) => crate::history::log_refund_pending(
+                Err(_) => crate::history::log_refund_pending_tagged(
                     &draft.from.to_string(),
                     "USDC",
                     to,
                     amt,
                     "X402_FAILED",
                     &reservation,
+                    tag,
                 ),
             }
             return Err(e);
