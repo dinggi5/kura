@@ -1,0 +1,322 @@
+// 무서버 결제 검증기 단위 테스트 + Rust(alloy) 교차 골든 벡터 테스트.
+// 실행: node --test docs/verify/test/verify.test.mjs
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { bytesToHex, keccak256, recoverEip191, sha256Hex, utf8 } from "../crypto.js";
+import {
+  b64urlDecode,
+  b64urlEncode,
+  formatUnits,
+  normalizeSeller,
+  parseDecimalUnits,
+  parseInput,
+  verifyMandateNote,
+  verifyReceiptNote,
+} from "../codec.js";
+import { isValidRpcUrl, verifyOnChain } from "../rpc.js";
+import { AUTH_USED_TOPIC, CHAINS, TRANSFER_TOPIC, evaluate, readTx } from "../verify.js";
+
+const VEC = JSON.parse(readFileSync(new URL("./vectors.json", import.meta.url), "utf8"));
+
+function padAddr(addr) {
+  return "0x" + "0".repeat(24) + addr.slice(2).toLowerCase();
+}
+
+function padUint(n) {
+  return "0x" + n.toString(16).padStart(64, "0");
+}
+
+function x402Fixture({
+  txHash = VEC.tx,
+  payer = VEC.owner,
+  payTo = VEC.payTo,
+  amount = BigInt(VEC.amountUnits),
+  nonce = VEC.nonce,
+  blockTime = 1_700_000_200,
+  status = "0x1",
+  usdc = CHAINS.mainnet.usdc,
+  extraPairs = [],
+} = {}) {
+  const logs = [];
+  for (const p of [{ payer, payTo, amount, nonce }, ...extraPairs]) {
+    logs.push({
+      address: usdc,
+      topics: [AUTH_USED_TOPIC, padAddr(p.payer), p.nonce],
+      data: "0x",
+      removed: false,
+    });
+    logs.push({
+      address: usdc,
+      topics: [TRANSFER_TOPIC, padAddr(p.payer), padAddr(p.payTo)],
+      data: padUint(p.amount),
+      removed: false,
+    });
+  }
+  return {
+    tx: {
+      hash: txHash,
+      from: "0x9999999999999999999999999999999999999999",
+      to: usdc,
+      value: "0x0",
+      input: "0xe3ee160e",
+      blockHash: "0x" + "55".repeat(32),
+    },
+    receipt: {
+      transactionHash: txHash,
+      blockHash: "0x" + "55".repeat(32),
+      blockNumber: "0x100",
+      status,
+      logs,
+    },
+    block: {
+      hash: "0x" + "55".repeat(32),
+      number: "0x100",
+      timestamp: "0x" + blockTime.toString(16),
+    },
+    latestBlock: 0x110,
+  };
+}
+
+test("Keccak-256 matches official Ethereum vectors", () => {
+  assert.equal(
+    bytesToHex(keccak256(new Uint8Array())),
+    "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+  );
+  assert.equal(
+    bytesToHex(keccak256(utf8("abc"))),
+    "4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45",
+  );
+  assert.equal("0x" + bytesToHex(keccak256(utf8("Transfer(address,address,uint256)"))), TRANSFER_TOPIC);
+  assert.equal("0x" + bytesToHex(keccak256(utf8("AuthorizationUsed(address,bytes32)"))), AUTH_USED_TOPIC);
+});
+
+test("Rust alloy golden vector: mandate, receipt, and verifyLink match end-to-end", async () => {
+  const parsed = parseInput(VEC.verifyLink);
+  assert.ok(parsed);
+  assert.equal(parsed.net, "mainnet");
+  assert.equal(parsed.tx, VEC.tx);
+  assert.deepEqual(parsed.mandate, VEC.mandate);
+  assert.deepEqual(parsed.receipt, VEC.receipt);
+
+  const m = verifyMandateNote(parsed.mandate);
+  assert.ok(m);
+  assert.equal(m.signer, VEC.owner);
+
+  const r = verifyReceiptNote(parsed.receipt);
+  assert.ok(r);
+  assert.equal(r.signer, VEC.agentAddress);
+  assert.equal(r.body.amountUnits, BigInt(VEC.amountUnits));
+
+  // SHA-256("hello world") matches receipt fixture
+  assert.equal(await sha256Hex(utf8("hello world")), r.body.sha256);
+
+  const fx = x402Fixture();
+  const txFact = readTx(fx, CHAINS.mainnet, r.body.nonce);
+  const res = evaluate({
+    chain: CHAINS.mainnet,
+    txFact,
+    mandateNote: parsed.mandate,
+    receiptNote: parsed.receipt,
+  });
+  assert.equal(res.verdict, "ok");
+  assert.equal(res.rows.every((row) => row.status === "ok"), true);
+});
+
+test("ecrecover enforces low-s, v in {27,28}, and lowercase hex", () => {
+  const msg = utf8("Kura/mandate/v1\0" + VEC.mandate.message);
+  const sig = VEC.mandate.sig;
+  assert.equal(recoverEip191(msg, sig), VEC.owner);
+
+  // Uppercase hex rejected
+  assert.equal(recoverEip191(msg, "0x" + sig.slice(2).toUpperCase()), null);
+
+  // v = 00 / 01 rejected (must be 27 or 28)
+  const badV = sig.slice(0, 130) + "00";
+  assert.equal(recoverEip191(msg, badV), null);
+
+  // High-s malleable twin (N - s, flipped v) must be rejected
+  const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  const s = BigInt("0x" + sig.slice(66, 130));
+  const highS = (N - s).toString(16).padStart(64, "0");
+  const flippedV = sig.endsWith("1b") ? "1c" : "1b";
+  assert.equal(recoverEip191(msg, sig.slice(0, 66) + highS + flippedV), null);
+});
+
+test("codec rejects non-canonical mandate JSON, tampered body, and bad base64url", () => {
+  const spaced = { ...VEC.mandate, message: VEC.mandate.message.replace(",", ", ") };
+  assert.equal(verifyMandateNote(spaced), null);
+
+  const tamperedReceipt = {
+    ...VEC.receipt,
+    message: VEC.receipt.message.replace("0.25", "0.26"),
+  };
+  assert.equal(verifyReceiptNote(tamperedReceipt), null);
+
+  assert.equal(b64urlDecode("abc="), null);
+  assert.equal(b64urlDecode("a"), null);
+  assert.equal(b64urlEncode(utf8("foobar")), "Zm9vYmFy");
+  assert.equal(parseDecimalUnits("0.25", 6), 250000n);
+  assert.equal(parseDecimalUnits("0.1234567", 6), null);
+  assert.equal(formatUnits(250000n, 6), "0.25");
+  assert.equal(normalizeSeller("HTTPS://API.Example.com:443/"), "https://api.example.com");
+  assert.equal(normalizeSeller("https://api.example.com/path"), null);
+});
+
+test("readTx handles x402 batch, direct USDC, direct ETH, self-transfer, and fake token", () => {
+  const otherNonce = "0x" + "dd".repeat(32);
+  const batchFx = x402Fixture({
+    extraPairs: [
+      {
+        payer: "0x2222222222222222222222222222222222222222",
+        payTo: "0x3333333333333333333333333333333333333333",
+        amount: 500000n,
+        nonce: otherNonce,
+      },
+    ],
+  });
+  // Without nonce hint -> batch warning
+  const amb = readTx(batchFx, CHAINS.mainnet, null);
+  assert.equal(amb.shape, "batch");
+  assert.equal(amb.batchCount, 2);
+  // With nonce hint -> exact match
+  const matched = readTx(batchFx, CHAINS.mainnet, VEC.nonce);
+  assert.equal(matched.kind, "x402");
+  assert.equal(matched.amount, 250000n);
+
+  // Fake token contract address ignored -> unsupported
+  const fakeFx = x402Fixture({ usdc: "0x1234567890123456789012345678901234567890" });
+  assert.equal(readTx(fakeFx, CHAINS.mainnet, VEC.nonce).shape, "unsupported");
+
+  // Self-transfer rejected
+  const selfFx = x402Fixture({ payTo: VEC.owner });
+  assert.equal(readTx(selfFx, CHAINS.mainnet, VEC.nonce).shape, "self");
+
+  // Direct USDC transfer
+  const usdcTx = {
+    tx: {
+      hash: VEC.tx,
+      from: VEC.owner,
+      to: CHAINS.mainnet.usdc,
+      value: "0x0",
+      input: "0xa9059cbb",
+    },
+    receipt: {
+      transactionHash: VEC.tx,
+      blockNumber: "0x10",
+      status: "0x1",
+      logs: [
+        {
+          address: CHAINS.mainnet.usdc,
+          topics: [TRANSFER_TOPIC, padAddr(VEC.owner), padAddr(VEC.payTo)],
+          data: padUint(1_000_000n),
+          removed: false,
+        },
+      ],
+    },
+    block: { timestamp: "0x6553f100" },
+    latestBlock: 0x20,
+  };
+  const usdcFact = readTx(usdcTx, CHAINS.mainnet);
+  assert.equal(usdcFact.kind, "usdc");
+  assert.equal(usdcFact.amount, 1_000_000n);
+
+  // Direct ETH transfer
+  const ethTx = {
+    tx: {
+      hash: VEC.tx,
+      from: VEC.owner,
+      to: VEC.payTo,
+      value: "0xde0b6b3a7640000", // 1 ETH
+      input: "0x",
+    },
+    receipt: { transactionHash: VEC.tx, blockNumber: "0x10", status: "0x1", logs: [] },
+    block: { timestamp: "0x6553f100" },
+    latestBlock: 0x20,
+  };
+  const ethFact = readTx(ethTx, CHAINS.mainnet);
+  assert.equal(ethFact.kind, "eth");
+  assert.equal(ethFact.decimals, 18);
+  assert.equal(formatUnits(ethFact.amount, 18), "1");
+});
+
+test("evaluate catches missing notes, expiry slack, signer mismatch, and scope violations", () => {
+  const baseFact = readTx(x402Fixture(), CHAINS.mainnet, VEC.nonce);
+
+  // Receipt without mandate -> warn (no-mandate)
+  const onlyReceipt = evaluate({ chain: CHAINS.mainnet, txFact: baseFact, receiptNote: VEC.receipt });
+  assert.equal(onlyReceipt.verdict, "warn");
+  assert.ok(onlyReceipt.rows.some((r) => r.id === "link" && r.code === "no-mandate"));
+
+  // Mandate without receipt -> warn (no-receipt + seller-unknown because sellers has an origin)
+  const onlyMandate = evaluate({ chain: CHAINS.mainnet, txFact: baseFact, mandateNote: VEC.mandate });
+  assert.equal(onlyMandate.verdict, "warn");
+  assert.ok(onlyMandate.rows.some((r) => r.id === "link" && r.code === "no-receipt"));
+  assert.ok(onlyMandate.rows.some((r) => r.id === "scope" && r.code === "seller-unknown"));
+
+  // Expiry boundary: +600s allowed, +601s rejected
+  const atSlack = readTx(x402Fixture({ blockTime: 1_700_086_400 + 600 }), CHAINS.mainnet, VEC.nonce);
+  assert.equal(
+    evaluate({ chain: CHAINS.mainnet, txFact: atSlack, mandateNote: VEC.mandate, receiptNote: VEC.receipt }).verdict,
+    "ok",
+  );
+  const pastSlack = readTx(x402Fixture({ blockTime: 1_700_086_400 + 601 }), CHAINS.mainnet, VEC.nonce);
+  const exp = evaluate({ chain: CHAINS.mainnet, txFact: pastSlack, mandateNote: VEC.mandate, receiptNote: VEC.receipt });
+  assert.equal(exp.verdict, "fail");
+  assert.ok(exp.rows.some((r) => r.id === "scope" && r.code === "expired"));
+
+  // Different on-chain payer than mandate owner -> fail
+  const wrongPayer = readTx(
+    x402Fixture({ payer: "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc" }),
+    CHAINS.mainnet,
+    VEC.nonce,
+  );
+  const mismatch = evaluate({
+    chain: CHAINS.mainnet,
+    txFact: wrongPayer,
+    mandateNote: VEC.mandate,
+    receiptNote: VEC.receipt,
+  });
+  assert.equal(mismatch.verdict, "fail");
+  assert.ok(mismatch.rows.some((r) => r.id === "mandate" && r.code === "signer"));
+
+  // Reverted tx -> fail
+  const reverted = readTx(x402Fixture({ status: "0x0" }), CHAINS.mainnet, VEC.nonce);
+  assert.equal(evaluate({ chain: CHAINS.mainnet, txFact: reverted }).verdict, "fail");
+});
+
+test("verifyOnChain checks eth_chainId and rejects non-https RPC URLs", async () => {
+  assert.equal(isValidRpcUrl("https://mainnet.base.org"), true);
+  assert.equal(isValidRpcUrl("http://mainnet.base.org"), false);
+  assert.equal(isValidRpcUrl("https://user:pass@mainnet.base.org"), false);
+
+  const fx = x402Fixture();
+  const mockFetch = (chainIdHex) => async (_url, opts) => {
+    const { method } = JSON.parse(opts.body);
+    const map = {
+      eth_chainId: chainIdHex,
+      eth_getTransactionByHash: fx.tx,
+      eth_getTransactionReceipt: fx.receipt,
+      eth_getBlockByHash: fx.block,
+      eth_blockNumber: "0x110",
+    };
+    return { ok: true, json: async () => ({ jsonrpc: "2.0", id: 1, result: map[method] }) };
+  };
+
+  const wrongChain = await verifyOnChain({
+    chainKey: "mainnet",
+    txHash: VEC.tx,
+    fetchImpl: mockFetch("0x14a34"), // Base Sepolia instead of Base Mainnet
+  });
+  assert.equal(wrongChain.error, "chain-mismatch");
+
+  const okRes = await verifyOnChain({
+    chainKey: "mainnet",
+    txHash: VEC.tx,
+    mandateNote: VEC.mandate,
+    receiptNote: VEC.receipt,
+    fetchImpl: mockFetch("0x2105"),
+  });
+  assert.equal(okRes.result?.verdict, "ok");
+});

@@ -13,6 +13,7 @@ pub mod saving;
 mod settings;
 pub mod statement;
 pub mod taint;
+pub mod verify_link;
 
 pub use agent::{
     agent_id_ok, agent_key_path, agents_hash_preimage, mandate_signing_bytes, normalize_seller,
@@ -62,6 +63,7 @@ pub use taint::{
     TaintEvidence, TaintReason, TaintStoreFile, CAPABILITY_TAINT_V1, TAINT_DIR_NAME,
     TAINT_STORE_VERSION, TAINT_UNATTRIBUTED_KEY,
 };
+pub use verify_link::{base64url_encode, build_verify_link, VERIFY_PAGE_URL};
 
 #[cfg(test)]
 mod agent_tests;

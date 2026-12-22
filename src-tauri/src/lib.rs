@@ -219,6 +219,7 @@ pub fn run() {
             history::recent_same_payment_secs,
             history::export::export_history,
             history::export::get_export_projects,
+            history::verify::get_verify_link,
             ipc::get_pending_request,
             ipc::approve_payment,
             ipc::reject_payment,

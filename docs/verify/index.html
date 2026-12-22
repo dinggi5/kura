@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kura — 결제 검증</title>
+<meta name="description" content="Base 온체인 정산, AI 예산 서명, 조달 영수증과 응답 원본 SHA-256을 서버 없이 브라우저에서 직접 검증합니다.">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https:; img-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <a class="eyebrow" href="../" data-t="eyebrow">Kura 결제 검증</a>
+    <button type="button" class="lang" id="lang" aria-label="Language">EN</button>
+  </div>
+
+  <h1 data-t="title">결제 검증</h1>
+  <p class="lede" data-t="lede">Kura 검증 링크나 Base 거래 해시를 붙여 넣으십시오. 서버를 거치지 않고 브라우저가 체인과 서명을 직접 확인합니다.</p>
+
+  <form id="f" autocomplete="off">
+    <input type="text" id="q" spellcheck="false" autocomplete="off" aria-label="Verification link or transaction hash">
+    <select id="net" aria-label="Network">
+      <option value="mainnet">Base</option>
+      <option value="sepolia">Base Sepolia</option>
+    </select>
+    <button class="go" id="go" type="submit" data-t="go">검증</button>
+  </form>
+  <p class="hint" data-t="hint">검증 링크의 # 뒤 데이터(AI 예산 · 조달 영수증)는 이 브라우저 안에서만 해석되며 서버로 전송되지 않습니다.</p>
+
+  <section id="out" aria-live="polite"></section>
+
+  <footer>
+    <p data-t="foot1">이 페이지는 서버가 없습니다. 브라우저는 선택한 Base RPC로만 직접 조회합니다.</p>
+    <details class="rpc-details">
+      <summary data-t="rpc">RPC 주소 바꾸기</summary>
+      <div class="rpc">
+        <input type="url" id="rpc" spellcheck="false" autocomplete="off" placeholder="https://mainnet.base.org" aria-label="Custom HTTPS RPC URL">
+      </div>
+      <p class="hint" data-t="rpcHint">비워 두면 선택한 네트워크의 공식 Base RPC를 씁니다. https:// 주소만 허용합니다.</p>
+    </details>
+    <p class="links">
+      <a href="../" data-t="home">Kura 홈</a> ·
+      <a href="https://github.com/dinggi5/kura">GitHub</a> ·
+      <a href="../privacy/" data-t="privacy">개인정보 처리방침</a>
+    </p>
+  </footer>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

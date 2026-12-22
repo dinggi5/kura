@@ -15,7 +15,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 /// 활성 계정의 보낸 내역 전체(보관 파일 포함)와 입금을 합친 목록.
-fn full_history() -> Result<(crate::wallet::Account, Vec<HistoryEntry>), String> {
+pub(super) fn full_history() -> Result<(crate::wallet::Account, Vec<HistoryEntry>), String> {
     let acc = crate::wallet::active_account()?;
     let owner = acc.address.trim().to_string();
     if owner.is_empty() {

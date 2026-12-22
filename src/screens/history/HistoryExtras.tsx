@@ -1,6 +1,7 @@
-// 내역 화면 보조 조각 — 응답 캐시 절약 요약, 항목의 AI·프로젝트 꼬리표와 조달 영수증 해시.
+// 내역 화면 보조 조각 — 응답 캐시 절약 요약, 항목의 AI·프로젝트 꼬리표·조달 영수증 해시·검증 링크 복사.
 
-import { Check, Copy } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { Check, Copy, Link2 } from "lucide-react";
 import type { SavingsSummary } from "@/lib/agentTypes";
 import { agentName } from "@/lib/agents";
 import { fmtExact, parseBaseUnits } from "@/lib/format";
@@ -36,11 +37,36 @@ function receiptHash(entry: HistoryEntry): string | null {
   }
 }
 
-/** 서명한 AI·프로젝트 꼬리표와 영수증 해시. 셋 다 없으면 아무것도 그리지 않는다. */
+function settledTx(entry: HistoryEntry): string | null {
+  const raw =
+    entry.status === "settled"
+      ? entry.settle_tx ?? ""
+      : entry.status === "sent" || entry.status === "received"
+        ? entry.detail
+        : "";
+  const tx = raw.trim();
+  return /^0x[0-9a-fA-F]{64}$/.test(tx) ? tx : null;
+}
+
+/** 서명한 AI·프로젝트 꼬리표, 영수증 해시 및 검증 링크 복사. 표시할 내용이 없으면 그리지 않는다. */
 export function EntryMeta({ entry }: { entry: HistoryEntry }) {
-  const [copied, copy] = useCopy();
+  const [copiedSha, copySha] = useCopy();
+  const [copiedLink, copyLink] = useCopy();
   const sha = receiptHash(entry);
-  if (!entry.agent && !entry.project && !sha) return null;
+  const tx = settledTx(entry);
+  const showVerify = Boolean(tx && (entry.agent || entry.project || sha || entry.mandate));
+  if (!entry.agent && !entry.project && !sha && !showVerify) return null;
+
+  async function onCopyVerify() {
+    if (!tx) return;
+    try {
+      const url = await invoke<string>("get_verify_link", { tx, entryId: entry.id ?? null });
+      await copyLink(url);
+    } catch {
+      // 링크 생성 실패 시 복사됨 표시를 띄우지 않는다.
+    }
+  }
+
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1.5">
       {entry.agent && <span className={tag}>{agentName(entry.agent)}</span>}
@@ -48,12 +74,23 @@ export function EntryMeta({ entry }: { entry: HistoryEntry }) {
       {sha && (
         <button
           type="button"
-          onClick={() => copy(sha)}
+          onClick={() => copySha(sha)}
           title={t("SHA-256 복사", "Copy SHA-256")}
           className="inline-flex items-center gap-1 text-sm text-ink-500 hover:text-ok transition-colors"
         >
           {t("영수증", "Receipt")} · <span className="font-mono">{sha.slice(0, 12)}</span>
-          {copied ? <Check size={11} /> : <Copy size={11} />}
+          {copiedSha ? <Check size={11} /> : <Copy size={11} />}
+        </button>
+      )}
+      {showVerify && (
+        <button
+          type="button"
+          onClick={onCopyVerify}
+          title={t("무서버 검증 링크 복사", "Copy verification link")}
+          className="inline-flex items-center gap-1 text-sm text-ink-500 hover:text-ok transition-colors"
+        >
+          {copiedLink ? <Check size={11} /> : <Link2 size={11} />}
+          {copiedLink ? t("링크 복사됨", "Link copied") : t("검증 링크", "Verify link")}
         </button>
       )}
     </div>
