@@ -20,12 +20,9 @@ fn find_entry<'a>(
     entry_id: Option<&str>,
 ) -> Option<&'a HistoryEntry> {
     if let Some(id) = entry_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(hit) = list
+        return list
             .iter()
-            .find(|e| e.id == id && entry_tx(e).eq_ignore_ascii_case(tx))
-        {
-            return Some(hit);
-        }
+            .find(|e| e.id == id && entry_tx(e).eq_ignore_ascii_case(tx));
     }
     list.iter()
         .find(|e| entry_tx(e).eq_ignore_ascii_case(tx))
@@ -34,18 +31,18 @@ fn find_entry<'a>(
 fn build_for_entry(
     chain_id: u64,
     tx: &str,
-    entry: Option<&HistoryEntry>,
+    entry: &HistoryEntry,
     root_owner: Option<&WalletOwner>,
     load_mandate: impl FnOnce(&WalletOwner, &str, u64, &str) -> Option<SignedNote>,
 ) -> Result<String, String> {
-    let receipt = entry.and_then(|e| e.receipt.clone());
-    let mandate = match (entry, root_owner) {
-        (Some(e), Some(owner))
-            if !e.mandate.is_empty()
-                && !e.agent.is_empty()
-                && e.from.eq_ignore_ascii_case(owner.as_str()) =>
+    let receipt = entry.receipt.clone();
+    let mandate = match root_owner {
+        Some(owner)
+            if !entry.mandate.is_empty()
+                && !entry.agent.is_empty()
+                && entry.from.eq_ignore_ascii_case(owner.as_str()) =>
         {
-            load_mandate(owner, &e.agent, chain_id, &e.mandate)
+            load_mandate(owner, &entry.agent, chain_id, &entry.mandate)
         }
         _ => None,
     };
@@ -59,12 +56,18 @@ fn build_for_entry(
 }
 
 /// 지정 거래(`tx`, 선택 `entry_id`)의 무서버 결제 검증 링크(`#v=1&...`)를 만든다.
+/// 활성 네트워크·계정 내역에 실제로 있는 거래만 허용해 네트워크 전환 직후 오생성을 막는다.
 #[tauri::command]
 pub(crate) fn get_verify_link(tx: String, entry_id: Option<String>) -> Result<String, String> {
     let tx = tx.trim();
     let chain_id = crate::chain::active_chain().chain_id;
     let (_, list) = full_history()?;
-    let entry = find_entry(&list, tx, entry_id.as_deref());
+    let entry = find_entry(&list, tx, entry_id.as_deref()).ok_or_else(|| {
+        ts!(
+            "현재 네트워크 내역에서 이 거래를 찾지 못했습니다.",
+            "Couldn't find this transaction in the active network's history."
+        )
+    })?;
     let owner = crate::wallet::identity::current_root_owner().ok();
     build_for_entry(
         chain_id,
@@ -171,7 +174,7 @@ mod tests {
         let url = build_for_entry(
             BASE_MAINNET_ID,
             &tx,
-            Some(&root_entry),
+            &root_entry,
             Some(&owner),
             |_, _, _, _| Some(mandate.clone()),
         )
@@ -184,7 +187,7 @@ mod tests {
         let sub_url = build_for_entry(
             BASE_MAINNET_ID,
             &tx,
-            Some(&sub_entry),
+            &sub_entry,
             Some(&owner),
             |_, _, _, _| Some(mandate.clone()),
         )
@@ -193,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn find_entry_prefers_matching_id_and_rejects_bad_tx() {
+    fn find_entry_requires_exact_id_when_given_and_rejects_bad_tx() {
         let tx = format!("0x{}", "cc".repeat(32));
         let a = HistoryEntry {
             id: "id-a".into(),
@@ -209,9 +212,10 @@ mod tests {
             project: "p2".into(),
             ..Default::default()
         };
-        let list = [a, b];
+        let list = [a.clone(), b];
         assert_eq!(find_entry(&list, &tx, Some("id-b")).unwrap().project, "p2");
-        assert!(build_for_entry(BASE_SEPOLIA_ID, "not-a-tx", None, None, |_, _, _, _| None).is_err());
+        assert!(find_entry(&list, &tx, Some("id-missing")).is_none());
+        assert!(build_for_entry(BASE_SEPOLIA_ID, "not-a-tx", &a, None, |_, _, _, _| None).is_err());
     }
 
     #[test]

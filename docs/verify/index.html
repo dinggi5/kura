@@ -20,8 +20,8 @@
   <p class="lede" data-t="lede">Kura 검증 링크나 Base 거래 해시를 붙여 넣으십시오. 서버를 거치지 않고 브라우저가 체인과 서명을 직접 확인합니다.</p>
 
   <form id="f" autocomplete="off">
-    <input type="text" id="q" spellcheck="false" autocomplete="off" aria-label="Verification link or transaction hash">
-    <select id="net" aria-label="Network">
+    <input type="text" id="q" spellcheck="false" autocomplete="off" aria-label="검증 링크 또는 Base 거래 해시">
+    <select id="net" aria-label="네트워크 선택">
       <option value="mainnet">Base</option>
       <option value="sepolia">Base Sepolia</option>
     </select>
@@ -36,7 +36,7 @@
     <details class="rpc-details">
       <summary data-t="rpc">RPC 주소 바꾸기</summary>
       <div class="rpc">
-        <input type="url" id="rpc" spellcheck="false" autocomplete="off" placeholder="https://mainnet.base.org" aria-label="Custom HTTPS RPC URL">
+        <input type="url" id="rpc" spellcheck="false" autocomplete="off" placeholder="https://mainnet.base.org" aria-label="사용자 지정 HTTPS RPC 주소">
       </div>
       <p class="hint" data-t="rpcHint">비워 두면 선택한 네트워크의 공식 Base RPC를 씁니다. https:// 주소만 허용합니다.</p>
     </details>

@@ -332,7 +332,7 @@ function decodeNoteParam(b64) {
   if (!bytes) return { ok: false };
   try {
     const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    return { ok: true, value: parsed };
+    return isPlainObject(parsed) ? { ok: true, value: parsed } : { ok: false };
   } catch {
     return { ok: false };
   }
@@ -348,7 +348,7 @@ export function parseInput(raw) {
 
   const directTx = normalizeTxHash(s);
   if (directTx) {
-    return { tx: directTx, net: null, mandate: null, receipt: null, badNote: false };
+    return { tx: directTx, net: null, mandate: null, receipt: null, badMandate: false, badReceipt: false, frag: null };
   }
 
   let frag = null;
@@ -392,5 +392,5 @@ export function parseInput(raw) {
     if (dec.ok) receipt = dec.value;
     else badReceipt = true;
   }
-  return { tx, net, mandate, receipt, badMandate, badReceipt };
+  return { tx, net, mandate, receipt, badMandate, badReceipt, frag };
 }

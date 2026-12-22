@@ -10,6 +10,9 @@ import { CHAINS } from "./verify.js";
 
 let lang = (navigator.language || "").toLowerCase().startsWith("ko") ? "ko" : "en";
 let lastState = null;
+let activeRunId = 0;
+let activeAbort = null;
+let loading = false;
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -25,11 +28,15 @@ function applyLang() {
   document.title = T.pageTitle;
   $("lang").textContent = lang === "ko" ? "EN" : "한국어";
   $("q").placeholder = T.placeholder;
+  $("q").setAttribute("aria-label", T.ariaQuery);
+  $("net").setAttribute("aria-label", T.ariaNet);
+  $("rpc").setAttribute("aria-label", T.ariaRpc);
   $("rpc").placeholder = CHAINS[$("net").value]?.rpc ?? CHAINS.mainnet.rpc;
   for (const node of document.querySelectorAll("[data-t]")) {
     const k = node.getAttribute("data-t");
     if (typeof T[k] === "string") node.textContent = T[k];
   }
+  if (loading) $("go").textContent = T.loading;
   if (lastState?.kind === "error") renderError(lastState.key);
   else if (lastState?.kind === "result") renderResult(lastState.result);
 }
@@ -76,16 +83,24 @@ function buildHashBox(receipt) {
   box.append(resEl);
 
   async function compareBytes(bytes) {
-    const digest = await sha256Hex(bytes);
-    const ok = digest === receipt.sha256 && bytes.length === receipt.bytes;
     resEl.replaceChildren();
-    const msg = ok ? T.hashMatch(bytes.length) : T.hashMismatch(digest, bytes.length);
+    let digest;
+    try {
+      digest = await sha256Hex(bytes);
+    } catch {
+      resEl.append(el("strong", "fail", COPY[lang].hashUnsupported));
+      return;
+    }
+    const cur = COPY[lang];
+    const ok = digest === receipt.sha256 && bytes.length === receipt.bytes;
+    const msg = ok ? cur.hashMatch(bytes.length) : cur.hashMismatch(digest, bytes.length);
     resEl.append(el("strong", ok ? "ok" : "fail", msg));
     if (!ok) resEl.append(el("span", "mono muted", `SHA-256: ${digest}`));
   }
 
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files?.[0];
+    fileInput.value = "";
     if (!file) return;
     await compareBytes(new Uint8Array(await file.arrayBuffer()));
   });
@@ -184,8 +199,16 @@ function renderResult(result) {
 }
 
 async function runVerify(rawInput, syncHash = false) {
+  activeAbort?.abort();
+  const runId = ++activeRunId;
+  const ctrl = new AbortController();
+  activeAbort = ctrl;
+
   const parsed = parseInput(rawInput);
   if (!parsed) {
+    loading = false;
+    $("go").disabled = false;
+    $("go").textContent = COPY[lang].go;
     renderError("errBadInput");
     return;
   }
@@ -194,6 +217,7 @@ async function runVerify(rawInput, syncHash = false) {
   $("rpc").placeholder = CHAINS[chainKey]?.rpc ?? CHAINS.mainnet.rpc;
 
   const btn = $("go");
+  loading = true;
   btn.disabled = true;
   btn.textContent = COPY[lang].loading;
   try {
@@ -206,7 +230,9 @@ async function runVerify(rawInput, syncHash = false) {
       badMandate: Boolean(parsed.badMandate),
       badReceipt: Boolean(parsed.badReceipt),
       rpcUrl: customRpc,
+      signal: ctrl.signal,
     });
+    if (runId !== activeRunId || res.error === "aborted") return;
     if (res.error) {
       const map = {
         "rpc-url": "errRpcUrl",
@@ -217,15 +243,20 @@ async function runVerify(rawInput, syncHash = false) {
       renderError(map[res.error] ?? "errRpc");
     } else {
       renderResult(res.result);
-      if (syncHash && !rawInput.includes("#")) {
-        history.replaceState(null, "", `#v=1&net=${chainKey}&tx=${parsed.tx}`);
+      if (syncHash) {
+        const nextHash = parsed.frag ? `#${parsed.frag}` : `#v=1&net=${chainKey}&tx=${parsed.tx}`;
+        history.replaceState(null, "", nextHash);
       }
     }
   } catch {
+    if (runId !== activeRunId) return;
     renderError("errRpc");
   } finally {
-    btn.disabled = false;
-    btn.textContent = COPY[lang].go;
+    if (runId === activeRunId) {
+      loading = false;
+      btn.disabled = false;
+      btn.textContent = COPY[lang].go;
+    }
   }
 }
 

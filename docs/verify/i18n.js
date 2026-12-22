@@ -27,6 +27,9 @@ export const COPY = {
     go: "검증",
     loading: "확인 중…",
     placeholder: "검증 링크(#…) 또는 Base 거래 해시(0x…)",
+    ariaQuery: "검증 링크 또는 Base 거래 해시",
+    ariaNet: "네트워크 선택",
+    ariaRpc: "사용자 지정 HTTPS RPC 주소",
     hint: "검증 링크의 # 뒤 데이터(AI 예산 · 조달 영수증)는 이 브라우저 안에서만 해석되며 서버로 전송되지 않습니다.",
     foot1: "이 페이지는 서버가 없습니다. 브라우저는 선택한 Base RPC로만 직접 조회합니다.",
     rpc: "RPC 주소 바꾸기",
@@ -80,6 +83,8 @@ export const COPY = {
       "receipt:signature": () => "조달 영수증 서명이 맞지 않거나 문서 형식이 손상되었습니다.",
       "receipt:chain": () => "영수증에 적힌 네트워크가 선택한 네트워크와 다릅니다.",
       "receipt:tx": () => "영수증에 적힌 정산 tx가 조회한 거래 해시와 다릅니다.",
+      "receipt:failed": () => "실패한 거래라 영수증을 체인 정산과 대조하지 않았습니다.",
+      "receipt:batch": () => "배치 거래 안에 같은 조건의 정산이 여러 건 있어 영수증을 하나로 특정하지 못했습니다.",
       "receipt:not-x402": () => "영수증은 x402 정산에만 붙일 수 있습니다.",
       "receipt:nonce": () => "영수증의 인가 nonce가 체인 정산 로그와 다릅니다.",
       "receipt:terms": () => "영수증의 금액이나 받는 주소가 체인 정산 내용과 다릅니다.",
@@ -113,6 +118,7 @@ export const COPY = {
     hashMatch: (bytes) => `✓ 원본 일치 (${bytes.toLocaleString()} 바이트 · SHA-256 일치)`,
     hashMismatch: (got, bytes) =>
       `✕ 원본과 다릅니다 (계산값 ${got.slice(0, 16)}… · ${bytes.toLocaleString()} 바이트)`,
+    hashUnsupported: "이 브라우저 환경(비보안 HTTP 등)에서는 SHA-256 계산을 지원하지 않습니다.",
     details: "자세히 보기",
     d: {
       tx: "정산 tx",
@@ -141,6 +147,9 @@ export const COPY = {
     go: "Verify",
     loading: "Checking…",
     placeholder: "Verification link (#…) or Base tx hash (0x…)",
+    ariaQuery: "Verification link or Base transaction hash",
+    ariaNet: "Select network",
+    ariaRpc: "Custom HTTPS RPC URL",
     hint: "Data after # in a verification link (AI budget and receipt) stays in this browser and is never sent to a server.",
     foot1: "This page has no backend. Your browser talks only to the selected Base RPC.",
     rpc: "Change RPC URL",
@@ -194,6 +203,8 @@ export const COPY = {
       "receipt:signature": () => "The procurement receipt signature is invalid or the document is malformed.",
       "receipt:chain": () => "The receipt's chain ID does not match the selected network.",
       "receipt:tx": () => "The receipt's settlement tx does not match the queried transaction.",
+      "receipt:failed": () => "Skipped receipt comparison because the transaction reverted.",
+      "receipt:batch": () => "Multiple matching settlements exist in this batch transaction, so the receipt could not be pinned to one.",
       "receipt:not-x402": () => "A procurement receipt only applies to x402 settlements.",
       "receipt:nonce": () => "The receipt's authorization nonce does not match the on-chain settlement log.",
       "receipt:terms": () => "The receipt's amount or recipient does not match the on-chain settlement.",
@@ -227,6 +238,7 @@ export const COPY = {
     hashMatch: (bytes) => `✓ Exact match (${bytes.toLocaleString()} bytes · SHA-256 matches)`,
     hashMismatch: (got, bytes) =>
       `✕ Does not match (got ${got.slice(0, 16)}… · ${bytes.toLocaleString()} bytes)`,
+    hashUnsupported: "SHA-256 hashing is unavailable in this browser context (requires HTTPS or localhost).",
     details: "Details",
     d: {
       tx: "Settlement tx",

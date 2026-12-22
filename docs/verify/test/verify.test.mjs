@@ -113,7 +113,7 @@ test("Rust alloy golden vector: mandate, receipt, and verifyLink match end-to-en
   assert.equal(await sha256Hex(utf8("hello world")), r.body.sha256);
 
   const fx = x402Fixture();
-  const txFact = readTx(fx, CHAINS.mainnet, r.body.nonce);
+  const txFact = readTx(fx, CHAINS.mainnet, { nonce: r.body.nonce });
   const res = evaluate({
     chain: CHAINS.mainnet,
     txFact,
@@ -122,6 +122,18 @@ test("Rust alloy golden vector: mandate, receipt, and verifyLink match end-to-en
   });
   assert.equal(res.verdict, "ok");
   assert.equal(res.rows.every((row) => row.status === "ok"), true);
+});
+
+test("parseInput rejects JSON null notes and preserves raw fragment", () => {
+  // base64url("null") = "bnVsbA"
+  const bad = parseInput(`#v=1&net=mainnet&tx=${VEC.tx}&m=bnVsbA&r=bnVsbA`);
+  assert.ok(bad);
+  assert.equal(bad.badMandate, true);
+  assert.equal(bad.badReceipt, true);
+  assert.equal(bad.mandate, null);
+  assert.equal(bad.receipt, null);
+  const plainFrag = parseInput(`v=1&net=mainnet&tx=${VEC.tx}&m=bnVsbA`);
+  assert.ok(plainFrag?.frag?.includes("&m=bnVsbA"));
 });
 
 test("ecrecover enforces low-s, v in {27,28}, and lowercase hex", () => {
@@ -176,22 +188,51 @@ test("readTx handles x402 batch, direct USDC, direct ETH, self-transfer, and fak
       },
     ],
   });
-  // Without nonce hint -> batch warning
+  // Without hint -> batch warning
   const amb = readTx(batchFx, CHAINS.mainnet, null);
   assert.equal(amb.shape, "batch");
   assert.equal(amb.batchCount, 2);
   // With nonce hint -> exact match
-  const matched = readTx(batchFx, CHAINS.mainnet, VEC.nonce);
+  const matched = readTx(batchFx, CHAINS.mainnet, { nonce: VEC.nonce });
   assert.equal(matched.kind, "x402");
   assert.equal(matched.amount, 250000n);
 
+  // Batch with same nonce from two different authorizers -> narrowed by payer hint
+  const sameNonceBatch = x402Fixture({
+    extraPairs: [
+      {
+        payer: "0x2222222222222222222222222222222222222222",
+        payTo: "0x3333333333333333333333333333333333333333",
+        amount: 500000n,
+        nonce: VEC.nonce,
+      },
+    ],
+  });
+  assert.equal(readTx(sameNonceBatch, CHAINS.mainnet, { nonce: VEC.nonce }).shape, "batch");
+  const narrowed = readTx(sameNonceBatch, CHAINS.mainnet, { nonce: VEC.nonce, payer: VEC.owner });
+  assert.equal(narrowed.kind, "x402");
+  assert.equal(narrowed.payer, VEC.owner);
+
+  // Single x402 with mismatched receipt nonce -> readTx still extracts tx; evaluate reports receipt:nonce
+  const wrongNonceFx = x402Fixture({ nonce: otherNonce });
+  const wrongNonceFact = readTx(wrongNonceFx, CHAINS.mainnet, { nonce: VEC.nonce });
+  assert.equal(wrongNonceFact.kind, "x402");
+  const wrongNonceEval = evaluate({
+    chain: CHAINS.mainnet,
+    txFact: wrongNonceFact,
+    mandateNote: VEC.mandate,
+    receiptNote: VEC.receipt,
+  });
+  assert.equal(wrongNonceEval.verdict, "fail");
+  assert.ok(wrongNonceEval.rows.some((r) => r.id === "receipt" && r.code === "nonce"));
+
   // Fake token contract address ignored -> unsupported
   const fakeFx = x402Fixture({ usdc: "0x1234567890123456789012345678901234567890" });
-  assert.equal(readTx(fakeFx, CHAINS.mainnet, VEC.nonce).shape, "unsupported");
+  assert.equal(readTx(fakeFx, CHAINS.mainnet, { nonce: VEC.nonce }).shape, "unsupported");
 
   // Self-transfer rejected
   const selfFx = x402Fixture({ payTo: VEC.owner });
-  assert.equal(readTx(selfFx, CHAINS.mainnet, VEC.nonce).shape, "self");
+  assert.equal(readTx(selfFx, CHAINS.mainnet, { nonce: VEC.nonce }).shape, "self");
 
   // Direct USDC transfer
   const usdcTx = {
@@ -242,7 +283,7 @@ test("readTx handles x402 batch, direct USDC, direct ETH, self-transfer, and fak
 });
 
 test("evaluate catches missing notes, expiry slack, signer mismatch, and scope violations", () => {
-  const baseFact = readTx(x402Fixture(), CHAINS.mainnet, VEC.nonce);
+  const baseFact = readTx(x402Fixture(), CHAINS.mainnet, { nonce: VEC.nonce });
 
   // Receipt without mandate -> warn (no-mandate)
   const onlyReceipt = evaluate({ chain: CHAINS.mainnet, txFact: baseFact, receiptNote: VEC.receipt });
@@ -255,13 +296,30 @@ test("evaluate catches missing notes, expiry slack, signer mismatch, and scope v
   assert.ok(onlyMandate.rows.some((r) => r.id === "link" && r.code === "no-receipt"));
   assert.ok(onlyMandate.rows.some((r) => r.id === "scope" && r.code === "seller-unknown"));
 
+  // Direct USDC transfer against origin-only mandate sellers -> fail (not warn)
+  const directUsdcFact = { ...baseFact, kind: "usdc", nonce: "" };
+  const directUsdcEval = evaluate({ chain: CHAINS.mainnet, txFact: directUsdcFact, mandateNote: VEC.mandate });
+  assert.equal(directUsdcEval.verdict, "fail");
+  assert.ok(directUsdcEval.rows.some((r) => r.id === "scope" && r.code === "seller"));
+
+  // Clock skew tolerance before issued_at: -60s allowed, -61s rejected
+  const skewOk = readTx(x402Fixture({ blockTime: 1_700_000_000 - 60 }), CHAINS.mainnet, { nonce: VEC.nonce });
+  assert.equal(
+    evaluate({ chain: CHAINS.mainnet, txFact: skewOk, mandateNote: VEC.mandate, receiptNote: VEC.receipt }).verdict,
+    "ok",
+  );
+  const skewFail = readTx(x402Fixture({ blockTime: 1_700_000_000 - 61 }), CHAINS.mainnet, { nonce: VEC.nonce });
+  const beforeEval = evaluate({ chain: CHAINS.mainnet, txFact: skewFail, mandateNote: VEC.mandate, receiptNote: VEC.receipt });
+  assert.equal(beforeEval.verdict, "fail");
+  assert.ok(beforeEval.rows.some((r) => r.id === "scope" && r.code === "before"));
+
   // Expiry boundary: +600s allowed, +601s rejected
-  const atSlack = readTx(x402Fixture({ blockTime: 1_700_086_400 + 600 }), CHAINS.mainnet, VEC.nonce);
+  const atSlack = readTx(x402Fixture({ blockTime: 1_700_086_400 + 600 }), CHAINS.mainnet, { nonce: VEC.nonce });
   assert.equal(
     evaluate({ chain: CHAINS.mainnet, txFact: atSlack, mandateNote: VEC.mandate, receiptNote: VEC.receipt }).verdict,
     "ok",
   );
-  const pastSlack = readTx(x402Fixture({ blockTime: 1_700_086_400 + 601 }), CHAINS.mainnet, VEC.nonce);
+  const pastSlack = readTx(x402Fixture({ blockTime: 1_700_086_400 + 601 }), CHAINS.mainnet, { nonce: VEC.nonce });
   const exp = evaluate({ chain: CHAINS.mainnet, txFact: pastSlack, mandateNote: VEC.mandate, receiptNote: VEC.receipt });
   assert.equal(exp.verdict, "fail");
   assert.ok(exp.rows.some((r) => r.id === "scope" && r.code === "expired"));
@@ -270,7 +328,7 @@ test("evaluate catches missing notes, expiry slack, signer mismatch, and scope v
   const wrongPayer = readTx(
     x402Fixture({ payer: "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc" }),
     CHAINS.mainnet,
-    VEC.nonce,
+    { nonce: VEC.nonce },
   );
   const mismatch = evaluate({
     chain: CHAINS.mainnet,
@@ -281,9 +339,11 @@ test("evaluate catches missing notes, expiry slack, signer mismatch, and scope v
   assert.equal(mismatch.verdict, "fail");
   assert.ok(mismatch.rows.some((r) => r.id === "mandate" && r.code === "signer"));
 
-  // Reverted tx -> fail
-  const reverted = readTx(x402Fixture({ status: "0x0" }), CHAINS.mainnet, VEC.nonce);
-  assert.equal(evaluate({ chain: CHAINS.mainnet, txFact: reverted }).verdict, "fail");
+  // Reverted tx with receipt -> settled:fail, receipt:skip(failed) instead of not-x402
+  const reverted = readTx(x402Fixture({ status: "0x0" }), CHAINS.mainnet, { nonce: VEC.nonce });
+  const revEval = evaluate({ chain: CHAINS.mainnet, txFact: reverted, receiptNote: VEC.receipt });
+  assert.equal(revEval.verdict, "fail");
+  assert.ok(revEval.rows.some((r) => r.id === "receipt" && r.status === "skip" && r.code === "failed"));
 });
 
 test("verifyOnChain checks eth_chainId and rejects non-https RPC URLs", async () => {
@@ -319,4 +379,12 @@ test("verifyOnChain checks eth_chainId and rejects non-https RPC URLs", async ()
     fetchImpl: mockFetch("0x2105"),
   });
   assert.equal(okRes.result?.verdict, "ok");
+
+  // Malformed JSON-RPC envelope (missing result key) -> rpc error
+  const badEnvelope = await verifyOnChain({
+    chainKey: "mainnet",
+    txHash: VEC.tx,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ jsonrpc: "2.0", id: 1 }) }),
+  });
+  assert.equal(badEnvelope.error, "rpc");
 });

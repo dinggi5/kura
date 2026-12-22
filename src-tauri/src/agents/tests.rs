@@ -463,3 +463,35 @@ fn new_wallet_does_not_inherit_the_previous_registry() {
         Some(address.as_str())
     );
 }
+
+#[test]
+fn mandate_note_by_id_requires_sealed_head_and_skips_revoked_notes() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("agents-note-by-id");
+    wallet::fixture_wallet();
+    ensure_key("codex", Some("pw".into())).unwrap();
+    let first = set_mandate("codex".into(), Some("pw".into()), "10".into(), "5".into(), vec![], 7, false).unwrap();
+    let own = crate::wallet::identity::current_root_owner().unwrap();
+    let cid = chain();
+
+    // 봉인된 최신 사슬의 활성 판은 반환된다.
+    let found = mandate_note_by_id(&own, "codex", cid, &first.id);
+    assert!(found.is_some());
+
+    // 해지 판은 반환하지 않지만, 해지 직전 정상 과거 판은 봉인 머리가 맞으므로 계속 조회 가능하다.
+    end_mandate("codex".into(), Some("pw".into())).unwrap();
+    let path = dir.0.join(chain_file_name(cid, "mandates"));
+    let store: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let rev_msg = store["by_owner"][own.as_str()]["codex"].as_array().unwrap().last().unwrap()["message"]
+        .as_str()
+        .unwrap();
+    let rev_id = serde_json::from_str::<MandateBody>(rev_msg).unwrap().id;
+    assert!(mandate_note_by_id(&own, "codex", cid, &rev_id).is_none());
+    assert!(mandate_note_by_id(&own, "codex", cid, &first.id).is_some());
+
+    // mandates 파일을 이전 판으로 롤백하면 봉인 머리와 달라 None을 반환한다.
+    let mut rolled = store;
+    rolled["by_owner"][own.as_str()]["codex"].as_array_mut().unwrap().pop();
+    fs::write(&path, serde_json::to_vec(&rolled).unwrap()).unwrap();
+    assert!(mandate_note_by_id(&own, "codex", cid, &first.id).is_none());
+}

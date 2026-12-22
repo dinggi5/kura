@@ -61,7 +61,7 @@ export function EntryMeta({ entry }: { entry: HistoryEntry }) {
     if (!tx) return;
     try {
       const url = await invoke<string>("get_verify_link", { tx, entryId: entry.id ?? null });
-      await copyLink(url);
+      copyLink(url);
     } catch {
       // 링크 생성 실패 시 복사됨 표시를 띄우지 않는다.
     }
