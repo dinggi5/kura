@@ -84,6 +84,7 @@ export type TrustedAddrs = { chain_id: number; addrs: string[] };
 
 /** 거래 내역 항목(상태·`detail` 계약의 정본은 `packages/kura-shared`의 `HistoryEntry` 참조). */
 export type HistoryEntry = {
+  id?: string;
   ts: number;
   token: string;
   to: string;

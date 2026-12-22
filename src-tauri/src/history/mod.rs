@@ -15,6 +15,7 @@ pub(crate) mod reserved;
 pub(crate) mod savings;
 mod settle;
 mod signed;
+pub(crate) mod verify;
 #[cfg(test)]
 mod tests;
 
