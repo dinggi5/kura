@@ -12,7 +12,7 @@ English below: [English](#english)
 git clone https://github.com/dinggi5/kura.git
 cd kura
 # 배포본 소스를 그대로 재현할 때만 릴리스 태그로 이동하세요 (PR·개발 작업은 최신 main 사용)
-git checkout v0.7.0   # Releases 의 최신 버전으로 바꾸세요
+git checkout v0.8.0   # Releases 의 최신 버전으로 바꾸세요
 npm ci
 ```
 
@@ -108,7 +108,7 @@ You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20.19+ or 2
 git clone https://github.com/dinggi5/kura.git
 cd kura
 # Only check out a release tag to reproduce a published build; use `main` for PRs and `npm run check`
-git checkout v0.7.0   # replace with the latest version on Releases
+git checkout v0.8.0   # replace with the latest version on Releases
 npm ci
 ```
 
