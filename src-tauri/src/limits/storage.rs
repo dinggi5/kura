@@ -1,7 +1,7 @@
 use super::ledger::{self, SpendFileV2};
 use crate::i18n::ts;
 use crate::integrity::{Check, WriteErr};
-use crate::store::jigap_dir;
+use crate::store::data_dir;
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ pub(super) struct LoadedLedger {
 }
 
 pub(super) fn spend_path(chain_id: u64) -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(crate::policy::chain_file_name(chain_id, "spend")))
+    Ok(data_dir()?.join(crate::policy::chain_file_name(chain_id, "spend")))
 }
 
 pub(super) fn read_ledger(chain_id: u64, today: u64) -> Result<SpendFileV2, String> {

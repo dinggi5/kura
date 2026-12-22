@@ -8,7 +8,7 @@ use super::{
 use crate::{
     policy::{chain_file_name, WalletOwner},
     settings::Settings,
-    store::{create_durable, jigap_dir},
+    store::{create_durable, data_dir},
     trusted::store::TrustedFileV2,
 };
 use serde::Deserialize;
@@ -29,12 +29,12 @@ pub(super) struct Current {
 }
 
 fn trusted_path(id: u64) -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(chain_file_name(id, "trusted")))
+    Ok(data_dir()?.join(chain_file_name(id, "trusted")))
 }
 
 impl Disk {
     pub fn read() -> Result<Self, String> {
-        let dir = jigap_dir()?;
+        let dir = data_dir()?;
         Ok(Self {
             seal: read(&dir.join("seal.json"), MAX_SEAL_BYTES),
             settings: read(&dir.join("settings.json"), MAX_POLICY),
@@ -116,7 +116,7 @@ impl Disk {
                             return Err(STALE.into());
                         }
                         std::fs::hard_link(&path, &backup).map_err(|_| invalid())?;
-                        std::fs::File::open(jigap_dir()?)
+                        std::fs::File::open(data_dir()?)
                             .and_then(|f| f.sync_all())
                             .map_err(|_| invalid())?;
                         TrustedFileV2::default()
@@ -253,7 +253,7 @@ fn parse_settings(bytes: &[u8], owner: &WalletOwner, legacy: bool) -> Result<Set
 
 pub(super) fn write_settings(s: &Settings) -> Result<(), String> {
     let _guard = crate::settings::settings_guard();
-    let path = jigap_dir()?.join("settings.json");
+    let path = data_dir()?.join("settings.json");
     if !s
         .wallet_owner
         .as_deref()

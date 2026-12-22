@@ -82,7 +82,7 @@ pub(crate) fn summarize(
 pub(crate) fn get_savings() -> Result<SavingsSummary, String> {
     let owner = crate::wallet::identity::current_root_owner()?;
     let chain = crate::chain::active_chain();
-    let path = crate::store::jigap_dir()?.join(savings_file_name(chain.chain_id));
+    let path = crate::store::data_dir()?.join(savings_file_name(chain.chain_id));
     // 정리 직전의 파일도 읽도록 상한에 여유를 둔다.
     let entries = read_tail(&path, SAVINGS_MAX_BYTES * 2);
     Ok(summarize(

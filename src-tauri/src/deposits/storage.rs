@@ -1,7 +1,7 @@
 // 입금 기록·커서 파일 입출력, 소유자 주소별 보관/복원, 중복 병합 및 ERC-20 Transfer 로그 변환.
 
 use crate::policy::{self, Deposit};
-use crate::store::{jigap_dir, write_json};
+use crate::store::{data_dir, write_json};
 use alloy::primitives::{utils::format_units, Address, B256, U256};
 use alloy::rpc::types::Log;
 use serde::{Deserialize, Serialize};
@@ -32,14 +32,14 @@ pub(super) struct ScanState {
 }
 
 pub(super) fn deposits_path(chain_id: u64, index: u32) -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(policy::account_file_name(
+    Ok(data_dir()?.join(policy::account_file_name(
         &policy::chain_file_name(chain_id, "deposits"),
         index,
     )))
 }
 
 pub(super) fn scan_path(chain_id: u64, index: u32) -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(policy::account_file_name(
+    Ok(data_dir()?.join(policy::account_file_name(
         &policy::chain_file_name(chain_id, "deposit_scan"),
         index,
     )))

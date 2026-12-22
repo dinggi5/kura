@@ -34,7 +34,7 @@ fn save(owner: Option<&str>, entries: Vec<ResponseTaint>) -> Result<(), String> 
     if entries.is_empty() {
         return Ok(());
     }
-    let dir = wallet::jigap_dir().map_err(|_| unavailable())?;
+    let dir = wallet::data_dir().map_err(|_| unavailable())?;
     store::update(&dir, &store::key(owner), entries, now_secs())
         .map(|_| ())
         .map_err(|_| unavailable())
@@ -126,7 +126,7 @@ fn track_rpc_result<T: serde::Serialize>(
 }
 
 fn recent(owner: Option<&str>) -> (Vec<ResponseTaint>, bool) {
-    let Ok(dir) = wallet::jigap_dir() else {
+    let Ok(dir) = wallet::data_dir() else {
         return (Vec::new(), true);
     };
     let key = store::key(owner);

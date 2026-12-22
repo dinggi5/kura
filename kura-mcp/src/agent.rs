@@ -1,4 +1,4 @@
-// 에이전트 신원(`KURA_AGENT` + `~/.jigap/agents/<id>.key`)과 요청·영수증 서명.
+// 에이전트 신원(`KURA_AGENT` + `~/.kura/agents/<id>.key`)과 요청·영수증 서명.
 // 이 키는 돈을 옮기지 못한다. 결제 서명은 지갑 앱의 계정 키만 하고, 여기서는 요청 출처만 밝힌다.
 
 use alloy::primitives::{hex, B256};
@@ -153,7 +153,7 @@ fn load() -> Result<Option<Loaded>, String> {
     if raw.as_deref().map(str::trim).is_none_or(str::is_empty) {
         return Ok(None);
     }
-    load_in(&crate::wallet::jigap_dir()?, raw.as_deref())
+    load_in(&crate::wallet::data_dir()?, raw.as_deref())
 }
 
 /// 요청마다 키 파일을 다시 읽어 회수가 떠 있는 사이드카에도 바로 반영되게 한다.
@@ -237,7 +237,7 @@ fn write_alive_in(dir: &Path, raw: Option<&str>, now: u64) -> std::io::Result<bo
 
 /// MCP 하트비트 주기마다 호출한다(`KURA_AGENT`가 유효할 때만 쓴다).
 pub fn write_alive() {
-    if let Ok(dir) = crate::wallet::jigap_dir() {
+    if let Ok(dir) = crate::wallet::data_dir() {
         let _ = write_alive_in(&dir, env_value().as_deref(), crate::payment::now_secs());
     }
 }
@@ -250,7 +250,7 @@ fn clear_alive_in(dir: &Path, raw: Option<&str>) {
 
 /// MCP 종료 시 생존 표시를 지운다.
 pub fn clear_alive() {
-    if let Ok(dir) = crate::wallet::jigap_dir() {
+    if let Ok(dir) = crate::wallet::data_dir() {
         clear_alive_in(&dir, env_value().as_deref());
     }
 }

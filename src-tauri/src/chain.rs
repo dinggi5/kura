@@ -6,7 +6,7 @@ use alloy::sol;
 
 pub(crate) use crate::policy::chain_file_name;
 use crate::policy::{self, SettingsFile};
-use crate::store::jigap_dir;
+use crate::store::data_dir;
 
 /// EVM 체인의 백엔드 설정 묶음(잔액 조회·송금·x402 서명에 필요한 값만 보유한다).
 #[derive(Clone, Copy)]
@@ -66,7 +66,7 @@ fn selected_chain_id() -> u64 {
     if let Ok(id) = PINNED_CHAIN.try_with(|id| *id) {
         return id;
     }
-    let Ok(dir) = jigap_dir() else {
+    let Ok(dir) = data_dir() else {
         return BASE_SEPOLIA.chain_id; // 홈 경로 조회 실패 시 보수적 폴백
     };
     policy::chain_id_for(&SettingsFile::read(&dir.join("settings.json")), || {

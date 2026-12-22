@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { AlertTriangle, ShieldAlert, X, ArrowUpCircle, Wallet } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { cn } from "@/lib/cn";
+import { useDataDirLabel } from "@/lib/dataDir";
 import { enter } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
@@ -60,13 +61,14 @@ export function LegacyArcBanner({ onOpenSettings }: { onOpenSettings: () => void
 
 /** settings.json 파싱 실패 안내 배너(한도·옵션은 보수적 기본값으로 동작). */
 export function SettingsBrokenBanner() {
+  const dataDir = useDataDirLabel();
   return (
     <motion.div {...enter} className={dangerBanner}>
       <AlertTriangle size={16} className="shrink-0 text-danger" />
       <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
-          "설정 파일(~/.jigap/settings.json)을 읽지 못했습니다. 한도·옵션은 기본값이고, 체인과 RPC는 지금 화면에 보이는 대로입니다. 파일을 고치거나 지우면 돌아옵니다.",
-          "Couldn't read the settings file (~/.jigap/settings.json). Limits and options are at their defaults; the chain and RPC are what the screens show. Fix or delete the file to get the rest back.",
+          `설정 파일(${dataDir}/settings.json)을 읽지 못했습니다. 한도·옵션은 기본값이고, 체인과 RPC는 지금 화면에 보이는 대로입니다. 파일을 고치거나 지우면 돌아옵니다.`,
+          `Couldn't read the settings file (${dataDir}/settings.json). Limits and options are at their defaults; the chain and RPC are what the screens show. Fix or delete the file to get the rest back.`,
         )}
       </p>
     </motion.div>

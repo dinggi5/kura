@@ -1,5 +1,5 @@
 // CLI용 다국어 선택(한국어·영어).
-// MCP 도구 설명은 모델 대상 영어로 고정하고, CLI 출력은 GUI와 공유하는 `~/.jigap/settings.json`의
+// MCP 도구 설명은 모델 대상 영어로 고정하고, CLI 출력은 GUI와 공유하는 `~/.kura/settings.json`의
 // `lang` 필드를 따른다(미설정 시 시스템 언어).
 
 use std::sync::OnceLock;
@@ -37,9 +37,9 @@ fn resolve() -> Lang {
         #[serde(default)]
         lang: Option<String>,
     }
-    // `OnceLock` 초기화 중 재진입 데드락을 막기 위해 `ts!`/`tf!`를 호출하는 `wallet::jigap_dir()` 대신
-    // 순수 경로 결합 함수 `policy::jigap_dir_in`을 직접 호출한다.
-    let Some(dir) = dirs::home_dir().map(|h| crate::policy::jigap_dir_in(&h)) else {
+    // `OnceLock` 초기화 중 재진입 데드락을 막기 위해 `ts!`/`tf!`를 호출하는 `wallet::data_dir()` 대신
+    // 순수 경로 결합 함수 `policy::data_dir_in`을 직접 호출한다.
+    let Some(dir) = dirs::home_dir().map(|h| crate::policy::data_dir_in(&h)) else {
         return Lang::Ko;
     };
     let chosen = std::fs::read_to_string(dir.join("settings.json"))

@@ -5,7 +5,7 @@ use crate::chain::{active_chain, chain_file_name, ChainConfig, IERC20::balanceOf
 use crate::i18n::{tf, ts};
 use crate::policy;
 use crate::settings::{effective_rpc, redact_urls};
-use crate::store::{jigap_dir, write_json};
+use crate::store::{data_dir, write_json};
 use alloy::primitives::{utils::format_units, Address};
 use alloy::providers::{CallItem, Provider, ProviderBuilder};
 use alloy::sol;
@@ -139,7 +139,7 @@ fn parse(raw: &str, chain: ChainConfig) -> Result<Vec<Token>, String> {
 }
 
 fn list_path(chain: ChainConfig) -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(chain_file_name(chain.chain_id, "tokens")))
+    Ok(data_dir()?.join(chain_file_name(chain.chain_id, "tokens")))
 }
 
 static LIST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -4,7 +4,7 @@ use super::rpc::{is_rate_limited, verify_eth_receipt, DirectIn, CALL_GAP};
 use super::storage::{fmt_amount, merge_deposits, TRANSFER_TOPIC};
 use super::*;
 use crate::policy;
-use crate::store::jigap_dir;
+use crate::store::data_dir;
 use alloy::primitives::{address, Bytes, LogData, B256, U256};
 use alloy::rpc::types::Log;
 
@@ -303,7 +303,7 @@ async fn deposits_scan_live_end_to_end() {
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     std::env::set_var("HOME", &home);
-    assert!(jigap_dir().unwrap().starts_with(&home));
+    assert!(data_dir().unwrap().starts_with(&home));
 
     use crate::chain::BASE_MAINNET;
     let cases = [(

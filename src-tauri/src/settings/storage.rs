@@ -1,21 +1,21 @@
-// 설정 파일(~/.jigap/settings.json) 읽기·복구·저장 및 유효 RPC 조회.
+// 설정 파일(~/.kura/settings.json) 읽기·복구·저장 및 유효 RPC 조회.
 
 use super::owner::pending_auto_resets;
 use super::{normalized_chain_id, ChainLimits, Settings, SUPPORTED_CHAIN_IDS};
 use crate::chain::ChainConfig;
 use crate::policy::{self, SettingsFile};
-use crate::store::{jigap_dir, write_json};
+use crate::store::{data_dir, write_json};
 use std::path::PathBuf;
 
 /// 지갑 파일(wallet.enc 또는 wallet.json) 존재 여부. 신규 설치와 기존 사용자를 구분한다.
 pub(crate) fn wallet_exists() -> bool {
-    jigap_dir()
+    data_dir()
         .map(|d| policy::wallet_exists_in(&d))
         .unwrap_or(false)
 }
 
 fn settings_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("settings.json"))
+    Ok(data_dir()?.join("settings.json"))
 }
 
 /// settings.json 을 없음/못 읽음/본문 세 상태로 읽는다.
@@ -126,7 +126,7 @@ pub(super) fn settings_for_update(file: &SettingsFile, wallet_exists: bool) -> O
 
 /// 설정을 입력 검증 없이 디스크에 저장한다(앱 관리 필드 단독 갱신용).
 pub(crate) fn save_settings(settings: &Settings) -> Result<(), String> {
-    let dir = jigap_dir()?;
+    let dir = data_dir()?;
     let path = dir.join("settings.json");
     if !pending_auto_resets().contains(&dir) {
         return write_json(path, settings);

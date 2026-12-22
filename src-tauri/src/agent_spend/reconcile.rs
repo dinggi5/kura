@@ -64,7 +64,7 @@ pub(crate) fn unspent_links() -> HashSet<String> {
 
 /// 승인 시도 기록을 결말로 바꾼다.
 pub(crate) fn attempt_hint(id: &str) -> AttemptHint {
-    let Ok(dir) = crate::store::jigap_dir() else {
+    let Ok(dir) = crate::store::data_dir() else {
         return AttemptHint::Unknown;
     };
     match crate::policy::read_attempt_at(&dir, id) {

@@ -1,4 +1,4 @@
-// ~/.jigap 파일 해석과 공용 규칙의 단일 정본.
+// 로컬 데이터 폴더(`~/.kura`, 기존 `~/.jigap` 호환) 파일 해석과 공용 규칙의 단일 정본.
 // GUI(src-tauri)와 MCP·CLI(kura-mcp)가 동일한 크레이트를 의존해
 // 체인·RPC·계정·거래 내역·승인 시도 기록을 같은 규칙으로 해석한다.
 
@@ -54,9 +54,9 @@ pub use saving::{
 };
 pub use settings::{
     account_file_name, agent_lookup_for, agent_lookup_in, chain_file_name, chain_id_for,
-    chain_id_in, is_legacy_arc_chain, jigap_dir_in, normalize_accounts, pick_active, pick_rpc,
-    rpc_url_for, rpc_url_in, wallet_exists_in, Account, SettingsFile, BASE_MAINNET_ID,
-    BASE_SEPOLIA_ID, JIGAP_DIR_NAME, SUPPORTED_CHAIN_IDS,
+    chain_id_in, data_dir_in, data_dir_label, is_legacy_arc_chain, normalize_accounts, pick_active,
+    pick_rpc, rpc_url_for, rpc_url_in, wallet_exists_in, Account, SettingsFile, BASE_MAINNET_ID,
+    BASE_SEPOLIA_ID, DATA_DIR_NAME, LEGACY_DIR_NAME, SUPPORTED_CHAIN_IDS,
 };
 pub use taint::{
     parse_tainted_from, prune_taint_store, taint_key_ok, taint_store_paths, ResponseTaint,

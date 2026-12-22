@@ -125,13 +125,16 @@ fn deposit_log_missing_broken_and_foreign() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// 데이터 디렉터리 결합과 ERC-8004 조회 스위치 파싱을 검증한다.
+// 데이터 디렉터리 해석과 ERC-8004 조회 스위치 파싱을 검증한다.
 #[test]
-fn jigap_dir_and_agent_lookup() {
+fn data_dir_and_agent_lookup() {
     assert_eq!(
-        jigap_dir_in(Path::new("/Users/x")),
-        PathBuf::from("/Users/x/.jigap")
+        data_dir_in(Path::new("/Users/x")),
+        PathBuf::from("/Users/x/.kura")
     );
+    assert_eq!(data_dir_label(Path::new("/Users/x/.kura")), "~/.kura");
+    assert_eq!(data_dir_label(Path::new("/Users/x/.jigap")), "~/.jigap");
+    assert_eq!(data_dir_label(Path::new("/tmp/kura-test")), "~/.kura");
     assert!(agent_lookup_in(r#"{"chain_id":8453}"#));
     assert!(agent_lookup_in("{ 깨진 JSON"));
     assert!(agent_lookup_in(r#"{"agent_lookup":true}"#));
@@ -145,6 +148,110 @@ fn jigap_dir_and_agent_lookup() {
     assert!(!agent_lookup_for(&SettingsFile::Text(
         r#"{"agent_lookup":false}"#.to_string()
     )));
+}
+
+// 신규 설치(~/.kura)와 기존 설치(~/.jigap) 호환, 경계·권한·심볼릭 링크 시나리오를 검증한다.
+#[test]
+fn data_dir_in_prefers_existing_legacy_wallet_and_defaults_new_to_kura() {
+    let base = std::env::temp_dir().join(format!(
+        "kura-datadir-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let reset = |name: &str| {
+        let home = base.join(name);
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        home
+    };
+
+    // 1) 신규 설치(둘 다 없음) -> ~/.kura
+    let h1 = reset("fresh");
+    assert_eq!(data_dir_in(&h1), h1.join(".kura"));
+
+    // 2) 기존 ~/.jigap 지갑만 있음 -> ~/.jigap 유지
+    let h2 = reset("legacy_wallet");
+    fs::create_dir_all(h2.join(".jigap")).unwrap();
+    fs::write(h2.join(".jigap/wallet.enc"), "{}").unwrap();
+    assert_eq!(data_dir_in(&h2), h2.join(".jigap"));
+
+    // 3) 기존 ~/.jigap 지갑이 있는데 빈 ~/.kura 폴더가 함께 있음 -> ~/.jigap 보호
+    fs::create_dir_all(h2.join(".kura")).unwrap();
+    assert_eq!(data_dir_in(&h2), h2.join(".jigap"));
+
+    // 4) 평문 구버전 wallet.json도 기존 지갑으로 보호
+    let h3 = reset("legacy_plain");
+    fs::create_dir_all(h3.join(".jigap")).unwrap();
+    fs::write(h3.join(".jigap/wallet.json"), "{}").unwrap();
+    fs::create_dir_all(h3.join(".kura")).unwrap();
+    assert_eq!(data_dir_in(&h3), h3.join(".jigap"));
+
+    // 5) 양쪽 모두 지갑 파일이 있으면 ~/.kura 우선
+    let h4 = reset("both_wallets");
+    fs::create_dir_all(h4.join(".jigap")).unwrap();
+    fs::write(h4.join(".jigap/wallet.enc"), "{}").unwrap();
+    fs::create_dir_all(h4.join(".kura")).unwrap();
+    fs::write(h4.join(".kura/wallet.enc"), "{}").unwrap();
+    assert_eq!(data_dir_in(&h4), h4.join(".kura"));
+
+    // 6) 지갑 없는 기존 ~/.jigap 폴더만 있으면 ~/.jigap 유지
+    let h5 = reset("legacy_dir_only");
+    fs::create_dir_all(h5.join(".jigap")).unwrap();
+    fs::write(h5.join(".jigap/settings.json"), "{}").unwrap();
+    assert_eq!(data_dir_in(&h5), h5.join(".jigap"));
+
+    // 7) 초기 설정 중인 ~/.kura(app.lock 등)가 있고 지갑 없는 ~/.jigap이 생기면 ~/.kura 유지
+    let h6 = reset("new_setup_with_stray_legacy");
+    fs::create_dir_all(h6.join(".kura")).unwrap();
+    fs::write(h6.join(".kura/app.lock"), "").unwrap();
+    fs::create_dir_all(h6.join(".jigap")).unwrap();
+    assert_eq!(data_dir_in(&h6), h6.join(".kura"));
+
+    // 8) ~/.jigap이 일반 파일이면 무시하고 ~/.kura 선택; ~/.kura가 일반 파일이고 ~/.jigap에 지갑이 있으면 ~/.jigap
+    let h7 = reset("regular_files");
+    fs::write(h7.join(".jigap"), "not-a-dir").unwrap();
+    assert_eq!(data_dir_in(&h7), h7.join(".kura"));
+    fs::remove_file(h7.join(".jigap")).unwrap();
+    fs::write(h7.join(".kura"), "not-a-dir").unwrap();
+    fs::create_dir_all(h7.join(".jigap")).unwrap();
+    fs::write(h7.join(".jigap/wallet.enc"), "{}").unwrap();
+    assert_eq!(data_dir_in(&h7), h7.join(".jigap"));
+
+    // 9) Unix: 권한 박탈(chmod 000)은 보수적으로 지갑 존재로 취급, 정상 심볼릭 링크 보존, 깨진 링크 무시
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let h8 = reset("chmod_legacy");
+        let leg = h8.join(".jigap");
+        fs::create_dir_all(&leg).unwrap();
+        fs::write(leg.join("wallet.enc"), "{}").unwrap();
+        fs::set_permissions(&leg, fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(data_dir_in(&h8), leg);
+        fs::set_permissions(&leg, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let h9 = reset("chmod_kura");
+        let kur = h9.join(".kura");
+        let leg9 = h9.join(".jigap");
+        fs::create_dir_all(&kur).unwrap();
+        fs::create_dir_all(&leg9).unwrap();
+        fs::write(leg9.join("wallet.enc"), "{}").unwrap();
+        fs::set_permissions(&kur, fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(data_dir_in(&h9), kur);
+        fs::set_permissions(&kur, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let h10 = reset("symlink_legacy");
+        let real = h10.join("external_wallet");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("wallet.enc"), "{}").unwrap();
+        symlink(&real, h10.join(".jigap")).unwrap();
+        assert_eq!(data_dir_in(&h10), h10.join(".jigap"));
+
+        let h11 = reset("dangling_legacy");
+        symlink(h11.join("missing_target"), h11.join(".jigap")).unwrap();
+        assert_eq!(data_dir_in(&h11), h11.join(".kura"));
+    }
+
+    let _ = fs::remove_dir_all(&base);
 }
 
 // 구버전 HistoryEntry(신규 필드 누락) 호환 역직렬화를 검증한다.
@@ -376,7 +483,7 @@ fn pick_rpc_drops_custom_when_env_forces_other_chain() {
 // Missing·Text·Unreadable(디렉터리 읽기) 분류와 지갑 존재 판별을 검증한다.
 #[test]
 fn settings_file_read_classifies_io() {
-    let dir = std::env::temp_dir().join(format!("jigap-policy-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kura-policy-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     assert_eq!(
         SettingsFile::read(&dir.join("settings.json")),
@@ -606,10 +713,10 @@ fn read_attempt_separates_missing_from_broken() {
 /// 비정상 요청 id 거부, 임대 만료 및 보관 기간 경계를 검증한다.
 #[test]
 fn attempt_paths_refuse_odd_ids() {
-    let d = Path::new("/h/.jigap");
+    let d = Path::new("/h/.kura");
     assert_eq!(
         attempt_path(d, "1789").unwrap(),
-        PathBuf::from("/h/.jigap/approvals/1789.json")
+        PathBuf::from("/h/.kura/approvals/1789.json")
     );
     assert_eq!(
         result_file_path(d, "1789"),

@@ -6,7 +6,7 @@ use crate::policy::{
     RegisteredAgent, SignedNote, WalletOwner, MANDATE_KIND, MANDATE_MAX_SELLERS,
 };
 use crate::seal::STALE;
-use crate::store::{jigap_dir, write_atomic_durable};
+use crate::store::{data_dir, write_atomic_durable};
 use alloy::primitives::{hex, keccak256};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::Read, path::PathBuf};
@@ -18,7 +18,7 @@ pub(super) const MAX_NOTES: usize = 256;
 
 type Notes = BTreeMap<String, Vec<SignedNote>>;
 
-/// `~/.jigap/mandates[-체인].json`. 소유자(계정 0) → 에이전트 → 판 목록.
+/// `~/.kura/mandates[-체인].json`. 소유자(계정 0) → 에이전트 → 판 목록.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Store {
@@ -38,7 +38,7 @@ impl Store {
 }
 
 pub(super) fn path(chain_id: u64) -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(chain_file_name(chain_id, "mandates")))
+    Ok(data_dir()?.join(chain_file_name(chain_id, "mandates")))
 }
 
 pub(super) fn unreadable() -> String {

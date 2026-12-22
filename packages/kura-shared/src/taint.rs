@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// GUI 하트비트 `capabilities`에 실어 출처 추적 프로토콜 지원을 알리는 식별자.
 pub const CAPABILITY_TAINT_V1: &str = "taint-v1";
-/// 출처 추적 저장 디렉터리 이름(`~/.jigap/taint`).
+/// 출처 추적 저장 디렉터리 이름(`~/.kura/taint`).
 pub const TAINT_DIR_NAME: &str = "taint";
 /// 출처 추적 파일 스키마 버전.
 pub const TAINT_STORE_VERSION: u8 = 1;
@@ -126,7 +126,7 @@ pub struct ResponseTaint {
     pub partial: bool,
 }
 
-/// `~/.jigap/taint/<key>.json` 영속 저장소 스키마.
+/// `~/.kura/taint/<key>.json` 영속 저장소 스키마.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
 pub struct TaintStoreFile {
     pub v: u8,
@@ -154,11 +154,11 @@ pub fn taint_key_ok(key: &str) -> bool {
 }
 
 /// 데이터 디렉터리 아래 출처 추적 데이터·잠금 파일 경로를 반환한다.
-pub fn taint_store_paths(jigap_dir: &Path, key: &str) -> Option<(PathBuf, PathBuf)> {
+pub fn taint_store_paths(data_dir: &Path, key: &str) -> Option<(PathBuf, PathBuf)> {
     if !taint_key_ok(key) {
         return None;
     }
-    let dir = jigap_dir.join(TAINT_DIR_NAME);
+    let dir = data_dir.join(TAINT_DIR_NAME);
     Some((dir.join(format!("{key}.json")), dir.join(format!("{key}.lock"))))
 }
 

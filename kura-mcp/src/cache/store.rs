@@ -18,7 +18,7 @@ const SCAN_LIMIT: usize = 4 * kura_shared::CACHE_MAX_ENTRIES;
 /// 쓰다 멈춘 임시 파일을 지우기까지 기다리는 시간.
 const STALE_TMP_SECS: u64 = 600;
 
-/// 캐시 파일 한 개(`~/.jigap/cache/<hex>.json`).
+/// 캐시 파일 한 개(`~/.kura/cache/<hex>.json`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct CachedResponse {

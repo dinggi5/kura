@@ -1,10 +1,10 @@
-// GUI 앱과의 파일 기반 결제 승인 IPC(`~/.jigap`).
+// GUI 앱과의 파일 기반 결제 승인 IPC(`~/.kura`).
 // 비밀번호·서명·전송·한도 강제는 GUI만 수행하며, 이 모듈은 요청 파일 작성과 결과 대기만 담당한다.
 // 한 번에 대기 요청 1건만 허용한다(single-flight).
 
 use crate::erc8004::AgentTrust;
 use crate::ts;
-use crate::wallet::jigap_dir;
+use crate::wallet::data_dir;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -143,20 +143,20 @@ impl PaymentResult {
 }
 
 fn request_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("payment_request.json"))
+    Ok(data_dir()?.join("payment_request.json"))
 }
 
 fn heartbeat_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("app_alive.json"))
+    Ok(data_dir()?.join("app_alive.json"))
 }
 
 fn mcp_alive_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("mcp_alive.json"))
+    Ok(data_dir()?.join("mcp_alive.json"))
 }
 
 /// 결제 시점 `chain_id`에 해당하는 정산 기록 파일 경로.
 fn settlements_path(chain_id: u64) -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(crate::policy::chain_file_name(chain_id, "x402_settlements")))
+    Ok(data_dir()?.join(crate::policy::chain_file_name(chain_id, "x402_settlements")))
 }
 
 pub fn now_secs() -> u64 {

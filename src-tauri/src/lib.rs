@@ -21,7 +21,7 @@ mod limits;
 mod lock;
 mod notify;
 mod project;
-/// ~/.jigap 파일 해석 규칙 정본(공유 크레이트 `kura-shared`).
+/// 로컬 데이터 폴더 파일 해석 규칙 정본(공유 크레이트 `kura-shared`).
 pub(crate) use kura_shared as policy;
 pub(crate) mod seal;
 mod secure_store;
@@ -244,6 +244,7 @@ pub fn run() {
             settings::set_auto_check_update,
             settings::set_lang,
             settings::get_lang,
+            store::get_data_dir_label,
             settings::set_fiat,
             fiat::fiat_rate,
             update::check_update,

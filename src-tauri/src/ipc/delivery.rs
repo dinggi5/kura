@@ -1,7 +1,7 @@
 use super::{acquire_slot, PaymentRequest, PaymentResult};
 use crate::i18n::ts;
 use crate::policy::{self, AttemptRecord, PaymentSlot};
-use crate::store::{jigap_dir, now_secs, write_atomic_durable, write_json, DurableError};
+use crate::store::{data_dir, now_secs, write_atomic_durable, write_json, DurableError};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -17,14 +17,14 @@ fn durable(path: Option<PathBuf>, record: &impl serde::Serialize) -> Result<(), 
 }
 
 pub(super) fn write_attempt(rec: &AttemptRecord) -> Result<(), String> {
-    durable(policy::attempt_path(&jigap_dir()?, &rec.id), rec)
+    durable(policy::attempt_path(&data_dir()?, &rec.id), rec)
 }
 
 pub(super) fn restore_attempt(id: &str, previous: Option<&AttemptRecord>) -> Result<(), String> {
     if let Some(record) = previous {
         return write_attempt(record);
     }
-    let dir = jigap_dir()?;
+    let dir = data_dir()?;
     let path = policy::attempt_path(&dir, id).ok_or(ts!(
         "결제 요청 번호가 올바르지 않습니다.",
         "That payment request id isn't valid."
@@ -38,7 +38,7 @@ pub(super) fn record_terminal_attempt(
     req: &PaymentRequest,
     res: &PaymentResult,
 ) -> Result<(), String> {
-    record_terminal_attempt_in(&jigap_dir()?, req, res)
+    record_terminal_attempt_in(&data_dir()?, req, res)
 }
 
 pub(super) fn record_terminal_attempt_in(
@@ -82,7 +82,7 @@ pub(super) fn persist_executed(req: &PaymentRequest, res: &PaymentResult) {
         eprintln!("[ipc] 결제 시도 기록 저장 실패: {e}");
         // 두 경로가 모두 실패해도 sending을 유지해 중복 승인을 막는다.
         let fallback =
-            jigap_dir().and_then(|dir| durable(policy::result_file_path(&dir, &req.id), res));
+            data_dir().and_then(|dir| durable(policy::result_file_path(&dir, &req.id), res));
         if let Err(e) = fallback {
             eprintln!("[ipc] 결제 결과 별도 저장 실패: {e}");
         }
@@ -106,7 +106,7 @@ pub(super) fn release_slot(
     }
     // 구버전은 공용 파일만 읽으므로 다음 요청을 받기 전에 결과를 쓴다.
     let legacy = if req.result_protocol == 0 {
-        write_json(jigap_dir()?.join("payment_result.json"), res)
+        write_json(data_dir()?.join("payment_result.json"), res)
     } else {
         Ok(())
     };
@@ -121,7 +121,7 @@ pub(super) fn release_slot(
 }
 
 pub(super) fn prune_attempts() {
-    let Ok(dir) = jigap_dir() else { return };
+    let Ok(dir) = data_dir() else { return };
     for sub in [policy::APPROVALS_DIR, "results"] {
         let Ok(entries) = fs::read_dir(dir.join(sub)) else {
             continue;

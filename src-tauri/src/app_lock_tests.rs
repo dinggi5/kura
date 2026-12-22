@@ -84,8 +84,8 @@ fn lock_helper() {
     };
     let dir = PathBuf::from(env::var_os(ROOT).unwrap());
     assert_eq!(dir.parent(), Some(env::temp_dir().as_path()));
-    let wallet = dir.join(".jigap");
-    assert_eq!(jigap_dir().unwrap(), wallet);
+    let wallet = dir.join(".kura");
+    assert_eq!(data_dir().unwrap(), wallet);
     let notify = |status: &str| signal(&dir, &format!("{role}.{status}"));
     if role == "old" || role == "restart" {
         assert!(!app_lock_held());
@@ -148,7 +148,7 @@ fn l01_l02_waiter_acquires_in_one_call_after_clean_exit() {
 fn l03_abrupt_exit_releases_the_same_lock_file() {
     let dir = test_dir::use_temp("killed");
     let mut old = Worker::start(&dir.0, "old");
-    let path = dir.0.join(".jigap/app.lock");
+    let path = dir.0.join(".kura/app.lock");
     fs::write(&path, b"keep").unwrap();
     let mut new = Worker::start(&dir.0, "new");
     old.0.kill().unwrap();
@@ -232,7 +232,7 @@ fn l09_stale_file_is_held_on_first_attempt() {
 fn final_attempt_runs_even_when_callback_crosses_deadline() {
     let dir = test_dir::use_temp("final-try");
     let mut old = Worker::start(&dir.0, "old");
-    let path = dir.0.join(".jigap/app.lock");
+    let path = dir.0.join(".kura/app.lock");
     let (busy, _) = lock_file_at(&path, policy(0), |_| {});
     assert_eq!(busy.outcome, AppLockOutcome::Busy);
     assert_eq!(busy.attempts, 1);

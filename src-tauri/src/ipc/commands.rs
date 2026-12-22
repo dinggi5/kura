@@ -14,7 +14,7 @@ use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
 use crate::history::corpus::GuardScope;
 use crate::i18n::{tf, ts};
 use crate::seal::gate::{checked_settings, VerifiedPolicy};
-use crate::store::{jigap_dir, now_secs};
+use crate::store::{data_dir, now_secs};
 use crate::wallet::protection::VerifiedSigners;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -266,7 +266,7 @@ pub(crate) struct AgentStatus {
 }
 
 fn mcp_alive_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("mcp_alive.json"))
+    Ok(data_dir()?.join("mcp_alive.json"))
 }
 
 /// MCP 하트비트(5초 주기)가 15초 이내인지 확인해 AI 연결 상태를 반환한다.
