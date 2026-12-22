@@ -1,0 +1,20 @@
+{
+  "agentAddress": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+  "amountUnits": "250000",
+  "chainId": 8453,
+  "mandate": {
+    "message": "{\"v\":1,\"kind\":\"kura.mandate\",\"id\":\"m-1700000000-01020304\",\"chain_id\":8453,\"owner\":\"0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266\",\"agent\":\"claude-code\",\"agent_address\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"budget\":\"10000000\",\"daily\":\"5000000\",\"sellers\":[\"https://api.example.com\"],\"expires_at\":1700086400,\"issued_at\":1700000000,\"prev\":\"\",\"revoked\":false}",
+    "sig": "0x0c28e9c503094fb1ffb70d878749ea2afb3b33fa97a72323065464337e877b42308083af5c2549e7bc9499739310cfd8e80acb7a986d97efef48a76cdb6e23761b",
+    "signer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+  },
+  "nonce": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "owner": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+  "payTo": "0x1111111111111111111111111111111111111111",
+  "receipt": {
+    "message": "{\"v\":1,\"kind\":\"kura.receipt\",\"chain_id\":8453,\"nonce\":\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"settle_tx\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"pay_to\":\"0x1111111111111111111111111111111111111111\",\"amount\":\"0.25\",\"method\":\"GET\",\"url\":\"https://api.example.com/v1/search\",\"received_at\":1700000120,\"sha256\":\"b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9\",\"bytes\":11,\"content_type\":\"text/plain\",\"project\":\"research\",\"agent\":\"claude-code\"}",
+    "sig": "0x51858bd6eeb8498a15cb34af98cc40957e75f1336e92f96f64eb4e7c6044f331120a7d811d21c9dec6415294d0a25f34480921486309fc4b8585cc8e35b147721c",
+    "signer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
+  },
+  "tx": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "verifyLink": "https://dinggi5.github.io/kura/verify/#v=1&net=mainnet&tx=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&m=eyJtZXNzYWdlIjoie1widlwiOjEsXCJraW5kXCI6XCJrdXJhLm1hbmRhdGVcIixcImlkXCI6XCJtLTE3MDAwMDAwMDAtMDEwMjAzMDRcIixcImNoYWluX2lkXCI6ODQ1MyxcIm93bmVyXCI6XCIweGYzOWZkNmU1MWFhZDg4ZjZmNGNlNmFiODgyNzI3OWNmZmZiOTIyNjZcIixcImFnZW50XCI6XCJjbGF1ZGUtY29kZVwiLFwiYWdlbnRfYWRkcmVzc1wiOlwiMHg3MDk5Nzk3MGM1MTgxMmRjM2EwMTBjN2QwMWI1MGUwZDE3ZGM3OWM4XCIsXCJidWRnZXRcIjpcIjEwMDAwMDAwXCIsXCJkYWlseVwiOlwiNTAwMDAwMFwiLFwic2VsbGVyc1wiOltcImh0dHBzOi8vYXBpLmV4YW1wbGUuY29tXCJdLFwiZXhwaXJlc19hdFwiOjE3MDAwODY0MDAsXCJpc3N1ZWRfYXRcIjoxNzAwMDAwMDAwLFwicHJldlwiOlwiXCIsXCJyZXZva2VkXCI6ZmFsc2V9Iiwic2lnbmVyIjoiMHhmMzlmZDZlNTFhYWQ4OGY2ZjRjZTZhYjg4MjcyNzljZmZmYjkyMjY2Iiwic2lnIjoiMHgwYzI4ZTljNTAzMDk0ZmIxZmZiNzBkODc4NzQ5ZWEyYWZiM2IzM2ZhOTdhNzIzMjMwNjU0NjQzMzdlODc3YjQyMzA4MDgzYWY1YzI1NDllN2JjOTQ5OTczOTMxMGNmZDhlODBhY2I3YTk4NmQ5N2VmZWY0OGE3NmNkYjZlMjM3NjFiIn0&r=eyJtZXNzYWdlIjoie1widlwiOjEsXCJraW5kXCI6XCJrdXJhLnJlY2VpcHRcIixcImNoYWluX2lkXCI6ODQ1MyxcIm5vbmNlXCI6XCIweGJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJcIixcInNldHRsZV90eFwiOlwiMHhhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhXCIsXCJwYXlfdG9cIjpcIjB4MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMVwiLFwiYW1vdW50XCI6XCIwLjI1XCIsXCJtZXRob2RcIjpcIkdFVFwiLFwidXJsXCI6XCJodHRwczovL2FwaS5leGFtcGxlLmNvbS92MS9zZWFyY2hcIixcInJlY2VpdmVkX2F0XCI6MTcwMDAwMDEyMCxcInNoYTI1NlwiOlwiYjk0ZDI3Yjk5MzRkM2UwOGE1MmU1MmQ3ZGE3ZGFiZmFjNDg0ZWZlMzdhNTM4MGVlOTA4OGY3YWNlMmVmY2RlOVwiLFwiYnl0ZXNcIjoxMSxcImNvbnRlbnRfdHlwZVwiOlwidGV4dC9wbGFpblwiLFwicHJvamVjdFwiOlwicmVzZWFyY2hcIixcImFnZW50XCI6XCJjbGF1ZGUtY29kZVwifSIsInNpZ25lciI6IjB4NzA5OTc5NzBjNTE4MTJkYzNhMDEwYzdkMDFiNTBlMGQxN2RjNzljOCIsInNpZyI6IjB4NTE4NThiZDZlZWI4NDk4YTE1Y2IzNGFmOThjYzQwOTU3ZTc1ZjEzMzZlOTJmOTZmNjRlYjRlN2M2MDQ0ZjMzMTEyMGE3ZDgxMWQyMWM5ZGVjNjQxNTI5NGQwYTI1ZjM0NDgwOTIxNDg2MzA5ZmM0Yjg1ODVjYzhlMzViMTQ3NzIxYyJ9"
+}

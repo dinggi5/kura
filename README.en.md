@@ -135,7 +135,7 @@ If you add `KURA_AGENT` by hand, create that agent's key on the AI connection sc
 
 - **AI budget**: Give each agent a total, a daily limit, allowed sellers and a period. Payments outside it are refused without opening the approval window. The budget is signed with account 0's key and tied to the settings seal, so deleting the file or rolling it back to an older version doesn't work. While any AI budget is set, payments that arrive without a key never go through autopay; they open the approval window.
 - **Project budget**: When an agent tags payments with the same `project` name and you approve one with «Whole project», later payments in that project — to sellers you've already approved, within what's left — go through on their own while the wallet is unlocked.
-- **Procurement receipts**: Each settled payment gets a receipt with the SHA-256 of the response body, signed by the agent's key and kept in the history.
+- **Procurement receipts & serverless verification**: Each settled payment gets a receipt with the SHA-256 of the response body, signed by the agent's key and kept in the history. Copy a **Verify link** from History or paste a Base transaction hash into the [Payment Verifier](https://dinggi5.github.io/kura/verify/) to verify Base settlement, AI budget signatures, procurement receipts, and response SHA-256 directly in the browser with no server. History can also be exported as generic CSV or a printable HTML statement.
 
 <br />
 

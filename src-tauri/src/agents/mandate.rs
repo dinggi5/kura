@@ -261,6 +261,26 @@ pub(crate) fn mandate_for(
     }
 }
 
+/// 사슬 검증을 통과한 저장소에서 특정 판 ID(`id`)의 서명 원문(`SignedNote`)을 꺼낸다.
+/// 파일이 없거나 손상·사슬 불일치면 `None`을 반환한다.
+pub(crate) fn note_by_id(
+    owner: &WalletOwner,
+    agent: &str,
+    chain_id: u64,
+    id: &str,
+) -> Option<SignedNote> {
+    if id.is_empty() {
+        return None;
+    }
+    let Loaded::Parsed(store) = read_store(chain_id).ok()? else {
+        return None;
+    };
+    let notes = store.notes(owner, agent);
+    let bodies = chain_of(notes, owner, agent, chain_id).ok()?;
+    let idx = bodies.iter().position(|b| b.id == id)?;
+    notes.get(idx).cloned()
+}
+
 /// 쓸 수 있는 위임장 줄기마다 그 줄기에 속한 판 id 들. 내역의 위임장 표지로 줄기 사용액을 다시 셀 때 쓴다.
 /// 에이전트 하나의 위임장 오류가 다른 정상 에이전트의 사용액 재집계를 막지 않도록 에이전트 단위로 격리한다.
 pub(crate) fn stem_members(

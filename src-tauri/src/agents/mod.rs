@@ -12,7 +12,7 @@ mod tests;
 pub(crate) mod view;
 
 pub(crate) use keys::ensure_key;
-pub(crate) use mandate::{mandate_for, stem_members};
+pub(crate) use mandate::{mandate_for, note_by_id as mandate_note_by_id, stem_members};
 
 use crate::i18n::tf;
 use crate::ipc::PaymentRequest;
