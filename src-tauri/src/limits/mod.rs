@@ -66,8 +66,8 @@ pub(crate) async fn reserve_spend(
         decimals,
         chain.testnet,
     )?;
-    let before = loaded
-        .existed
+    // 기준점 불일치로 복구된 직후에는 기준점이 지워지지 않도록 복구 스냅샷을 롤백 본으로 유지한다.
+    let before = (loaded.existed || loaded.recovered_counted.is_some())
         .then(|| serde_json::to_string_pretty(&file))
         .transpose()
         .map_err(|e| e.to_string())?;

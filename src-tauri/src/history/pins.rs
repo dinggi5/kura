@@ -56,37 +56,44 @@ fn untrusted(check: Check) -> bool {
     matches!(check, Check::Broken | Check::Unanchored)
 }
 
-/// 기준점과 맞는 목록만 돌려준다. 어긋나거나 읽지 못하면 `Err` 로 확인 불가를 알린다.
-fn load(path: &std::path::Path) -> Result<(PinsFile, Check), ()> {
+/// 기준점과 맞는 목록만 돌려준다. 읽기 권한이 없거나 기준점과 어긋나면 `untrusted` 로 구분한다.
+fn load(path: &std::path::Path) -> Result<(PinsFile, Check, bool), ()> {
     let bytes = match std::fs::read(path) {
-        Ok(b) => Some(b),
+        Ok(b) => Some(Ok(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err(()),
+        Err(_) => Some(Err(())),
     };
-    let check = integrity::check(path, bytes.as_deref()).map_err(|_| ())?;
-    let file = match (&check, bytes) {
-        (c, _) if untrusted(*c) => return Ok((PinsFile::default(), check)),
-        (_, None) => PinsFile {
+    let check = match &bytes {
+        Some(Ok(b)) => integrity::check(path, Some(b)).map_err(|_| ())?,
+        None | Some(Err(())) => integrity::check(path, None).map_err(|_| ())?,
+    };
+    let unreadable = matches!(bytes, Some(Err(())));
+    if untrusted(check) || unreadable {
+        return Ok((PinsFile::default(), check, true));
+    }
+    let file = match bytes {
+        None => PinsFile {
             v: 1,
             ..Default::default()
         },
-        (_, Some(b)) => serde_json::from_slice(&b).map_err(|_| ())?,
+        Some(Ok(b)) => serde_json::from_slice(&b).map_err(|_| ())?,
+        Some(Err(())) => unreachable!(),
     };
     if !valid(&file) {
         return Err(());
     }
-    Ok((file, check))
+    Ok((file, check, false))
 }
 
-/// `owner` 가 `origin` 에 결제한 수취 주소. 목록이 기준점과 어긋나거나 비기준점 파일이면 `Err`.
+/// `owner` 가 `origin` 에 결제한 수취 주소. 목록이 기준점과 어긋나거나 읽지 못하면 `Err`.
 pub(crate) fn known(
     chain_id: u64,
     owner: &WalletOwner,
     origin: &str,
 ) -> Result<PinsLookup, ()> {
     let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (file, check) = load(&path(chain_id)?)?;
-    if untrusted(check) {
+    let (file, _, reset) = load(&path(chain_id)?)?;
+    if reset {
         return Err(());
     }
     let known = file
@@ -114,8 +121,7 @@ pub(crate) fn remember(
     }
     let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = path(chain_id)?;
-    let (mut file, check) = load(&path)?;
-    let reset = untrusted(check);
+    let (mut file, _, reset) = load(&path)?;
     if reset {
         eprintln!("[pins] 고정 목록이 기준점과 달라 내역에서 복원해 새로 시작합니다");
         let restored = super::reserved::signed_pins(chain_id, owner);
@@ -140,15 +146,15 @@ pub(crate) fn remember(
     }
     slot.entry(to).or_insert_with(|| id.into());
     let json = serde_json::to_string_pretty(&file).map_err(|_| ())?;
-    integrity::commit(
-        &path,
-        json.as_bytes(),
-        || {
-            crate::store::write_atomic(&path, json.as_bytes())
-                .map_err(|_| WriteErr::NotWritten(()))
-        },
-        |_| (),
-    )
+    let write = || {
+        crate::store::write_atomic(&path, json.as_bytes()).map_err(|_| WriteErr::NotWritten(()))
+    };
+    if reset {
+        // 비신뢰·위조 파일의 해시는 넓힌 기준점에 끼우지 않는다.
+        integrity::commit_replace(&path, json.as_bytes(), write, |_| ())
+    } else {
+        integrity::commit(&path, json.as_bytes(), write, |_| ())
+    }
 }
 
 #[cfg(test)]

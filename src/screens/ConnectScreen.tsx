@@ -55,6 +55,7 @@ export function ConnectScreen({ onClose }: { onClose: () => void }) {
 
   // 처음엔 이미 등록됐거나 이 맥에 있는 첫 AI를 고른다.
   const [pick, setPick] = useState<AgentId | null>(null);
+  const [repairNotice, setRepairNotice] = useState<string | null>(null);
   const chosen: AgentId =
     pick ?? AGENT_IDS.find((id) => registration(status, id).on) ?? AGENT_IDS.find((id) => registration(status, id).tool) ?? AGENT_IDS[0];
 
@@ -81,7 +82,17 @@ export function ConnectScreen({ onClose }: { onClose: () => void }) {
     <SubPageShell icon={<Plug size={isWindow ? 18 : 13} />} title={t("AI 연결", "Connect an AI")} onClose={isWindow ? undefined : onClose} wide={wide}>
       <motion.div {...enter} className={cn("w-full flex flex-col", isWindow ? "gap-10" : "gap-5")}>
         {staleInstall && status && <StaleInstallNote installed={staleInstall} running={status.app_version} />}
-        {health.data && health.data !== "ok" && <LedgerRepair health={health.data} onChanged={refreshAll} />}
+        {health.data && health.data !== "ok" && (
+          <LedgerRepair health={health.data} onChanged={refreshAll} onNotice={setRepairNotice} />
+        )}
+        {repairNotice && (
+          <section role="status" className="flex items-start justify-between gap-3 px-5 py-4 rounded-[var(--radius-card)] bg-surface">
+            <p className="text-sm leading-relaxed text-ink-700">{repairNotice}</p>
+            <button type="button" onClick={() => setRepairNotice(null)} className="shrink-0 text-sm text-ink-500 hover:text-ink-900">
+              {t("닫기", "Dismiss")}
+            </button>
+          </section>
+        )}
         {agents.error && (
           <p role="alert" className="text-sm text-danger break-words">
             {t("AI 키 상태를 읽지 못했습니다. ", "Couldn't read AI key status. ")}

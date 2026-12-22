@@ -39,7 +39,7 @@ enum Cached {
     Failed(Instant),
 }
 
-static GEN: AtomicU64 = AtomicU64::new(1);
+static GEN: AtomicU64 = AtomicU64::new(0);
 static CACHE: LazyLock<Mutex<HashMap<PathBuf, (u64, Cached)>>> = LazyLock::new(Default::default);
 
 pub(crate) fn unavailable() -> String {
@@ -80,16 +80,21 @@ fn encode(digests: &[[u8; 32]]) -> Vec<u8> {
 }
 
 fn put_cache(path: &Path, value: Cached) {
-    let g = GEN.fetch_add(1, Ordering::SeqCst);
-    CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(path.to_path_buf(), (g, value));
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    cache.insert(path.to_path_buf(), (g, value));
+}
+
+/// 사용자가 직접 «다시 확인»을 누를 때 실패 백오프 캐시만 지워 즉시 키체인을 다시 조회한다.
+pub(crate) fn invalidate_failed(path: &Path) {
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(cache.get(path), Some((_, Cached::Failed(_)))) {
+        cache.remove(path);
+    }
 }
 
 fn head(path: &Path) -> Result<Option<Vec<[u8; 32]>>, String> {
-    let started = GEN.load(Ordering::SeqCst);
-    {
+    let started = {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, hit)) = cache.get(path) {
             match hit {
@@ -99,7 +104,8 @@ fn head(path: &Path) -> Result<Option<Vec<[u8; 32]>>, String> {
                 Cached::Failed(_) => {}
             }
         }
-    }
+        GEN.load(Ordering::SeqCst)
+    };
     // 키체인 호출은 사용자 확인을 기다릴 수 있으므로 캐시 잠금 밖에서 한다.
     let loaded = match crate::secure_store::get(&account(path)) {
         Ok(None) => Cached::Absent,
@@ -111,7 +117,7 @@ fn head(path: &Path) -> Result<Option<Vec<[u8; 32]>>, String> {
     let chosen = match cache.get(path) {
         Some((g, hit)) if *g > started && !matches!(hit, Cached::Failed(_)) => hit.clone(),
         _ => {
-            let g = GEN.fetch_add(1, Ordering::SeqCst);
+            let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
             cache.insert(path.to_path_buf(), (g, loaded.clone()));
             loaded
         }
@@ -141,14 +147,36 @@ pub(crate) fn commit<E>(
     write: impl FnOnce() -> Result<(), WriteErr<E>>,
     store_err: impl Fn(String) -> E,
 ) -> Result<(), E> {
+    commit_inner(path, bytes, true, write, store_err)
+}
+
+/// 기존 디스크 파일이 신뢰할 수 없는 상태(손상·비기준점 위조)일 때 기존 파일 해시를 기준점에 끼우지 않고 새 내용으로만 교체한다.
+pub(crate) fn commit_replace<E>(
+    path: &Path,
+    bytes: &[u8],
+    write: impl FnOnce() -> Result<(), WriteErr<E>>,
+    store_err: impl Fn(String) -> E,
+) -> Result<(), E> {
+    commit_inner(path, bytes, false, write, store_err)
+}
+
+fn commit_inner<E>(
+    path: &Path,
+    bytes: &[u8],
+    keep_old: bool,
+    write: impl FnOnce() -> Result<(), WriteErr<E>>,
+    store_err: impl Fn(String) -> E,
+) -> Result<(), E> {
     let next = digest(bytes);
     let mut pending = vec![next];
     let current = head(path).map_err(&store_err)?;
-    // 지금 받아들이는 내용만 넓힌 기준점에 남긴다. 바깥에서 바뀐 사본이 함께 인정되지 않게 한다.
-    if let Ok(old) = std::fs::read(path) {
-        let old = digest(&old);
-        if old != next && current.as_ref().is_none_or(|list| list.contains(&old)) {
-            pending.push(old);
+    // 정상 파일 갱신일 때만 기존 허용 사본을 넓힌 기준점에 함께 남긴다.
+    if keep_old {
+        if let Ok(old) = std::fs::read(path) {
+            let old = digest(&old);
+            if old != next && current.as_ref().is_none_or(|list| list.contains(&old)) {
+                pending.push(old);
+            }
         }
     }
     let key = account(path);
@@ -159,13 +187,15 @@ pub(crate) fn commit<E>(
     put_cache(path, Cached::Present(pending));
     match write() {
         Ok(()) => {
-            if crate::secure_store::set(&key, &encode(&[next])).is_ok() {
-                put_cache(path, Cached::Present(vec![next]));
-            } else {
-                eprintln!(
-                    "[integrity] 기준점 좁히기 실패(넓힌 기준점 유지): {}",
-                    path.display()
-                );
+            if keep_old {
+                if crate::secure_store::set(&key, &encode(&[next])).is_ok() {
+                    put_cache(path, Cached::Present(vec![next]));
+                } else {
+                    eprintln!(
+                        "[integrity] 기준점 좁히기 실패(넓힌 기준점 유지): {}",
+                        path.display()
+                    );
+                }
             }
             Ok(())
         }
@@ -173,7 +203,13 @@ pub(crate) fn commit<E>(
             restore_previous(path, &key, current);
             Err(e)
         }
-        Err(WriteErr::Uncertain(e)) => Err(e),
+        Err(WriteErr::Uncertain(e)) => {
+            // 교체 전용 경로에서 불확실 실패 시에도 이전 기준점이 있었으면 복원해 손상 차단이 풀리지 않게 한다.
+            if !keep_old {
+                restore_previous(path, &key, current);
+            }
+            Err(e)
+        }
     }
 }
 
@@ -272,6 +308,24 @@ mod tests {
         );
         assert!(r.is_err());
         assert_eq!(check(&path, None).unwrap(), Check::Fresh);
+    }
+
+    #[test]
+    fn commit_replace_never_includes_preplanted_unanchored_file() {
+        let (_g, path) = temp();
+        std::fs::write(&path, b"forged").unwrap();
+        commit_replace(
+            &path,
+            b"clean",
+            || {
+                crate::store::write_atomic(&path.to_path_buf(), b"clean")
+                    .map_err(WriteErr::NotWritten)
+            },
+            |e| e,
+        )
+        .unwrap();
+        assert_eq!(check(&path, Some(b"forged")).unwrap(), Check::Broken);
+        assert_eq!(check(&path, Some(b"clean")).unwrap(), Check::Verified);
     }
 
     #[test]
