@@ -8,7 +8,9 @@ use super::{
     read_raw_checked, serialize, update, validate, AgentSpendFile, Clock, RawError,
 };
 use crate::i18n::ts;
+use crate::integrity::WriteErr;
 use crate::seal::NEEDS_UNLOCK;
+use crate::store::{write_atomic_durable, DurableError};
 use alloy::primitives::U256;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -104,6 +106,54 @@ pub(crate) fn quarantine_locked(path: &Path, clock: Clock) -> Result<bool, Strin
     Ok(true)
 }
 
+/// 손상 장부를 옆에 보관하면서 내역에서 다시 센 사용액을 기준점 삭제 없이 원자적으로 교체한다.
+/// 쓰기에 실패하면 기존 손상 파일과 기준점을 그대로 복원해 0으로 열리지 않게 한다.
+pub(crate) fn replace_rebuilt_locked(
+    path: &PathBuf,
+    owner: &crate::policy::WalletOwner,
+    usage: BTreeMap<String, Usage>,
+    clock: Clock,
+) -> Result<bool, String> {
+    if health_at(path, clock.today) != Health::Damaged {
+        return Ok(false);
+    }
+    let mut file = AgentSpendFile::default();
+    file.by_owner.insert(
+        owner.to_string(),
+        OwnerAgentSpend {
+            mandates: usage,
+            projects: BTreeMap::new(),
+        },
+    );
+    validate(&file, clock.today)?;
+    let after = serialize(&file)?;
+    let had_entry = std::fs::symlink_metadata(path).is_ok();
+    let to = path.with_extension(format!("json.broken.{}", clock.now));
+    if had_entry {
+        std::fs::rename(path, &to).map_err(|_| damaged())?;
+    }
+    let res = crate::integrity::commit_replace(
+        path,
+        after.as_bytes(),
+        || match write_atomic_durable(path, after.as_bytes()) {
+            Ok(()) => Ok(()),
+            Err(DurableError::NotWritten(e)) => Err(WriteErr::NotWritten(e)),
+            Err(DurableError::NotDurable(e)) => {
+                let _ = std::fs::remove_file(path);
+                Err(WriteErr::Uncertain(e))
+            }
+        },
+        |e| e,
+    );
+    if let Err(e) = res {
+        if had_entry {
+            let _ = std::fs::rename(&to, path);
+        }
+        return Err(e);
+    }
+    Ok(true)
+}
+
 fn refill_failed() -> String {
     ts!(
         "장부는 새로 시작했지만 거래 내역을 읽지 못해 AI 예산 사용액을 0부터 다시 셉니다.",
@@ -169,15 +219,19 @@ fn amount_changed() -> String {
 }
 
 #[tauri::command]
-pub(crate) fn agent_spend_health() -> Result<Health, String> {
+pub(crate) fn agent_spend_health(force: Option<bool>) -> Result<Health, String> {
     let _g = ledger_guard();
     let path = ledger_path(crate::chain::active_chain().chain_id)?;
+    if force.unwrap_or(false) {
+        crate::integrity::invalidate_failed(&path);
+    }
     Ok(health_at(&path, Clock::now().today))
 }
 
 /// 시계 역전은 비밀번호 없이 날짜만 당긴다. 손상은 장부를 보관하고 내역으로 사용액을 다시 세며 비밀번호가 필요하다.
+/// 장부는 열렸으나 내역 재집계만 실패한 경우 화면에 유지할 안내 문구(`Some(notice)`)를 돌려준다.
 #[tauri::command]
-pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<(), String> {
+pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<Option<String>, String> {
     let chain_id = crate::chain::active_chain().chain_id;
     let path = ledger_path(chain_id)?;
     let clock = Clock::now();
@@ -186,40 +240,47 @@ pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<(), S
         health_at(&path, clock.today)
     };
     match state {
-        Health::Ok => Ok(()),
+        Health::Ok => Ok(None),
         Health::Keychain => Err(crate::integrity::unavailable()),
         Health::Clock => {
             let _g = ledger_guard();
-            pull_locked(&path, clock)
+            pull_locked(&path, clock)?;
+            Ok(None)
         }
         Health::Damaged => {
             require_password(password).await?;
             let _g = ledger_guard();
             match health_at(&path, clock.today) {
-                Health::Ok | Health::Clock => return Ok(()),
+                Health::Ok | Health::Clock => return Ok(None),
                 Health::Keychain => return Err(crate::integrity::unavailable()),
                 Health::Damaged => {}
             }
             let owner = crate::wallet::identity::current_root_owner()?;
             let members = crate::agents::stem_members(chain_id, &owner)?;
-            let rebuilt = super::rebuild::from_history_with_members(chain_id, &owner, &members, clock);
-            if quarantine_locked(&path, clock)? {
-                crate::session::clear();
-                match rebuilt {
-                    Ok(usage) if !usage.is_empty() => {
-                        super::update_locked(&path, &owner, clock, |o, _| {
-                            o.mandates.extend(usage);
-                            Ok(())
-                        })?;
+            let rebuilt =
+                super::rebuild::from_history_with_members(chain_id, &owner, &members, clock);
+            match rebuilt {
+                Ok(usage) if !usage.is_empty() => {
+                    if replace_rebuilt_locked(&path, &owner, usage, clock)? {
+                        crate::session::clear();
                     }
-                    Ok(_) => {}
-                    Err(e) => {
-                        eprintln!("[agent_spend] 내역으로 사용액을 다시 세지 못했습니다: {e}");
-                        return Err(refill_failed());
+                    Ok(None)
+                }
+                Ok(_) => {
+                    if quarantine_locked(&path, clock)? {
+                        crate::session::clear();
                     }
+                    Ok(None)
+                }
+                Err(e) => {
+                    eprintln!("[agent_spend] 내역으로 사용액을 다시 세지 못했습니다: {e}");
+                    if quarantine_locked(&path, clock)? {
+                        crate::session::clear();
+                        return Ok(Some(refill_failed()));
+                    }
+                    Ok(None)
                 }
             }
-            Ok(())
         }
     }
 }
