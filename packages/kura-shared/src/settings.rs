@@ -31,7 +31,9 @@ enum DirState {
     HasWallet,
 }
 
-fn entry_present(path: &Path) -> bool {
+/// 심볼릭 링크를 따라가지 않고 경로 항목 존재 여부를 판별한다.
+/// 권한 오류 등 `NotFound`/`NotADirectory` 외의 오류는 보수적으로 존재로 취급한다.
+pub fn path_present(path: &Path) -> bool {
     !matches!(
         std::fs::symlink_metadata(path),
         Err(e)
@@ -45,7 +47,7 @@ fn entry_present(path: &Path) -> bool {
 fn dir_state(dir: &Path) -> DirState {
     match std::fs::metadata(dir) {
         Ok(m) if m.is_dir() => {
-            if entry_present(&dir.join("wallet.enc")) || entry_present(&dir.join("wallet.json")) {
+            if path_present(&dir.join("wallet.enc")) || path_present(&dir.join("wallet.json")) {
                 DirState::HasWallet
             } else {
                 DirState::EmptyOrOther
@@ -93,9 +95,9 @@ pub fn data_dir_label(dir: &Path) -> &'static str {
 // --- 지갑 유무 ---
 
 /// 암호화본(wallet.enc) 또는 평문(wallet.json) 지갑 파일 존재 여부.
-/// settings.json이 없을 때 신규 설치와 기존 사용자를 가르는 기준이다.
+/// settings.json이 없을 때 신규 설치와 기존 사용자를 가르는 기준이며, 권한 오류·깨진 심볼릭 링크도 보수적으로 존재로 본다.
 pub fn wallet_exists_in(dir: &Path) -> bool {
-    dir.join("wallet.enc").exists() || dir.join("wallet.json").exists()
+    path_present(&dir.join("wallet.enc")) || path_present(&dir.join("wallet.json"))
 }
 
 // --- settings.json: 체인 ---

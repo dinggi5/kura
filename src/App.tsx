@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { WalletStatus } from "@/lib/types";
+import { initDataDirLabel } from "@/lib/dataDir";
 import { initLang, t } from "@/lib/i18n";
 import { shell } from "@/components/ui";
 import { SetupScreen } from "@/screens/SetupScreen";
@@ -60,6 +61,7 @@ function AppView() {
 
   useEffect(() => {
     void initLang();
+    void initDataDirLabel();
   }, []);
 
   // decorations: false 창에서는 macOS 기본 ⌘W 메뉴 항목이 비활성화되므로 웹뷰에서 직접 창 숨김을 호출한다.

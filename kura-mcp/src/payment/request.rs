@@ -3,7 +3,7 @@
 
 use crate::policy::{self, PaymentSlot};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -46,12 +46,37 @@ pub fn new_id() -> String {
 #[derive(Debug)]
 pub struct ClaimedRequest {
     pub id: String,
+    /// 요청 작성 시점에 고정한 데이터 폴더(대기·정산·영수증·캐시가 같은 폴더를 보도록 유지).
+    pub dir: PathBuf,
     pub agent: Option<AgentTrust>,
     pub root_owner: Option<String>,
     pub from: String,
     /// 요청에 서명한 에이전트 키 주소(키 없는 연결이면 None). 영수증은 같은 키일 때만 서명한다.
     pub agent_address: Option<String>,
-    explorer: &'static str,
+    pub(crate) explorer: &'static str,
+}
+
+/// 프로젝트 이름을 각인하는 송금 요청을 작성하고 고정된 폴더 포함한 전체 정보를 반환한다.
+pub(crate) fn write_transfer_request_with(
+    token: &str,
+    to: &str,
+    amount: &str,
+    memo: &str,
+    agent: Option<AgentTrust>,
+    project: &str,
+) -> Result<ClaimedRequest, String> {
+    write_request_kind(
+        token,
+        to,
+        amount,
+        memo,
+        crate::policy::KIND_TRANSFER,
+        "",
+        agent,
+        None,
+        &[],
+        project,
+    )
 }
 
 /// 온체인 송금 요청(`kind = "transfer"`)을 작성하고 `(id, 반영된 agent, 익스플로러 접두사)`를 반환한다.
@@ -74,19 +99,8 @@ pub fn write_request_agent_with(
     agent: Option<AgentTrust>,
     project: &str,
 ) -> Result<(String, Option<AgentTrust>, &'static str), String> {
-    write_request_kind(
-        token,
-        to,
-        amount,
-        memo,
-        crate::policy::KIND_TRANSFER,
-        "",
-        agent,
-        None,
-        &[],
-        project,
-    )
-    .map(|r| (r.id, r.agent, r.explorer))
+    write_transfer_request_with(token, to, amount, memo, agent, project)
+        .map(|r| (r.id, r.agent, r.explorer))
 }
 
 /// x402 서명 요청(`kind = "x402"`, USDC)을 작성하고 `(id, 반영된 agent)`를 반환한다.
@@ -168,8 +182,9 @@ pub(super) fn write_request_kind(
     project: &str,
 ) -> Result<ClaimedRequest, String> {
     check_project(project)?;
+    let dir = crate::wallet::data_dir()?;
     let id = new_id();
-    let chain = crate::chain::active_chain();
+    let chain = crate::chain::active_chain_in(&dir);
     let chain_id = chain.chain_id;
     // x402는 요구 선택 시점 체인(`pin`)과 각인 시점 체인이 단일 읽기에서 일치해야 한다.
     if pin.is_some_and(|p| p != chain_id) {
@@ -180,7 +195,7 @@ pub(super) fn write_request_kind(
         .into());
     }
     // 대기 중 지갑을 교체해도 서명 계정과 소유자는 같은 시점의 정보를 쓴다.
-    let wallet = crate::wallet::wallet_status()?;
+    let wallet = crate::wallet::wallet_status_in(&dir)?;
     let account = wallet
         .accounts
         .iter()
@@ -197,8 +212,8 @@ pub(super) fn write_request_kind(
         .filter(|a| !a.is_empty());
     // 조회와 요청 작성 사이에 네트워크가 바뀌었으면 다른 체인의 대조 결과를 버린다.
     let agent = agent.filter(|a| a.chain_id == chain_id);
-    let taint = crate::taint::evaluate_payment_taint(root_owner.as_deref(), hops, to);
-    super::heartbeat::require_taint()?;
+    let taint = crate::taint::evaluate_payment_taint_in(&dir, root_owner.as_deref(), hops, to);
+    super::heartbeat::require_taint_in(&dir)?;
     let mut req = PaymentRequest {
         id: id.clone(),
         token: token.to_string(),
@@ -219,17 +234,18 @@ pub(super) fn write_request_kind(
         agent_sig: None,
     };
     // 출처 추적까지 확정한 최종 필드에 서명해 GUI가 같은 값을 그대로 검증하게 한다.
-    req.agent_sig = crate::agent::sign_request(&request_fields(&req))?;
+    req.agent_sig = crate::agent::sign_request_in(&dir, &request_fields(&req))?;
     let agent_address = req.agent_sig.as_ref().map(|s| s.address.clone());
     let json = serde_json::to_string_pretty(&req)
         .map_err(|e| tf!("요청을 직렬화하지 못했습니다: {e}", "Couldn't serialize the request: {e}"))?;
 
-    claim_request_file(&crate::wallet::data_dir()?, &id, json.as_bytes())?;
+    claim_request_file(&dir, &id, json.as_bytes())?;
     if let Some(address) = &agent_address {
         super::handoff::remember(&id, address);
     }
     Ok(ClaimedRequest {
         id,
+        dir,
         agent,
         root_owner,
         from: req.from,

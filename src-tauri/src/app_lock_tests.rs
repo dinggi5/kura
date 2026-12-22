@@ -84,6 +84,23 @@ fn lock_helper() {
     };
     let dir = PathBuf::from(env::var_os(ROOT).unwrap());
     assert_eq!(dir.parent(), Some(env::temp_dir().as_path()));
+    if role == "pinned_legacy" {
+        let legacy = dir.join(".jigap");
+        assert_eq!(data_dir().unwrap(), legacy);
+        assert_eq!(crate::store::data_dir_label(), "~/.jigap");
+        let report = acquire_with_policy(policy(0));
+        assert_eq!(report.outcome, AppLockOutcome::Held);
+        assert!(app_lock_held());
+        // 실행 도중 ~/.kura/wallet.enc가 생겨도 이미 잠근 ~/.jigap 경로에 고정된다.
+        let kura = dir.join(".kura");
+        fs::create_dir_all(&kura).unwrap();
+        fs::write(kura.join("wallet.enc"), "{}").unwrap();
+        assert_eq!(crate::policy::data_dir_in(&dir), kura);
+        assert_eq!(data_dir().unwrap(), legacy);
+        assert_eq!(crate::store::data_dir_label(), "~/.jigap");
+        signal(&dir, "pinned_legacy.OK");
+        return;
+    }
     let wallet = dir.join(".kura");
     assert_eq!(data_dir().unwrap(), wallet);
     let notify = |status: &str| signal(&dir, &format!("{role}.{status}"));
@@ -245,4 +262,15 @@ fn final_attempt_runs_even_when_callback_crosses_deadline() {
     assert_eq!(report.outcome, AppLockOutcome::Held);
     assert_eq!(report.attempts, 2);
     assert!(second.is_some());
+}
+
+#[test]
+fn data_dir_stays_pinned_after_app_lock_when_kura_wallet_appears() {
+    let dir = test_dir::use_temp("pin-legacy");
+    let legacy = dir.0.join(".jigap");
+    fs::create_dir_all(&legacy).unwrap();
+    fs::write(legacy.join("wallet.enc"), "{}").unwrap();
+    let mut child = Worker(spawn(&dir.0, "pinned_legacy"));
+    child.finish();
+    assert!(dir.0.join("pinned_legacy.OK").exists());
 }

@@ -178,7 +178,8 @@ pub async fn run_x402_with(
         &opts.project,
     )?;
     let agent = claimed.agent;
-    let result = match payment::await_result(&claimed.id, payment::APPROVAL_TIMEOUT).await {
+    let result =
+        match payment::await_result_at(&claimed.dir, &claimed.id, payment::APPROVAL_TIMEOUT).await {
         Some(r) => r,
         // None은 미전송 확정 시에만 반환된다(서명 진행 중 타임아웃이면 status "unknown").
         None => {
@@ -234,6 +235,7 @@ pub async fn run_x402_with(
     let nonce = payment.authorization.nonce.clone();
     let outcome = deliver_pinned(
         Delivery {
+            dir: Some(&claimed.dir),
             sub,
             url: final_url.as_str(),
             request,
@@ -255,7 +257,8 @@ pub async fn run_x402_with(
     .await?;
     let response = cache::take_paid_response(&nonce);
     if let Some(scope) = &scope {
-        cache::keep_paid(
+        cache::keep_paid_in(
+            &claimed.dir,
             &cache::PaidFacts {
                 scope,
                 final_url: &final_url,
@@ -266,6 +269,7 @@ pub async fn run_x402_with(
                 response,
             },
             &outcome,
+            payment::now_secs(),
         );
     }
     Ok(X402Result {

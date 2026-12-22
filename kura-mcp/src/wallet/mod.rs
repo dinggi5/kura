@@ -146,19 +146,12 @@ struct LegacyMeta {
     address: String,
 }
 
-fn path_present(path: &Path) -> bool {
-    !matches!(
-        fs::symlink_metadata(path),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound
-    )
-}
-
-fn wallet_status_in(dir: &Path) -> Result<WalletStatus, String> {
-    let (chain, legacy_arc_fallback) = crate::chain::active_chain_state();
+pub(crate) fn wallet_status_in(dir: &Path) -> Result<WalletStatus, String> {
+    let (chain, legacy_arc_fallback) = crate::chain::active_chain_state_in(dir);
     let chain_id = chain.chain_id;
     let network = chain.x402_network_v1;
     let enc = dir.join("wallet.enc");
-    if path_present(&enc) {
+    if policy::path_present(&enc) {
         let m = read_enc_meta(&enc)?;
         return Ok(WalletStatus {
             state: "encrypted".into(),
@@ -172,7 +165,7 @@ fn wallet_status_in(dir: &Path) -> Result<WalletStatus, String> {
         });
     }
     let legacy = dir.join("wallet.json");
-    if path_present(&legacy) {
+    if policy::path_present(&legacy) {
         seal::ensure_absent(dir)?;
         let data = fs::read_to_string(&legacy).map_err(|e| {
             tf!(
@@ -315,11 +308,11 @@ pub fn read_history(limit: usize) -> Result<Vec<HistoryEntry>, String> {
 /// 지정 디렉터리에서 거래 내역 소유 계정을 한 번만 확정한다(암호화 지갑 우선, 구 평문 지갑 폴백).
 fn active_history_account_in(dir: &Path) -> Result<Account, String> {
     let enc = dir.join("wallet.enc");
-    let acc = if path_present(&enc) {
+    let acc = if policy::path_present(&enc) {
         read_enc_meta(&enc)?.active
     } else {
         let legacy = dir.join("wallet.json");
-        if !path_present(&legacy) {
+        if !policy::path_present(&legacy) {
             return Err(ts!("지갑이 아직 설정되지 않았습니다.", "No wallet is set up yet").into());
         }
         seal::ensure_absent(dir)?;

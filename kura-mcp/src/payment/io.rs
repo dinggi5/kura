@@ -115,6 +115,29 @@ pub fn record_settlement(
     )
 }
 
+/// 지정 데이터 폴더의 정산 기록 파일에 영수증과 함께 한 건으로 추가한다.
+pub(crate) fn record_settlement_receipt_in(
+    dir: &Path,
+    r: &SettlementRecord,
+    receipt: Option<kura_shared::SignedNote>,
+) -> Result<(), String> {
+    let path = dir.join(crate::policy::chain_file_name(
+        r.chain_id,
+        "x402_settlements",
+    ));
+    append_settlement(
+        &path,
+        Settlement {
+            nonce: r.nonce.clone(),
+            tx: r.tx.clone(),
+            success: r.success,
+            authorizer: r.authorizer.clone(),
+            root_owner: r.root_owner.clone(),
+            receipt,
+        },
+    )
+}
+
 /// 정산 결과를 영수증과 함께 한 건으로 추가한다.
 pub(crate) fn record_settlement_receipt(
     r: &SettlementRecord,

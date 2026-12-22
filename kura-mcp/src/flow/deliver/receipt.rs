@@ -5,6 +5,7 @@ use crate::fetch::FetchedBody;
 use crate::payment::{self, SettlementRecord};
 use kura_shared::{ReceiptBody, SignedNote, RECEIPT_KIND};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 
 fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -79,15 +80,31 @@ pub(super) fn receipt_body(input: &ReceiptInput<'_>, agent: &str, now: u64) -> O
 }
 
 /// 요청을 서명한 키(`signer`)가 지금도 같을 때만 서명한 영수증과 본문 해시를 낸다.
-pub(super) fn sign(input: &ReceiptInput<'_>, signer: &str) -> Option<(SignedNote, String)> {
-    let me = crate::agent::current()?;
+pub(super) fn sign_in(
+    dir: Option<&Path>,
+    input: &ReceiptInput<'_>,
+    signer: &str,
+) -> Option<(SignedNote, String)> {
+    let me = dir
+        .map(crate::agent::current_in)
+        .unwrap_or_else(crate::agent::current)?;
     let body = receipt_body(input, &me.id, payment::now_secs())?;
-    let note = crate::agent::sign_receipt(&body, signer)?;
+    let note = dir
+        .map(|d| crate::agent::sign_receipt_in(d, &body, signer))
+        .unwrap_or_else(|| crate::agent::sign_receipt(&body, signer))?;
     Some((note, body.sha256))
 }
 
-pub(super) fn write(record: &SettlementRecord, receipt: Option<SignedNote>) -> bool {
-    match payment::record_settlement_receipt(record, receipt) {
+pub(super) fn write_in(
+    dir: Option<&Path>,
+    record: &SettlementRecord,
+    receipt: Option<SignedNote>,
+) -> bool {
+    let res = match dir {
+        Some(d) => payment::record_settlement_receipt_in(d, record, receipt),
+        None => payment::record_settlement_receipt(record, receipt),
+    };
+    match res {
         Ok(()) => true,
         Err(e) => {
             eprintln!("[kura] 정산 기록 실패: {e}");
@@ -98,12 +115,14 @@ pub(super) fn write(record: &SettlementRecord, receipt: Option<SignedNote>) -> b
 
 /// 본문을 받는 동안 흐름이 취소돼도 정산 결과는 남도록, 미룬 기록은 드롭될 때 영수증 없이 쓴다.
 pub(super) struct Deferred {
+    dir: Option<PathBuf>,
     record: Option<SettlementRecord>,
 }
 
 impl Deferred {
-    pub(super) fn new(record: SettlementRecord) -> Self {
+    pub(super) fn new(dir: Option<PathBuf>, record: SettlementRecord) -> Self {
         Self {
+            dir,
             record: Some(record),
         }
     }
@@ -118,7 +137,7 @@ impl Deferred {
             return;
         };
         let (receipt, sha256) = signed.unzip();
-        if write(&record, receipt) {
+        if write_in(self.dir.as_deref(), &record, receipt) {
             if let Some(sha256) = sha256 {
                 payment::note_receipt(&record.tx, &sha256);
             }
@@ -129,7 +148,7 @@ impl Deferred {
 impl Drop for Deferred {
     fn drop(&mut self) {
         if let Some(record) = self.record.take() {
-            write(&record, None);
+            write_in(self.dir.as_deref(), &record, None);
         }
     }
 }

@@ -57,6 +57,7 @@ pub(crate) fn acquire_with_policy(policy: LockPolicy) -> LockReport {
     };
     let (mut report, file) = lock_file_at(&dir.join("app.lock"), policy, |_| {});
     if let Some(file) = file {
+        crate::store::pin_data_dir(dir);
         let _ = APP_LOCK.set(file);
     }
     report.elapsed = start.elapsed();

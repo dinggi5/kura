@@ -74,7 +74,7 @@ pub(crate) struct WalletStatus {
 
 /// 암호화 지갑 설정이 필요한지 반환한다. 읽기 실패 시 안내 화면을 띄우도록 보수적으로 true.
 pub(crate) fn needs_setup() -> bool {
-    enc_path().ok().is_none_or(|p| !p.exists()) || read_encrypted().is_err()
+    enc_path().ok().is_none_or(|p| !policy::path_present(&p)) || read_encrypted().is_err()
 }
 
 /// 암호화된 지갑 파일(v2/v3/v4). 주소와 계정 목록만 평문으로 두고 니모닉은 암호화한다.
@@ -137,7 +137,7 @@ fn status_of(w: &EncryptedWallet) -> WalletStatus {
     WalletStatus {
         state: "encrypted".into(),
         accounts_verified: w.accounts_verified() && crate::seal::diff::accounts_seal_verified(w),
-        migration_pending: legacy_path().map_or(true, |p| p.try_exists().unwrap_or(true)),
+        migration_pending: legacy_path().map_or(true, |p| policy::path_present(&p)),
         address: Some(active.address),
         backed_up: w.backed_up,
         accounts: w.accounts(),
@@ -148,11 +148,11 @@ fn status_of(w: &EncryptedWallet) -> WalletStatus {
 /// 지갑 상태를 반환한다(공개 정보만 포함, 비밀번호 불필요).
 #[tauri::command]
 pub(crate) fn get_wallet_status() -> Result<WalletStatus, String> {
-    if enc_path()?.exists() {
+    if policy::path_present(&enc_path()?) {
         let w = read_encrypted()?;
         return Ok(status_of(&w));
     }
-    if legacy_path()?.exists() {
+    if policy::path_present(&legacy_path()?) {
         let data = fs::read_to_string(legacy_path()?).map_err(|e| {
             tf!(
                 "지갑 파일을 읽지 못했습니다: {e}",
@@ -210,7 +210,7 @@ fn install(
 pub(crate) fn create_wallet(password: String) -> Result<WalletInfo, String> {
     let password = Zeroizing::new(password);
     let permit = crate::finance::wallet_mutation()?;
-    if enc_path()?.exists() {
+    if policy::path_present(&enc_path()?) {
         return Err(ts!("이미 지갑이 있습니다", "A wallet already exists").into());
     }
     let mut rng = rand::thread_rng();
@@ -258,9 +258,7 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
         .into());
     }
 
-    let resume = enc_path()?
-        .try_exists()
-        .map_err(|_| protection::damaged())?;
+    let resume = policy::path_present(&enc_path()?);
     let w = if resume {
         read_encrypted()?
     } else {
@@ -324,7 +322,7 @@ pub(crate) fn import_wallet(password: String, phrase: String) -> Result<WalletIn
     let password = Zeroizing::new(password);
     let phrase = Zeroizing::new(phrase);
     let permit = crate::finance::wallet_mutation()?;
-    if enc_path()?.exists() {
+    if policy::path_present(&enc_path()?) {
         return Err(ts!("이미 지갑이 있습니다", "A wallet already exists").into());
     }
     let w = build_imported_wallet(&phrase, &password)?;

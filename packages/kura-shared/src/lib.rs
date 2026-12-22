@@ -54,9 +54,10 @@ pub use saving::{
 };
 pub use settings::{
     account_file_name, agent_lookup_for, agent_lookup_in, chain_file_name, chain_id_for,
-    chain_id_in, data_dir_in, data_dir_label, is_legacy_arc_chain, normalize_accounts, pick_active,
-    pick_rpc, rpc_url_for, rpc_url_in, wallet_exists_in, Account, SettingsFile, BASE_MAINNET_ID,
-    BASE_SEPOLIA_ID, DATA_DIR_NAME, LEGACY_DIR_NAME, SUPPORTED_CHAIN_IDS,
+    chain_id_in, data_dir_in, data_dir_label, is_legacy_arc_chain, normalize_accounts,
+    path_present, pick_active, pick_rpc, rpc_url_for, rpc_url_in, wallet_exists_in, Account,
+    SettingsFile, BASE_MAINNET_ID, BASE_SEPOLIA_ID, DATA_DIR_NAME, LEGACY_DIR_NAME,
+    SUPPORTED_CHAIN_IDS,
 };
 pub use taint::{
     parse_tainted_from, prune_taint_store, taint_key_ok, taint_store_paths, ResponseTaint,

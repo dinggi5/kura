@@ -206,6 +206,7 @@ async fn paid_retry_repeats_method_headers_and_body() {
     let probe = rx.recv().unwrap();
 
     let paid = deliver(Delivery {
+        dir: None,
         sub: submission(),
         url: &url,
         request: &request,
@@ -261,6 +262,7 @@ async fn paid_retry_does_not_follow_redirects() {
     )]);
     let url = format!("{base}/search");
     let out = deliver(Delivery {
+        dir: None,
         sub: submission(),
         url: &url,
         request: &sample_request(),
@@ -312,6 +314,7 @@ async fn paid_response_cut_short_is_not_plain_success() {
         let out = tokio::time::timeout(
             std::time::Duration::from_secs(8),
             deliver(Delivery {
+                dir: None,
                 sub: submission(),
                 url: &url,
                 request: &sample_request(),

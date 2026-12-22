@@ -157,6 +157,7 @@ mod isolated {
         for (i, (report, failed)) in cases.into_iter().enumerate() {
             let nonce = format!("0x{i:064x}");
             let out = deliver(Delivery {
+                dir: None,
                 sub: submission(),
                 url: &base,
                 request: &sample_request(),
@@ -224,6 +225,7 @@ mod isolated {
             let (url, _rx) = spawn_mock(vec![http(status, &header, "{}")]);
             let nonce = format!("0x{:064x}", 1);
             let out = deliver(Delivery {
+                dir: None,
                 sub: submission(),
                 url: &url,
                 request: &sample_request(),

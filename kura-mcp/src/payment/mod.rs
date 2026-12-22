@@ -29,12 +29,13 @@ pub use heartbeat::{
 };
 #[cfg(test)]
 pub(crate) use io::record_settlement as record_settlement_with_owner;
-pub(crate) use io::{record_settlement_receipt, SettlementRecord};
+pub(crate) use io::{record_settlement_receipt, record_settlement_receipt_in, SettlementRecord};
 pub use request::{
     check_project, has_pending, new_id, write_request_agent, write_request_agent_with,
     write_x402_request, write_x402_request_with_project, ClaimedRequest,
 };
-pub use wait::await_result;
+pub(crate) use request::write_transfer_request_with;
+pub use wait::{await_result, await_result_at};
 
 pub fn record_settlement(
     chain_id: u64,

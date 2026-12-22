@@ -7,11 +7,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// `app.lock` 획득 시 프로세스 수명 동안 데이터 폴더를 고정해 실행 중 경로 갈라짐을 막는다.
+static PINNED_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub(crate) fn pin_data_dir(dir: PathBuf) {
+    let _ = PINNED_DIR.set(dir);
+}
+
 /// 활성 데이터 디렉터리 경로를 반환한다(`policy::data_dir_in` 기준: 신규 `~/.kura`, 기존 `~/.jigap` 호환).
 pub(crate) fn data_dir() -> Result<PathBuf, String> {
     #[cfg(test)]
     if let Some(dir) = test_dir::get() {
         return Ok(dir);
+    }
+    if let Some(dir) = PINNED_DIR.get() {
+        return Ok(dir.clone());
     }
     let home = dirs::home_dir().ok_or(ts!(
         "홈 폴더를 찾지 못했습니다",

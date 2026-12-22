@@ -159,6 +159,7 @@ async fn pay(url: &str, nonce: &str) {
         fresh: false,
     };
     deliver(Delivery {
+        dir: None,
         sub: x402::Submission {
             header_name: "PAYMENT-SIGNATURE",
             value: "c2lnbmVk".into(),
