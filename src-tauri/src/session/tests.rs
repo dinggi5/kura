@@ -254,21 +254,14 @@ async fn taint_holds_autopay_and_simulation_rechecks_the_same_request_before_sig
 #[test]
 fn cold_start_exposes_only_an_unlock_prompt_for_signed_autopay() {
     let _serial = crate::finance::TEST_GATE.blocking_lock();
-    let original = crate::store::test_dir::use_temp("session-original");
+    let _dir = crate::store::test_dir::use_temp("session-cold");
     crate::wallet::fixture_wallet();
     let mut settings = crate::settings::get_settings();
     settings.auto_approve_usdc = "1".into();
     crate::settings::set_settings(settings, Some("pw".into())).unwrap();
-    let cold = crate::store::test_dir::use_temp("session-cold");
-    for file in [
-        "wallet.enc",
-        "seal.json",
-        "settings.json",
-        "trusted.json",
-        "trusted-8453.json",
-    ] {
-        std::fs::copy(original.0.join(file), cold.0.join(file)).unwrap();
-    }
+    // 프로세스 재시작: 디스크 파일과 키체인 기준은 유지하고 실행 중 메모리 상태만 비운다.
+    clear();
+    crate::seal::restart_for_test();
     let status = session_status();
     assert!(status.verification_required);
     assert!(!status.unlocked);

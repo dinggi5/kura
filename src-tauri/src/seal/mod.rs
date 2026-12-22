@@ -37,3 +37,10 @@ pub(crate) use storage::durable;
 pub(crate) fn write_guard() -> std::sync::MutexGuard<'static, ()> {
     storage::guard()
 }
+
+/// 테스트에서 프로세스 재시작을 흉내 낸다: 메모리 순번 감시와 키체인 캐시를 비운다.
+#[cfg(test)]
+pub(crate) fn restart_for_test() {
+    storage::forget_runtime();
+    anchor::forget_cache();
+}
