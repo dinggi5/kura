@@ -122,3 +122,18 @@ fn a_changed_pay_to_is_still_flagged_after_history_is_gone_or_corrupted() {
         what: UnverifiedField::History
     }));
 }
+
+#[cfg(unix)]
+#[test]
+fn unreadable_pins_file_blocks_known_and_recovers_on_remember() {
+    use std::os::unix::fs::PermissionsExt;
+    let _dir = test_dir::use_temp("pins-chmod");
+    remember(chain(), &owner(), ORIGIN, A, "r1").unwrap();
+    let file = path(chain()).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(known(chain(), &owner(), ORIGIN).is_err());
+    remember(chain(), &owner(), OTHER_ORIGIN, B, "r2").unwrap();
+    let confirmed = known(chain(), &owner(), OTHER_ORIGIN).unwrap();
+    assert_eq!(confirmed.known.get(B).map(String::as_str), Some("r2"));
+    assert!(known(chain(), &owner(), ORIGIN).unwrap().incomplete);
+}

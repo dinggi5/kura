@@ -17,7 +17,11 @@ const pill = cn(
 );
 
 /** 비밀번호가 필요하면 묻고 한 번만 실행한다. */
-function useSealedAction(title: string, run: (password: string | null) => Promise<unknown>, onDone: () => void) {
+function useSealedAction<T = unknown>(
+  title: string,
+  run: (password: string | null) => Promise<T>,
+  onDone: (result: T) => void,
+) {
   const seal = useSealContext();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,8 +32,8 @@ function useSealedAction(title: string, run: (password: string | null) => Promis
     setBusy(true);
     setError(null);
     try {
-      await withSealPassword(seal.ask, title, run);
-      onDone();
+      const result = await withSealPassword(seal.ask, title, run);
+      onDone(result);
     } catch (e) {
       if (e !== cancelled) setError(friendlyError(e, seal.block));
     } finally {
@@ -40,14 +44,36 @@ function useSealedAction(title: string, run: (password: string | null) => Promis
   return { busy, error, go };
 }
 
-export function LedgerRepair({ health, onChanged }: { health: Exclude<SpendHealth, "ok">; onChanged: () => void }) {
+export function LedgerRepair({
+  health, onChanged, onNotice,
+}: {
+  health: Exclude<SpendHealth, "ok">;
+  onChanged: () => void;
+  onNotice?: (message: string) => void;
+}) {
   const clock = health === "clock";
   const keychain = health === "keychain";
-  const action = useSealedAction(
+  const [rechecking, setRechecking] = useState(false);
+  const action = useSealedAction<string | null>(
     t("AI 사용액 장부 새로 시작", "Start the AI ledger over"),
-    (password) => invoke("repair_agent_spend", { password }),
-    onChanged,
+    (password) => invoke<string | null>("repair_agent_spend", { password }),
+    (notice) => {
+      if (notice) onNotice?.(notice);
+      onChanged();
+    },
   );
+  async function recheckKeychain() {
+    if (rechecking) return;
+    setRechecking(true);
+    try {
+      await invoke("agent_spend_health", { force: true });
+    } catch {
+      // 다음 폴링과 refreshAll에서 상태를 다시 반영한다.
+    } finally {
+      setRechecking(false);
+      onChanged();
+    }
+  }
   return (
     <section role="alert" className="space-y-3 px-5 py-4 rounded-[var(--radius-card)] bg-surface">
       <p className="text-sm leading-relaxed text-danger">
@@ -71,7 +97,8 @@ export function LedgerRepair({ health, onChanged }: { health: Exclude<SpendHealt
             "Starting over keeps the current file aside and recounts AI budgets from your activity. Only items missing from activity start at 0, and open project budgets and autopay close too.")}
       </p>
       {keychain ? (
-        <button type="button" onClick={onChanged} className={pill}>
+        <button type="button" disabled={rechecking} onClick={() => void recheckKeychain()} className={pill}>
+          {rechecking && <Loader2 size={12} className="animate-spin" />}
           {t("다시 확인", "Check again")}
         </button>
       ) : (

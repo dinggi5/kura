@@ -152,3 +152,29 @@ fn history_recount_merges_copies_restores_pending_charges_and_clamps_future_days
     .unwrap());
     assert_eq!(owner_spend.mandates["s1"].total, "1000000");
 }
+
+#[test]
+fn replace_rebuilt_failure_restores_damaged_file_and_keeps_blocking() {
+    use crate::store::fault::{next, Fail};
+    let dir = crate::store::test_dir::use_temp("agent-spend-replace-fail");
+    let path = dir.0.join("agent_spend.json");
+    spend(&path, "r1", 5);
+    std::fs::write(&path, "{broken").unwrap();
+    assert_eq!(health_at(&path, DAY), Health::Damaged);
+    let usage = BTreeMap::from([(
+        "m".to_string(),
+        Usage {
+            total: "5".into(),
+            by_day: BTreeMap::from([(DAY, "5".into())]),
+            charges: BTreeMap::new(),
+        },
+    )]);
+    next(Fail::NotWritten);
+    assert!(repair::replace_rebuilt_locked(&path, &owner(), usage.clone(), clock()).is_err());
+    // 쓰기에 실패했으면 손상 파일과 기준점이 그대로 남아 0으로 열리지 않는다.
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{broken");
+    assert_eq!(health_at(&path, DAY), Health::Damaged);
+    assert!(repair::replace_rebuilt_locked(&path, &owner(), usage, clock()).unwrap());
+    assert_eq!(health_at(&path, DAY), Health::Ok);
+    assert_eq!(read_ledger(&path, DAY).unwrap().by_owner[OWNER].mandates["m"].total, "5");
+}
