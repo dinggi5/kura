@@ -244,8 +244,16 @@ async function runVerify(rawInput, syncHash = false) {
     } else {
       renderResult(res.result);
       if (syncHash) {
-        const nextHash = parsed.frag ? `#${parsed.frag}` : `#v=1&net=${chainKey}&tx=${parsed.tx}`;
-        history.replaceState(null, "", nextHash);
+        const nextHash = parsed.frag
+          ? parsed.net
+            ? `#${parsed.frag}`
+            : `#net=${chainKey}&${parsed.frag}`
+          : `#v=1&net=${chainKey}&tx=${parsed.tx}`;
+        try {
+          history.replaceState(null, "", nextHash);
+        } catch {
+          // 제한된 iframe 등 History API 불가 환경에서도 검증 결과 표시를 유지한다.
+        }
       }
     }
   } catch {
