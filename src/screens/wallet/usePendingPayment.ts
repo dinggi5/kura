@@ -14,6 +14,7 @@ export function usePendingPayment(onPaid: () => void, contextKey = "") {
     pending: PaymentRequest | null; reviewChanged: boolean;
   }>({ pending: null, reviewChanged: false });
   const [blockedKey, setBlockedKey] = useState("");
+  const [recoveredKey, setRecoveredKey] = useState("");
   const held = useRef(false);
   const [heldKey, setHeldKey] = useState<string | null>(null);
   const autoTried = useRef(new Set<string>());
@@ -38,6 +39,7 @@ export function usePendingPayment(onPaid: () => void, contextKey = "") {
     revision.current++;
     setReview({ pending: null, reviewChanged: false });
     setBlockedKey("");
+    setRecoveredKey("");
   }, []);
 
   useEffect(() => {
@@ -81,6 +83,9 @@ export function usePendingPayment(onPaid: () => void, contextKey = "") {
           } else if (code.includes("SIMULATION_BLOCKED")) {
             setBlockedKey(paymentKey(req));
             show(req);
+          } else if (code.includes("SPEND_RECOVERED")) {
+            setRecoveredKey(paymentKey(req));
+            show(req);
           } else if (code.includes("NEEDS_PASSWORD") || isSealBlocked(e)) {
             show(req);
           } else {
@@ -110,6 +115,8 @@ export function usePendingPayment(onPaid: () => void, contextKey = "") {
   return {
     pending, clearPending, holdPending, holding,
     approvalKey: heldKey ?? liveKey,
-    reviewChanged, simulationBlocked: !!pending && paymentKey(pending) === blockedKey,
+    reviewChanged,
+    simulationBlocked: !!pending && paymentKey(pending) === blockedKey,
+    spendRecovered: !!pending && paymentKey(pending) === recoveredKey,
   };
 }

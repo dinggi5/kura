@@ -62,6 +62,7 @@ mod fake {
     #[cfg(test)]
     pub(crate) fn set_failing(on: bool) {
         FAIL.set(on);
+        crate::integrity::clear_cache();
     }
 
     #[cfg(test)]

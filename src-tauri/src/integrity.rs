@@ -3,9 +3,15 @@
 
 use crate::i18n::ts;
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 const HEAD_V1: u8 = 1;
+/// 키체인 접근에 실패하면 잠시 뒤 다시 묻는다. 상시 폴링이 확인 창을 반복 띄우지 않게 한다.
+const RETRY: Duration = Duration::from_secs(30);
 
 /// 읽은 파일을 기준점과 대조한 결과.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +25,22 @@ pub(crate) enum Check {
     /// 기준점은 있는데 파일이 없거나 다르다.
     Broken,
 }
+
+/// 디스크 쓰기 실패 구분 — 교체 전 실패는 기준점을 원복할 수 있고, 교체 여부가 불확실하면 넓힌 기준점을 유지한다.
+pub(crate) enum WriteErr<E> {
+    NotWritten(E),
+    Uncertain(E),
+}
+
+#[derive(Clone)]
+enum Cached {
+    Absent,
+    Present(Vec<[u8; 32]>),
+    Failed(Instant),
+}
+
+static GEN: AtomicU64 = AtomicU64::new(1);
+static CACHE: LazyLock<Mutex<HashMap<PathBuf, (u64, Cached)>>> = LazyLock::new(Default::default);
 
 pub(crate) fn unavailable() -> String {
     ts!(
@@ -57,11 +79,47 @@ fn encode(digests: &[[u8; 32]]) -> Vec<u8> {
     out
 }
 
+fn put_cache(path: &Path, value: Cached) {
+    let g = GEN.fetch_add(1, Ordering::SeqCst);
+    CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path.to_path_buf(), (g, value));
+}
+
 fn head(path: &Path) -> Result<Option<Vec<[u8; 32]>>, String> {
-    match crate::secure_store::get(&account(path)).map_err(|_| unavailable())? {
-        None => Ok(None),
+    let started = GEN.load(Ordering::SeqCst);
+    {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, hit)) = cache.get(path) {
+            match hit {
+                Cached::Absent => return Ok(None),
+                Cached::Present(list) => return Ok(Some(list.clone())),
+                Cached::Failed(at) if at.elapsed() < RETRY => return Err(unavailable()),
+                Cached::Failed(_) => {}
+            }
+        }
+    }
+    // 키체인 호출은 사용자 확인을 기다릴 수 있으므로 캐시 잠금 밖에서 한다.
+    let loaded = match crate::secure_store::get(&account(path)) {
+        Ok(None) => Cached::Absent,
         // 형식이 깨진 기준점은 어떤 파일도 받아들이지 않는다.
-        Some(raw) => Ok(Some(decode(&raw).unwrap_or_default())),
+        Ok(Some(raw)) => Cached::Present(decode(&raw).unwrap_or_default()),
+        Err(_) => Cached::Failed(Instant::now()),
+    };
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let chosen = match cache.get(path) {
+        Some((g, hit)) if *g > started && !matches!(hit, Cached::Failed(_)) => hit.clone(),
+        _ => {
+            let g = GEN.fetch_add(1, Ordering::SeqCst);
+            cache.insert(path.to_path_buf(), (g, loaded.clone()));
+            loaded
+        }
+    };
+    match chosen {
+        Cached::Absent => Ok(None),
+        Cached::Present(list) => Ok(Some(list)),
+        Cached::Failed(_) => Err(unavailable()),
     }
 }
 
@@ -76,37 +134,74 @@ pub(crate) fn check(path: &Path, bytes: Option<&[u8]>) -> Result<Check, String> 
 }
 
 /// 기준점을 먼저 «이전 또는 새 내용» 으로 넓힌 뒤 파일을 쓰고, 쓰기가 끝나면 새 내용으로 좁힌다.
-/// 중간에 멈춰도 두 내용 모두 정상으로 읽힌다. 기준점을 넓히지 못하면 파일을 쓰지 않는다.
+/// 교체 전 실패(`NotWritten`)는 이전 기준점으로 되돌리고, 불확실 실패(`Uncertain`)는 넓힌 기준점을 유지한다.
 pub(crate) fn commit<E>(
     path: &Path,
     bytes: &[u8],
-    write: impl FnOnce() -> Result<(), E>,
+    write: impl FnOnce() -> Result<(), WriteErr<E>>,
     store_err: impl Fn(String) -> E,
 ) -> Result<(), E> {
     let next = digest(bytes);
     let mut pending = vec![next];
-    let current = head(path).map_err(&store_err);
+    let current = head(path).map_err(&store_err)?;
     // 지금 받아들이는 내용만 넓힌 기준점에 남긴다. 바깥에서 바뀐 사본이 함께 인정되지 않게 한다.
-    if let (Ok(old), Ok(accepted)) = (std::fs::read(path), &current) {
+    if let Ok(old) = std::fs::read(path) {
         let old = digest(&old);
-        if old != next && accepted.as_ref().is_none_or(|list| list.contains(&old)) {
+        if old != next && current.as_ref().is_none_or(|list| list.contains(&old)) {
             pending.push(old);
         }
     }
-    current?;
     let key = account(path);
     if crate::secure_store::set(&key, &encode(&pending)).is_err() {
+        put_cache(path, Cached::Failed(Instant::now()));
         return Err(store_err(unavailable()));
     }
-    write()?;
-    // 좁히기에 실패해도 넓힌 기준점이 새 내용을 이미 받아들인다.
-    let _ = crate::secure_store::set(&key, &encode(&[next]));
+    put_cache(path, Cached::Present(pending));
+    match write() {
+        Ok(()) => {
+            if crate::secure_store::set(&key, &encode(&[next])).is_ok() {
+                put_cache(path, Cached::Present(vec![next]));
+            } else {
+                eprintln!(
+                    "[integrity] 기준점 좁히기 실패(넓힌 기준점 유지): {}",
+                    path.display()
+                );
+            }
+            Ok(())
+        }
+        Err(WriteErr::NotWritten(e)) => {
+            restore_previous(path, &key, current);
+            Err(e)
+        }
+        Err(WriteErr::Uncertain(e)) => Err(e),
+    }
+}
+
+fn restore_previous(path: &Path, key: &str, previous: Option<Vec<[u8; 32]>>) {
+    match previous {
+        None => {
+            let _ = forget(path);
+        }
+        Some(list) if !list.is_empty() => {
+            if crate::secure_store::set(key, &encode(&list)).is_ok() {
+                put_cache(path, Cached::Present(list));
+            }
+        }
+        Some(_) => {}
+    }
+}
+
+/// 파일 기준점을 지운다(손상 장부를 새로 시작할 때만).
+pub(crate) fn forget(path: &Path) -> Result<(), String> {
+    crate::secure_store::delete(&account(path)).map_err(|_| unavailable())?;
+    put_cache(path, Cached::Absent);
     Ok(())
 }
 
-/// 사람이 확인하고 새로 시작할 때 기준점을 지워 최초 실행 상태로 되돌린다.
-pub(crate) fn forget(path: &Path) -> Result<(), String> {
-    crate::secure_store::delete(&account(path)).map_err(|_| unavailable())
+/// 테스트에서 메모리 기준점 캐시를 비운다.
+#[cfg(test)]
+pub(crate) fn clear_cache() {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 #[cfg(test)]
@@ -120,7 +215,15 @@ mod tests {
     }
 
     fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-        commit(path, bytes, || crate::store::write_atomic(&path.to_path_buf(), bytes), |e| e)
+        commit(
+            path,
+            bytes,
+            || {
+                crate::store::write_atomic(&path.to_path_buf(), bytes)
+                    .map_err(WriteErr::Uncertain)
+            },
+            |e| e,
+        )
     }
 
     #[test]
@@ -147,10 +250,28 @@ mod tests {
     fn an_interrupted_write_accepts_either_content() {
         let (_g, path) = temp();
         write(&path, b"a").unwrap();
-        let r: Result<(), String> = commit(&path, b"b", || Err("멈춤".into()), |e| e);
+        let r: Result<(), String> = commit(
+            &path,
+            b"b",
+            || Err(WriteErr::Uncertain("멈춤".into())),
+            |e| e,
+        );
         assert!(r.is_err());
         assert_eq!(check(&path, Some(b"a")).unwrap(), Check::Verified);
         assert_eq!(check(&path, Some(b"b")).unwrap(), Check::Verified);
+    }
+
+    #[test]
+    fn first_write_not_written_does_not_leave_orphan_checkpoint() {
+        let (_g, path) = temp();
+        let r: Result<(), String> = commit(
+            &path,
+            b"a",
+            || Err(WriteErr::NotWritten("공간 부족".into())),
+            |e| e,
+        );
+        assert!(r.is_err());
+        assert_eq!(check(&path, None).unwrap(), Check::Fresh);
     }
 
     #[test]
@@ -158,7 +279,12 @@ mod tests {
         let (_g, path) = temp();
         write(&path, b"a").unwrap();
         std::fs::write(&path, b"x").unwrap();
-        let r: Result<(), String> = commit(&path, b"b", || Err("멈춤".into()), |e| e);
+        let r: Result<(), String> = commit(
+            &path,
+            b"b",
+            || Err(WriteErr::Uncertain("멈춤".into())),
+            |e| e,
+        );
         assert!(r.is_err());
         assert_eq!(check(&path, Some(b"x")).unwrap(), Check::Broken);
         assert_eq!(check(&path, Some(b"b")).unwrap(), Check::Verified);

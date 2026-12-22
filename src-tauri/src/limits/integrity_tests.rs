@@ -1,4 +1,4 @@
-// 사용액 장부 기준점 — 삭제·되돌림·변조를 최초 실행과 구분하고 내역으로 다시 세는지 확인한다.
+// 사용액 장부 기준점 — 삭제·되돌림·변조·권한 박탈을 최초 실행과 구분하고 내역으로 다시 세는지 확인한다.
 use super::ledger::Reservation;
 use super::*;
 use crate::finance::{FinanceOp, TEST_GATE};
@@ -52,6 +52,7 @@ async fn deleting_the_ledger_recounts_from_history_and_pauses_auto_approval() {
     let path = storage::spend_path(active_chain().chain_id).unwrap();
     fs::remove_file(&path).unwrap();
     assert_eq!(today_usdc(), units(3));
+    assert!(is_autopay_recovered(active_chain().chain_id).unwrap());
     let err = reserve_as(FinanceOp::AutoApproval, 1).await.unwrap_err();
     assert_eq!(err, recovered_message());
     let _ = pay(1).await;
@@ -73,6 +74,43 @@ async fn restoring_an_earlier_copy_or_editing_it_is_caught() {
         .unwrap()
         .replace("3000000", "0");
     fs::write(&path, edited).unwrap();
+    assert_eq!(today_usdc(), units(3));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unreadable_ledger_with_old_mtime_cannot_bypass_checkpoint_or_reset_spend() {
+    use std::os::unix::fs::PermissionsExt;
+    let _serial = TEST_GATE.lock().await;
+    let _dir = test_dir::use_temp("ledger-chmod");
+    crate::wallet::fixture_wallet();
+    let _ = pay(3).await;
+    let path = storage::spend_path(active_chain().chain_id).unwrap();
+    // 수정 시각을 어제로 돌리고 읽기 권한을 없애도 기준점 불일치로 복구되며 0으로 초기화되지 않는다.
+    let yesterday = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    let f = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    f.set_modified(yesterday).unwrap();
+    drop(f);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(storage::judge_spend(Some(Err(())), Some(current_day() - 1), current_day()).is_none());
+    assert_eq!(today_usdc(), units(3));
+    assert!(is_autopay_recovered(active_chain().chain_id).unwrap());
+    let err = reserve_as(FinanceOp::AutoApproval, 1).await.unwrap_err();
+    assert_eq!(err, recovered_message());
+    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+}
+
+#[tokio::test]
+async fn unrecorded_reservation_refund_after_recovery_does_not_reduce_other_spending() {
+    let _serial = TEST_GATE.lock().await;
+    let _dir = test_dir::use_temp("ledger-unrecorded-refund");
+    crate::wallet::fixture_wallet();
+    let _recorded = pay(3).await;
+    // 내역에 기록되기 전 단계에서 예약만 잡고 장부가 지워진 상황.
+    let unrecorded = reserve_as(FinanceOp::ManualSend, 2).await.unwrap();
+    let path = storage::spend_path(active_chain().chain_id).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(!refund_reservation(&unrecorded).await.unwrap());
     assert_eq!(today_usdc(), units(3));
 }
 
@@ -141,10 +179,12 @@ fn recount_keeps_open_reservations_and_marks_returned_ones() {
         // 보관 파일과 본 파일에 같은 예약이 함께 있으면 한 번만 센다.
         row("a", "USDC", "1", "settled", true),
     ];
-    let (usdc, eth, refunded) = recover::totals(&rows, 6).unwrap();
+    let (usdc, eth, refunded, counted) = recover::totals(&rows, 6).unwrap();
     assert_eq!(usdc, units(7));
     assert_eq!(eth, U256::from(500_000_000_000_000_000u64));
     assert_eq!(refunded, vec!["d".to_string()]);
+    assert!(counted.contains("a") && counted.contains("b") && counted.contains("c") && counted.contains("e"));
+    assert!(!counted.contains("d"));
     assert!(recover::totals(&[row("x", "USDC", "abc", "signed", false)], 6).is_err());
     let clash = [
         row("y", "USDC", "1", "signed", false),

@@ -4,9 +4,10 @@
 use super::ledger::{add_to, decimal, Charge, OwnerAgentSpend, Usage, STATE_RESERVED};
 use super::reconcile::STALE_RESERVED_SECS;
 use super::{
-    commit, damaged, latest_day, ledger_path, parse_format, read_raw, serialize, update, validate,
-    AgentSpendFile, Clock, LEDGER_LOCK,
+    commit, damaged, latest_day, ledger_guard, ledger_path, parse_format, read_raw,
+    read_raw_checked, serialize, update, validate, AgentSpendFile, Clock, RawError,
 };
+use crate::i18n::ts;
 use crate::seal::NEEDS_UNLOCK;
 use alloy::primitives::U256;
 use serde::Serialize;
@@ -20,19 +21,22 @@ pub(crate) enum Health {
     Ok,
     /// 마지막 기록이 기기 시계의 오늘보다 늦다.
     Clock,
-    /// 읽거나 해석하지 못했다.
+    /// 읽거나 해석하지 못했거나 기준점과 어긋난다.
     Damaged,
+    /// macOS 키체인에 접근하지 못해 기준점을 확인할 수 없다.
+    Keychain,
 }
 
 pub(crate) fn health_at(path: &Path, today: u64) -> Health {
-    match read_raw(path) {
+    match read_raw_checked(path) {
         Ok(None) => Health::Ok,
         Ok(Some(raw)) => match parse_format(&raw) {
             Ok(file) if latest_day(&file) > today => Health::Clock,
             Ok(_) => Health::Ok,
             Err(_) => Health::Damaged,
         },
-        Err(_) => Health::Damaged,
+        Err(RawError::Keychain(_)) => Health::Keychain,
+        Err(RawError::Damaged) => Health::Damaged,
     }
 }
 
@@ -80,33 +84,32 @@ pub(crate) fn pull_locked(path: &PathBuf, clock: Clock) -> Result<(), String> {
     commit(path, Some(&raw), &after)
 }
 
-/// 잠금 안에서 다시 확인해 손상일 때만 옆에 보관하고 비운다. 옮겼으면 true.
+/// 잠금 안에서 다시 확인해 손상일 때만 옆에 보관하고 기준점을 지운다. 키체인 삭제에 실패하면 원본을 되돌린다.
 pub(crate) fn quarantine_locked(path: &Path, clock: Clock) -> Result<bool, String> {
     if health_at(path, clock.today) != Health::Damaged {
         return Ok(false);
     }
-    // 바깥에서 지워진 장부는 옮길 파일 없이 기준점만 지운다.
-    if path.exists() {
-        let to = path.with_extension(format!("json.broken.{}", clock.now));
+    // 깨진 심볼릭 링크도 격리 대상에 포함하고, 키체인 기준점 삭제에 실패하면 원본 파일을 원상 복구한다.
+    let had_entry = std::fs::symlink_metadata(path).is_ok();
+    let to = path.with_extension(format!("json.broken.{}", clock.now));
+    if had_entry {
         std::fs::rename(path, &to).map_err(|_| damaged())?;
     }
-    crate::integrity::forget(path)?;
+    if let Err(e) = crate::integrity::forget(path) {
+        if had_entry {
+            let _ = std::fs::rename(&to, path);
+        }
+        return Err(e);
+    }
     Ok(true)
 }
 
-/// 비운 장부에 내역으로 다시 센 줄기 사용액을 채운다. 다시 세지 못하면 0부터 센다.
-pub(crate) fn refill_locked(path: &PathBuf, clock: Clock) {
-    let filled = crate::wallet::identity::current_root_owner().and_then(|owner| {
-        let chain_id = crate::chain::active_chain().chain_id;
-        let usage = super::rebuild::from_history(chain_id, &owner)?;
-        super::update_locked(path, &owner, clock, |o, _| {
-            o.mandates.extend(usage);
-            Ok(())
-        })
-    });
-    if let Err(e) = filled {
-        eprintln!("[agent_spend] 내역으로 사용액을 다시 세지 못했습니다: {e}");
-    }
+fn refill_failed() -> String {
+    ts!(
+        "장부는 새로 시작했지만 거래 내역을 읽지 못해 AI 예산 사용액을 0부터 다시 셉니다.",
+        "The ledger started over, but transaction history couldn't be read, so AI budgets are counting from 0."
+    )
+    .into()
 }
 
 /// 예약 뒤 정리 시간이 지나도 결말을 모르는 건.
@@ -158,7 +161,7 @@ async fn require_password(password: Option<String>) -> Result<(), String> {
 }
 
 fn amount_changed() -> String {
-    crate::i18n::ts!(
+    ts!(
         "그 사이 확인하지 못한 결제 금액이 바뀌었습니다. 내역을 다시 확인해 주십시오.",
         "The unconfirmed amount changed meanwhile. Check the history again."
     )
@@ -167,27 +170,54 @@ fn amount_changed() -> String {
 
 #[tauri::command]
 pub(crate) fn agent_spend_health() -> Result<Health, String> {
+    let _g = ledger_guard();
     let path = ledger_path(crate::chain::active_chain().chain_id)?;
     Ok(health_at(&path, Clock::now().today))
 }
 
-/// 시계 역전은 비밀번호 없이 날짜만 당긴다. 손상은 쓴 금액을 0부터 다시 세는 일이라 비밀번호가 필요하다.
+/// 시계 역전은 비밀번호 없이 날짜만 당긴다. 손상은 장부를 보관하고 내역으로 사용액을 다시 세며 비밀번호가 필요하다.
 #[tauri::command]
 pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<(), String> {
-    let path = ledger_path(crate::chain::active_chain().chain_id)?;
+    let chain_id = crate::chain::active_chain().chain_id;
+    let path = ledger_path(chain_id)?;
     let clock = Clock::now();
-    match health_at(&path, clock.today) {
+    let state = {
+        let _g = ledger_guard();
+        health_at(&path, clock.today)
+    };
+    match state {
         Health::Ok => Ok(()),
+        Health::Keychain => Err(crate::integrity::unavailable()),
         Health::Clock => {
-            let _g = LEDGER_LOCK.lock().await;
+            let _g = ledger_guard();
             pull_locked(&path, clock)
         }
         Health::Damaged => {
             require_password(password).await?;
-            let _g = LEDGER_LOCK.lock().await;
+            let _g = ledger_guard();
+            match health_at(&path, clock.today) {
+                Health::Ok | Health::Clock => return Ok(()),
+                Health::Keychain => return Err(crate::integrity::unavailable()),
+                Health::Damaged => {}
+            }
+            let owner = crate::wallet::identity::current_root_owner()?;
+            let members = crate::agents::stem_members(chain_id, &owner)?;
+            let rebuilt = super::rebuild::from_history_with_members(chain_id, &owner, &members, clock);
             if quarantine_locked(&path, clock)? {
                 crate::session::clear();
-                refill_locked(&path, clock);
+                match rebuilt {
+                    Ok(usage) if !usage.is_empty() => {
+                        super::update_locked(&path, &owner, clock, |o, _| {
+                            o.mandates.extend(usage);
+                            Ok(())
+                        })?;
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("[agent_spend] 내역으로 사용액을 다시 세지 못했습니다: {e}");
+                        return Err(refill_failed());
+                    }
+                }
             }
             Ok(())
         }

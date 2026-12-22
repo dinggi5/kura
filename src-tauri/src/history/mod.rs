@@ -70,6 +70,7 @@ pub(crate) fn log_attempt(token: &str, to: &str, amount: &str, status: &str, det
 /// 제출 중 앱이 종료돼도 체인 확인(`confirm`)이 해시로 결말을 추적할 수 있게 한다.
 /// `Err(Some(id))` 는 파일에 줄이 기록됐으나 디렉터리 동기화만 실패한 상태로, 호출자가
 /// 제출을 중단하고 해당 id 를 "failed" 로 정리해야 한다.
+#[cfg(test)]
 pub(crate) fn log_pending(
     from: &str,
     token: &str,
@@ -78,6 +79,19 @@ pub(crate) fn log_pending(
     hash: &str,
     reservation: &Reservation,
 ) -> Result<String, Option<String>> {
+    log_pending_tagged(from, token, to, amount, hash, reservation, None)
+}
+
+pub(crate) fn log_pending_tagged(
+    from: &str,
+    token: &str,
+    to: &str,
+    amount: &str,
+    hash: &str,
+    reservation: &Reservation,
+    tag: Option<&AgentTag>,
+) -> Result<String, Option<String>> {
+    let tag = tag.filter(|t| !t.agent.is_empty());
     log_entry_with(
         from,
         token,
@@ -86,11 +100,12 @@ pub(crate) fn log_pending(
         ("unknown", hash),
         Some(reservation),
         None,
-        None,
+        tag,
     )
 }
 
 /// 미전송 확정 뒤 즉시 한도 환불 저장에 실패한 시도를 예약 ID와 함께 기록한다.
+#[cfg(test)]
 pub(crate) fn log_refund_pending(
     from: &str,
     token: &str,
@@ -99,6 +114,19 @@ pub(crate) fn log_refund_pending(
     detail: &str,
     reservation: &Reservation,
 ) {
+    log_refund_pending_tagged(from, token, to, amount, detail, reservation, None);
+}
+
+pub(crate) fn log_refund_pending_tagged(
+    from: &str,
+    token: &str,
+    to: &str,
+    amount: &str,
+    detail: &str,
+    reservation: &Reservation,
+    tag: Option<&AgentTag>,
+) {
+    let tag = tag.filter(|t| !t.agent.is_empty());
     let _ = log_entry_with(
         from,
         token,
@@ -107,7 +135,7 @@ pub(crate) fn log_refund_pending(
         ("refund_pending", detail),
         Some(reservation),
         None,
-        None,
+        tag,
     );
 }
 
