@@ -344,6 +344,36 @@ test("evaluate catches missing notes, expiry slack, signer mismatch, and scope v
   const revEval = evaluate({ chain: CHAINS.mainnet, txFact: reverted, receiptNote: VEC.receipt });
   assert.equal(revEval.verdict, "fail");
   assert.ok(revEval.rows.some((r) => r.id === "receipt" && r.status === "skip" && r.code === "failed"));
+
+  // Batch tx with wrong-chain mandate -> scope:chain fail even without paymentOk
+  const batchFact = readTx(
+    x402Fixture({
+      extraPairs: [
+        {
+          payer: "0x2222222222222222222222222222222222222222",
+          payTo: "0x3333333333333333333333333333333333333333",
+          amount: 500000n,
+          nonce: "0x" + "dd".repeat(32),
+        },
+      ],
+    }),
+    CHAINS.mainnet,
+    null,
+  );
+  const wrongChainBatch = evaluate({ chain: CHAINS.sepolia, txFact: batchFact, mandateNote: VEC.mandate });
+  assert.equal(wrongChainBatch.verdict, "fail");
+  assert.ok(wrongChainBatch.rows.some((r) => r.id === "scope" && r.status === "fail" && r.code === "chain"));
+
+  // Unlinked receipt (wrong signer key) must not pass x402 seller scope
+  const badLinkEval = evaluate({
+    chain: CHAINS.mainnet,
+    txFact: baseFact,
+    mandateNote: VEC.mandate,
+    receiptNote: VEC.unlinkedReceipt,
+  });
+  assert.equal(badLinkEval.verdict, "fail");
+  assert.ok(badLinkEval.rows.some((r) => r.id === "link" && r.status === "fail" && r.code === "agent"));
+  assert.ok(badLinkEval.rows.some((r) => r.id === "scope" && r.status === "warn" && r.code === "seller-unknown"));
 });
 
 test("verifyOnChain checks eth_chainId and rejects non-https RPC URLs", async () => {
