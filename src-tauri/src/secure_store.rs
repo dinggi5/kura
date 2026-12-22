@@ -46,21 +46,38 @@ mod keychain {
     }
 }
 
-// 테스트는 스레드마다 다른 임시 폴더를 쓰므로 항목도 스레드별로 나눈다.
+// 테스트는 임시 폴더별로 항목을 나눠 같은 스레드 안의 여러 지갑 시나리오가 서로 섞이지 않게 한다.
 #[cfg(any(test, not(target_os = "macos")))]
 mod fake {
     use std::{
         collections::HashMap,
         sync::{LazyLock, Mutex},
-        thread::ThreadId,
     };
 
-    type Key = (Option<ThreadId>, String);
+    #[cfg(test)]
+    #[derive(Hash, PartialEq, Eq)]
+    enum Scope {
+        Dir(std::path::PathBuf),
+        Thread(std::thread::ThreadId),
+    }
+
+    #[cfg(not(test))]
+    type Scope = ();
+
+    type Key = (Scope, String);
     static ITEMS: LazyLock<Mutex<HashMap<Key, Vec<u8>>>> = LazyLock::new(Default::default);
 
+    #[cfg(test)]
+    fn scope() -> Scope {
+        crate::store::test_dir::get()
+            .map_or_else(|| Scope::Thread(std::thread::current().id()), Scope::Dir)
+    }
+
+    #[cfg(not(test))]
+    fn scope() -> Scope {}
+
     fn key(account: &str) -> Key {
-        let scope = cfg!(test).then(|| std::thread::current().id());
-        (scope, account.into())
+        (scope(), account.into())
     }
 
     fn items() -> std::sync::MutexGuard<'static, HashMap<Key, Vec<u8>>> {

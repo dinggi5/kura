@@ -156,7 +156,7 @@ pub(crate) mod test_dir {
 
     thread_local!(static DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) });
 
-    pub(super) fn get() -> Option<PathBuf> {
+    pub(crate) fn get() -> Option<PathBuf> {
         DIR.with(|d| d.borrow().clone())
     }
 

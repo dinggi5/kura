@@ -160,10 +160,14 @@ pub(super) fn advance(record: &SealV1) {
     }
 }
 
-/// 테스트에서 앱 재시작을 흉내 낸다: 키체인 캐시를 비운다.
+/// 테스트에서 앱 재시작을 흉내 낸다: 현재 폴더의 키체인 캐시를 비운다.
 #[cfg(test)]
 pub(super) fn forget_cache() {
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let dir = jigap_dir().unwrap();
+    CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(path, _), _| *path != dir);
 }
 
 /// 테스트에서 키체인 항목이 지워진 상황을 만든다.
