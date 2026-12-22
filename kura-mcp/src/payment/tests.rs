@@ -882,3 +882,89 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
         ])
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn in_flight_payment_and_heartbeats_handle_mid_flight_folder_switch() {
+    use serde_json::json;
+    const MARKER: &str = "KURA_PAYMENT_SWITCH_TEST_HOME";
+    let Some(home) = std::env::var_os(MARKER) else {
+        let home = tmp_dir("switch");
+        let legacy = home.join(".jigap");
+        fs::create_dir_all(legacy.join(crate::policy::AGENTS_DIR)).unwrap();
+        let (signed, seal) = crate::wallet::tests::signed_wallet_with_seal();
+        fs::write(legacy.join("wallet.enc"), signed.to_string()).unwrap();
+        fs::write(legacy.join("seal.json"), seal.to_string()).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env("HOME", &home)
+            .env(MARKER, &home)
+            .env(crate::policy::AGENT_ENV, "codex")
+            .output()
+            .unwrap();
+        fs::remove_dir_all(home).unwrap();
+        assert!(
+            out.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    };
+    let home = PathBuf::from(&home);
+    let legacy = home.join(".jigap");
+    let kura = home.join(".kura");
+    assert_eq!(data_dir().unwrap(), legacy);
+
+    write_mcp_heartbeat("test-client").unwrap();
+    crate::agent::write_alive();
+    assert!(legacy.join("mcp_alive.json").exists());
+    assert!(legacy.join("agents/codex.alive.json").exists());
+
+    let chain = crate::chain::active_chain_in(&legacy).chain_id;
+    fs::write(
+        legacy.join("app_alive.json"),
+        json!({"ts": now_secs(), "capabilities": [crate::policy::CAPABILITY_TAINT_V1]}).to_string(),
+    )
+    .unwrap();
+    let claimed = request::write_x402_request_with_owner("payee", "1", "", "", None, chain, &[]).unwrap();
+    assert_eq!(claimed.dir, legacy);
+
+    // 대기 중 ~/.kura/wallet.enc가 생겨 data_dir()이 전환돼도 진행 중인 결제는 claimed.dir(~/.jigap)을 유지한다.
+    fs::create_dir_all(kura.join(crate::policy::AGENTS_DIR)).unwrap();
+    fs::write(kura.join("wallet.enc"), "{}").unwrap();
+    assert_eq!(data_dir().unwrap(), kura);
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    write_attempt(&legacy, &claimed.id, "done", "approved", "0xLegacyTx");
+    let res = rt
+        .block_on(await_result_at(&claimed.dir, &claimed.id, Duration::ZERO))
+        .expect("claimed.dir의 결과를 받아야 한다");
+    assert_eq!(res.tx_hash, "0xLegacyTx");
+
+    let rec = SettlementRecord {
+        chain_id: chain,
+        nonce: "0xN".into(),
+        tx: "0xSettle".into(),
+        success: true,
+        authorizer: None,
+        root_owner: None,
+    };
+    record_settlement_receipt_in(&claimed.dir, &rec, None).unwrap();
+    let settle_name = crate::policy::chain_file_name(chain, "x402_settlements");
+    assert!(legacy.join(&settle_name).exists());
+    assert!(!kura.join(&settle_name).exists());
+
+    // 하트비트 갱신·종료 시 이전 ~/.jigap의 생존 파일이 잔류하지 않는다.
+    write_mcp_heartbeat("test-client").unwrap();
+    crate::agent::write_alive();
+    assert!(!legacy.join("mcp_alive.json").exists());
+    assert!(kura.join("mcp_alive.json").exists());
+    assert!(!legacy.join("agents/codex.alive.json").exists());
+    assert!(kura.join("agents/codex.alive.json").exists());
+
+    clear_mcp_heartbeat();
+    crate::agent::clear_alive();
+    assert!(!kura.join("mcp_alive.json").exists());
+    assert!(!kura.join("agents/codex.alive.json").exists());
+}

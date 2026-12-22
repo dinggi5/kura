@@ -1055,3 +1055,22 @@ fn verify_wallet_accounts_normalizes_invalid_active_and_repairs_from_account_zer
     assert!(fixed.accounts_verified);
     assert_eq!(read_encrypted().unwrap().active, 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn broken_wallet_symlink_is_treated_as_present_not_none() {
+    use std::os::unix::fs::symlink;
+
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let dir = crate::store::test_dir::use_temp("wallet-dangling");
+    let enc = dir.0.join("wallet.enc");
+    symlink(dir.0.join("missing.enc"), &enc).unwrap();
+    assert!(get_wallet_status().is_err());
+    assert!(create_wallet("pw".into()).is_err());
+    assert!(import_wallet("pw".into(), HARDHAT.into()).is_err());
+    fs::remove_file(&enc).unwrap();
+
+    let legacy = dir.0.join("wallet.json");
+    symlink(dir.0.join("missing.json"), &legacy).unwrap();
+    assert!(get_wallet_status().is_err());
+}

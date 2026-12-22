@@ -60,12 +60,17 @@ impl Drop for CancelOnDrop<'_> {
 ///    회수를 확정하지 못한 상태(`IoError`)에서는 미전송으로 단정하지 않고 `status = "unknown"`을 반환한다.
 ///
 /// future가 중도 drop되면 `CancelOnDrop`이 요청 파일 회수를 시도한다.
+/// 지정 데이터 폴더에서 결제 결과를 `timeout`까지 폴링하고 영수증 서명자 핸드오프를 묶는다.
+pub async fn await_result_at(dir: &Path, id: &str, timeout: Duration) -> Option<PaymentResult> {
+    let result = await_result_in(dir, id, timeout, LATE_SEND_WAIT).await;
+    super::handoff::bind(id, result.as_ref());
+    result
+}
+
 pub async fn await_result(id: &str, timeout: Duration) -> Option<PaymentResult> {
     // 홈 디렉터리를 못 찾으면 요청도 쓰지 못한 상태이므로 빈 경로로 위임한다.
     let dir = data_dir().unwrap_or_default();
-    let result = await_result_in(&dir, id, timeout, LATE_SEND_WAIT).await;
-    super::handoff::bind(id, result.as_ref());
-    result
+    await_result_at(&dir, id, timeout).await
 }
 
 /// 지정 디렉터리에서 결과를 폴링하는 내부 구현(테스트 격리용).

@@ -125,10 +125,7 @@ fn track_rpc_result<T: serde::Serialize>(
     result
 }
 
-fn recent(owner: Option<&str>) -> (Vec<ResponseTaint>, bool) {
-    let Ok(dir) = wallet::data_dir() else {
-        return (Vec::new(), true);
-    };
+fn recent_in(dir: &std::path::Path, owner: Option<&str>) -> (Vec<ResponseTaint>, bool) {
     let key = store::key(owner);
     let mut entries = Vec::new();
     let mut degraded = false;
@@ -136,7 +133,7 @@ fn recent(owner: Option<&str>) -> (Vec<ResponseTaint>, bool) {
     for k in std::iter::once(key.as_str())
         .chain((key != TAINT_UNATTRIBUTED_KEY).then_some(TAINT_UNATTRIBUTED_KEY))
     {
-        match store::update(&dir, k, Vec::new(), now) {
+        match store::update(dir, k, Vec::new(), now) {
             Ok(file) => {
                 entries.extend(file.entries);
                 degraded |= file.store_degraded_at.is_some();
@@ -145,6 +142,13 @@ fn recent(owner: Option<&str>) -> (Vec<ResponseTaint>, bool) {
         }
     }
     (entries, degraded)
+}
+
+fn recent(owner: Option<&str>) -> (Vec<ResponseTaint>, bool) {
+    let Ok(dir) = wallet::data_dir() else {
+        return (Vec::new(), true);
+    };
+    recent_in(&dir, owner)
 }
 
 pub(crate) struct ReferralCheck {
@@ -174,6 +178,18 @@ pub(crate) fn referring_origins(owner: Option<&str>, url: &Url) -> ReferralCheck
     ReferralCheck { sources, uncertain }
 }
 
+pub(crate) fn evaluate_payment_taint_in(
+    dir: &std::path::Path,
+    owner: Option<&str>,
+    hops: &[Url],
+    to: &str,
+) -> TaintEvidence {
+    let (mut entries, degraded) = recent_in(dir, owner);
+    entries.sort_by_key(|e| std::cmp::Reverse(e.at_secs));
+    decide(&entries, degraded, hops, to)
+}
+
+#[cfg(test)]
 pub(crate) fn evaluate_payment_taint(owner: Option<&str>, hops: &[Url], to: &str) -> TaintEvidence {
     let (mut entries, degraded) = recent(owner);
     entries.sort_by_key(|e| std::cmp::Reverse(e.at_secs));

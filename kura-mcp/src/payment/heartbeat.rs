@@ -4,10 +4,13 @@
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use super::io::write_atomic;
 use super::{heartbeat_path, mcp_alive_path, now_secs};
+
+static LAST_MCP_ALIVE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// GUI 하트비트 유효 시간(초). 초과 시 앱 미실행으로 간주한다.
 const ALIVE_SECS: u64 = 10;
@@ -31,8 +34,10 @@ impl Heartbeat {
     }
 }
 
-pub(super) fn require_taint() -> Result<(), String> {
-    if read_heartbeat().is_some_and(|h| h.ui_ok && h.supports(kura_shared::CAPABILITY_TAINT_V1)) {
+pub(super) fn require_taint_in(dir: &Path) -> Result<(), String> {
+    if read_heartbeat_in(dir)
+        .is_some_and(|h| h.ui_ok && h.supports(kura_shared::CAPABILITY_TAINT_V1))
+    {
         return Ok(());
     }
     Err(crate::ts!(
@@ -48,14 +53,34 @@ fn ui_ok_default() -> bool {
 
 /// MCP 클라이언트 생존 하트비트를 기록한다(GUI 연결 상태 표시용).
 pub fn write_mcp_heartbeat(client: &str) -> Result<(), String> {
+    let dir = crate::wallet::data_dir()?;
     let body = serde_json::json!({ "ts": now_secs(), "client": client });
-    write_atomic(&mcp_alive_path()?, body.to_string().as_bytes())
+    write_atomic(&dir.join("mcp_alive.json"), body.to_string().as_bytes())?;
+    let prev = {
+        let mut g = LAST_MCP_ALIVE_DIR.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = g.as_ref().filter(|p| p.as_path() != dir.as_path()).cloned();
+        *g = Some(dir);
+        prev
+    };
+    if let Some(old_dir) = prev {
+        let _ = fs::remove_file(old_dir.join("mcp_alive.json"));
+    }
+    Ok(())
 }
 
-/// MCP 종료 시 하트비트 파일을 삭제한다.
+/// MCP 종료 시 하트비트 파일을 삭제한다(실행 중 폴더가 바뀌었으면 이전 폴더 기록도 정리).
 pub fn clear_mcp_heartbeat() {
+    let last = LAST_MCP_ALIVE_DIR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(ref dir) = last {
+        let _ = fs::remove_file(dir.join("mcp_alive.json"));
+    }
     if let Ok(p) = mcp_alive_path() {
-        let _ = fs::remove_file(p);
+        if last.as_ref().is_none_or(|d| d.join("mcp_alive.json") != p) {
+            let _ = fs::remove_file(p);
+        }
     }
 }
 
@@ -67,6 +92,13 @@ pub(super) fn is_fresh(now: u64, beat: u64) -> bool {
 /// GUI 앱이 살아 있고 승인 창을 띄울 수 있는 상태(`ui_ok`)인지 판별한다.
 pub fn app_alive() -> bool {
     read_heartbeat().is_some_and(|h| h.ui_ok)
+}
+
+fn read_heartbeat_in(dir: &Path) -> Option<Heartbeat> {
+    let h: Heartbeat = fs::read_to_string(dir.join("app_alive.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())?;
+    is_fresh(now_secs(), h.ts).then_some(h)
 }
 
 /// 신선한 하트비트를 읽는다(없거나 만료 시 None).

@@ -4,6 +4,7 @@
 use crate::fetch::{self, FetchRequest};
 use crate::x402::SettlementEvidence;
 use crate::{payment, tf, ts, x402};
+use std::path::Path;
 
 use super::X402Outcome;
 
@@ -72,6 +73,8 @@ pub(super) fn seller_settlement_link(
 
 /// 결제 재요청 제출 파라미터.
 pub(super) struct Delivery<'a> {
+    /// 요청 작성 시점에 고정한 데이터 폴더(`None`이면 현재 `data_dir()` 사용).
+    pub(super) dir: Option<&'a Path>,
     pub(super) sub: x402::Submission,
     /// 402를 반환한 최종 URL(리다이렉트 없이 이 URL에만 결제 헤더 전송).
     pub(super) url: &'a str,
@@ -101,6 +104,7 @@ pub(super) async fn deliver_pinned(
     pin: Option<(&str, std::net::SocketAddr)>,
 ) -> Result<X402Outcome, String> {
     let Delivery {
+        dir,
         sub,
         url,
         request,
@@ -163,9 +167,11 @@ pub(super) async fn deliver_pinned(
     let signer = payment_nonce.and_then(payment::take_request_signer);
     // 영수증을 붙일 수 있는 성공 정산만 본문을 받을 때까지 기록을 미루고, 나머지는 지금 남긴다.
     let deferred = match record {
-        Some(r) if r.success && http_ok && signer.is_some() => Some(receipt::Deferred::new(r)),
+        Some(r) if r.success && http_ok && signer.is_some() => {
+            Some(receipt::Deferred::new(dir.map(Path::to_path_buf), r))
+        }
         Some(r) => {
-            receipt::write(&r, None);
+            receipt::write_in(dir, &r, None);
             None
         }
         None => None,
@@ -187,7 +193,7 @@ pub(super) async fn deliver_pinned(
                 content_type: &body.content_type,
                 digest,
             };
-            receipt::sign(&input, &signer)
+            receipt::sign_in(dir, &input, &signer)
         });
         deferred.finish(signed);
     }

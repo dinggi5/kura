@@ -1,10 +1,12 @@
 // 파일 무결성 기준점 — 마지막으로 쓴 파일 다이제스트를 앱 폴더 밖 보안 저장소에 둔다.
-// 파일만 지우거나 예전 사본으로 되돌리거나 고치면 기준점과 어긋나 최초 실행과 구분된다.
+// 파일만 지우거나 예전 사본으로 되돌리거나 데이터 폴더(`.kura`/`.jigap`)를 바꿔치기해도
+// 기준점과 어긋나 최초 실행과 구분된다.
 
 use crate::i18n::ts;
+use crate::policy::{DATA_DIR_NAME, LEGACY_DIR_NAME};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -39,8 +41,24 @@ enum Cached {
     Failed(Instant),
 }
 
+#[cfg(test)]
+#[derive(Hash, PartialEq, Eq, Clone)]
+enum CacheScope {
+    Dir(std::path::PathBuf),
+    Thread(std::thread::ThreadId),
+}
+
+#[cfg(not(test))]
+type CacheScope = ();
+
+#[derive(Hash, PartialEq, Eq, Clone)]
+struct CacheKey {
+    scope: CacheScope,
+    account: String,
+}
+
 static GEN: AtomicU64 = AtomicU64::new(0);
-static CACHE: LazyLock<Mutex<HashMap<PathBuf, (u64, Cached)>>> = LazyLock::new(Default::default);
+static CACHE: LazyLock<Mutex<HashMap<CacheKey, (u64, Cached)>>> = LazyLock::new(Default::default);
 
 pub(crate) fn unavailable() -> String {
     ts!(
@@ -50,9 +68,50 @@ pub(crate) fn unavailable() -> String {
     .into()
 }
 
+/// 데이터 폴더명(`.kura`/`.jigap`)과 무관한 논리 파일명 기반 키체인 계정(폴더 전환 우회 차단).
 fn account(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    format!("file-head:v2:{name}")
+}
+
+/// 구버전(v0.8.0)이 기록한 전체 경로 해시 기반 키체인 계정.
+fn legacy_account_for_path(path: &Path) -> String {
     let digest = Sha256::digest(path.to_string_lossy().as_bytes());
     format!("file-head:{}", alloy::primitives::hex::encode(&digest[..16]))
+}
+
+/// 현재 경로와 형제 데이터 폴더(`.kura` ↔ `.jigap`)의 구버전 키체인 계정 목록.
+fn legacy_accounts(path: &Path) -> Vec<String> {
+    let mut keys = vec![legacy_account_for_path(path)];
+    if let (Some(name), Some(parent)) = (path.file_name(), path.parent()) {
+        let sibling_dir = match parent.file_name().and_then(|n| n.to_str()) {
+            Some(DATA_DIR_NAME) => Some(LEGACY_DIR_NAME),
+            Some(LEGACY_DIR_NAME) => Some(DATA_DIR_NAME),
+            _ => None,
+        };
+        if let (Some(sibling_name), Some(home)) = (sibling_dir, parent.parent()) {
+            let sibling_key = legacy_account_for_path(&home.join(sibling_name).join(name));
+            if !keys.contains(&sibling_key) {
+                keys.push(sibling_key);
+            }
+        }
+    }
+    keys
+}
+
+fn cache_key(path: &Path) -> CacheKey {
+    #[cfg(test)]
+    let scope = crate::store::test_dir::get()
+        .map_or_else(|| CacheScope::Thread(std::thread::current().id()), CacheScope::Dir);
+    #[cfg(not(test))]
+    let scope = ();
+    CacheKey {
+        scope,
+        account: account(path),
+    }
 }
 
 fn digest(bytes: &[u8]) -> [u8; 32] {
@@ -82,21 +141,50 @@ fn encode(digests: &[[u8; 32]]) -> Vec<u8> {
 fn put_cache(path: &Path, value: Cached) {
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    cache.insert(path.to_path_buf(), (g, value));
+    cache.insert(cache_key(path), (g, value));
 }
 
 /// 사용자가 직접 «다시 확인»을 누를 때 실패 백오프 캐시만 지워 즉시 키체인을 다시 조회한다.
 pub(crate) fn invalidate_failed(path: &Path) {
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if matches!(cache.get(path), Some((_, Cached::Failed(_)))) {
-        cache.remove(path);
+    let key = cache_key(path);
+    if matches!(cache.get(&key), Some((_, Cached::Failed(_)))) {
+        cache.remove(&key);
+    }
+}
+
+fn load_from_store(path: &Path) -> Cached {
+    match crate::secure_store::get(&account(path)) {
+        // 형식이 깨진 기준점은 어떤 파일도 받아들이지 않는다.
+        Ok(Some(raw)) => return Cached::Present(decode(&raw).unwrap_or_default()),
+        Err(_) => return Cached::Failed(Instant::now()),
+        Ok(None) => {}
+    }
+    // 신규 v2 기준점이 없으면 구버전 경로 해시 기준점(`.jigap`/`.kura` 양쪽)을 확인해 전환 우회를 막는다.
+    let mut legacy_found: Vec<Vec<[u8; 32]>> = Vec::new();
+    for key in legacy_accounts(path) {
+        match crate::secure_store::get(&key) {
+            Ok(None) => {}
+            Ok(Some(raw)) => legacy_found.push(decode(&raw).unwrap_or_default()),
+            Err(_) => return Cached::Failed(Instant::now()),
+        }
+    }
+    match legacy_found.as_slice() {
+        [] => Cached::Absent,
+        [only] => Cached::Present(only.clone()),
+        [first, rest @ ..] if rest.iter().all(|other| other == first) => {
+            Cached::Present(first.clone())
+        }
+        // 서로 다른 구버전 기준점이 공존하면 어떤 파일도 신뢰하지 않는다.
+        _ => Cached::Present(Vec::new()),
     }
 }
 
 fn head(path: &Path) -> Result<Option<Vec<[u8; 32]>>, String> {
+    let ckey = cache_key(path);
     let started = {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, hit)) = cache.get(path) {
+        if let Some((_, hit)) = cache.get(&ckey) {
             match hit {
                 Cached::Absent => return Ok(None),
                 Cached::Present(list) => return Ok(Some(list.clone())),
@@ -107,18 +195,13 @@ fn head(path: &Path) -> Result<Option<Vec<[u8; 32]>>, String> {
         GEN.load(Ordering::SeqCst)
     };
     // 키체인 호출은 사용자 확인을 기다릴 수 있으므로 캐시 잠금 밖에서 한다.
-    let loaded = match crate::secure_store::get(&account(path)) {
-        Ok(None) => Cached::Absent,
-        // 형식이 깨진 기준점은 어떤 파일도 받아들이지 않는다.
-        Ok(Some(raw)) => Cached::Present(decode(&raw).unwrap_or_default()),
-        Err(_) => Cached::Failed(Instant::now()),
-    };
+    let loaded = load_from_store(path);
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let chosen = match cache.get(path) {
+    let chosen = match cache.get(&ckey) {
         Some((g, hit)) if *g > started && !matches!(hit, Cached::Failed(_)) => hit.clone(),
         _ => {
             let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
-            cache.insert(path.to_path_buf(), (g, loaded.clone()));
+            cache.insert(ckey, (g, loaded.clone()));
             loaded
         }
     };
@@ -218,17 +301,19 @@ fn restore_previous(path: &Path, key: &str, previous: Option<Vec<[u8; 32]>>) {
         None => {
             let _ = forget(path);
         }
-        Some(list) if !list.is_empty() => {
+        Some(list) => {
             if crate::secure_store::set(key, &encode(&list)).is_ok() {
                 put_cache(path, Cached::Present(list));
             }
         }
-        Some(_) => {}
     }
 }
 
-/// 파일 기준점을 지운다(손상 장부를 새로 시작할 때만).
+/// 파일 기준점을 지운다(손상 장부를 새로 시작할 때만). 구버전 경로 해시 기준점도 함께 정리한다.
 pub(crate) fn forget(path: &Path) -> Result<(), String> {
+    for legacy in legacy_accounts(path) {
+        crate::secure_store::delete(&legacy).map_err(|_| unavailable())?;
+    }
     crate::secure_store::delete(&account(path)).map_err(|_| unavailable())?;
     put_cache(path, Cached::Absent);
     Ok(())
@@ -241,123 +326,5 @@ pub(crate) fn clear_cache() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp() -> (crate::store::test_dir::Guard, std::path::PathBuf) {
-        let guard = crate::store::test_dir::use_temp("integrity");
-        let path = guard.0.join("f.json");
-        (guard, path)
-    }
-
-    fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-        commit(
-            path,
-            bytes,
-            || {
-                crate::store::write_atomic(&path.to_path_buf(), bytes)
-                    .map_err(WriteErr::Uncertain)
-            },
-            |e| e,
-        )
-    }
-
-    #[test]
-    fn first_run_and_legacy_files_are_told_apart_from_missing_ones() {
-        let (_g, path) = temp();
-        assert_eq!(check(&path, None).unwrap(), Check::Fresh);
-        assert_eq!(check(&path, Some(b"old")).unwrap(), Check::Unanchored);
-        write(&path, b"a").unwrap();
-        assert_eq!(check(&path, Some(b"a")).unwrap(), Check::Verified);
-        assert_eq!(check(&path, None).unwrap(), Check::Broken);
-        assert_eq!(check(&path, Some(b"b")).unwrap(), Check::Broken);
-    }
-
-    #[test]
-    fn earlier_copies_are_rejected_after_a_new_write() {
-        let (_g, path) = temp();
-        write(&path, b"a").unwrap();
-        write(&path, b"b").unwrap();
-        assert_eq!(check(&path, Some(b"a")).unwrap(), Check::Broken);
-        assert_eq!(check(&path, Some(b"b")).unwrap(), Check::Verified);
-    }
-
-    #[test]
-    fn an_interrupted_write_accepts_either_content() {
-        let (_g, path) = temp();
-        write(&path, b"a").unwrap();
-        let r: Result<(), String> = commit(
-            &path,
-            b"b",
-            || Err(WriteErr::Uncertain("멈춤".into())),
-            |e| e,
-        );
-        assert!(r.is_err());
-        assert_eq!(check(&path, Some(b"a")).unwrap(), Check::Verified);
-        assert_eq!(check(&path, Some(b"b")).unwrap(), Check::Verified);
-    }
-
-    #[test]
-    fn first_write_not_written_does_not_leave_orphan_checkpoint() {
-        let (_g, path) = temp();
-        let r: Result<(), String> = commit(
-            &path,
-            b"a",
-            || Err(WriteErr::NotWritten("공간 부족".into())),
-            |e| e,
-        );
-        assert!(r.is_err());
-        assert_eq!(check(&path, None).unwrap(), Check::Fresh);
-    }
-
-    #[test]
-    fn commit_replace_never_includes_preplanted_unanchored_file() {
-        let (_g, path) = temp();
-        std::fs::write(&path, b"forged").unwrap();
-        commit_replace(
-            &path,
-            b"clean",
-            || {
-                crate::store::write_atomic(&path.to_path_buf(), b"clean")
-                    .map_err(WriteErr::NotWritten)
-            },
-            |e| e,
-        )
-        .unwrap();
-        assert_eq!(check(&path, Some(b"forged")).unwrap(), Check::Broken);
-        assert_eq!(check(&path, Some(b"clean")).unwrap(), Check::Verified);
-    }
-
-    #[test]
-    fn a_tampered_copy_is_not_accepted_alongside_a_new_write() {
-        let (_g, path) = temp();
-        write(&path, b"a").unwrap();
-        std::fs::write(&path, b"x").unwrap();
-        let r: Result<(), String> = commit(
-            &path,
-            b"b",
-            || Err(WriteErr::Uncertain("멈춤".into())),
-            |e| e,
-        );
-        assert!(r.is_err());
-        assert_eq!(check(&path, Some(b"x")).unwrap(), Check::Broken);
-        assert_eq!(check(&path, Some(b"b")).unwrap(), Check::Verified);
-    }
-
-    #[test]
-    fn store_failures_block_reads_and_writes() {
-        let (_g, path) = temp();
-        crate::secure_store::set_failing(true);
-        assert!(check(&path, None).is_err());
-        assert!(write(&path, b"a").is_err());
-        assert!(!path.exists());
-        crate::secure_store::set_failing(false);
-    }
-
-    #[test]
-    fn a_malformed_head_accepts_nothing() {
-        let (_g, path) = temp();
-        crate::secure_store::set(&account(&path), b"\x01\x05xx").unwrap();
-        assert_eq!(check(&path, Some(b"")).unwrap(), Check::Broken);
-    }
-}
+#[path = "integrity_tests.rs"]
+mod tests;
