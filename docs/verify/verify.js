@@ -42,8 +42,9 @@ export const AUTH_USED_TOPIC =
 export const TRANSFER_TOPIC =
   "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
-// EIP-3009 서명 후 페이실리테이터 정산까지 지연을 고려한 만료 여유(10분).
+// EIP-3009 서명 후 페이실리테이터 정산까지 지연을 고려한 만료 여유(10분)와 로컬 시계 오차 여유(1분).
 const EXPIRY_SLACK_SECS = 600;
+const CLOCK_SKEW_SECS = 60;
 
 function parseHexBigInt(raw) {
   if (typeof raw !== "string" || !/^0x[0-9a-fA-F]+$/.test(raw)) return null;
@@ -92,9 +93,10 @@ function parseTransfer(log) {
 
 /**
  * RPC 응답(tx·receipt·block·latestBlock)에서 Kura 결제 사실을 추출한다.
- * `expectedNonce`가 주어지면 배치 정산 tx에서도 해당 nonce의 x402 쌍을 정확히 찾는다.
+ * 단건 x402 거래는 `hint`와 무관하게 추출해 불일치 판정을 evaluate가 정확히 맡도록 한다.
+ * 배치 정산(2건 이상)에서는 `hint`(nonce·payer·payTo·amount)로 해당 결제를 유일하게 좁힌다.
  */
-export function readTx({ tx, receipt, block, latestBlock }, chain, expectedNonce = null) {
+export function readTx({ tx, receipt, block, latestBlock }, chain, hint = null) {
   const txHash = normalizeTxHash(tx?.hash ?? receipt?.transactionHash ?? "");
   const out = {
     txHash: txHash ?? "",
@@ -141,14 +143,27 @@ export function readTx({ tx, receipt, block, latestBlock }, chain, expectedNonce
   if (x402Pairs.length > 0) {
     out.batchCount = x402Pairs.length;
     let picked = null;
-    if (expectedNonce) {
-      picked = x402Pairs.find((p) => p.nonce === expectedNonce) ?? null;
-      if (!picked) {
+    if (x402Pairs.length === 1) {
+      picked = x402Pairs[0];
+    } else if (hint?.nonce) {
+      let cands = x402Pairs.filter((p) => p.nonce === hint.nonce);
+      if (cands.length === 0) {
         out.shape = "nonce";
         return out;
       }
-    } else if (x402Pairs.length === 1) {
-      picked = x402Pairs[0];
+      if (cands.length > 1 && hint.payer) {
+        const byPayer = cands.filter((p) => p.authorizer === hint.payer);
+        if (byPayer.length > 0) cands = byPayer;
+      }
+      if (cands.length > 1 && hint.payTo && hint.amount != null) {
+        const byTerms = cands.filter((p) => p.to === hint.payTo && p.value === hint.amount);
+        if (byTerms.length > 0) cands = byTerms;
+      }
+      if (cands.length !== 1) {
+        out.shape = "batch";
+        return out;
+      }
+      picked = cands[0];
     } else {
       out.shape = "batch";
       return out;
@@ -275,6 +290,12 @@ export function evaluate({ chain, txFact, mandateNote = null, receiptNote = null
       push("receipt", "fail", "chain");
     } else if (v.body.settle_tx && v.body.settle_tx !== txFact.txHash) {
       push("receipt", "fail", "tx");
+    } else if (!txFact.succeeded) {
+      push("receipt", "skip", "failed");
+    } else if (txFact.shape === "nonce") {
+      push("receipt", "fail", "nonce");
+    } else if (txFact.shape === "batch") {
+      push("receipt", "warn", "batch");
     } else if (!paymentOk || txFact.kind !== "x402") {
       push("receipt", "fail", "not-x402");
     } else if (v.body.nonce !== txFact.nonce) {
@@ -318,18 +339,20 @@ export function evaluate({ chain, txFact, mandateNote = null, receiptNote = null
       push("scope", "fail", "daily");
     } else if (txFact.blockTime === null) {
       push("scope", "warn", "time");
-    } else if (txFact.blockTime < m.issued_at) {
+    } else if (txFact.blockTime + CLOCK_SKEW_SECS < m.issued_at) {
       push("scope", "fail", "before");
     } else if (m.expires_at > 0 && txFact.blockTime > m.expires_at + EXPIRY_SLACK_SECS) {
       push("scope", "fail", "expired");
     } else if (m.sellers.length > 0) {
-      const addrMatch = m.sellers.includes(txFact.payTo);
-      const originMatch = receiptOrigin !== null && m.sellers.includes(receiptOrigin);
-      const hasOriginRule = m.sellers.some((s) => !s.startsWith("0x"));
-      if (addrMatch || originMatch) {
+      // Kura 앱 규칙(agent_gate::seller_of)과 동일: x402는 리소스 origin, 직접 송금은 받는 주소만 대조한다.
+      if (txFact.kind === "x402") {
+        const originMatch = receiptOrigin !== null && m.sellers.includes(receiptOrigin);
+        const hasOriginRule = m.sellers.some((s) => !s.startsWith("0x"));
+        if (originMatch) push("scope", "ok", "");
+        else if (!receipt && hasOriginRule) push("scope", "warn", "seller-unknown");
+        else push("scope", "fail", "seller");
+      } else if (m.sellers.includes(txFact.payTo)) {
         push("scope", "ok", "");
-      } else if (!receipt && hasOriginRule) {
-        push("scope", "warn", "seller-unknown");
       } else {
         push("scope", "fail", "seller");
       }
