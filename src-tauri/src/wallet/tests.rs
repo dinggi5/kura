@@ -7,7 +7,7 @@ use super::crypto::{
 };
 use super::storage::carry_metadata;
 use super::*;
-use crate::store::jigap_dir;
+use crate::store::data_dir;
 use std::path::PathBuf;
 
 fn upgraded_wallet(w: &EncryptedWallet, phrase: &str, password: &str) -> Option<EncryptedWallet> {
@@ -337,7 +337,7 @@ async fn account_flow_in_temp_home() {
     let _ = fs::remove_dir_all(&home);
     fs::create_dir_all(&home).unwrap();
     std::env::set_var("HOME", &home);
-    assert_eq!(jigap_dir().unwrap(), home.join(".jigap"));
+    assert_eq!(data_dir().unwrap(), home.join(".kura"));
 
     // 가져오기 -> 계정 0 활성.
     let phrase = "test test test test test test test test test test test junk";
@@ -427,7 +427,7 @@ async fn account_flow_in_temp_home() {
     })
     .await;
     crate::history::log_attempt("USDC", "0xto", "2", "sent", "0xhash0");
-    let dir = home.join(".jigap");
+    let dir = home.join(".kura");
     assert!(dir.join("history-a1.json").exists());
     assert!(dir.join("history.json").exists());
     assert_eq!(crate::history::get_history(None).unwrap().len(), 1);

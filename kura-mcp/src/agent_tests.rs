@@ -29,8 +29,8 @@ pub(crate) fn write_key(dir: &Path, id: &str, secret: &str) -> String {
 /// 홈 폴더와 `KURA_AGENT`를 바꾼 자식 프로세스에서만 본문을 돌린다(병렬 테스트와 실제 지갑 보호).
 pub(crate) fn isolated_home(marker: &str, agent: &str) -> Option<PathBuf> {
     if let Some(home) = std::env::var_os(marker) {
-        let dir = crate::policy::jigap_dir_in(Path::new(&home));
-        assert_eq!(crate::wallet::jigap_dir().unwrap(), dir);
+        let dir = crate::policy::data_dir_in(Path::new(&home));
+        assert_eq!(crate::wallet::data_dir().unwrap(), dir);
         fs::create_dir_all(dir.join(AGENTS_DIR)).unwrap();
         return Some(dir);
     }
@@ -45,7 +45,7 @@ pub(crate) fn isolated_home(marker: &str, agent: &str) -> Option<PathBuf> {
         .env("no_proxy", "127.0.0.1")
         .output()
         .unwrap();
-    let ran = crate::policy::jigap_dir_in(&home).exists();
+    let ran = crate::policy::data_dir_in(&home).exists();
     fs::remove_dir_all(home).unwrap();
     assert!(
         ran && out.status.success(),

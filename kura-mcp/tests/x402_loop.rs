@@ -403,7 +403,7 @@ fn x402_loop_cli_distinguishes_unverified_and_pending_responses() {
         let signed = sign_for(&signer, PAY_TO, MAX_AMOUNT);
         // 실제 지갑과 분리한 홈에서 승인 결과를 모의한다.
         let home = std::env::temp_dir().join(format!("kura-cli-{}", payment::new_id()));
-        let dir = policy::jigap_dir_in(&home);
+        let dir = policy::data_dir_in(&home);
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("wallet.enc"),

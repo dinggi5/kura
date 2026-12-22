@@ -1,4 +1,4 @@
-use crate::store::jigap_dir;
+use crate::store::data_dir;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -45,7 +45,7 @@ pub(crate) fn acquire_app_lock_report() -> LockReport {
 
 pub(crate) fn acquire_with_policy(policy: LockPolicy) -> LockReport {
     let start = Instant::now();
-    let Some(dir) = jigap_dir()
+    let Some(dir) = data_dir()
         .ok()
         .filter(|dir| fs::create_dir_all(dir).is_ok())
     else {

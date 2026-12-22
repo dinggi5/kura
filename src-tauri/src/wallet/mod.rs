@@ -1,5 +1,5 @@
 // 지갑 키 관리 — 암호화 지갑 스키마 및 생성·가져오기·마이그레이션·백업 Tauri 커맨드.
-// 키는 ~/.jigap/wallet.enc 에 암호화 저장하며, 공개 정보인 주소·계정 목록만 평문으로 둔다.
+// 키는 ~/.kura/wallet.enc 에 암호화 저장하며, 공개 정보인 주소·계정 목록만 평문으로 둔다.
 // 암호화·파생(`crypto`), 파일 저장·업그레이드(`storage`), 다중 계정(`accounts`)은 하위 모듈에 둔다.
 
 mod accounts;
@@ -306,7 +306,7 @@ pub(crate) fn migrate_wallet(password: String) -> Result<WalletInfo, String> {
     drop(guard);
     // 이미 봉인한 지갑은 평문 정리 때문에 기존 정책을 덮어쓰지 않는다.
     if !resume
-        || !crate::store::jigap_dir()?
+        || !crate::store::data_dir()?
             .join("seal.json")
             .try_exists()
             .map_err(|_| protection::damaged())?

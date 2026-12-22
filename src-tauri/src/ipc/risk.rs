@@ -7,7 +7,7 @@ use crate::history::guard::{
 };
 use crate::policy::{self, TaintReason, TaintStoreFile, KIND_X402};
 use crate::similar::{self, SimilarMatch};
-use crate::store::{jigap_dir, now_secs};
+use crate::store::{data_dir, now_secs};
 use alloy::primitives::{hex, keccak256};
 use serde::Serialize;
 use std::io::Read;
@@ -81,7 +81,7 @@ fn add_taint(risks: &mut Vec<Risk>, source: String, reason: TaintReason) {
 
 // 읽기는 공유 잠금을 즉시 얻을 때만 진행한다. 최초 실행 시 잠금 파일을 새로 만들지 않는다.
 fn read_store(key: &str, now: u64) -> Result<TaintStoreFile, ()> {
-    let (path, lock) = policy::taint_store_paths(&jigap_dir().map_err(|_| ())?, key).ok_or(())?;
+    let (path, lock) = policy::taint_store_paths(&data_dir().map_err(|_| ())?, key).ok_or(())?;
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

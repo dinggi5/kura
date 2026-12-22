@@ -159,11 +159,11 @@ fn rec(id: &str, state: &str, status: &str, tx: &str) -> crate::policy::AttemptR
 }
 
 fn request_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("payment_request.json"))
+    Ok(data_dir()?.join("payment_request.json"))
 }
 
 fn result_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("payment_result.json"))
+    Ok(data_dir()?.join("payment_result.json"))
 }
 
 fn put_request(id: &str) {
@@ -203,7 +203,7 @@ fn settled_attempt_result_reads_the_record() {
         .unwrap()
         .expect("나갔을 수 있는 결제");
     assert_eq!((r.status.as_str(), r.tx_hash.as_str()), ("unknown", "0xB"));
-    let p = crate::policy::attempt_path(&jigap_dir().unwrap(), "11").unwrap();
+    let p = crate::policy::attempt_path(&data_dir().unwrap(), "11").unwrap();
     fs::write(&p, "{\"v\":").unwrap();
     assert!(matches!(settled_attempt_result("11"), Err(())), "깨진 기록");
 }

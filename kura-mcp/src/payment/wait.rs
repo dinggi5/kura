@@ -6,7 +6,7 @@ use crate::policy::{self, PaymentSlot, RemoveOutcome};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use crate::wallet::jigap_dir;
+use crate::wallet::data_dir;
 
 use super::{PaymentResult, LATE_SEND_WAIT};
 
@@ -62,7 +62,7 @@ impl Drop for CancelOnDrop<'_> {
 /// future가 중도 drop되면 `CancelOnDrop`이 요청 파일 회수를 시도한다.
 pub async fn await_result(id: &str, timeout: Duration) -> Option<PaymentResult> {
     // 홈 디렉터리를 못 찾으면 요청도 쓰지 못한 상태이므로 빈 경로로 위임한다.
-    let dir = jigap_dir().unwrap_or_default();
+    let dir = data_dir().unwrap_or_default();
     let result = await_result_in(&dir, id, timeout, LATE_SEND_WAIT).await;
     super::handoff::bind(id, result.as_ref());
     result

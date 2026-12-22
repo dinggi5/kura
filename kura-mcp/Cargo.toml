@@ -11,7 +11,7 @@ description = "Kura 어댑터 — AI 에이전트(MCP)와 사람(CLI)이 로컬 
 default-run = "kura-mcp"
 
 # Tauri 의존성이 없는 독립 크레이트(파일 읽기·RPC·HTTP 전용).
-# 두 크레이트가 동일한 ~/.jigap 해석 규칙을 유지하도록 공유 크레이트 `packages/kura-shared`를 의존한다.
+# 두 크레이트가 동일한 데이터 폴더(`~/.kura`, 기존 `~/.jigap` 호환) 해석 규칙을 유지하도록 공유 크레이트 `packages/kura-shared`를 의존한다.
 
 [dependencies]
 kura-shared = { path = "../packages/kura-shared" }
@@ -25,7 +25,7 @@ serde_json = "1"
 schemars = "1"
 # 잔액 조회 (Base RPC + ERC20 balanceOf). src-tauri와 동일 버전.
 alloy = { version = "2.0.5", features = ["network", "rpc-types", "signer-local"] }
-# 홈 디렉터리(~/.jigap) 탐색.
+# 홈 디렉터리(~/.kura) 탐색.
 dirs = "6.0.0"
 anyhow = "1"
 # x402 HTTP 클라이언트: 402 응답 fetch + X-PAYMENT 재요청.

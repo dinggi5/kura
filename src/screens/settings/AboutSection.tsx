@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowUpCircle, ExternalLink, Info, Loader2, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { useDataDirLabel } from "@/lib/dataDir";
 import { GITHUB_URL } from "@/lib/helpContent";
 import type { UpdateHook } from "@/lib/useUpdate";
 import { primaryBtn, Switch } from "@/components/ui";
@@ -152,6 +153,7 @@ function UpdateBlock({
 export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCheck: boolean }) {
   const [version, setVersion] = useState<string | null>(null);
   const [autoCheckOn, setAutoCheckOn] = useState(autoCheck);
+  const dataDir = useDataDirLabel();
 
   useEffect(() => {
     let alive = true;
@@ -193,12 +195,12 @@ export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCh
       <p className="mt-2 text-sm leading-relaxed text-ink-500">
         {t(
           <>
-            지갑 키·설정·거래 내역은 이 컴퓨터의 <span className="font-mono text-ink-700">~/.jigap</span>{" "}
+            지갑 키·설정·거래 내역은 이 컴퓨터의 <span className="font-mono text-ink-700">{dataDir}</span>{" "}
             폴더에만 저장됩니다. 잔액을 확인하고 송금할 때만 «보안»에서 고른 RPC 서버로 요청이 나갑니다.
             그 서버는 내 주소를 볼 수 있고, 보낸 거래는 공개 블록체인에 남습니다.
           </>,
           <>
-            Your key, settings, and history stay in the <span className="font-mono text-ink-700">~/.jigap</span>{" "}
+            Your key, settings, and history stay in the <span className="font-mono text-ink-700">{dataDir}</span>{" "}
             folder on this computer. Requests only leave for the RPC server you picked under Security, to read
             balances and send payments — that server can see your address, and payments you send stay
             on a public blockchain.

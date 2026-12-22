@@ -11,7 +11,7 @@ pub mod flow;
 pub mod i18n;
 pub mod payment;
 pub mod taint;
-/// ~/.jigap 파일 해석과 공용 규칙의 정본(공유 크레이트 `kura-shared`).
+/// ~/.kura 파일 해석과 공용 규칙의 정본(공유 크레이트 `kura-shared`).
 pub use kura_shared as policy;
 pub mod wallet;
 pub mod x402;

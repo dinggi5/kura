@@ -28,19 +28,19 @@ sol! {
     }
 }
 
-pub fn jigap_dir() -> Result<PathBuf, String> {
+pub fn data_dir() -> Result<PathBuf, String> {
     let home = dirs::home_dir().ok_or(ts!(
         "홈 디렉터리를 찾지 못했습니다.",
         "Couldn't find the home folder"
     ))?;
-    Ok(policy::jigap_dir_in(&home))
+    Ok(policy::data_dir_in(&home))
 }
 
 /// 계정별 데이터 파일 이름(GUI와 `kura-shared` 공유).
 pub use crate::policy::account_file_name;
 
 fn settings_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("settings.json"))
+    Ok(data_dir()?.join("settings.json"))
 }
 
 /// 지정 체인 스냅샷에 맞는 RPC URL을 결정한다(`policy::rpc_url_for` + `policy::pick_rpc`).
@@ -138,7 +138,7 @@ fn active_account_in(dir: &Path) -> Result<Account, String> {
 
 /// 현재 활성 계정을 반환한다(암호화 지갑이 없으면 에러).
 pub fn active_account() -> Result<Account, String> {
-    active_account_in(&jigap_dir()?)
+    active_account_in(&data_dir()?)
 }
 
 #[derive(Deserialize)]
@@ -211,7 +211,7 @@ fn wallet_status_in(dir: &Path) -> Result<WalletStatus, String> {
 
 /// 지갑 파일 상태를 반환한다(비밀번호 불필요).
 pub fn wallet_status() -> Result<WalletStatus, String> {
-    wallet_status_in(&jigap_dir()?)
+    wallet_status_in(&data_dir()?)
 }
 
 /// 네이티브 ETH(가스)와 USDC(결제) 잔액(십진수 문자열).
@@ -308,7 +308,7 @@ pub use crate::policy::HistoryEntry;
 /// 활성 계정의 최근 거래 내역을 최신순으로 최대 `limit`건 읽는다(보낸 기록 + 입금 기록 병합).
 /// 활성 계정(암호화 지갑 또는 구 평문 지갑)을 확정하지 못하면 빈 소유자 폴백 없이 오류를 반환한다.
 pub fn read_history(limit: usize) -> Result<Vec<HistoryEntry>, String> {
-    let dir = jigap_dir()?;
+    let dir = data_dir()?;
     read_history_in(&dir, chain_file, limit)
 }
 

@@ -9,14 +9,14 @@ use crate::{
         agent_id_ok, agent_key_path, normalize_evm_address, AgentsFile, RegisteredAgent,
         AGENTS_FILE, AGENTS_FILE_MAX_BYTES, AGENTS_FILE_VERSION, AGENT_IDS,
     },
-    store::jigap_dir,
+    store::data_dir,
 };
 use std::{collections::BTreeMap, fs, io::ErrorKind, path::PathBuf};
 
 pub(crate) type Registry = BTreeMap<String, RegisteredAgent>;
 
 fn path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(AGENTS_FILE))
+    Ok(data_dir()?.join(AGENTS_FILE))
 }
 
 pub(super) fn read_file() -> Result<FileData, String> {
@@ -77,7 +77,7 @@ pub(super) fn write(agents: Option<&Registry>) -> Result<(), String> {
             storage::write(&path, &file)
         }
         None => match fs::remove_file(&path) {
-            Ok(()) => fs::File::open(jigap_dir()?)
+            Ok(()) => fs::File::open(data_dir()?)
                 .and_then(|d| d.sync_all())
                 .map_err(|_| invalid()),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
@@ -88,7 +88,7 @@ pub(super) fn write(agents: Option<&Registry>) -> Result<(), String> {
 
 /// 초기화한 봉인에는 등록부가 없으므로 남은 키도 지운다. 지우지 못한 키는 미등록 키로만 남는다.
 pub(super) fn discard_keys() {
-    let Ok(dir) = jigap_dir() else {
+    let Ok(dir) = data_dir() else {
         return;
     };
     for id in AGENT_IDS {

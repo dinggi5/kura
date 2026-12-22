@@ -2,7 +2,7 @@
 name = "kura-shared"
 version = "0.8.0"
 edition = "2021"
-description = "Kura 공유 정책 크레이트 — ~/.jigap 파일 해석과 GUI·MCP·CLI 공용 규칙"
+description = "Kura 공유 정책 크레이트 — 로컬 데이터 파일 해석과 GUI·MCP·CLI 공용 규칙"
 
 # 외부 의존은 serde·serde_json으로 제한하고 순수 규칙과 파일 IO 판정만 둔다.
 [dependencies]

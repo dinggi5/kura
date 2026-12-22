@@ -1,5 +1,5 @@
 // 실 x402 엔드포인트 라이브 정산 예제.
-// 실행 중인 dev 앱의 IPC(~/.jigap)로 서명 요청을 보내고 X-PAYMENT 재요청까지 확인한다.
+// 실행 중인 dev 앱의 IPC(~/.kura, 기존 ~/.jigap 호환)로 서명 요청을 보내고 X-PAYMENT 재요청까지 확인한다.
 // 실행: cargo run --example live_settle --manifest-path kura-mcp/Cargo.toml -- <url>
 
 use kura_mcp::x402::SettlementEvidence;

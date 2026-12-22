@@ -20,7 +20,7 @@ English below: [English](#english)
 
 ## 특히 알고 싶은 것
 
-- 개인키나 복구 단어가 암호화된 파일(`~/.jigap/wallet.enc`) 밖으로 새는 경로
+- 개인키나 복구 단어가 암호화된 파일(`~/.kura/wallet.enc`, 이전 설치는 `~/.jigap/wallet.enc`) 밖으로 새는 경로
 - 비밀번호 없이 서명하거나 송금할 수 있는 경로
 - MCP로 사람의 승인 없이 결제가 나가는 경로. 승인 창을 건너뛰거나 요청을 위조하는 경우
 - 한도, 긴급 잠금, 신뢰 주소, 자율 결제 조건(10분 안의 같은 결제는 사람에게 묻기)을 우회하는 방법
@@ -34,7 +34,7 @@ English below: [English](#english)
 - 비밀번호를 잊었는데 12단어도 없는 경우. 되살릴 방법이 있다면 남도 같은 방법을 쓸 수 있어서, 일부러 복구 수단을 두지 않았어요.
 - 사용자가 승인한 결제. AI가 속아서 요청했더라도, 승인 창에서 금액과 주소를 보고 비밀번호를 넣는 건 사람의 결정이에요.
 - RPC 서버와 체인이 보는 것. 잔액 조회, 입금 찾기, 송금은 설정에서 고른 RPC 서버를 거쳐요. 입금 찾기는 앱이 켜져 있으면 창이 닫혀 있어도 돌아요. RPC 서버는 IP와 주소를 볼 수 있고, 거래는 공개 블록체인에 영구히 남아요. 키가 내 맥에 있다고 해서 활동까지 비공개인 건 아니에요.
-- 같은 사용자 권한으로 도는 다른 프로그램이 에이전트 키(`~/.jigap/agents/`)를 읽는 경우. 이 키는 지갑 키가 아니라 요청이 어느 에이전트에서 왔는지 가리는 용도예요. 키를 가진 쪽도 그 에이전트의 AI 예산과 승인 규칙 밖으로는 결제할 수 없어요.
+- 같은 사용자 권한으로 도는 다른 프로그램이 에이전트 키(`~/.kura/agents/`, 이전 설치는 `~/.jigap/agents/`)를 읽는 경우. 이 키는 지갑 키가 아니라 요청이 어느 에이전트에서 왔는지 가리는 용도예요. 키를 가진 쪽도 그 에이전트의 AI 예산과 승인 규칙 밖으로는 결제할 수 없어요.
 - 다른 지갑, 거래소, x402 상대방의 문제.
 
 ## 배포본이 진짜인지 확인
@@ -53,7 +53,7 @@ Kura는 [GitHub Releases](https://github.com/dinggi5/kura/releases)와 Homebrew 
 
 ## 업데이트
 
-0.1.1부터 Kura는 스스로 업데이트해요. 편한 대신, 지갑을 믿을 이유가 하나 더 늘어나요. 업데이트 서명 키를 가진 사람은 이미 설치된 Kura에 아무 코드나 넣을 수 있고, 그 코드는 `~/.jigap/wallet.enc`를 읽을 수 있어요. Developer ID 인증서가 새면 제 이름으로 서명된 새 앱이 생기지만, 이 키가 새면 이미 믿고 쓰는 지갑이 표적이 돼요. 그래서 이 키를 인증서만큼 무겁게 다뤄요.
+0.1.1부터 Kura는 스스로 업데이트해요. 편한 대신, 지갑을 믿을 이유가 하나 더 늘어나요. 업데이트 서명 키를 가진 사람은 이미 설치된 Kura에 아무 코드나 넣을 수 있고, 그 코드는 `~/.kura/wallet.enc`(이전 설치는 `~/.jigap/wallet.enc`)를 읽을 수 있어요. Developer ID 인증서가 새면 제 이름으로 서명된 새 앱이 생기지만, 이 키가 새면 이미 믿고 쓰는 지갑이 표적이 돼요. 그래서 이 키를 인증서만큼 무겁게 다뤄요.
 
 이렇게 막아 뒀어요.
 
@@ -82,7 +82,7 @@ Security fixes go into the latest release only. If you turn off the update check
 
 ### What I most want to hear about
 
-- The private key or recovery words leaving `~/.jigap/wallet.enc`
+- The private key or recovery words leaving `~/.kura/wallet.enc` (or `~/.jigap/wallet.enc` on earlier installs)
 - Signing or sending without the password
 - A payment going out over MCP without a person approving it
 - Getting around the limits, the emergency lock, trusted addresses, or the autopay conditions (a repeat payment within 10 minutes goes to a person)
@@ -92,7 +92,7 @@ Security fixes go into the latest release only. If you turn off the update check
 
 ### Out of scope
 
-An already compromised Mac; a forgotten password with no 12-word backup (there's deliberately no recovery path); payments the user approved; another program running as the same user reading an agent key in `~/.jigap/agents/` (those keys only say which agent sent a request — they can't pay outside that agent's AI budget and approval rules); what the RPC server and the public chain can see; problems in other wallets, exchanges, or x402 counterparties.
+An already compromised Mac; a forgotten password with no 12-word backup (there's deliberately no recovery path); payments the user approved; another program running as the same user reading an agent key in `~/.kura/agents/` (or `~/.jigap/agents/` on earlier installs — those keys only say which agent sent a request and can't pay outside that agent's AI budget and approval rules); what the RPC server and the public chain can see; problems in other wallets, exchanges, or x402 counterparties.
 
 ### Verify a build
 

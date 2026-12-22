@@ -9,7 +9,7 @@ use super::pending::{
 use super::{history_guard, history_path_for, HistoryEntry};
 use crate::chain::{active_chain, chain_file_name};
 use crate::policy::{account_file_name, history_archive_path, Account};
-use crate::store::{jigap_dir, now_secs, write_json};
+use crate::store::{data_dir, now_secs, write_json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -325,7 +325,7 @@ pub(crate) fn apply_x402_settlements(app: tauri::AppHandle) -> u32 {
 pub(crate) fn apply_inbox() -> u32 {
     static RETRY: std::sync::LazyLock<std::sync::Mutex<Retry>> =
         std::sync::LazyLock::new(Default::default);
-    let Ok(dir) = jigap_dir() else { return 0 };
+    let Ok(dir) = data_dir() else { return 0 };
     let chain = active_chain().chain_id;
     let file = |stem| chain_file_name(chain, stem);
     let mut retry = RETRY.lock().unwrap_or_else(|e| e.into_inner());

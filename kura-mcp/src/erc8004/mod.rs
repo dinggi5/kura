@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::policy;
-use crate::wallet::jigap_dir;
+use crate::wallet::data_dir;
 
 mod parse;
 mod rpc;
@@ -62,7 +62,7 @@ pub struct AgentTrust {
 
 /// settings.json의 ERC-8004 조회 활성화 여부(`policy::agent_lookup_for`, 기본 켜짐).
 pub fn lookup_enabled() -> bool {
-    let Ok(dir) = jigap_dir() else {
+    let Ok(dir) = data_dir() else {
         return true;
     };
     policy::agent_lookup_for(&policy::SettingsFile::read(&dir.join("settings.json")))

@@ -17,8 +17,8 @@ const LIMIT: Duration = Duration::from_secs(8);
 pub(super) fn isolated_home(chains: &[ChainConfig]) -> Option<PathBuf> {
     const MARKER: &str = "KURA_TEST_X402_HOME";
     if let Some(home) = std::env::var_os(MARKER) {
-        let dir = policy::jigap_dir_in(Path::new(&home));
-        assert_eq!(wallet::jigap_dir().unwrap(), dir);
+        let dir = policy::data_dir_in(Path::new(&home));
+        assert_eq!(wallet::data_dir().unwrap(), dir);
         fs::create_dir(&dir).unwrap();
         return Some(dir);
     }
@@ -40,7 +40,7 @@ pub(super) fn isolated_home(chains: &[ChainConfig]) -> Option<PathBuf> {
             .env("no_proxy", "127.0.0.1")
             .output()
             .unwrap();
-        let ran = policy::jigap_dir_in(&home).exists();
+        let ran = policy::data_dir_in(&home).exists();
         fs::remove_dir_all(home).unwrap();
         assert!(
             ran && output.status.success(),

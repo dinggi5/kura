@@ -20,7 +20,7 @@
   없습니다. 지갑 데이터는 전부 이 맥에만 저장되고, 만든 사람도 그것을 볼 수 있는 경로가 없습니다.</p>
 
   <h2>이 맥에 저장되는 것</h2>
-  <p>전부 홈 폴더의 <code>~/.jigap</code> 안에 있고, 어디로도 전송되지 않습니다.</p>
+  <p>전부 홈 폴더의 <code>~/.kura</code>(이전 버전 설치는 <code>~/.jigap</code>) 안에 있고, 어디로도 전송되지 않습니다.</p>
   <ul>
     <li><code>wallet.enc</code> — 비밀번호로 암호화된 개인키·복구 문구</li>
     <li><code>settings.json</code> — 네트워크·한도·RPC 주소 등 설정</li>
@@ -84,7 +84,7 @@
   한도·신뢰 주소 조건 안에서 비밀번호 없이 자동 승인됩니다.</p>
 
   <h2>데이터 삭제</h2>
-  <p>앱을 지우고 <code>~/.jigap</code> 폴더를 삭제하면 이 맥에서 Kura의 데이터가 완전히
+  <p>앱을 지우고 <code>~/.kura</code>(이전 버전 설치는 <code>~/.jigap</code>) 폴더를 삭제하면 이 맥에서 Kura의 데이터가 완전히
   사라집니다. 🔴 <strong>12단어 복구 문구가 손에 없는 상태로 지우면 그 지갑의 자산은 누구도
   되찾을 수 없습니다.</strong> 순서는
   <a href="https://github.com/dinggi5/kura#설치">설치·삭제 안내</a>를 따르세요.</p>
@@ -107,7 +107,7 @@
   <h2>English</h2>
   <p><strong>Kura collects nothing.</strong> No accounts, no servers, no analytics, no telemetry, no
   crash reporting, no ads, no trackers. Wallet data — the encrypted key file, settings, address book names, and history —
-  lives only in <code>~/.jigap</code> on your Mac. Any direct-payment proof files created by earlier
+  lives only in <code>~/.kura</code> (or <code>~/.jigap</code> for earlier installs) on your Mac. Any direct-payment proof files created by earlier
   versions (which may contain request headers and bodies) are no longer created in this version and
   are automatically deleted 7 days after modification while the app runs. Your password and 12-word recovery phrase are
   entered in the app alone and are never stored elsewhere or transmitted.</p>
@@ -125,7 +125,7 @@
   limits you set. Fonts and other assets are bundled in the
   app, so no CDN is contacted at runtime.</p>
   <p>Nothing is shared with third parties because there is nothing to share; the developer cannot see
-  your addresses, balances, or transactions. Deleting the app and the <code>~/.jigap</code> folder
+  your addresses, balances, or transactions. Deleting the app and the <code>~/.kura</code> (or <code>~/.jigap</code>) folder
   removes everything — but without your 12-word phrase, the funds are unrecoverable by anyone.</p>
   <p>Questions: <a href="https://github.com/dinggi5/kura/issues">GitHub issues</a> or
   <code>dinggi5@proton.me</code>. Security reports: see
