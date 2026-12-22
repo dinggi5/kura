@@ -1,6 +1,6 @@
 use super::{read_settings_for_update, save_settings, Settings};
 use crate::policy::WalletOwner;
-use crate::store::jigap_dir;
+use crate::store::data_dir;
 use crate::wallet::identity::current_root_owner;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -24,7 +24,7 @@ pub(crate) fn settings_guard() -> MutexGuard<'static, ()> {
 
 impl Settings {
     pub(crate) fn wallet_owner_matches(&self, owner: &WalletOwner) -> bool {
-        self.has_owner(owner) && jigap_dir().is_ok_and(|dir| !pending_auto_resets().contains(&dir))
+        self.has_owner(owner) && data_dir().is_ok_and(|dir| !pending_auto_resets().contains(&dir))
     }
 
     fn has_owner(&self, owner: &WalletOwner) -> bool {
@@ -86,7 +86,7 @@ pub(crate) fn bind_wallet_owner_and_reset_auto(owner: &WalletOwner) -> Result<()
     let mut settings = settings.hydrated();
     settings.wallet_owner = Some(owner.to_string());
     settings.reset_auto();
-    let dir = jigap_dir()?;
+    let dir = data_dir()?;
     save_settings(&settings).inspect_err(|_| {
         pending_auto_resets().insert(dir);
     })

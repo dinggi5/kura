@@ -3,7 +3,7 @@ use super::model::{json_hash, SealSnapshot, SealV1};
 use crate::{
     policy::WalletOwner,
     secure_store,
-    store::jigap_dir,
+    store::data_dir,
     wallet::protection::{WalletProtection, WALLET_VERSION_SEALED},
 };
 use alloy::primitives::{FixedBytes, B256};
@@ -55,7 +55,7 @@ fn account(owner: &WalletOwner) -> String {
 }
 
 fn load(owner: &WalletOwner) -> Loaded {
-    let Ok(dir) = jigap_dir() else {
+    let Ok(dir) = data_dir() else {
         return Loaded::Failed(Instant::now());
     };
     let key = (dir, owner.clone());
@@ -127,7 +127,7 @@ pub(super) fn verdict(
 
 /// 앱이 디스크에 쓴 봉인을 기준으로 남긴다. 실패하면 호출자가 쓰기 실패로 차단한다.
 pub(super) fn record(record: &SealV1) -> Result<(), String> {
-    let dir = jigap_dir()?;
+    let dir = data_dir()?;
     let anchor = Anchor {
         v: 1,
         wallet_id: record.wallet_id,
@@ -163,7 +163,7 @@ pub(super) fn advance(record: &SealV1) {
 /// 테스트에서 앱 재시작을 흉내 낸다: 현재 폴더의 키체인 캐시를 비운다.
 #[cfg(test)]
 pub(super) fn forget_cache() {
-    let dir = jigap_dir().unwrap();
+    let dir = data_dir().unwrap();
     CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -173,7 +173,7 @@ pub(super) fn forget_cache() {
 /// 테스트에서 키체인 항목이 지워진 상황을 만든다.
 #[cfg(test)]
 pub(super) fn erase(owner: &WalletOwner) {
-    let dir = jigap_dir().unwrap();
+    let dir = data_dir().unwrap();
     secure_store::delete(&account(owner)).unwrap();
     CACHE
         .lock()

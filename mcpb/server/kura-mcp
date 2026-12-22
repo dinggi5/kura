@@ -1,7 +1,7 @@
 #!/bin/sh
 # Kura MCP 런처 — 설치된 Kura.app 안의 서명된 kura-mcp 바이너리를 검증 후 exec 한다.
 # 독립 Mach-O 에는 공증 티켓을 스테이플할 수 없고, 앱과 바이너리 버전을 단일화해
-# 파일 IPC(~/.jigap) 불일치를 막기 위해 번들에는 런처만 둔다.
+# 파일 IPC(~/.kura, 기존 ~/.jigap 호환) 불일치를 막기 위해 번들에는 런처만 둔다.
 set -eu
 
 BUNDLE_ID="com.dinggi5.kura"

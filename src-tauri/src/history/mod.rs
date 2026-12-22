@@ -34,7 +34,7 @@ use crate::chain::chain_file;
 use crate::i18n::ts;
 use crate::limits::ledger::Reservation;
 use crate::settings::redact_urls;
-use crate::store::{jigap_dir, now_secs, write_json};
+use crate::store::{data_dir, now_secs, write_json};
 use crate::wallet::{account_file, account_file_name};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,12 +52,12 @@ const HISTORY_CAP: usize = crate::policy::HISTORY_HOT_CAP;
 
 /// 활성 계정(고정값 우선)의 체인·계정별 내역 파일 경로.
 fn history_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(account_file("history")))
+    Ok(data_dir()?.join(account_file("history")))
 }
 
 /// 지정 계정의 체인별 내역 파일 경로(x402 정산 교차 반영 및 체인 확인용).
 fn history_path_for(index: u32) -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(account_file_name(&chain_file("history"), index)))
+    Ok(data_dir()?.join(account_file_name(&chain_file("history"), index)))
 }
 
 /// 송금·서명 시도 1건을 내역에 추가한다(부가 로그이므로 실패해도 송금 흐름을 막지 않는다).

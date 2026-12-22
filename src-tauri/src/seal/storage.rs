@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     policy::WalletOwner,
-    store::{jigap_dir, write_atomic_durable, DurableError},
+    store::{data_dir, write_atomic_durable, DurableError},
 };
 use alloy::primitives::{keccak256, B256};
 use serde::Serialize;
@@ -74,7 +74,7 @@ pub(crate) fn durable(result: Result<(), DurableError>) -> Result<(), String> {
         Err(DurableError::NotWritten(e)) => Err(e),
         Err(DurableError::NotDurable(e)) => {
             // 재동기화는 시도하되, 실패가 발생한 작업을 성공으로 보고하지 않는다.
-            let _ = fs::File::open(jigap_dir()?).and_then(|f| f.sync_all());
+            let _ = fs::File::open(data_dir()?).and_then(|f| f.sync_all());
             Err(e)
         }
     }
@@ -87,7 +87,7 @@ pub(super) fn write(path: &PathBuf, data: &impl Serialize) -> Result<(), String>
 
 pub(super) fn save(seal: &SealV1) -> Result<(), String> {
     let data = seal.encode()?;
-    durable(write_atomic_durable(&jigap_dir()?.join("seal.json"), &data))
+    durable(write_atomic_durable(&data_dir()?.join("seal.json"), &data))
 }
 
 #[derive(Default)]
@@ -106,7 +106,7 @@ fn with_seen<T>(
     id: [u8; 16],
     f: impl FnOnce(&mut SeenSeal) -> T,
 ) -> Result<T, String> {
-    let key = (jigap_dir()?, owner.clone(), id);
+    let key = (data_dir()?, owner.clone(), id);
     let mut all = SEEN.lock().map_err(|_| invalid())?;
     Ok(f(all.entry(key).or_default()))
 }
@@ -125,7 +125,7 @@ pub(super) fn observe(record: &SealV1) -> Result<bool, String> {
 
 pub(super) fn is_rollback_readonly(record: &SealV1) -> Result<bool, String> {
     let digest = json_hash(record);
-    let key = (jigap_dir()?, record.owner.clone(), record.wallet_id.0);
+    let key = (data_dir()?, record.owner.clone(), record.wallet_id.0);
     let all = SEEN.lock().map_err(|_| invalid())?;
     Ok(all
         .get(&key)
@@ -135,7 +135,7 @@ pub(super) fn is_rollback_readonly(record: &SealV1) -> Result<bool, String> {
 pub(super) fn has_other_authenticated_wallet(
     current: Option<(&WalletOwner, [u8; 16])>,
 ) -> Result<bool, String> {
-    let dir = jigap_dir()?;
+    let dir = data_dir()?;
     let all = SEEN.lock().map_err(|_| invalid())?;
     Ok(all.iter().any(|((path, owner, id), seen)| {
         *path == dir && current != Some((owner, *id)) && seen.authenticated.is_some()
@@ -196,7 +196,7 @@ pub(super) fn authenticate(
 pub(super) fn invalidate_other_wallets(
     current: Option<(&WalletOwner, [u8; 16])>,
 ) -> Result<(), String> {
-    let dir = jigap_dir()?;
+    let dir = data_dir()?;
     let mut changed = false;
     {
         let mut all = SEEN.lock().map_err(|_| invalid())?;
@@ -220,6 +220,6 @@ pub(super) fn invalidate_other_wallets(
 /// 테스트에서 앱 재시작을 흉내 낸다: 현재 폴더의 실행 중 순번 감시를 비운다.
 #[cfg(test)]
 pub(super) fn forget_runtime() {
-    let dir = jigap_dir().unwrap();
+    let dir = data_dir().unwrap();
     SEEN.lock().unwrap().retain(|(path, _, _), _| *path != dir);
 }

@@ -1,21 +1,21 @@
-// 암호화 지갑 파일(~/.jigap/wallet.enc) 직렬화 저장·읽기, v4 보호 업그레이드 및 서명자 잠금 해제.
+// 암호화 지갑 파일(~/.kura/wallet.enc) 직렬화 저장·읽기, v4 보호 업그레이드 및 서명자 잠금 해제.
 
 use super::crypto::decrypt_protected;
 use super::protection::VerifiedSigners;
 use super::{pinned_account_index, EncryptedWallet};
 use crate::i18n::tf;
-use crate::store::jigap_dir;
+use crate::store::data_dir;
 #[cfg(test)]
 use alloy::signers::local::PrivateKeySigner;
 use std::fs;
 use std::path::PathBuf;
 
 pub(super) fn enc_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("wallet.enc"))
+    Ok(data_dir()?.join("wallet.enc"))
 }
 
 pub(super) fn legacy_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("wallet.json"))
+    Ok(data_dir()?.join("wallet.json"))
 }
 
 /// wallet.enc 의 읽기-수정-쓰기를 직렬화하는 프로세스 내 잠금(MCP 는 읽기 전용).
@@ -62,7 +62,7 @@ pub(super) fn create_encrypted_strict(
 pub(super) fn create_encrypted(w: &EncryptedWallet) -> Result<(), String> {
     match create_encrypted_strict(w) {
         Ok(()) => Ok(()),
-        Err(crate::store::DurableError::NotDurable(e)) => fs::File::open(jigap_dir()?)
+        Err(crate::store::DurableError::NotDurable(e)) => fs::File::open(data_dir()?)
             .and_then(|f| f.sync_all())
             .map_err(|_| e),
         Err(crate::store::DurableError::NotWritten(e)) => Err(e),

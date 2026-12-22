@@ -1,6 +1,6 @@
 // 결제 승인 IPC 프로토콜 — 요청·결과 스키마, 체인·계정·만료 검증 및 파일 슬롯 입출력.
 //
-// MCP 서버가 ~/.jigap 에 결제 요청 파일을 쓰면, GUI 프로세스가 승인·서명 후 결과 파일을 기록한다.
+// MCP 서버가 ~/.kura 에 결제 요청 파일을 쓰면, GUI 프로세스가 승인·서명 후 결과 파일을 기록한다.
 // 승인 직렬화(`approval`), 생존 감시(`watchdog`), Tauri 커맨드(`commands`)는 하위 모듈에 둔다.
 
 pub(crate) mod agent_gate;
@@ -24,7 +24,7 @@ pub(crate) use watchdog::spawn_watchdog;
 
 use crate::i18n::ts;
 use crate::policy::PaymentSlot;
-use crate::store::{jigap_dir, now_secs};
+use crate::store::{data_dir, now_secs};
 use crate::x402::X402Payment;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -172,11 +172,11 @@ pub(crate) struct PaymentResult {
 }
 
 fn heartbeat_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("app_alive.json"))
+    Ok(data_dir()?.join("app_alive.json"))
 }
 
 fn acquire_slot() -> Result<PaymentSlot, String> {
-    PaymentSlot::acquire_timeout(&jigap_dir()?, std::time::Duration::from_millis(150))
+    PaymentSlot::acquire_timeout(&data_dir()?, std::time::Duration::from_millis(150))
         .map_err(|e| e.to_string())
 }
 

@@ -831,7 +831,7 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
             .env(MARKER, &home)
             .output()
             .unwrap();
-        let ran = crate::policy::jigap_dir_in(&home).exists();
+        let ran = crate::policy::data_dir_in(&home).exists();
         fs::remove_dir_all(home).unwrap();
         assert!(
             ran && out.status.success(),
@@ -841,8 +841,8 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
         );
         return;
     };
-    let dir = crate::policy::jigap_dir_in(Path::new(&home));
-    assert_eq!(jigap_dir().unwrap(), dir);
+    let dir = crate::policy::data_dir_in(Path::new(&home));
+    assert_eq!(data_dir().unwrap(), dir);
     fs::create_dir(&dir).unwrap();
     let wallet = dir.join("wallet.enc");
     use crate::wallet::tests::{signed_wallet_with_seal, SUB};

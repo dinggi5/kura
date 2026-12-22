@@ -106,7 +106,7 @@ fn env_chain_id() -> Option<u64> {
 
 /// settings.json이 지정한 체인 ID를 읽는다(환경변수 무시).
 fn settings_chain_id() -> u64 {
-    // 단위 테스트는 로컬 ~/.jigap/settings.json에 의존하지 않도록 Base Sepolia로 고정한다.
+    // 단위 테스트는 로컬 ~/.kura/settings.json에 의존하지 않도록 Base Sepolia로 고정한다.
     #[cfg(test)]
     {
         BASE_SEPOLIA.chain_id
@@ -114,7 +114,7 @@ fn settings_chain_id() -> u64 {
     #[cfg(not(test))]
     {
         // GUI와 동일한 `policy::chain_id_for`로 판정해 두 프로세스가 같은 체인을 보도록 유지한다.
-        let Ok(dir) = crate::wallet::jigap_dir() else {
+        let Ok(dir) = crate::wallet::data_dir() else {
             return BASE_SEPOLIA.chain_id;
         };
         let file = policy::SettingsFile::read(&dir.join("settings.json"));

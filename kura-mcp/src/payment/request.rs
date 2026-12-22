@@ -224,7 +224,7 @@ pub(super) fn write_request_kind(
     let json = serde_json::to_string_pretty(&req)
         .map_err(|e| tf!("요청을 직렬화하지 못했습니다: {e}", "Couldn't serialize the request: {e}"))?;
 
-    claim_request_file(&crate::wallet::jigap_dir()?, &id, json.as_bytes())?;
+    claim_request_file(&crate::wallet::data_dir()?, &id, json.as_bytes())?;
     if let Some(address) = &agent_address {
         super::handoff::remember(&id, address);
     }

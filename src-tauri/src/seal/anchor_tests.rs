@@ -19,7 +19,7 @@ fn digest() -> String {
 }
 
 fn read_record() -> SealV1 {
-    SealV1::decode(&fs::read(crate::store::jigap_dir().unwrap().join("seal.json")).unwrap())
+    SealV1::decode(&fs::read(crate::store::data_dir().unwrap().join("seal.json")).unwrap())
         .unwrap()
 }
 

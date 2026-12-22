@@ -475,3 +475,42 @@ fn read_history_redacts_detail() {
     assert!(!red.contains("LEAKEDKEY"), "{red}");
     assert_eq!(red, "RPC 연결 실패: [RPC]");
 }
+
+/// 신규 홈은 `~/.kura`, 기존 `~/.jigap` 지갑이 있는 홈은 `~/.jigap`으로 해석되는지 격리 프로세스에서 검증한다.
+#[cfg(unix)]
+#[test]
+fn data_dir_resolves_kura_for_new_and_jigap_for_legacy_home() {
+    const MARKER: &str = "KURA_WALLET_DIR_TEST_HOME";
+    if let Some(home) = std::env::var_os(MARKER) {
+        let home = PathBuf::from(home);
+        assert_eq!(data_dir().unwrap(), home.join(".kura"));
+        fs::create_dir_all(home.join(".jigap")).unwrap();
+        fs::write(home.join(".jigap/wallet.enc"), "{}").unwrap();
+        assert_eq!(data_dir().unwrap(), home.join(".jigap"));
+        fs::create_dir_all(home.join(".kura")).unwrap();
+        assert_eq!(data_dir().unwrap(), home.join(".jigap"));
+        fs::write(home.join(".kura/wallet.enc"), "{}").unwrap();
+        assert_eq!(data_dir().unwrap(), home.join(".kura"));
+        return;
+    }
+    let home = std::env::temp_dir().join(format!(
+        "kura-mcp-datadir-{}-{}",
+        std::process::id(),
+        crate::payment::new_id()
+    ));
+    fs::create_dir_all(&home).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env("HOME", &home)
+        .env(MARKER, &home)
+        .output()
+        .unwrap();
+    let ran = home.join(".kura/wallet.enc").exists();
+    let _ = fs::remove_dir_all(&home);
+    assert!(
+        ran && out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

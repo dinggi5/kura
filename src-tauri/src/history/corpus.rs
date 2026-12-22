@@ -48,7 +48,7 @@ impl GuardScope {
     fn path(&self) -> Result<PathBuf, ()> {
         chain::chain_by_id(self.chain_id).ok_or(())?;
         let base = policy::chain_file_name(self.chain_id, "history");
-        Ok(store::jigap_dir()
+        Ok(store::data_dir()
             .map_err(|_| ())?
             .join(policy::account_file_name(&base, self.account)))
     }

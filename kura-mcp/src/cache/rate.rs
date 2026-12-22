@@ -63,7 +63,7 @@ pub fn seller_check_in(
 
 /// 요청에 각인될 체인과 지금 활성 계정 기준으로 검사한다.
 pub fn seller_check(chain_id: u64, url: &Url) -> Result<(), String> {
-    let dir = crate::wallet::jigap_dir().map_err(|_| unreadable())?;
+    let dir = crate::wallet::data_dir().map_err(|_| unreadable())?;
     let status = crate::wallet::wallet_status().map_err(|_| unreadable())?;
     let from = status
         .accounts

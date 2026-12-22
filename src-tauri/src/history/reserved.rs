@@ -23,7 +23,7 @@ pub(crate) fn reserved_by(chain_id: u64, owner: &WalletOwner) -> Result<Vec<Hist
     if wallet::identity::root_owner_from_encrypted(&wallet).map_err(|_| ())? != *owner {
         return Err(());
     }
-    let dir = store::jigap_dir().map_err(|_| ())?;
+    let dir = store::data_dir().map_err(|_| ())?;
     let base = policy::chain_file_name(chain_id, "history");
     let mut rows = Vec::new();
     let _g = history_guard();

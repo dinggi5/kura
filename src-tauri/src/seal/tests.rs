@@ -62,7 +62,7 @@ fn eip191_golden() {
 }
 
 fn read_record() -> SealV1 {
-    serde_json::from_slice(&fs::read(crate::store::jigap_dir().unwrap().join("seal.json")).unwrap())
+    serde_json::from_slice(&fs::read(crate::store::data_dir().unwrap().join("seal.json")).unwrap())
         .unwrap()
 }
 

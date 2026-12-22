@@ -1,4 +1,4 @@
-// ~/.jigap 데이터 경로·settings.json(체인·RPC·조회 스위치)·계정 정규화 규칙.
+// 데이터 디렉터리(`~/.kura`, 기존 `~/.jigap` 호환)·settings.json(체인·RPC·조회 스위치)·계정 정규화 규칙.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -19,12 +19,75 @@ pub fn is_legacy_arc_chain(chain_id: u64) -> bool {
 
 // --- 데이터 디렉터리 ---
 
-/// 홈 아래 데이터 디렉터리 이름. GUI와 MCP가 같은 경로를 보도록 단일 상수로 유지한다.
-pub const JIGAP_DIR_NAME: &str = ".jigap";
+/// 신규 설치 기본 데이터 디렉터리 이름. GUI와 MCP가 같은 경로를 보도록 단일 상수로 유지한다.
+pub const DATA_DIR_NAME: &str = ".kura";
+/// 구버전 데이터 디렉터리 이름(기존 사용자 무중단 호환용).
+pub const LEGACY_DIR_NAME: &str = ".jigap";
 
-/// 홈 경로 아래 데이터 디렉터리 경로를 반환한다.
-pub fn jigap_dir_in(home: &Path) -> PathBuf {
-    home.join(JIGAP_DIR_NAME)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DirState {
+    Absent,
+    EmptyOrOther,
+    HasWallet,
+}
+
+fn entry_present(path: &Path) -> bool {
+    !matches!(
+        std::fs::symlink_metadata(path),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            )
+    )
+}
+
+fn dir_state(dir: &Path) -> DirState {
+    match std::fs::metadata(dir) {
+        Ok(m) if m.is_dir() => {
+            if entry_present(&dir.join("wallet.enc")) || entry_present(&dir.join("wallet.json")) {
+                DirState::HasWallet
+            } else {
+                DirState::EmptyOrOther
+            }
+        }
+        Ok(_) => DirState::Absent,
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            DirState::Absent
+        }
+        // 권한 오류 등으로 확인하지 못하면 지갑 유실 방지를 위해 보수적으로 존재로 취급한다.
+        Err(_) => DirState::HasWallet,
+    }
+}
+
+/// 홈 경로 아래 활성 데이터 디렉터리를 결정한다.
+/// 1) `~/.kura`에 지갑 파일이 있으면 `~/.kura`
+/// 2) `~/.jigap`에 지갑 파일이 있으면 기존 사용자 보호를 위해 `~/.jigap`
+/// 3) 지갑 생성 전이라도 이미 생성된 `~/.kura`가 있으면 `~/.kura`
+/// 4) 그 외 기존 `~/.jigap` 폴더가 있으면 `~/.jigap`, 신규 설치는 `~/.kura`
+pub fn data_dir_in(home: &Path) -> PathBuf {
+    let kura = home.join(DATA_DIR_NAME);
+    let legacy = home.join(LEGACY_DIR_NAME);
+    match (dir_state(&kura), dir_state(&legacy)) {
+        (DirState::HasWallet, _) => kura,
+        (_, DirState::HasWallet) => legacy,
+        (DirState::EmptyOrOther, _) => kura,
+        (_, DirState::EmptyOrOther) => legacy,
+        (DirState::Absent, DirState::Absent) => kura,
+    }
+}
+
+/// UI·안내 문구에 표시할 짧은 데이터 폴더 경로(`~/.kura` 또는 `~/.jigap`).
+pub fn data_dir_label(dir: &Path) -> &'static str {
+    match dir.file_name().and_then(|n| n.to_str()) {
+        Some(LEGACY_DIR_NAME) => "~/.jigap",
+        _ => "~/.kura",
+    }
 }
 
 // --- 지갑 유무 ---

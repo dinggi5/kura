@@ -8,7 +8,7 @@ use crate::policy::export::{
 };
 use crate::policy::statement::{statement_html, StatementMeta};
 use crate::policy::HistoryEntry;
-use crate::store::{jigap_dir, now_secs};
+use crate::store::{data_dir, now_secs};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -91,7 +91,7 @@ fn save_new(stem: &str, ext: &str, body: &[u8]) -> Result<PathBuf, String> {
     if let Some(d) = dirs::download_dir() {
         dirs.push(d.join("Kura"));
     }
-    dirs.push(jigap_dir()?.join("exports"));
+    dirs.push(data_dir()?.join("exports"));
     let mut last = ts!("저장할 폴더가 없습니다", "No folder to save into").to_string();
     for dir in dirs {
         if let Err(e) = std::fs::create_dir_all(&dir) {

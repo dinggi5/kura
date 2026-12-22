@@ -97,7 +97,7 @@ pub(super) fn extension_for(mime: &str) -> &'static str {
     }
 }
 
-/// 저장 폴더 후보 목록(`KURA_DOWNLOAD_DIR` > `~/Downloads/Kura` > `~/.jigap/downloads`).
+/// 저장 폴더 후보 목록(`KURA_DOWNLOAD_DIR` > `~/Downloads/Kura` > `~/.kura/downloads`).
 pub(super) fn download_dirs() -> Vec<PathBuf> {
     let mut dirs_out = Vec::new();
     if let Some(d) = std::env::var_os("KURA_DOWNLOAD_DIR").filter(|v| !v.is_empty()) {
@@ -108,7 +108,7 @@ pub(super) fn download_dirs() -> Vec<PathBuf> {
     if let Some(d) = dirs::download_dir() {
         dirs_out.push(d.join("Kura"));
     }
-    if let Ok(j) = crate::wallet::jigap_dir() {
+    if let Ok(j) = crate::wallet::data_dir() {
         dirs_out.push(j.join("downloads"));
     }
     dirs_out

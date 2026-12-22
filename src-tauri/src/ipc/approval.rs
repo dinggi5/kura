@@ -4,7 +4,7 @@ use super::delivery::{persist_executed, resolve_request, write_attempt};
 use super::{acquire_slot, live_locked, PaymentRequest, PaymentResult};
 use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
 use crate::i18n::ts;
-use crate::store::{jigap_dir, now_secs};
+use crate::store::{data_dir, now_secs};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 현재 진행 중인 승인 수(실제 동시 실행은 `begin_approval` 이 1건으로 제한, RAII Drop 대칭용 카운터).
@@ -268,7 +268,7 @@ pub(super) fn dead_window_result(id: String) -> Option<(PaymentResult, bool)> {
 
 /// 결제 시도 기록을 읽는다(없으면 Ok(None), 읽기·파싱 실패 시 Err).
 fn read_attempt(id: &str) -> Result<Option<crate::policy::AttemptRecord>, ()> {
-    crate::policy::read_attempt_at(&jigap_dir().map_err(|_| ())?, id).map_err(|_| ())
+    crate::policy::read_attempt_at(&data_dir().map_err(|_| ())?, id).map_err(|_| ())
 }
 
 /// `begin_approval` 의 진입 가능 여부 판정(`APPROVAL_ARBITER` 잠금 안에서 호출).

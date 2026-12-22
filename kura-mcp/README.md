@@ -3,7 +3,7 @@
 **Kura 어댑터 크레이트** — AI 에이전트(MCP)와 사람(CLI)이 로컬 지갑을 조회·결제한다.
 
 이 프로젝트의 존재 이유("AI가 호출하는 로컬 지갑")로 들어가는 어댑터 계층이다. Tauri
-앱(`../src-tauri`)과 분리된 독립 크레이트로, `~/.jigap` 파일을 읽고 활성 Base 네트워크
+앱(`../src-tauri`)과 분리된 독립 크레이트로, `~/.kura`(이전 설치는 `~/.jigap` 호환) 파일을 읽고 활성 Base 네트워크
 RPC로 잔액을 조회하며, 결제는 GUI 앱에 "요청"만 한다. **비밀(니모닉/키)은 절대 건드리지
 않는다** — 서명·전송은 키를 쥔 GUI 앱이 사람 승인을 받아 수행한다(파일 기반 IPC).
 
@@ -85,7 +85,7 @@ GUI 와 다른 체인을 가리켜도, 결제 요청에 각인된 chain_id 를 G
 - 글자(JSON·텍스트)는 `body` 로 돌려준다. 10만 자를 넘으면 `body` 는 잘리고 전체는 파일로 남는다(`saved_file`).
 - 이미지·PDF·오디오 같은 바이너리는 파일로 저장하고 `saved_file`·`content_type` 을 돌려준다. MCP 에선 3MB 이하
   PNG·JPEG·GIF·WebP 를 image content 로도 붙인다. 응답 상한은 32MB(넘는 바이너리는 저장하지 않는다).
-- 저장 폴더: `KURA_DOWNLOAD_DIR` > `~/Downloads/Kura` > (거기 못 쓰면) `~/.jigap/downloads`. 파일 이름은
+- 저장 폴더: `KURA_DOWNLOAD_DIR` > `~/Downloads/Kura` > (거기 못 쓰면) `~/.kura/downloads`(기존 설치는 `~/.jigap/downloads`). 파일 이름은
   `kura-<시각>.<확장자>` — 서버가 준 파일 이름은 쓰지 않는다.
 - 저장 파일은 0600, macOS 에선 `com.apple.quarantine` 표시를 붙인다. 저장이 20초 안에 안 끝나면(권한 창 등)
   기다리지 않고 그렇게 알린다.
@@ -121,7 +121,7 @@ cargo clippy --all-targets  # 경고 0
 ## 메모
 
 - `RPC_URL` / `USDC_ADDRESS` 등 체인 상수는 `src-tauri` 와 평행 사본(`chain.rs`)으로 관리한다.
-  `~/.jigap` 파일 해석 규칙(settings.json → 체인·지정 RPC·조회 스위치, wallet.enc → 계정, 데이터 파일·디렉터리 이름, history·입금·시도 기록 형식)과 URL 마스킹(`redact_urls`)은 공유 크레이트 `packages/kura-shared` 에 단일 정본으로 모아 두 프로세스가 항상 같은 규칙을 따르도록 했다.
+  로컬 데이터 폴더(`~/.kura`, 기존 `~/.jigap` 호환) 파일 해석 규칙(settings.json → 체인·지정 RPC·조회 스위치, wallet.enc → 계정, 데이터 파일·디렉터리 이름, history·입금·시도 기록 형식)과 URL 마스킹(`redact_urls`)은 공유 크레이트 `packages/kura-shared` 에 단일 정본으로 모아 두 프로세스가 항상 같은 규칙을 따르도록 했다.
 - HTTP·결제 오케스트레이션(리다이렉트 가드·정산 게이팅·single-flight)은 `src/flow/` 한 곳에
   모아 MCP·CLI 두 어댑터가 공유한다(로직 분기 방지).
 - MCP SDK: [`rmcp`](https://crates.io/crates/rmcp) 0.16 (stdio 전송, 매크로 기반).

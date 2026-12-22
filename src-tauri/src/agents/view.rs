@@ -5,7 +5,7 @@ use super::{
 };
 use crate::i18n::ts;
 use crate::policy::{AGENTS_DIR, AGENT_IDS};
-use crate::store::{jigap_dir, now_secs};
+use crate::store::{data_dir, now_secs};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
@@ -67,7 +67,7 @@ struct Alive {
 
 fn alive(id: &str) -> Option<Alive> {
     use std::os::unix::fs::OpenOptionsExt;
-    let path = jigap_dir()
+    let path = data_dir()
         .ok()?
         .join(AGENTS_DIR)
         .join(format!("{id}.alive.json"));

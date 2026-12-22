@@ -1,4 +1,4 @@
-// 결제 방식·요청 파일 제거·결제 시도 기록(~/.jigap/approvals/<id>.json)·요청 임대 규약.
+// 결제 방식·요청 파일 제거·결제 시도 기록(~/.kura/approvals/<id>.json)·요청 임대 규약.
 
 use crate::PaymentSlot;
 use serde::{Deserialize, Serialize};
@@ -56,7 +56,7 @@ pub fn remove_request_if_mine(path: &Path, id: &str) -> RemoveOutcome {
     }
 }
 
-// --- 결제 시도 기록 (~/.jigap/approvals/<id>.json) ---
+// --- 결제 시도 기록 (~/.kura/approvals/<id>.json) ---
 // GUI만 작성하며 요청별 승인 상태(sending → done | failed | unknown)와 결과를 영속화한다.
 // 승인 시작과 회수가 겹쳐도 미전송으로 오인하지 않도록 순서를 지킨다.
 //   GUI: 기록을 `sending`으로 먼저 기록 → 요청 파일 존재 확인 → 진행(없으면 롤백)

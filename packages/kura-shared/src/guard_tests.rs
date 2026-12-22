@@ -116,7 +116,7 @@ fn prune_taint_store_handles_ttl_eviction_and_future_clock() {
 
 #[test]
 fn taint_store_paths_and_strict_history_ownership() {
-    let base = PathBuf::from("/tmp/jigap");
+    let base = PathBuf::from("/tmp/kura");
     assert!(taint_store_paths(&base, "unattributed").is_some());
     assert!(taint_store_paths(&base, &"a".repeat(64)).is_some());
     assert!(taint_store_paths(&base, "../escape").is_none());

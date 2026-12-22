@@ -12,7 +12,7 @@ pub(crate) use ledger::*;
 
 use crate::integrity::{Check, WriteErr};
 use crate::policy::WalletOwner;
-use crate::store::{current_day, jigap_dir, now_secs, write_atomic_durable, DurableError};
+use crate::store::{current_day, data_dir, now_secs, write_atomic_durable, DurableError};
 use std::path::{Path, PathBuf};
 
 /// 장부 읽기-검사-쓰기를 직렬화한다. 동기 I/O만 수행하므로 조회·복구도 같은 락을 공유한다.
@@ -47,7 +47,7 @@ impl Clock {
 }
 
 pub(crate) fn ledger_path(chain_id: u64) -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(crate::policy::chain_file_name(chain_id, "agent_spend")))
+    Ok(data_dir()?.join(crate::policy::chain_file_name(chain_id, "agent_spend")))
 }
 
 /// 판 번호를 먼저 확인한 뒤 원문에서 다시 읽어 중복 키까지 거부한다.

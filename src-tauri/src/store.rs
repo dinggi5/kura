@@ -1,4 +1,4 @@
-// 공용 저장 유틸 — ~/.jigap 경로, 단일 인스턴스 잠금, 원자적 파일 쓰기, 시간 헬퍼.
+// 공용 저장 유틸 — 로컬 데이터 경로(`~/.kura`, 기존 `~/.jigap` 호환), 단일 인스턴스 잠금, 원자적 파일 쓰기, 시간 헬퍼.
 
 use crate::i18n::{tf, ts};
 use crate::policy;
@@ -7,8 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// ~/.jigap 디렉터리 경로를 반환한다(`policy::JIGAP_DIR_NAME` 기준).
-pub(crate) fn jigap_dir() -> Result<PathBuf, String> {
+/// 활성 데이터 디렉터리 경로를 반환한다(`policy::data_dir_in` 기준: 신규 `~/.kura`, 기존 `~/.jigap` 호환).
+pub(crate) fn data_dir() -> Result<PathBuf, String> {
     #[cfg(test)]
     if let Some(dir) = test_dir::get() {
         return Ok(dir);
@@ -17,7 +17,19 @@ pub(crate) fn jigap_dir() -> Result<PathBuf, String> {
         "홈 폴더를 찾지 못했습니다",
         "Couldn't find your home folder"
     ))?;
-    Ok(policy::jigap_dir_in(&home))
+    Ok(policy::data_dir_in(&home))
+}
+
+/// 화면·안내 문구에 표시할 현재 데이터 폴더 짧은 경로(`~/.kura` 또는 `~/.jigap`).
+pub(crate) fn data_dir_label() -> &'static str {
+    data_dir()
+        .ok()
+        .map_or("~/.kura", |dir| policy::data_dir_label(&dir))
+}
+
+#[tauri::command]
+pub(crate) fn get_data_dir_label() -> &'static str {
+    data_dir_label()
 }
 
 /// 현재 유닉스 시각(초).
@@ -322,5 +334,17 @@ mod tests {
             assert_eq!(dmode, 0o700, "디렉터리 권한 0700");
         }
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn data_dir_label_reflects_active_folder_name() {
+        let _kura = test_dir::use_temp("label-kura");
+        assert_eq!(get_data_dir_label(), "~/.kura");
+        let base = std::env::temp_dir().join(format!("kura-label-legacy-{}", std::process::id()));
+        let leg = base.join(".jigap");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&leg).unwrap();
+        assert_eq!(policy::data_dir_label(&leg), "~/.jigap");
+        let _ = fs::remove_dir_all(&base);
     }
 }

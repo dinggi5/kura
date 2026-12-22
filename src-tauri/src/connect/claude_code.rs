@@ -125,33 +125,39 @@ fn reregister(cli: &Path, json: &str, old: Option<Value>) -> Result<(), ConnectE
     )
     .is_ok_and(|o| o.status.success());
     let (command, redacted) = restore_command(cli, &old);
-    let backup_saved = redacted
-        && !restored
-        && crate::store::jigap_dir()
+    let backup_dir = if redacted && !restored {
+        crate::store::data_dir()
             .and_then(|d| {
                 crate::store::write_atomic(&d.join("claude_mcp_backup.json"), old_json.as_bytes())
+                    .map(|()| crate::policy::data_dir_label(&d))
             })
-            .is_ok();
+            .ok()
+    } else {
+        None
+    };
     let note = if restored {
         ts!(
             " 기존 등록은 그대로 되돌려 놓았습니다.",
             " Your previous entry was put back."
         )
-    } else if backup_saved {
-        ts!(
-            " 기존 kura 등록을 되돌리지 못했습니다 — 비밀 값은 가렸고 원본은 ~/.jigap/claude_mcp_backup.json 에 저장했습니다.",
-            " Couldn't restore your previous kura entry — secrets are hidden below and the original was saved to ~/.jigap/claude_mcp_backup.json."
+        .to_string()
+    } else if let Some(dir_label) = backup_dir {
+        tf!(
+            " 기존 kura 등록을 되돌리지 못했습니다 — 비밀 값은 가렸고 원본은 {dir_label}/claude_mcp_backup.json 에 저장했습니다.",
+            " Couldn't restore your previous kura entry — secrets are hidden below and the original was saved to {dir_label}/claude_mcp_backup.json."
         )
     } else if redacted {
         ts!(
             " 기존 kura 등록을 되돌리지 못했습니다 — 비밀 값은 가렸습니다(원본 백업은 저장하지 못했습니다).",
             " Couldn't restore your previous kura entry — secrets are hidden below (the backup couldn't be saved)."
         )
+        .to_string()
     } else {
         ts!(
             " 기존 kura 등록을 되돌리지 못했습니다 — 아래 명령으로 직접 등록하십시오.",
             " Couldn't restore your previous kura entry — register it yourself with the command below."
         )
+        .to_string()
     };
     // 자동 원복 성공 여부와 무관하게 수동 재시도 중 유실에 대비해 복구 명령을 준다.
     Err(ConnectError {

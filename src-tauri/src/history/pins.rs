@@ -36,7 +36,7 @@ static PINS_LOCK: Mutex<()> = Mutex::new(());
 
 fn path(chain_id: u64) -> Result<PathBuf, ()> {
     crate::chain::chain_by_id(chain_id).ok_or(())?;
-    Ok(crate::store::jigap_dir()
+    Ok(crate::store::data_dir()
         .map_err(|_| ())?
         .join(crate::policy::chain_file_name(chain_id, "pins")))
 }

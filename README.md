@@ -86,7 +86,7 @@ brew install --cask dinggi5/tap/kura
 
 Homebrew를 쓰지 않는다면 [Releases](https://github.com/dinggi5/kura/releases/latest)에서 `Kura_<버전>_aarch64.dmg`를 받아 연 뒤 Kura 앱을 응용 프로그램 폴더로 옮기면 됩니다. 배포본 서명·공증 확인 명령은 [SECURITY.md](SECURITY.md#배포본이-진짜인지-확인)에 있습니다.
 
-1. **비밀번호와 12단어 백업**: 처음 실행 시 8자 이상 비밀번호를 정하고 BIP-39 복구 단어 12개를 보관합니다. 키는 암호화되어 `~/.jigap/wallet.enc`에만 저장됩니다.
+1. **비밀번호와 12단어 백업**: 처음 실행 시 8자 이상 비밀번호를 정하고 BIP-39 복구 단어 12개를 보관합니다. 키는 암호화되어 `~/.kura/wallet.enc`에만 저장됩니다(이전 버전 설치는 기존 `~/.jigap` 경로를 그대로 유지합니다).
 2. **AI 연결**: 둘러보기에서 설치된 Antigravity · Claude Code · Codex를 한 번에 연결할 수 있습니다.
 3. **자금 채우기**: 받기 화면의 Base 주소로 필요한 만큼만 USDC를 입금합니다. Base의 `x402` 결제는 ETH 가스비 없이 동작하며, 직접 송금할 때만 소량의 ETH가 필요합니다. 먼저 연습하려면 설정에서 테스트넷(Base Sepolia)으로 전환하세요.
 
@@ -100,7 +100,7 @@ kura status
 
 #### 삭제 · 데이터 지우기
 
-앱만 삭제(`brew uninstall --cask dinggi5/tap/kura` 또는 응용 프로그램 폴더에서 휴지통으로 이동)해도 `~/.jigap` 지갑 데이터는 안전하게 남습니다. 지갑 데이터까지 완전히 삭제하려면 **12단어 복구 문구가 손에 있는지 확인**하고 남은 자금을 옮긴 뒤, Kura와 연결된 AI 앱을 종료하고 자동 시작(`~/Library/LaunchAgents/Kura.plist`)을 해제한 다음 `rm -rf ~/.jigap`을 실행하세요. 12단어 없이 `~/.jigap`을 지우면 자금을 되찾을 수 없습니다.
+앱만 삭제(`brew uninstall --cask dinggi5/tap/kura` 또는 응용 프로그램 폴더에서 휴지통으로 이동)해도 `~/.kura`(이전 버전 설치는 `~/.jigap`) 지갑 데이터는 안전하게 남습니다. 지갑 데이터까지 완전히 삭제하려면 **12단어 복구 문구가 손에 있는지 확인**하고 남은 자금을 옮긴 뒤, Kura와 연결된 AI 앱을 종료하고 자동 시작(`~/Library/LaunchAgents/Kura.plist`)을 해제한 다음 데이터 폴더(`rm -rf ~/.kura`, 이전 설치는 `rm -rf ~/.jigap`)를 삭제하세요. 12단어 없이 지갑 폴더를 지우면 자금을 되찾을 수 없습니다.
 
 <br />
 

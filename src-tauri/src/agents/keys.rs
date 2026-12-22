@@ -1,4 +1,4 @@
-// 에이전트별 서명 키 파일(`~/.jigap/agents/<id>.key`)과 봉인 등록부의 발급·회수.
+// 에이전트별 서명 키 파일(`~/.kura/agents/<id>.key`)과 봉인 등록부의 발급·회수.
 use super::{registered_address, unknown_agent, write_lock};
 use crate::i18n::ts;
 use crate::policy::{
@@ -6,7 +6,7 @@ use crate::policy::{
     AGENT_KEY_VERSION,
 };
 use crate::seal::{change::SealChange, gate::BLOCKED, NEEDS_UNLOCK};
-use crate::store::{jigap_dir, now_secs, write_atomic_durable};
+use crate::store::{data_dir, now_secs, write_atomic_durable};
 use alloy::{primitives::hex, signers::local::PrivateKeySigner};
 use std::{
     fs,
@@ -16,7 +16,7 @@ use std::{
 use zeroize::{Zeroize, Zeroizing};
 
 fn key_path(id: &str) -> Result<PathBuf, String> {
-    agent_key_path(&jigap_dir()?, id).ok_or_else(|| unknown_agent(id))
+    agent_key_path(&data_dir()?, id).ok_or_else(|| unknown_agent(id))
 }
 
 pub(super) fn address_of(signer: &PrivateKeySigner) -> String {
@@ -70,7 +70,7 @@ pub(super) fn read_key(id: &str) -> Result<Option<PrivateKeySigner>, String> {
 }
 
 fn write_key(id: &str, signer: &PrivateKeySigner) -> Result<(), String> {
-    let dir = jigap_dir()?.join(AGENTS_DIR);
+    let dir = data_dir()?.join(AGENTS_DIR);
     fs::create_dir_all(&dir).map_err(|_| save_failed())?;
     // 키 폴더가 링크로 바뀌어 있으면 다른 곳에 비밀을 쓰게 되므로 거부한다.
     if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {

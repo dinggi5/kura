@@ -2,7 +2,7 @@
 
 use crate::i18n::ts;
 use crate::policy::{self, owner::deserialize_by_owner, WalletOwner};
-use crate::store::{jigap_dir, write_json};
+use crate::store::{data_dir, write_json};
 use crate::wallet::identity::current_root_owner;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -67,7 +67,7 @@ fn parse(raw: &str) -> Result<AddressBookFile, String> {
 }
 
 fn book_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("address_book.json"))
+    Ok(data_dir()?.join("address_book.json"))
 }
 
 // 손상된 파일을 빈 주소록으로 덮어쓰지 않도록 파일이 없을 때만 새로 시작한다.

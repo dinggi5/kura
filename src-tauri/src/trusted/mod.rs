@@ -8,7 +8,7 @@ use crate::i18n::ts;
 use crate::policy::{self, WalletOwner};
 use crate::seal::change::SealChange;
 use crate::seal::gate::{VerifiedPolicy, BLOCKED};
-use crate::store::{jigap_dir, write_json};
+use crate::store::{data_dir, write_json};
 use crate::wallet::identity::current_root_owner;
 use crate::wallet::protection::VerifiedSigners;
 use serde::Serialize;
@@ -18,7 +18,7 @@ use store::TrustedFileV2;
 
 // 테스트넷에서 승인한 주소가 메인넷 자율 결제에 쓰이지 않도록 체인별로 분리한다.
 fn trusted_path_for(chain_id: u64) -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join(policy::chain_file_name(chain_id, "trusted")))
+    Ok(data_dir()?.join(policy::chain_file_name(chain_id, "trusted")))
 }
 
 // 손상된 파일을 빈 목록으로 덮어쓰지 않도록 파일이 없을 때만 새로 시작한다.

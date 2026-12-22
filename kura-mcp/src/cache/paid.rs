@@ -21,7 +21,7 @@ pub fn serve(
     owner: Option<&str>,
     project: &str,
 ) -> Result<Option<X402Outcome>, String> {
-    let Ok(dir) = crate::wallet::jigap_dir() else {
+    let Ok(dir) = crate::wallet::data_dir() else {
         return Ok(None);
     };
     let now = crate::payment::now_secs();
@@ -158,7 +158,7 @@ pub fn keep_paid_in(dir: &Path, f: &PaidFacts<'_>, out: &X402Outcome, now: u64) 
 
 /// 저장 실패는 결제 결과에 영향을 주지 않는다.
 pub fn keep_paid(f: &PaidFacts<'_>, out: &X402Outcome) {
-    if let Ok(dir) = crate::wallet::jigap_dir() {
+    if let Ok(dir) = crate::wallet::data_dir() {
         keep_paid_in(&dir, f, out, crate::payment::now_secs());
     }
 }

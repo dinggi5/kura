@@ -35,7 +35,7 @@ pub fn project_ok(name: &str) -> bool {
         && !crate::has_unsafe_control_chars(name)
 }
 
-/// `~/.jigap/agents/<id>.key`(0600). 지갑 비밀이 아니라 요청 출처를 가리는 서명 키다.
+/// `~/.kura/agents/<id>.key`(0600). 지갑 비밀이 아니라 요청 출처를 가리는 서명 키다.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AgentKeyFile {
@@ -45,7 +45,7 @@ pub struct AgentKeyFile {
     pub secret: String,
 }
 
-/// 봉인 대상 에이전트 등록부(`~/.jigap/agents.json`).
+/// 봉인 대상 에이전트 등록부(`~/.kura/agents.json`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct AgentsFile {

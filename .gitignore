@@ -29,6 +29,7 @@ scripts/release.env
 *.p8
 
 # --- 지갑 데이터 (절대 커밋 금지) ---
+.kura/
 .jigap/
 wallet.enc
 wallet.json

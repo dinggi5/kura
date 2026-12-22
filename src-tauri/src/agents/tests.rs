@@ -8,7 +8,7 @@ use crate::{
     finance,
     policy::{chain_file_name, AgentSig, MandateBody, WalletOwner, AGENT_KEY_VERSION},
     seal::{commands::*, diff::SealState, NEEDS_UNLOCK},
-    store::{jigap_dir, test_dir},
+    store::{data_dir, test_dir},
     wallet,
 };
 use alloy::signers::{local::PrivateKeySigner, SignerSync};
@@ -62,7 +62,7 @@ fn digest() -> String {
 }
 
 fn seal_json() -> serde_json::Value {
-    serde_json::from_slice(&fs::read(jigap_dir().unwrap().join("seal.json")).unwrap()).unwrap()
+    serde_json::from_slice(&fs::read(data_dir().unwrap().join("seal.json")).unwrap()).unwrap()
 }
 
 #[test]

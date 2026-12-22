@@ -64,7 +64,7 @@ Kura is a non-custodial macOS desktop wallet that lets **AI agents pay for APIs 
 ### How it works
 
 1. An AI agent calls a paid API through `x402_fetch` and receives `402 Payment Required` with payment terms.
-2. `kura-mcp` writes the request to `~/.jigap/` and `Kura.app` checks limits and lock state before opening the approval prompt.
+2. `kura-mcp` writes the request to `~/.kura/` (existing installs keep `~/.jigap/`) and `Kura.app` checks limits and lock state before opening the approval prompt.
 3. You inspect the amount and recipient and enter your password in `Kura.app` to sign an EIP-3009 authorization (requests expire after 5 minutes).
 4. `kura-mcp` retries the original request with the payment signature, the facilitator settles USDC on Base, and the response is returned to the AI.
 
@@ -86,7 +86,7 @@ brew install --cask dinggi5/tap/kura
 
 Or download `Kura_<version>_aarch64.dmg` from [Releases](https://github.com/dinggi5/kura/releases/latest) and drag Kura into Applications. See [SECURITY.md](SECURITY.md#verify-a-build) to verify the code signature and Apple notarization.
 
-1. **Password & 12-word backup**: Set a password (8+ characters) and write down your 12 BIP-39 recovery words. The key stays encrypted in `~/.jigap/wallet.enc`.
+1. **Password & 12-word backup**: Set a password (8+ characters) and write down your 12 BIP-39 recovery words. The key stays encrypted in `~/.kura/wallet.enc` (existing installs continue using `~/.jigap`).
 2. **Connect your AI**: Connect the Antigravity, Claude Code and Codex installs Kura finds, in one click during onboarding or from the status badge.
 3. **Fund with USDC on Base**: Send only what you want your AI to spend to your Base address. `x402` payments on Base require no ETH for gas; a small amount of ETH is only needed for manual transfers. Switch to Base Sepolia in Settings to test first.
 
@@ -100,7 +100,7 @@ kura status
 
 #### Uninstalling & Removing Data
 
-Removing the app (`brew uninstall --cask dinggi5/tap/kura` or dragging Kura to the Trash) leaves `~/.jigap` intact so you cannot lose funds by accident. To wipe wallet data completely, **verify you have your 12 recovery words**, transfer remaining funds out, quit Kura and any connected AI apps, remove login autostart (`~/Library/LaunchAgents/Kura.plist`), and then run `rm -rf ~/.jigap`. Deleting `~/.jigap` without your 12 words makes the wallet unrecoverable.
+Removing the app (`brew uninstall --cask dinggi5/tap/kura` or dragging Kura to the Trash) leaves `~/.kura` (or `~/.jigap` for earlier installs) intact so you cannot lose funds by accident. To wipe wallet data completely, **verify you have your 12 recovery words**, transfer remaining funds out, quit Kura and any connected AI apps, remove login autostart (`~/Library/LaunchAgents/Kura.plist`), and then remove the data folder (`rm -rf ~/.kura`, or `rm -rf ~/.jigap` on earlier installs). Deleting it without your 12 words makes the wallet unrecoverable.
 
 <br />
 

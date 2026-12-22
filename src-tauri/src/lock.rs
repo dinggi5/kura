@@ -1,7 +1,7 @@
 // 긴급 잠금은 결제나 비밀번호 검증이 끝나기를 기다리지 않는다. 이미 확인을 통과한 서명 공개의 기록 구간만 기다린다.
 
 use crate::finance::{wallet_mutation, FINANCE_GATE};
-use crate::store::{jigap_dir, write_json};
+use crate::store::{data_dir, write_json};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ struct LockState {
 }
 
 fn lock_path() -> Result<PathBuf, String> {
-    Ok(jigap_dir()?.join("lock.json"))
+    Ok(data_dir()?.join("lock.json"))
 }
 
 /// 긴급 잠금 상태를 파일에서 읽는다.
