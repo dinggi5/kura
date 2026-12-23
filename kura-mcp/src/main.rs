@@ -1,5 +1,5 @@
 // Kura MCP 어댑터(stdio) 진입점.
-// 읽기 전용 도구(get_wallet_status·get_balances·get_history·lookup_agent)와
+// 읽기 전용 도구(get_wallet_status·get_balances·get_history·list_services·lookup_agent)와
 // GUI 파일 IPC 승인을 거치는 결제 도구(request_payment·x402_fetch)를 제공한다.
 // 보안 불변식: 비밀번호·개인키는 MCP에 노출되지 않으며 서명·전송·한도·긴급잠금은 GUI 앱이 강제한다.
 

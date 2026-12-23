@@ -141,20 +141,21 @@ If you add `KURA_AGENT` by hand, create that agent's key on the AI connection sc
 
 ## Tools
 
-The AI gets six MCP tools. Read-only tools never move money and need no approval.
+The AI gets seven MCP tools. Read-only tools never move money and need no approval.
 
 | Tool | What it does |
 | :--- | :--- |
 | `get_wallet_status` | Reads wallet lock state, active network, and address |
 | `get_balances` | Reads USDC and gas balances for the active account |
 | `get_history` | Reads payment, transfer, and blocked attempt history |
+| `list_services` | Lists verified x402 example endpoints for the active Base network (offline) |
 | `request_payment` | Requests a transfer to an address (requires app approval) |
 | `x402_fetch` | Calls a URL or API and requests payment on HTTP 402 (supports GET, POST JSON, and saving binary files such as images; `project` groups payments, `fresh` skips the cache) |
 | `lookup_agent` | Reads an on-chain ERC-8004 agent record |
 
 GET responses a seller allows with `Cache-Control: max-age` are kept locally for up to 24 hours, so buying the same thing again returns it without paying, and the amount saved shows above the history. More than 10 payments to the same seller within a minute are treated as a loop and refused.
 
-Works out of the box with Base `x402` services such as [Exa](https://exa.ai/docs/reference/x402-guide) search and [AiSpace](https://x402.aispace.bot/) image generation (saved to `~/Downloads/Kura/`).
+Works out of the box with Base `x402` services such as [Exa](https://exa.ai/docs/reference/x402-guide) search and [AiSpace](https://x402.aispace.bot/) image generation (saved to `~/Downloads/Kura/`). Browse verified examples via `list_services` or `kura services` — examples are never auto-trusted or auto-approved.
 
 <br />
 

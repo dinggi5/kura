@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod cache;
+pub mod catalog;
 
 pub mod chain;
 pub mod erc8004;

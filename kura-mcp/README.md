@@ -4,12 +4,12 @@
 
 이 프로젝트의 존재 이유("AI가 호출하는 로컬 지갑")로 들어가는 어댑터 계층이다. Tauri
 앱(`../src-tauri`)과 분리된 독립 크레이트로, `~/.kura`(이전 설치는 `~/.jigap` 호환) 파일을 읽고 활성 Base 네트워크
-RPC로 잔액을 조회하며, 결제는 GUI 앱에 "요청"만 한다. **비밀(니모닉/키)은 절대 건드리지
-않는다** — 서명·전송은 키를 쥔 GUI 앱이 사람 승인을 받아 수행한다(파일 기반 IPC).
+RPC로 잔액을 조회하며, 결제는 GUI 앱에 "요청"만 한다.
+**비밀(니모닉/키)은 절대 건드리지 않는다** — 서명·전송은 키를 쥔 GUI 앱이 사람 승인을 받아 수행한다(파일 기반 IPC).
 
 ## 두 바이너리, 한 lib
 
-같은 lib(`wallet`/`flow`/`payment`/`x402`/`chain`)을 공유하므로 결제·보안 로직이 한 벌이다.
+같은 lib(`wallet`/`flow`/`payment`/`x402`/`chain`/`catalog`)을 공유하므로 결제·보안·카탈로그 로직이 한 벌이다.
 
 | 바이너리 | 대상 | 진입점 |
 |---------|------|--------|
@@ -25,6 +25,7 @@ RPC로 잔액을 조회하며, 결제는 GUI 앱에 "요청"만 한다. **비밀
 | 지갑 상태·주소 | `get_wallet_status` | `kura status` | 불필요 |
 | USDC·가스 잔액 | `get_balances` | `kura balance` | 불필요 |
 | 거래 내역 | `get_history` | `kura history [--limit N]` | 불필요 |
+| 검증된 x402 예시 목록 | `list_services` | `kura services [--category <종류>] [--all]` | 불필요 |
 | 송금 요청 | `request_payment` | `kura pay <주소> <금액> [--token USDC\|ETH] [--memo "사유"] [--agent N]` | **GUI 승인** |
 | x402 유료 리소스 | `x402_fetch` (method·headers·body 선택) | `kura fetch <URL> [--method POST] [--data '{...}'] [--memo "사유"]` | **GUI 승인** |
 | 에이전트 신원 조회 | `lookup_agent` | (CLI 없음 — `pay`/`fetch` 의 `--agent N` 으로 대조) | 불필요 |
@@ -46,6 +47,7 @@ ln -sf "$(pwd)/target/release/kura" /usr/local/bin/kura
 kura status
 kura balance
 kura history --limit 10
+kura services --category search        # 검증된 x402 예시 서비스 목록 (오프라인)
 kura balance --json                    # 스크립트용 JSON (MCP 와 동일 형태)
 
 # 결제 — 지갑 앱이 떠 있어야 하고, 승인 창에서 비밀번호로 승인 필요

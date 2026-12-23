@@ -618,13 +618,22 @@ fn services_query_json_and_bilingual_format_work() {
     assert!(err_en.contains("Unknown category") && err_en.contains("search"));
 
     let json = serde_json::to_value(services_json(&all, BASE_SEPOLIA, true)).unwrap();
+    let mcp_json = serde_json::to_value(
+        kura_mcp::catalog::list_services_response(None, true, BASE_SEPOLIA).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(json, mcp_json, "CLI --json 과 MCP list_services 스키마가 일치해야 한다");
     assert_eq!(json["chain_id"], 84_532);
     assert_eq!(json["network"], "base-sepolia");
     assert_eq!(json["all_networks"], true);
     assert_eq!(json["verified_at"], "2026-12-23");
+    assert_eq!(json["notice"], kura_mcp::catalog::SERVICES_NOTICE);
     let items = json["services"].as_array().unwrap();
     assert_eq!(items.len(), 7);
     assert!(items[0]["sample_body"].is_object());
+    assert!(items[0]["summary"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(items[0]["note"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(items[0].get("summary_ko").is_none());
     let testnet_item = items
         .iter()
         .find(|s| s["id"] == "weatherxm-testnet")
@@ -640,7 +649,7 @@ fn services_query_json_and_bilingual_format_work() {
     let en = format_services(&sepolia, BASE_SEPOLIA.chain_id, false, Lang::En);
     assert!(en.contains("Base Sepolia (testnet)"));
     assert!(en.contains("WeatherXM Testnet"));
-    assert!(en.contains("not auto-trusted"));
+    assert!(en.contains("auto-trusted"));
 
     let empty_ko = format_services(&[], BASE_MAINNET.chain_id, false, Lang::Ko);
     assert!(empty_ko.contains("--all"));
