@@ -1,8 +1,11 @@
 [package]
 name = "kura"
 version = "0.8.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "Non-custodial local Base wallet for AI agents over x402"
+authors = ["dinggi5"]
+license = "MIT"
+repository = "https://github.com/dinggi5/kura"
+homepage = "https://github.com/dinggi5/kura"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

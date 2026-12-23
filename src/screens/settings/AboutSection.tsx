@@ -14,6 +14,8 @@ import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 import { Section } from "./Section";
 
+const PRIVACY_URL = "https://dinggi5.github.io/kura/privacy/";
+
 function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
@@ -196,28 +198,42 @@ export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCh
         {t(
           <>
             지갑 키·설정·거래 내역은 이 컴퓨터의 <span className="font-mono text-ink-700">{dataDir}</span>{" "}
-            폴더에만 저장됩니다. 잔액을 확인하고 송금할 때만 «보안»에서 고른 RPC 서버로 요청이 나갑니다.
-            그 서버는 내 주소를 볼 수 있고, 보낸 거래는 공개 블록체인에 남습니다.
+            폴더에만 저장됩니다. 외부 통신은 네 가지뿐입니다. «보안»에서 고른 RPC 서버(잔액 조회·입금
+            찾기·송금 — 주소·IP 노출, 거래는 공개 체인에 기록), x402 요청 시 해당 판매 서버, 시작 시
+            GitHub 업데이트 확인(위에서 끌 수 있음), «앱»에서 보조 통화를 켠 경우의 Coinbase 시세
+            조회(기본 꺼짐, 주소·잔액 미전송)입니다.
           </>,
           <>
             Your key, settings, and history stay in the <span className="font-mono text-ink-700">{dataDir}</span>{" "}
-            folder on this computer. Requests only leave for the RPC server you picked under Security, to read
-            balances and send payments — that server can see your address, and payments you send stay
-            on a public blockchain.
+            folder on this computer. Only four external connections can happen: the RPC server picked under
+            Security (balances, incoming payments, and transfers — it sees your address and IP, and sent
+            transactions stay public on-chain), the seller server on x402 requests, GitHub update checks at
+            launch (can be turned off above), and Coinbase exchange rates if Secondary currency is on under
+            App (off by default, never sends your address or balance).
           </>,
         )}
       </p>
 
-      <div className="mt-4 flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => openUrl(GITHUB_URL).catch(() => {})}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-ok hover:underline transition-colors"
-        >
-          <ExternalLink size={13} />
-          {t("소스 코드 보기", "Read the source")}
-        </button>
-        <span className="text-sm text-ink-500">{t("MIT 라이선스", "MIT license")}</span>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <button
+            type="button"
+            onClick={() => openUrl(GITHUB_URL).catch(() => {})}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap text-sm font-medium text-ok hover:underline transition-colors"
+          >
+            <ExternalLink size={13} />
+            {t("소스 코드 보기", "Read the source")}
+          </button>
+          <button
+            type="button"
+            onClick={() => openUrl(PRIVACY_URL).catch(() => {})}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap text-sm font-medium text-ok hover:underline transition-colors"
+          >
+            <ExternalLink size={13} />
+            {t("개인정보 처리방침", "Privacy policy")}
+          </button>
+        </div>
+        <span className="shrink-0 text-sm text-ink-500">{t("MIT 라이선스", "MIT license")}</span>
       </div>
       {/* Pretendard OFL 1.1 라이선스 고지(전문은 fonts/LICENSE-Pretendard.txt 동봉) */}
       <p className="mt-3 text-sm text-ink-500">
