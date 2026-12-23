@@ -1,12 +1,12 @@
-// AI 연결 화면 — Antigravity · Claude Code · Codex 를 AI마다 따로 키를 주어 등록하고, AI 예산을 본다.
-// 감지는 전부 로컬 파일 읽기라 3초 폴링으로 터미널에서 직접 등록하고 돌아와도 화면이 따라잡는다.
+// AI 연결 화면 — 공식 5종(Antigravity · Claude Code · Codex · Claude 데스크톱 · Cursor)과 사용자 지정 AI를 키로 연결하고 AI 예산을 본다.
+// 감지는 전부 로컬 파일 읽기라 3초 폴링으로 터미널·확장 설치를 마치고 돌아와도 화면이 따라잡는다.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Plug } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { AGENT_IDS, type AgentId, type AgentUsage, type AgentView, type SpendHealth } from "@/lib/agentTypes";
-import { agentState, FALLBACK_MCP_PATH, registration, type AgentState } from "@/lib/agents";
+import { OFFICIAL_AGENT_IDS, type AgentId, type AgentUsage, type AgentView, type SpendHealth } from "@/lib/agentTypes";
+import { agentState, FALLBACK_MCP_PATH, isOfficialAgent, registration, type AgentState } from "@/lib/agents";
 import type { ConnectStatus } from "@/lib/types";
 import { usePoll } from "@/lib/usePoll";
 import { enter } from "@/components/ui";
@@ -38,26 +38,43 @@ export function ConnectScreen({ onClose }: { onClose: () => void }) {
 
   // 등록 상태가 바뀌면 키 목록도 바로 다시 읽어 막 등록한 AI가 «키 없음» 으로 머물지 않게 한다.
   const regSig = status
-    ? AGENT_IDS.map((id) => Object.values(registration(status, id)).join()).join("|")
+    ? OFFICIAL_AGENT_IDS.map((id) => Object.values(registration(status, id)).join()).join("|")
     : "";
   useEffect(() => {
     if (regSig) agents.refresh();
   }, [regSig, agents.refresh]);
 
+  const ids = useMemo<AgentId[]>(() => {
+    const custom = (agents.data ?? [])
+      .filter((a) => !isOfficialAgent(a.id) && a.registered)
+      .map((a) => a.id);
+    return [...OFFICIAL_AGENT_IDS, ...custom];
+  }, [agents.data]);
+
   const view = (id: AgentId) => agents.data?.find((a) => a.id === id) ?? null;
+  const registeredCount = useMemo(
+    () => (agents.data ?? []).filter((a) => a.registered).length,
+    [agents.data],
+  );
   const states = useMemo(() => {
     // 키 목록을 못 읽었어도 등록은 할 수 있게 한다(오류는 위에 따로 보인다).
     if (!status || (!agents.data && !agents.error)) return null;
-    const out = {} as Record<AgentId, AgentState>;
-    for (const id of AGENT_IDS) out[id] = agentState(registration(status, id), agents.data?.find((a) => a.id === id) ?? null);
+    const out: Record<AgentId, AgentState> = {};
+    for (const id of ids) {
+      out[id] = agentState(registration(status, id), agents.data?.find((a) => a.id === id) ?? null, id);
+    }
     return out;
-  }, [status, agents.data, agents.error]);
+  }, [status, agents.data, agents.error, ids]);
 
-  // 처음엔 이미 등록됐거나 이 맥에 있는 첫 AI를 고른다.
+  // 처음엔 이미 등록됐거나 이 맥에 있는 첫 AI를 고른다. 회수된 커스텀 ID는 기본 선택으로 돌린다.
   const [pick, setPick] = useState<AgentId | null>(null);
   const [repairNotice, setRepairNotice] = useState<string | null>(null);
+  const validPick = pick && ids.includes(pick) ? pick : null;
   const chosen: AgentId =
-    pick ?? AGENT_IDS.find((id) => registration(status, id).on) ?? AGENT_IDS.find((id) => registration(status, id).tool) ?? AGENT_IDS[0];
+    validPick ??
+    OFFICIAL_AGENT_IDS.find((id) => registration(status, id).on) ??
+    OFFICIAL_AGENT_IDS.find((id) => registration(status, id).tool) ??
+    OFFICIAL_AGENT_IDS[0];
 
   const mcpPath = status?.mcp_path ?? FALLBACK_MCP_PATH;
   const tempNoPath = !!status?.temp_location && !status.mcp_path;
@@ -101,16 +118,22 @@ export function ConnectScreen({ onClose }: { onClose: () => void }) {
         )}
         {wide ? (
           <div className="grid grid-cols-[180px_minmax(0,1fr)] gap-10">
-            <AgentList pick={chosen} onPick={setPick} states={states} compact={false} />
+            <AgentList ids={ids} pick={chosen} onPick={setPick} states={states} compact={false} />
             {detail}
           </div>
         ) : (
           <>
-            <AgentList pick={chosen} onPick={setPick} states={states} compact />
+            <AgentList ids={ids} pick={chosen} onPick={setPick} states={states} compact />
             {detail}
           </>
         )}
-        <OtherApps status={status} mcpPath={mcpPath} tempNoPath={tempNoPath} />
+        <OtherApps
+          mcpPath={mcpPath}
+          tempNoPath={tempNoPath}
+          existingIds={ids}
+          registeredCount={registeredCount}
+          onCreated={() => refreshAll()}
+        />
       </motion.div>
     </SubPageShell>
   );

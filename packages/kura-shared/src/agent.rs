@@ -8,8 +8,18 @@ use std::path::{Path, PathBuf};
 
 /// MCP 사이드카가 자신의 에이전트 id를 읽는 환경변수.
 pub const AGENT_ENV: &str = "KURA_AGENT";
-/// 지원하는 에이전트 id(화면·문서 표기 순서와 같다).
-pub const AGENT_IDS: [&str; 3] = ["antigravity", "claude-code", "codex"];
+/// 공식 지원 에이전트 id(화면·문서 표기 순서와 같다).
+pub const AGENT_IDS: [&str; 5] = [
+    "antigravity",
+    "claude-code",
+    "codex",
+    "claude-desktop",
+    "cursor",
+];
+/// 사용자 지정 에이전트 id 접두사(`custom-<slug>`).
+pub const CUSTOM_AGENT_PREFIX: &str = "custom-";
+/// 봉인 등록부에 올릴 수 있는 에이전트 최대 수.
+pub const MAX_REGISTERED_AGENTS: usize = 32;
 pub const AGENTS_DIR: &str = "agents";
 pub const AGENTS_FILE: &str = "agents.json";
 pub const AGENTS_FILE_VERSION: u32 = 1;
@@ -19,8 +29,28 @@ pub const AGENTS_FILE_MAX_BYTES: u64 = 256 * 1024;
 /// 프로젝트 이름 상한(문자 수).
 pub const PROJECT_MAX_CHARS: usize = 64;
 
-pub fn agent_id_ok(id: &str) -> bool {
+pub fn is_official_agent_id(id: &str) -> bool {
     AGENT_IDS.contains(&id)
+}
+
+/// `custom-<slug>` 형식 검증 — slug는 1~32자 ASCII 소문자·숫자로 시작·끝나고 내부 단일 `-`만 허용한다.
+pub fn is_custom_agent_id(id: &str) -> bool {
+    let Some(slug) = id.strip_prefix(CUSTOM_AGENT_PREFIX) else {
+        return false;
+    };
+    let bytes = slug.as_bytes();
+    if !(1..=32).contains(&bytes.len()) {
+        return false;
+    }
+    let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    alnum(bytes[0])
+        && alnum(bytes[bytes.len() - 1])
+        && bytes.iter().all(|&b| alnum(b) || b == b'-')
+        && !slug.contains("--")
+}
+
+pub fn agent_id_ok(id: &str) -> bool {
+    is_official_agent_id(id) || is_custom_agent_id(id)
 }
 
 pub fn agent_key_path(dir: &Path, id: &str) -> Option<PathBuf> {

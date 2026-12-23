@@ -1,8 +1,18 @@
 // AI 연결·에이전트 키·AI 예산·프로젝트 예산·응답 캐시 절약 기록 타입. Rust 구조체와 필드가 일치해야 한다.
 
-/** 화면·문서 표기 순서와 같다. */
-export const AGENT_IDS = ["antigravity", "claude-code", "codex"] as const;
-export type AgentId = (typeof AGENT_IDS)[number];
+/** 공식 지원 에이전트 id(화면·문서 표기 순서와 같다). */
+export const OFFICIAL_AGENT_IDS = [
+  "antigravity",
+  "claude-code",
+  "codex",
+  "claude-desktop",
+  "cursor",
+] as const;
+export type OfficialAgentId = (typeof OFFICIAL_AGENT_IDS)[number];
+/** 공식 5종 또는 사용자 지정 `custom-<slug>`. */
+export type AgentId = string;
+export const CUSTOM_AGENT_PREFIX = "custom-";
+export const MAX_REGISTERED_AGENTS = 32;
 
 /** USDC 금액은 모두 십진 문자열이다. */
 export type MandateView = {

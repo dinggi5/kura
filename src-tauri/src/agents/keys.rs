@@ -1,9 +1,9 @@
 // 에이전트별 서명 키 파일(`~/.kura/agents/<id>.key`)과 봉인 등록부의 발급·회수.
 use super::{registered_address, unknown_agent, write_lock};
-use crate::i18n::ts;
+use crate::i18n::{tf, ts};
 use crate::policy::{
     agent_id_ok, agent_key_path, AgentKeyFile, RegisteredAgent, AGENTS_DIR, AGENT_KEY_MAX_BYTES,
-    AGENT_KEY_VERSION,
+    AGENT_KEY_VERSION, MAX_REGISTERED_AGENTS,
 };
 use crate::seal::{change::SealChange, gate::BLOCKED, NEEDS_UNLOCK};
 use crate::store::{data_dir, now_secs, write_atomic_durable};
@@ -116,6 +116,13 @@ pub(crate) fn ensure_key(id: &str, password: Option<String>) -> Result<String, S
         return Ok(address);
     }
     let newly = !agents.contains_key(id);
+    if newly && agents.len() >= MAX_REGISTERED_AGENTS {
+        return Err(tf!(
+            "AI 키는 최대 {}개까지 등록할 수 있습니다.",
+            "You can register up to {} AI keys.",
+            MAX_REGISTERED_AGENTS
+        ));
+    }
     let owner = change.owner().clone();
     // 위임장 머리는 유지해 이전 키의 위임장이 «없음»이 아니라 stale로 남게 한다.
     let mandate_heads = agents

@@ -203,3 +203,35 @@ fn statement_escapes_and_blocks_requests() {
     assert!(html.contains("−0.25"));
     assert!(html.contains("결과를 아직 모르는 2건"));
 }
+
+#[test]
+fn statement_renders_official_and_custom_agent_labels() {
+    let mut desktop = entry(1, "settled", "0.1", "0xnonce1");
+    desktop.agent = "claude-desktop".into();
+    let mut cursor = entry(2, "settled", "0.2", "0xnonce2");
+    cursor.agent = "cursor".into();
+    let mut custom = entry(3, "settled", "0.3", "0xnonce3");
+    custom.agent = "custom-research".into();
+    let rows = export_rows(&[desktop, cursor, custom], &ExportFilter::default());
+    let base = StatementMeta {
+        ko: true,
+        account: "0xabc",
+        account_label: "",
+        chain: "Base",
+        explorer_tx: "https://basescan.org/tx/",
+        period: "2026-12",
+        project: "",
+        generated_ts: 0,
+        pending: 0,
+    };
+    let ko_html = statement_html(&rows, &base, no_name, |_| 0);
+    assert!(ko_html.contains("Claude 데스크톱"));
+    assert!(ko_html.contains("Cursor"));
+    assert!(ko_html.contains("custom-research"));
+
+    let en_meta = StatementMeta { ko: false, ..base };
+    let en_html = statement_html(&rows, &en_meta, no_name, |_| 0);
+    assert!(en_html.contains("Claude Desktop"));
+    assert!(en_html.contains("Cursor"));
+    assert!(en_html.contains("custom-research"));
+}

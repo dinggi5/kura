@@ -4,7 +4,10 @@ use super::claude_code::{claude_json_kura_command, claude_json_kura_entry};
 use super::common::{
     classify_temp_location, is_app_bundle_exe, shell_single_quote, should_heal, volume_is_read_only,
 };
-use super::desktop::{claude_support_dir, ext_settings_disabled, kura_ext_dir, manifest_is_kura};
+use super::desktop::{
+    claude_support_dir, desktop_ext_disabled, desktop_ext_installed, ext_settings_disabled,
+    kura_ext_dir, manifest_has_agent, manifest_is_kura,
+};
 use super::*;
 
 // manifest의 name이 정확히 "kura"일 때만 일치한다.
@@ -14,6 +17,22 @@ fn manifest_detection() {
     assert!(!manifest_is_kura(r#"{"name":"kura-fake"}"#));
     assert!(!manifest_is_kura(r#"{"version":"1.0"}"#));
     assert!(!manifest_is_kura("not json"));
+}
+
+// 확장 manifest env의 KURA_AGENT가 정확히 "claude-desktop"일 때만 키 연결 확장으로 판정한다.
+#[test]
+fn manifest_agent_detection() {
+    assert!(manifest_has_agent(
+        r#"{"name":"kura","server":{"mcp_config":{"env":{"KURA_AGENT":"claude-desktop"}}}}"#
+    ));
+    assert!(!manifest_has_agent(
+        r#"{"name":"kura","server":{"mcp_config":{"env":{}}}}"#
+    ));
+    assert!(!manifest_has_agent(
+        r#"{"name":"kura","server":{"mcp_config":{"env":{"KURA_AGENT":"claude-code"}}}}"#
+    ));
+    assert!(!manifest_has_agent(r#"{"name":"kura"}"#));
+    assert!(!manifest_has_agent("not json"));
 }
 
 // 사용자 범위 mcpServers의 command만 추출하고 프로젝트 범위는 제외한다.

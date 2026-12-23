@@ -97,6 +97,54 @@ fn project_names() {
 }
 
 #[test]
+fn official_and_custom_agent_id_rules() {
+    assert_eq!(
+        AGENT_IDS,
+        ["antigravity", "claude-code", "codex", "claude-desktop", "cursor"]
+    );
+    for id in AGENT_IDS {
+        assert!(is_official_agent_id(id), "{id}");
+        assert!(!is_custom_agent_id(id), "{id}");
+        assert!(agent_id_ok(id), "{id}");
+    }
+    let max_slug = format!("custom-{}", "a".repeat(32));
+    for ok in [
+        "custom-a",
+        "custom-0",
+        "custom-my-bot",
+        "custom-a1-b2-c3",
+        max_slug.as_str(),
+    ] {
+        assert!(!is_official_agent_id(ok), "{ok}");
+        assert!(is_custom_agent_id(ok), "{ok}");
+        assert!(agent_id_ok(ok), "{ok}");
+    }
+    let over_slug = format!("custom-{}", "a".repeat(33));
+    for bad in [
+        "",
+        "other",
+        "claude",
+        "nobody",
+        "custom",
+        "custom-",
+        "custom--a",
+        "custom-a-",
+        "custom-a--b",
+        "custom-A",
+        "custom-a b",
+        "custom-a:b",
+        "custom-a.b",
+        "custom-a/b",
+        "custom-봇",
+        over_slug.as_str(),
+    ] {
+        assert!(!is_official_agent_id(bad), "{bad}");
+        assert!(!is_custom_agent_id(bad), "{bad}");
+        assert!(!agent_id_ok(bad), "{bad}");
+    }
+}
+
+#[test]
 fn seller_rate_counts_only_recent_paid_rows_of_that_origin() {
     let row = |ts: u64, origin: &str, status: &str| HistoryEntry {
         ts,

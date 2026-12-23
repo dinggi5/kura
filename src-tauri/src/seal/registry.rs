@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     policy::{
-        agent_id_ok, agent_key_path, normalize_evm_address, AgentsFile, RegisteredAgent,
-        AGENTS_FILE, AGENTS_FILE_MAX_BYTES, AGENTS_FILE_VERSION, AGENT_IDS,
+        agent_id_ok, normalize_evm_address, AgentsFile, RegisteredAgent, AGENTS_DIR, AGENTS_FILE,
+        AGENTS_FILE_MAX_BYTES, AGENTS_FILE_VERSION, MAX_REGISTERED_AGENTS,
     },
     store::data_dir,
 };
@@ -50,6 +50,9 @@ fn head_ok(head: &str) -> bool {
 }
 
 pub(crate) fn validate(agents: &Registry) -> Result<(), String> {
+    if agents.len() > MAX_REGISTERED_AGENTS {
+        return Err(invalid());
+    }
     for (id, agent) in agents {
         let canonical = normalize_evm_address(&agent.address).ok();
         if !agent_id_ok(id)
@@ -87,13 +90,26 @@ pub(super) fn write(agents: Option<&Registry>) -> Result<(), String> {
 }
 
 /// 초기화한 봉인에는 등록부가 없으므로 남은 키도 지운다. 지우지 못한 키는 미등록 키로만 남는다.
+/// 공식·사용자 지정 `.key` 일반 파일만 지우고 심볼릭 링크는 건드리지 않는다.
 pub(super) fn discard_keys() {
     let Ok(dir) = data_dir() else {
         return;
     };
-    for id in AGENT_IDS {
-        if let Some(key) = agent_key_path(&dir, id) {
-            let _ = fs::remove_file(key);
+    let agents_dir = dir.join(AGENTS_DIR);
+    if !fs::symlink_metadata(&agents_dir).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(&agents_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_key = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".key"));
+        if is_key && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+            let _ = fs::remove_file(path);
         }
     }
 }

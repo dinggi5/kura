@@ -298,3 +298,25 @@ fn public_api_rereads_the_key_named_by_the_environment() {
     fs::remove_file(agent_key_path(&dir, "codex").unwrap()).unwrap();
     assert_eq!(sign_request(&fields("1", "", &clean)), Ok(None));
 }
+
+#[test]
+fn desktop_cursor_and_custom_agents_load_while_typos_are_rejected() {
+    let dir = temp_dir("extended-ids");
+    let clean = sample_taint(None);
+    for id in ["claude-desktop", "cursor", "custom-my-bot"] {
+        let address = write_key(&dir, id, KEY_A);
+        let me = load_in(&dir, Some(id)).unwrap().unwrap();
+        assert_eq!(me.id, id);
+        assert_eq!(me.address(), address);
+        let sig = sign_request_as(&me, &fields("0.01", "p", &clean)).unwrap();
+        assert_eq!(sig.id, id);
+        assert!(sign_receipt_as(&me, &receipt(id), &address).is_some());
+        assert!(write_alive_in(&dir, Some(id), 10).unwrap());
+        clear_alive_in(&dir, Some(id));
+    }
+    for bad in ["claude", "nobody", "other", "custom-", "custom-a--b", "custom-A"] {
+        assert!(load_in(&dir, Some(bad)).is_err(), "{bad}");
+        assert!(!write_alive_in(&dir, Some(bad), 10).unwrap(), "{bad}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

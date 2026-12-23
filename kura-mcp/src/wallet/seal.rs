@@ -3,8 +3,12 @@
 
 use crate::ts;
 use alloy::primitives::{hex, keccak256, FixedBytes, Signature, B256};
-use kura_shared::{normalize_evm_address, WalletOwner, BASE_MAINNET_ID, BASE_SEPOLIA_ID};
+use kura_shared::{
+    agent_id_ok, agents_hash_preimage, normalize_evm_address, RegisteredAgent, WalletOwner,
+    BASE_MAINNET_ID, BASE_SEPOLIA_ID, MAX_REGISTERED_AGENTS,
+};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
@@ -62,6 +66,8 @@ struct Chains<T> {
 struct SealSnapshot {
     settings: SealedSettings,
     trusted: Chains<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agents: Option<BTreeMap<String, RegisteredAgent>>,
 }
 
 #[derive(Deserialize)]
@@ -124,6 +130,13 @@ fn json_hash(value: impl Serialize) -> B256 {
     keccak256(serde_json::to_vec(&value).expect("serializable seal tuple"))
 }
 
+fn head_ok(head: &str) -> bool {
+    head.len() == 64
+        && head
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 impl SealSnapshot {
     fn validate(&self) -> Result<(), String> {
         let s = &self.settings;
@@ -144,6 +157,23 @@ impl SealSnapshot {
                 || !list.windows(2).all(|w| w[0] < w[1])
             {
                 return Err(invalid());
+            }
+        }
+        if let Some(agents) = &self.agents {
+            if agents.len() > MAX_REGISTERED_AGENTS {
+                return Err(invalid());
+            }
+            for (id, agent) in agents {
+                if !agent_id_ok(id)
+                    || normalize_evm_address(&agent.address).as_deref()
+                        != Ok(agent.address.as_str())
+                    || agent
+                        .mandate_heads
+                        .iter()
+                        .any(|(chain, head)| !CHAINS.contains(chain) || !head_ok(head))
+                {
+                    return Err(invalid());
+                }
             }
         }
         Ok(())
@@ -168,7 +198,8 @@ impl SealSnapshot {
             (CHAINS[0], &self.trusted.main),
             (CHAINS[1], &self.trusted.test),
         ]);
-        (settings_hash, trusted_hash, keccak256(b""))
+        let agents_hash = keccak256(agents_hash_preimage(self.agents.as_ref()));
+        (settings_hash, trusted_hash, agents_hash)
     }
 }
 
@@ -183,11 +214,19 @@ impl SealV1 {
         let snapshot = &raw["snapshot"];
         let settings = &snapshot["settings"];
         let limits = &settings["limits_by_chain"];
+        let agents_ok = snapshot.get("agents").is_none_or(|a| {
+            a.as_object().is_some_and(|map| {
+                map.values().all(|v| {
+                    v.is_object() && v.get("mandate_heads").is_none_or(|mh| mh.is_object())
+                })
+            })
+        });
         if !raw.is_object()
             || !snapshot.is_object()
             || !settings.is_object()
             || !snapshot["trusted"].is_object()
             || !limits.is_object()
+            || !agents_ok
             || CHAINS.iter().any(|id| !limits[id.to_string()].is_object())
         {
             return Err(invalid());
