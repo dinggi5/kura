@@ -168,11 +168,12 @@ const CONNECT: HelpSection = {
       </p>
       <ul className="space-y-1.5">
         <li>
-          <b className={em}>Antigravity · Claude Code · Codex</b> — «연결» 한 번으로 등록되고, AI마다 따로
-          키를 받습니다. 그래서 어느 AI가 결제를 요청했는지 알 수 있습니다.
+          <b className={em}>Antigravity · Claude Code · Codex · Cursor</b> — «연결» 한 번으로 등록되고,
+          AI마다 따로 키를 받습니다. 그래서 어느 AI가 결제를 요청했는지 알 수 있습니다.
         </li>
         <li>
-          <b className={em}>Claude 데스크톱</b> — AI 연결 화면의 «다른 앱»에서 확장을 설치합니다.
+          <b className={em}>Claude 데스크톱</b> — AI 연결 화면에서 «Claude 데스크톱에 연결»을 눌러 키를
+          만들고 확장을 설치합니다.
         </li>
       </ul>
       <p>
@@ -180,8 +181,8 @@ const CONNECT: HelpSection = {
         때 깨우고, 앱을 옮기거나 업데이트해도 Kura가 등록을 스스로 바로잡습니다.
       </p>
       <p className="text-ink-500">
-        Cursor 같은 다른 앱은 AI 연결 화면의 서버 경로로 붙일 수 있습니다. 자세한 방법은 GitHub 문서에
-        있습니다.
+        다른 MCP 앱도 AI 연결 화면의 «다른 앱»에서 사용자 지정 키를 만들어 붙이면 AI 예산과 프로젝트 예산을
+        쓸 수 있습니다. 키 없이 서버 경로만 등록할 수도 있습니다.
       </p>
     </div>,
     <div className="space-y-2.5">
@@ -195,12 +196,12 @@ const CONNECT: HelpSection = {
       </p>
       <ul className="space-y-1.5">
         <li>
-          <b className={em}>Antigravity · Claude Code · Codex</b> — one click of «Connect» registers it
-          and gives each AI a key of its own, so you know which AI asked to pay.
+          <b className={em}>Antigravity · Claude Code · Codex · Cursor</b> — one click of «Connect»
+          registers it and gives each AI a key of its own, so you know which AI asked to pay.
         </li>
         <li>
-          <b className={em}>Claude desktop</b> — install the extension from «Other apps» on the Connect an AI
-          screen.
+          <b className={em}>Claude Desktop</b> — press «Connect Claude Desktop» on the Connect an AI
+          screen to create its key and install the extension.
         </li>
       </ul>
       <p>
@@ -208,8 +209,8 @@ const CONNECT: HelpSection = {
         when it needs to pay, and if you move or update the app, Kura fixes the entry itself.
       </p>
       <p className="text-ink-500">
-        Other apps like Cursor can use the server path on the Connect an AI screen. The GitHub docs have the
-        details.
+        For other MCP apps, create a custom key under «Other apps» on the Connect an AI screen to use
+        AI and project budgets, or register the server path without a key.
       </p>
     </div>,
   ),

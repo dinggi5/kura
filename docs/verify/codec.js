@@ -7,7 +7,15 @@ export const AGENTS = {
   antigravity: "Antigravity",
   "claude-code": "Claude Code",
   codex: "Codex",
+  "claude-desktop": "Claude Desktop",
+  cursor: "Cursor",
 };
+
+const CUSTOM_AGENT_RE = /^custom-[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+
+export function agentIdOk(id) {
+  return typeof id === "string" && (Object.hasOwn(AGENTS, id) || (CUSTOM_AGENT_RE.test(id) && !id.includes("--")));
+}
 
 const MAX_NOTE_B64_CHARS = 24 * 1024;
 const MAX_RECEIPT_BYTES = 8 * 1024;
@@ -223,8 +231,7 @@ export function verifyMandateNote(note) {
     typeof raw.owner !== "string" ||
     normalizeEvmAddress(raw.owner) !== raw.owner ||
     note.signer !== raw.owner ||
-    typeof raw.agent !== "string" ||
-    !Object.hasOwn(AGENTS, raw.agent) ||
+    !agentIdOk(raw.agent) ||
     typeof raw.agent_address !== "string" ||
     normalizeEvmAddress(raw.agent_address) !== raw.agent_address ||
     !unitsOk(raw.budget) ||
@@ -245,20 +252,9 @@ export function verifyMandateNote(note) {
     if (i > 0 && !(raw.sellers[i - 1] < s)) return null;
   }
   const canonical = JSON.stringify({
-    v: raw.v,
-    kind: raw.kind,
-    id: raw.id,
-    chain_id: raw.chain_id,
-    owner: raw.owner,
-    agent: raw.agent,
-    agent_address: raw.agent_address,
-    budget: raw.budget,
-    daily: raw.daily,
-    sellers: raw.sellers,
-    expires_at: raw.expires_at,
-    issued_at: raw.issued_at,
-    prev: raw.prev,
-    revoked: raw.revoked,
+    v: raw.v, kind: raw.kind, id: raw.id, chain_id: raw.chain_id, owner: raw.owner,
+    agent: raw.agent, agent_address: raw.agent_address, budget: raw.budget, daily: raw.daily,
+    sellers: raw.sellers, expires_at: raw.expires_at, issued_at: raw.issued_at, prev: raw.prev, revoked: raw.revoked,
   });
   if (canonical !== note.message) return null;
   const recovered = recoverEip191(mandateSigningBytes(note.message), note.sig);

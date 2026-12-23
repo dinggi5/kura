@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { AgentId } from "@/lib/agentTypes";
-import { AGENT_NAME, cancelled, friendlyError, withSealPassword } from "@/lib/agents";
+import { agentName, cancelled, friendlyError, withSealPassword } from "@/lib/agents";
 import { secondaryBtn } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { useSealContext } from "@/screens/wallet/useSeal";
@@ -16,7 +16,7 @@ export function RevokeKey({ id, onChanged }: { id: AgentId; onChanged: () => voi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false);
-  const name = AGENT_NAME[id];
+  const name = agentName(id);
 
   async function revoke() {
     if (running.current) return;

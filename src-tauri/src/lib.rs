@@ -255,6 +255,7 @@ pub fn run() {
             connect::connect_antigravity,
             connect::connect_claude_code,
             connect::connect_codex,
+            connect::connect_cursor,
             agents::view::get_agents,
             agents::keys::prepare_agent_key,
             agents::keys::revoke_agent_key,

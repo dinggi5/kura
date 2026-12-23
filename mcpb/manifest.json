@@ -23,7 +23,9 @@
     "mcp_config": {
       "command": "${__dirname}/server/kura-mcp",
       "args": [],
-      "env": {}
+      "env": {
+        "KURA_AGENT": "claude-desktop"
+      }
     }
   },
   "tools": [

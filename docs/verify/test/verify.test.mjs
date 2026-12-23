@@ -4,11 +4,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { bytesToHex, keccak256, recoverEip191, sha256Hex, utf8 } from "../crypto.js";
+import { bytesToHex, eip191Hash, keccak256, recoverEip191, sha256Hex, utf8 } from "../crypto.js";
 import {
+  AGENTS,
+  agentIdOk,
   b64urlDecode,
   b64urlEncode,
   formatUnits,
+  mandateSigningBytes,
   normalizeSeller,
   parseDecimalUnits,
   parseInput,
@@ -417,4 +420,73 @@ test("verifyOnChain checks eth_chainId and rejects non-https RPC URLs", async ()
     fetchImpl: async () => ({ ok: true, json: async () => ({ jsonrpc: "2.0", id: 1 }) }),
   });
   assert.equal(badEnvelope.error, "rpc");
+});
+
+function signTestEip191(messageBytes) {
+  const P = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fn;
+  const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  const GX = 0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n;
+  const GY = 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n;
+  const D = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80n;
+  const K = 0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20n;
+  const mod = (a, m) => ((a % m) + m) % m;
+  const inv = (a, m) => {
+    let [t, nt, r, nr] = [0n, 1n, m, mod(a, m)];
+    while (nr !== 0n) {
+      const q = r / nr;
+      [t, nt, r, nr] = [nt, t - q * nt, nr, r - q * nr];
+    }
+    return mod(t, m);
+  };
+  const add = (p1, p2) => {
+    if (!p1) return p2;
+    if (!p2) return p1;
+    const [x1, y1] = p1;
+    const [x2, y2] = p2;
+    if (x1 === x2 && y1 !== y2) return null;
+    const lam =
+      x1 === x2
+        ? mod(3n * x1 * x1 * inv(2n * y1, P), P)
+        : mod((y2 - y1) * inv(x2 - x1, P), P);
+    const x3 = mod(lam * lam - x1 - x2, P);
+    return [x3, mod(lam * (x1 - x3) - y1, P)];
+  };
+  let acc = null;
+  let cur = [GX, GY];
+  for (let n = K; n > 0n; n >>= 1n) {
+    if (n & 1n) acc = add(acc, cur);
+    cur = add(cur, cur);
+  }
+  const [rx, ry] = acc;
+  const r = rx % N;
+  const z = BigInt("0x" + bytesToHex(eip191Hash(messageBytes)));
+  let s = mod(inv(K, N) * (z + r * D), N);
+  let v = 27 + Number(ry & 1n);
+  if (s > N >> 1n) {
+    s = N - s;
+    v = v === 27 ? 28 : 27;
+  }
+  return "0x" + r.toString(16).padStart(64, "0") + s.toString(16).padStart(64, "0") + v.toString(16);
+}
+
+test("verifyMandateNote accepts official 5 + custom-<slug> and rejects unknown or malformed agent IDs", () => {
+  assert.equal(AGENTS["claude-desktop"], "Claude Desktop");
+  assert.equal(AGENTS.cursor, "Cursor");
+
+  const base = JSON.parse(VEC.mandate.message);
+  const signedMandate = (agent) => {
+    const message = JSON.stringify({ ...base, agent });
+    return { message, signer: VEC.owner, sig: signTestEip191(mandateSigningBytes(message)) };
+  };
+
+  for (const ok of ["antigravity", "claude-code", "codex", "claude-desktop", "cursor", "custom-research", "custom-a", "custom-" + "a".repeat(32)]) {
+    assert.equal(agentIdOk(ok), true, ok);
+    const res = verifyMandateNote(signedMandate(ok));
+    assert.ok(res, ok);
+    assert.equal(res.body.agent, ok);
+  }
+  for (const bad of ["other", "claude", "nobody", "custom-", "custom--a", "custom-a-", "custom-a--b", "custom-A", "custom-" + "a".repeat(33)]) {
+    assert.equal(agentIdOk(bad), false, bad);
+    assert.equal(verifyMandateNote(signedMandate(bad)), null, bad);
+  }
 });

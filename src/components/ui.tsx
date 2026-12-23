@@ -237,9 +237,13 @@ export function FaucetButton({
 /** 클라이언트 이름을 보기 좋게. 모르면 "AI". */
 function prettyClient(c: string): string {
   if (!c) return "AI";
+  if (c.startsWith("custom-")) return c;
   const l = c.toLowerCase();
   if (l.includes("antigravity") || l.includes("gemini")) return "Antigravity";
   if (l.includes("claude-code") || l.includes("claude code")) return "Claude Code";
+  if (l.includes("claude-desktop") || l.includes("claude desktop") || l === "claude-ai") {
+    return t("Claude 데스크톱", "Claude Desktop");
+  }
   if (l.includes("claude")) return "Claude";
   if (l.includes("codex")) return "Codex";
   if (l.includes("cursor")) return "Cursor";

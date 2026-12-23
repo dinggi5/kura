@@ -210,11 +210,13 @@ fn registry_seal_round_trip_tamper_restore_and_reset() {
     crate::session::unlock_for_test().unwrap();
     ensure_key("claude-code", None).unwrap();
     let view = get_agents();
-    assert_eq!(view.len(), 3);
+    assert_eq!(view.len(), 5);
     assert_eq!(view[0].id, "antigravity");
     assert!(!view[0].registered);
     assert!(view[1].registered && view[1].key_file && view[2].registered);
     assert_eq!(view[2].address.as_deref(), Some(address.as_str()));
+    assert_eq!(view[3].id, "claude-desktop");
+    assert_eq!(view[4].id, "cursor");
 
     let path = dir.0.join("agents.json");
     let good = fs::read(&path).unwrap();
@@ -494,4 +496,56 @@ fn mandate_note_by_id_requires_sealed_head_and_skips_revoked_notes() {
     rolled["by_owner"][own.as_str()]["codex"].as_array_mut().unwrap().pop();
     fs::write(&path, serde_json::to_vec(&rolled).unwrap()).unwrap();
     assert!(mandate_note_by_id(&own, "codex", cid, &first.id).is_none());
+}
+
+#[test]
+fn official_and_custom_agents_ordering_cap_and_reset_discard() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("agents-custom-cap");
+    wallet::fixture_wallet();
+    crate::session::unlock_for_test().unwrap();
+
+    ensure_key("claude-desktop", None).unwrap();
+    ensure_key("cursor", None).unwrap();
+    ensure_key("custom-zebra", None).unwrap();
+    ensure_key("custom-alpha", None).unwrap();
+    assert!(ensure_key("custom-", None).is_err());
+    assert!(ensure_key("custom-A", None).is_err());
+
+    let ids: Vec<String> = get_agents().into_iter().map(|a| a.id).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "antigravity",
+            "claude-code",
+            "codex",
+            "claude-desktop",
+            "cursor",
+            "custom-alpha",
+            "custom-zebra",
+        ]
+    );
+
+    // 상한(32개)까지 채운 뒤 새 ID는 거부하고, 기존 ID 재등록은 허용한다.
+    let cap = crate::policy::MAX_REGISTERED_AGENTS;
+    for i in 4..cap {
+        ensure_key(&format!("custom-slot-{i}"), None).unwrap();
+    }
+    assert!(ensure_key("custom-overflow", None).is_err());
+    fs::remove_file(dir.0.join("agents/cursor.key")).unwrap();
+    assert!(ensure_key("cursor", None).is_ok());
+
+    // 봉인 초기화 시 일반 `.key` 파일은 모두 삭제하되 심볼릭 링크는 건드리지 않는다.
+    let outside = dir.0.join("outside.txt");
+    fs::write(&outside, b"keep").unwrap();
+    let link = dir.0.join("agents/custom-link.key");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+    seal_reset("pw".into(), digest()).unwrap();
+    assert!(!dir.0.join("agents/claude-desktop.key").exists());
+    assert!(!dir.0.join("agents/cursor.key").exists());
+    assert!(!dir.0.join("agents/custom-alpha.key").exists());
+    assert!(!dir.0.join("agents/custom-zebra.key").exists());
+    assert!(fs::symlink_metadata(&link).is_ok(), "심볼릭 링크는 유지");
+    assert_eq!(fs::read(&outside).unwrap(), b"keep");
 }

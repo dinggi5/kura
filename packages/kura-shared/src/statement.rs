@@ -41,11 +41,19 @@ fn short(s: &str) -> String {
     }
 }
 
-fn agent_label(id: &str) -> &str {
+fn agent_label(id: &str, ko: bool) -> &str {
     match id {
+        "antigravity" => "Antigravity",
         "claude-code" => "Claude Code",
         "codex" => "Codex",
-        "antigravity" => "Antigravity",
+        "claude-desktop" => {
+            if ko {
+                "Claude 데스크톱"
+            } else {
+                "Claude Desktop"
+            }
+        }
+        "cursor" => "Cursor",
         other => other,
     }
 }
@@ -234,7 +242,7 @@ fn row_html(
             t("판매자 보고", "Seller-reported")
         ),
     };
-    let tags: Vec<String> = [agent_label(&r.agent), r.project.as_str()]
+    let tags: Vec<String> = [agent_label(&r.agent, meta.ko), r.project.as_str()]
         .iter()
         .filter(|s| !s.is_empty())
         .map(|s| e(s))
