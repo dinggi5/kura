@@ -1,6 +1,6 @@
 // MCP 도구 입력 인자 스키마·역직렬화 단위 테스트.
 
-use super::args::{AgentArgs, HistoryArgs, PayArgs, X402Args};
+use super::args::{AgentArgs, HistoryArgs, ListServicesArgs, PayArgs, X402Args};
 use super::{clamp_history_limit, WalletServer, MAX_HISTORY_LIMIT};
 use rmcp::{handler::server::common::schema_for_type, ServerHandler};
 
@@ -50,6 +50,7 @@ fn assert_optional_is_plain<T: schemars::JsonSchema + std::any::Any>(
 #[test]
 fn optional_args_are_plain_in_generated_schema() {
     assert_optional_is_plain::<HistoryArgs>("get_history", &["limit"]);
+    assert_optional_is_plain::<ListServicesArgs>("list_services", &["category", "all_networks"]);
     assert_optional_is_plain::<PayArgs>(
         "request_payment",
         &["token", "memo", "agent_id", "project"],
@@ -81,6 +82,15 @@ fn optional_args_accept_missing_and_null() {
 
     let h: HistoryArgs = serde_json::from_str("{}").unwrap();
     assert!(h.limit.is_none());
+    let ls: ListServicesArgs = serde_json::from_str("{}").unwrap();
+    assert!(ls.category.is_none() && ls.all_networks.is_none());
+    let ls_nulls: ListServicesArgs =
+        serde_json::from_str(r#"{"category":null,"all_networks":null}"#).unwrap();
+    assert!(ls_nulls.category.is_none() && ls_nulls.all_networks.is_none());
+    let ls_full: ListServicesArgs =
+        serde_json::from_str(r#"{"category":"search","all_networks":true}"#).unwrap();
+    assert_eq!(ls_full.category.as_deref(), Some("search"));
+    assert_eq!(ls_full.all_networks, Some(true));
     let x: X402Args = serde_json::from_str(r#"{"url":"https://e.com"}"#).unwrap();
     assert!(x.memo.is_none() && x.agent_id.is_none());
     assert!(x.method.is_none() && x.headers.is_none() && x.body.is_none());
@@ -363,4 +373,115 @@ fn project_and_fresh_args_are_parsed_and_checked() {
     let pay: PayArgs =
         serde_json::from_str(r#"{"to":"0xabc","amount":"1","project":"p"}"#).unwrap();
     assert_eq!(pay.project.as_deref(), Some("p"));
+}
+
+/// `list_services`가 활성 네트워크 필터·`all_networks`·카테고리 정규화·JSON 객체 `sample_body`·오류를 올바르게 처리한다.
+#[tokio::test]
+async fn list_services_filters_formats_and_rejects_unknown_category() {
+    use super::services::list_services_response;
+    use kura_mcp::chain::{BASE_MAINNET, BASE_SEPOLIA};
+    use rmcp::handler::server::wrapper::Parameters;
+    use rmcp::model::ErrorCode;
+
+    let mainnet = list_services_response(None, false, BASE_MAINNET).unwrap();
+    let mainnet_json = serde_json::to_value(&mainnet).unwrap();
+    assert_eq!(mainnet_json["chain_id"], 8453);
+    assert_eq!(mainnet_json["network"], "base");
+    assert_eq!(mainnet_json["all_networks"], false);
+    assert_eq!(mainnet_json["verified_at"], "2026-12-23");
+    assert_eq!(mainnet_json["services"].as_array().unwrap().len(), 6);
+    let notice = mainnet_json["notice"].as_str().unwrap();
+    assert!(notice.contains("auto-trusted") && notice.contains("auto-approved") && notice.contains("402"));
+
+    let search = list_services_response(Some("  SEARCH "), false, BASE_MAINNET).unwrap();
+    let search_json = serde_json::to_value(&search).unwrap();
+    let items = search_json["services"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], "exa-search");
+    assert!(items[0]["sample_body"].is_object());
+
+    let data = list_services_response(Some("data"), false, BASE_MAINNET).unwrap();
+    let data_json = serde_json::to_value(&data).unwrap();
+    let data_items = data_json["services"].as_array().unwrap();
+    assert_eq!(data_items.len(), 1);
+    assert_eq!(data_items[0]["id"], "weatherxm-current");
+    assert!(data_items[0].get("sample_body").is_none());
+
+    let sepolia = list_services_response(None, false, BASE_SEPOLIA).unwrap();
+    assert_eq!(sepolia.services.len(), 1);
+    assert_eq!(sepolia.services[0].id, "weatherxm-testnet");
+
+    let all = list_services_response(None, true, BASE_SEPOLIA).unwrap();
+    assert_eq!(all.services.len(), 7);
+
+    let server = WalletServer::new();
+    let ok = server
+        .list_services(Parameters(ListServicesArgs {
+            category: None,
+            all_networks: Some(true),
+        }))
+        .await
+        .unwrap();
+    let ok_json = serde_json::json!(ok.content);
+    let parsed: serde_json::Value =
+        serde_json::from_str(ok_json[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(parsed["services"].as_array().unwrap().len(), 7);
+
+    let err = server
+        .list_services(Parameters(ListServicesArgs {
+            category: Some("bogus".into()),
+            all_networks: None,
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+
+    let tools = server.tool_router.list_all();
+    let ls_tool = tools
+        .iter()
+        .find(|t| t.name == "list_services")
+        .expect("list_services 도구가 tools/list에 있어야 한다");
+    let ann = ls_tool.annotations.as_ref().expect("annotations 필수");
+    assert_eq!(ann.read_only_hint, Some(true));
+    assert_eq!(ann.open_world_hint, Some(false));
+    assert!(server
+        .get_info()
+        .instructions
+        .unwrap()
+        .contains("list_services"));
+}
+
+/// MCP 서버 등록 도구 목록과 `mcpb/manifest.json`의 `tools` 목록이 정확히 일치해야 한다.
+#[test]
+fn tool_router_names_match_mcpb_manifest_tools() {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    let server_names: BTreeSet<String> = WalletServer::new()
+        .tool_router
+        .list_all()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect();
+
+    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcpb/manifest.json");
+    let raw = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|e| panic!("manifest.json 읽기 실패 ({}): {e}", manifest_path.display()));
+    let json: serde_json::Value = serde_json::from_str(&raw).expect("manifest.json 파싱 실패");
+    let manifest_vec: Vec<String> = json["tools"]
+        .as_array()
+        .expect("manifest.json tools 배열 필요")
+        .iter()
+        .map(|t| t["name"].as_str().expect("tool.name 문자열 필요").to_string())
+        .collect();
+    let manifest_names: BTreeSet<String> = manifest_vec.iter().cloned().collect();
+    assert_eq!(
+        manifest_vec.len(),
+        manifest_names.len(),
+        "mcpb/manifest.json tools 에 중복 이름이 있습니다"
+    );
+    assert_eq!(
+        server_names, manifest_names,
+        "WalletServer 도구 목록과 mcpb/manifest.json tools 목록이 어긋났습니다"
+    );
 }

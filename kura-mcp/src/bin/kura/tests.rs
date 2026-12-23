@@ -563,3 +563,87 @@ fn cached_lines_show_savings_and_how_to_refresh() {
     let shown = format_x402_outcome(&cached("{}"), Lang::En);
     assert_eq!(shown.len(), 3);
 }
+
+#[test]
+fn parse_services_options_category_all_and_json() {
+    let args: Vec<String> = ["services", "--category", "search", "--all", "--json"]
+        .map(String::from)
+        .into();
+    match parse(&args) {
+        Parsed::Run(c) => {
+            assert_eq!(c.positionals, ["services"]);
+            assert_eq!(c.opts.get("category").map(String::as_str), Some("search"));
+            assert!(c.flags.contains("all"));
+            assert!(c.json);
+        }
+        _ => panic!("Run 이어야 함"),
+    }
+    match parse(&["services".into(), "--category=llm".into()]) {
+        Parsed::Run(c) => assert_eq!(c.opts.get("category").map(String::as_str), Some("llm")),
+        _ => panic!("Run 이어야 함"),
+    }
+    assert!(matches!(
+        parse(&["services".into(), "--all=1".into()]),
+        Parsed::Error(_)
+    ));
+    assert!(matches!(
+        parse(&["services".into(), "--category".into()]),
+        Parsed::Error(_)
+    ));
+}
+
+#[test]
+fn services_query_json_and_bilingual_format_work() {
+    use crate::format::format_services;
+    use crate::services::{query_services, services_json};
+    use kura_mcp::chain::{BASE_MAINNET, BASE_SEPOLIA};
+
+    let mainnet = query_services(None, false, BASE_MAINNET, Lang::Ko).unwrap();
+    assert_eq!(mainnet.len(), 6);
+
+    let sepolia = query_services(None, false, BASE_SEPOLIA, Lang::En).unwrap();
+    assert_eq!(sepolia.len(), 1);
+    assert_eq!(sepolia[0].id, "weatherxm-testnet");
+
+    let all = query_services(None, true, BASE_SEPOLIA, Lang::Ko).unwrap();
+    assert_eq!(all.len(), 7);
+
+    let search = query_services(Some(" SEARCH "), false, BASE_MAINNET, Lang::En).unwrap();
+    assert_eq!(search.len(), 1);
+    assert_eq!(search[0].id, "exa-search");
+
+    let err_ko = query_services(Some("bogus"), false, BASE_MAINNET, Lang::Ko).unwrap_err();
+    assert!(err_ko.contains("알 수 없는 카테고리") && err_ko.contains("search"));
+    let err_en = query_services(Some("bogus"), false, BASE_MAINNET, Lang::En).unwrap_err();
+    assert!(err_en.contains("Unknown category") && err_en.contains("search"));
+
+    let json = serde_json::to_value(services_json(&all, BASE_SEPOLIA, true)).unwrap();
+    assert_eq!(json["chain_id"], 84_532);
+    assert_eq!(json["network"], "base-sepolia");
+    assert_eq!(json["all_networks"], true);
+    assert_eq!(json["verified_at"], "2026-12-23");
+    let items = json["services"].as_array().unwrap();
+    assert_eq!(items.len(), 7);
+    assert!(items[0]["sample_body"].is_object());
+    let testnet_item = items
+        .iter()
+        .find(|s| s["id"] == "weatherxm-testnet")
+        .unwrap();
+    assert!(testnet_item.get("sample_body").is_none());
+
+    let ko = format_services(&search, BASE_MAINNET.chain_id, false, Lang::Ko);
+    assert!(ko.contains("Base 메인넷"));
+    assert!(ko.contains("Exa Search"));
+    assert!(ko.contains("https://api.exa.ai/search"));
+    assert!(ko.contains("자동 신뢰"));
+
+    let en = format_services(&sepolia, BASE_SEPOLIA.chain_id, false, Lang::En);
+    assert!(en.contains("Base Sepolia (testnet)"));
+    assert!(en.contains("WeatherXM Testnet"));
+    assert!(en.contains("not auto-trusted"));
+
+    let empty_ko = format_services(&[], BASE_MAINNET.chain_id, false, Lang::Ko);
+    assert!(empty_ko.contains("--all"));
+    let empty_en = format_services(&[], BASE_MAINNET.chain_id, false, Lang::En);
+    assert!(empty_en.contains("--all"));
+}

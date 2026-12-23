@@ -19,6 +19,7 @@ import {
 } from "@/lib/agents";
 import { useCopy } from "@/lib/useCopy";
 import { primaryBtn, secondaryBtn } from "@/components/ui";
+import { FirstPaymentHint } from "@/components/FirstPaymentHint";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 import { useSealContext } from "@/screens/wallet/useSeal";
@@ -314,6 +315,7 @@ export function AgentDetail({
         )}
       </section>
 
+      {(state === "set" || state === "live") && <FirstPaymentHint />}
       {view?.registered && <MandatePanel id={id} view={view} usage={usage} onChanged={onChanged} />}
       {view?.registered && <RevokeKey id={id} onChanged={onChanged} />}
     </div>

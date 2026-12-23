@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, Check, Sparkles } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { HELP_SECTIONS, type HelpSection } from "@/lib/helpContent";
 import { cardBase, primaryBtn, secondaryBtn, shell, FlowIcon } from "@/components/ui";
+import { FirstPaymentHint } from "@/components/FirstPaymentHint";
 import { ConnectStep } from "@/screens/welcome/ConnectStep";
 import { t } from "@/lib/i18n";
 
@@ -88,7 +89,10 @@ export function WelcomeTour({
             animate="center"
             exit="exit"
             transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
-            className={cn(cardBase, page.kind === "connect" ? "px-7 py-7" : "px-7 py-9")}
+            className={cn(
+              cardBase,
+              page.kind === "connect" || page.kind === "outro" ? "px-7 py-7" : "px-7 py-9",
+            )}
           >
             {page.kind === "intro" && (
               <div className="text-center">
@@ -164,6 +168,7 @@ export function WelcomeTour({
                     </>,
                   )}
                 </p>
+                <FirstPaymentHint surface="bg" className="mt-5 text-left" />
               </div>
             )}
           </motion.section>

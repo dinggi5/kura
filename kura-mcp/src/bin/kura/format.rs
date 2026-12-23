@@ -10,6 +10,8 @@ use kura_mcp::wallet::HistoryEntry;
 use kura_mcp::x402::SettlementEvidence;
 use kura_mcp::{tf, ts};
 
+pub(crate) use crate::services::format_services;
+
 /// 일반(non-JSON) CLI 출력 대상 스트림.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutputStream {

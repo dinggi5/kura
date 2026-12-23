@@ -11,6 +11,7 @@ mod cli;
 mod format;
 mod pay;
 mod read;
+mod services;
 #[cfg(test)]
 mod tests;
 
@@ -58,6 +59,7 @@ async fn main() -> ExitCode {
         "status" => read::cmd_status(&cli).await.map(|_| true),
         "balance" | "balances" => read::cmd_balance(&cli).await.map(|_| true),
         "history" => read::cmd_history(&cli).await.map(|_| true),
+        "services" => read::cmd_services(&cli).map(|_| true),
         "pay" => pay::cmd_pay(&cli, rest).await,
         "fetch" => pay::cmd_fetch(&cli, rest).await,
         other => {
