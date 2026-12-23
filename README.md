@@ -90,7 +90,7 @@ Homebrew를 쓰지 않는다면 [Releases](https://github.com/dinggi5/kura/relea
 2. **AI 연결**: 둘러보기에서 설치된 Antigravity · Claude Code · Codex를 한 번에 연결할 수 있습니다.
 3. **자금 채우기**: 받기 화면의 Base 주소로 필요한 만큼만 USDC를 입금합니다. Base의 `x402` 결제는 ETH 가스비 없이 동작하며, 직접 송금할 때만 소량의 ETH가 필요합니다. 먼저 연습하려면 설정에서 테스트넷(Base Sepolia)으로 전환하세요.
 
-터미널에서도 앱에 동봉된 `kura` CLI를 심링크해 같은 지갑을 조회·요청할 수 있습니다(`kura status`, `kura balance`, `kura history`, `kura pay`, `kura fetch`).
+터미널에서도 앱에 동봉된 `kura` CLI로 같은 지갑을 조회·요청할 수 있습니다(`kura status`, `kura balance`, `kura history`, `kura pay`, `kura fetch`). Homebrew(`brew install --cask dinggi5/tap/kura`)로 설치했다면 `kura`가 자동으로 연결되어 바로 `kura status`를 실행할 수 있습니다. DMG로 직접 설치한 경우에만 아래 명령으로 심링크하면 됩니다.
 
 ```bash
 sudo mkdir -p /usr/local/bin

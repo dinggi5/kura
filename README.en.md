@@ -90,7 +90,7 @@ Or download `Kura_<version>_aarch64.dmg` from [Releases](https://github.com/ding
 2. **Connect your AI**: Connect the Antigravity, Claude Code and Codex installs Kura finds, in one click during onboarding or from the status badge.
 3. **Fund with USDC on Base**: Send only what you want your AI to spend to your Base address. `x402` payments on Base require no ETH for gas; a small amount of ETH is only needed for manual transfers. Switch to Base Sepolia in Settings to test first.
 
-You can also link the bundled CLI for terminal use (`kura status`, `kura balance`, `kura history`, `kura pay`, `kura fetch`):
+You can also use the bundled `kura` CLI from the terminal (`kura status`, `kura balance`, `kura history`, `kura pay`, `kura fetch`). Installing via Homebrew (`brew install --cask dinggi5/tap/kura`) links `kura` automatically, so `kura status` works right away. Only create the symlink manually if you installed from the DMG:
 
 ```bash
 sudo mkdir -p /usr/local/bin

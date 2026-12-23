@@ -340,7 +340,7 @@ impl ServerHandler for WalletServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             instructions: Some(
-                "Kura — a local Ethereum wallet for AI agents on Base (mainnet or Base Sepolia testnet, per the \
+                "Kura — a local Base wallet for AI agents (Base mainnet or Base Sepolia testnet, per the \
                  user's setting; on Base mainnet the funds are real). The wallet can hold several accounts from one \
                  seed; every tool works on the active one, and only the user can switch accounts, in the app.\n\n\
                  Reading is free: get_wallet_status, get_balances, get_history, list_services and lookup_agent never move \

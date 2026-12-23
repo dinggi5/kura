@@ -28,7 +28,8 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self' http://localhost:1420; script-src 'self' 'unsafe-inline' http://localhost:1420; style-src 'self' 'unsafe-inline' http://localhost:1420; font-src 'self' http://localhost:1420; img-src 'self' http://localhost:1420; connect-src ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }
   },
   "plugins": {
@@ -54,8 +55,8 @@
     ],
     "category": "Finance",
     "copyright": "© 2026 dinggi5. MIT License.",
-    "shortDescription": "AI 에이전트를 위한 로컬 이더리움 지갑",
-    "longDescription": "키가 이 맥을 떠나지 않는 로컬 전용 지갑. AI 에이전트가 결제를 준비하면 사람이 비밀번호로 승인한다. Base + x402.",
+    "shortDescription": "AI 에이전트를 위한 로컬 Base 지갑",
+    "longDescription": "키가 이 맥을 떠나지 않는 로컬 전용 지갑입니다. AI 에이전트가 결제를 준비하면 사람이 비밀번호로 승인합니다. Base + x402.",
     "macOS": {
       "hardenedRuntime": true,
       "minimumSystemVersion": "11.0"
