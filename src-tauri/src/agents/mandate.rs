@@ -230,6 +230,33 @@ fn active_in_store(
     Ok(Some((active, bodies)))
 }
 
+/// 한 번 읽은 `mandates.json` 스냅샷. 여러 에이전트를 순회할 때 디스크 읽기·파싱을 1회로 재사용한다.
+pub(crate) struct MandateStore(Result<Store, String>);
+
+impl MandateStore {
+    pub(crate) fn load(chain_id: u64) -> Self {
+        let store = match read_store(chain_id) {
+            Ok(Loaded::Missing) => Ok(Store::default()),
+            Ok(Loaded::Parsed(store)) => Ok(store),
+            Ok(Loaded::Damaged) => Err(rolled_back()),
+            Err(e) => Err(e),
+        };
+        Self(store)
+    }
+
+    /// 이미 읽은 봉인 항목과 저장소 스냅샷으로 현재 활성 판을 대조한다.
+    pub(crate) fn active_for(
+        &self,
+        entry: &RegisteredAgent,
+        agent: &str,
+        chain_id: u64,
+        owner: &WalletOwner,
+    ) -> Result<Option<ActiveMandate>, String> {
+        let store = self.0.as_ref().map_err(Clone::clone)?;
+        Ok(active_in_store(entry, agent, chain_id, owner, store)?.map(|(a, _)| a))
+    }
+}
+
 /// 봉인 머리와 파일의 최신 판을 대조해 현재 판을 돌려준다(해지·없음은 None, 어긋나면 Err).
 pub(super) fn active_in(
     entry: &RegisteredAgent,
@@ -237,12 +264,7 @@ pub(super) fn active_in(
     chain_id: u64,
     owner: &WalletOwner,
 ) -> Result<Option<ActiveMandate>, String> {
-    let store = match read_store(chain_id)? {
-        Loaded::Missing => Store::default(),
-        Loaded::Parsed(store) => store,
-        Loaded::Damaged => return Err(rolled_back()),
-    };
-    Ok(active_in_store(entry, agent, chain_id, owner, &store)?.map(|(a, _)| a))
+    MandateStore::load(chain_id).active_for(entry, agent, chain_id, owner)
 }
 
 /// 봉인된 등록부의 `mandate_heads[chain_id]`와 맞는 최신 판을 돌려준다(해지·없음은 None).

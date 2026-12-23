@@ -3,6 +3,32 @@
 use super::common::shell_single_quote;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const MDFIND_TIMEOUT_SECS: u64 = 2;
+const MDFIND_CACHE_TTL: Duration = Duration::from_secs(30);
+
+/// `/usr/bin/mdfind`로 번들 ID를 최대 2초 안에 조회하고 결과를 30초 캐시한다(`fresh`면 캐시 우회).
+pub(super) fn mdfind_bundle_cached(
+    cache: &Mutex<Option<(Instant, bool)>>,
+    bundle_id: &str,
+    fresh: bool,
+) -> bool {
+    if !fresh {
+        if let Some((at, found)) = *cache.lock().unwrap_or_else(|e| e.into_inner()) {
+            if at.elapsed() < MDFIND_CACHE_TTL {
+                return found;
+            }
+        }
+    }
+    let mut cmd = Command::new("/usr/bin/mdfind");
+    cmd.arg(format!("kMDItemCFBundleIdentifier == '{bundle_id}'"));
+    let found = output_within(cmd, MDFIND_TIMEOUT_SECS)
+        .is_ok_and(|o| o.status.success() && !o.stdout.trim_ascii().is_empty());
+    *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), found));
+    found
+}
 
 /// Claude 데스크톱 앱이 내려받아 두는 Claude Code 폴더(홈 기준).
 pub(super) const CLAUDE_DESKTOP_CODE_DIR: &str = "Library/Application Support/Claude/claude-code";

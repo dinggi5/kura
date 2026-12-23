@@ -39,7 +39,9 @@ fn wallet_of(dir: &Path, address: &str) {
 }
 
 fn seed(dir: &Path, url: &str) -> Scope {
-    let scope = Scope::current(url, &FetchRequest::get()).expect("지갑이 준비된 평문 GET");
+    let scope = Scope::current(url, &FetchRequest::get())
+        .unwrap()
+        .expect("지갑이 준비된 평문 GET");
     let now = payment::now_secs();
     let rec = CachedResponse {
         v: CACHE_VERSION,
@@ -387,5 +389,34 @@ async fn redirected_purchase_is_not_kept() {
         rx.recv_timeout(LIMIT).unwrap();
     }
     assert_eq!(cache_files(&dir), 0);
+    assert_no_retry(&listener);
+}
+
+#[tokio::test]
+async fn typo_or_broken_agent_key_never_falls_back_to_keyless_cache() {
+    let Some(dir) = isolated_home(&[BASE_SEPOLIA]) else {
+        return;
+    };
+    wallet_ready(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/tide", listener.local_addr().unwrap());
+    // 키 없는 연결의 캐시를 먼저 심어 둔다.
+    seed(&dir, &url);
+
+    // KURA_AGENT 오타는 keyless: 캐시를 반환하지 않고 즉시 Err로 차단한다.
+    std::env::set_var(policy::AGENT_ENV, "custom-Bad");
+    assert!(run(&url, &FetchRequest::get(), &X402Options::default())
+        .await
+        .is_err());
+
+    // 유효한 에이전트의 손상 키 파일도 keyless: 캐시로 우회하지 않고 즉시 Err로 차단한다.
+    std::env::set_var(policy::AGENT_ENV, "cursor");
+    fs::create_dir_all(dir.join(policy::AGENTS_DIR)).unwrap();
+    fs::write(policy::agent_key_path(&dir, "cursor").unwrap(), "{broken").unwrap();
+    assert!(run(&url, &FetchRequest::get(), &X402Options::default())
+        .await
+        .is_err());
+
+    std::env::remove_var(policy::AGENT_ENV);
     assert_no_retry(&listener);
 }

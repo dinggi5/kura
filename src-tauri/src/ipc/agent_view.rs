@@ -129,27 +129,36 @@ pub(crate) async fn get_request_agent(id: String) -> Result<RequestAgentView, St
 }
 
 /// 위임장이 있는 에이전트별 사용액(공식 5종 순서 + 봉인 등록부의 사용자 지정 에이전트 사전순).
+/// 봉인과 `mandates.json`을 호출당 1회만 읽어 폴링 비용을 일정하게 유지한다.
 #[tauri::command]
 pub(crate) async fn get_agent_usage() -> Result<Vec<AgentUsage>, String> {
     let owner = crate::wallet::identity::current_root_owner()?;
     let chain = crate::chain::active_chain();
     let o = agent_spend::snapshot(&owner, chain.chain_id)?;
+    let Ok(sealed) = crate::seal::gate::sealed_agents() else {
+        return Ok(Vec::new());
+    };
+    if sealed.owner != owner {
+        return Ok(Vec::new());
+    }
+    let store = crate::agents::MandateStore::load(chain.chain_id);
     let clock = Clock::now();
     let mut ids: Vec<String> = crate::policy::AGENT_IDS
         .iter()
         .map(|&s| s.to_string())
         .collect();
-    if let Ok(sealed) = crate::seal::gate::sealed_agents() {
-        for id in sealed.agents.keys() {
-            if !crate::policy::is_official_agent_id(id) {
-                ids.push(id.clone());
-            }
+    for id in sealed.agents.keys() {
+        if !crate::policy::is_official_agent_id(id) {
+            ids.push(id.clone());
         }
     }
     let mut out = Vec::new();
     for agent in ids {
+        let Some(entry) = sealed.agents.get(&agent) else {
+            continue;
+        };
         // 한 AI의 위임장을 확인하지 못해도 다른 AI의 사용액은 보여 준다.
-        let Ok(Some(m)) = crate::agents::mandate_for(&agent, chain.chain_id, &owner) else {
+        let Ok(Some(m)) = store.active_for(entry, &agent, chain.chain_id, &owner) else {
             continue;
         };
         let usage = o.mandates.get(&m.stem);

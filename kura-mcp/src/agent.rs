@@ -25,6 +25,23 @@ pub struct AgentIdentity {
     pub address: String,
 }
 
+/// 캐시 격리용 에이전트 슬롯. 오타·손상·심볼릭 링크 키 파일은 Err로 차단한다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentSlot {
+    Keyed(AgentIdentity),
+    /// `id`는 미설정이면 빈 문자열, 설정됐고 키 파일이 없으면 정규화(`trim`)된 에이전트 id.
+    Keyless(String),
+}
+
+impl AgentSlot {
+    pub fn cache_pair(self) -> (String, String) {
+        match self {
+            Self::Keyed(a) => (a.address.to_ascii_lowercase(), a.id),
+            Self::Keyless(id) => (format!("keyless:{id}"), id),
+        }
+    }
+}
+
 struct Loaded {
     id: String,
     signer: PrivateKeySigner,
@@ -182,6 +199,30 @@ pub fn current() -> Option<AgentIdentity> {
         address: me.address(),
         id: me.id,
     })
+}
+
+/// 지정 데이터 폴더에서 캐시·요청용 에이전트 슬롯을 결정한다.
+/// `KURA_AGENT`가 알 수 없는 이름이거나 키 파일이 손상·링크이면 Err를 돌려준다.
+pub(crate) fn slot_in(dir: &Path, raw: Option<&str>) -> Result<AgentSlot, String> {
+    let Some(id) = wanted_id(raw)? else {
+        return Ok(AgentSlot::Keyless(String::new()));
+    };
+    match load_in(dir, Some(id))? {
+        Some(me) => Ok(AgentSlot::Keyed(AgentIdentity {
+            address: me.address(),
+            id: me.id,
+        })),
+        None => Ok(AgentSlot::Keyless(id.to_string())),
+    }
+}
+
+/// 환경변수 `KURA_AGENT`와 키 파일 상태로 에이전트 슬롯을 결정한다(오타·손상 키는 Err).
+pub fn slot() -> Result<AgentSlot, String> {
+    let raw = env_value();
+    let Some(id) = wanted_id(raw.as_deref())? else {
+        return Ok(AgentSlot::Keyless(String::new()));
+    };
+    slot_in(&crate::wallet::data_dir()?, Some(id))
 }
 
 fn sign_request_as(me: &Loaded, fields: &RequestFields) -> Result<AgentSig, String> {

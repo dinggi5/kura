@@ -2,16 +2,19 @@
 // 다른 서버 항목·최상위 키는 그대로 두며, 시작 시 경로가 어긋난 기존 등록도 자가 복구한다.
 
 use super::json_mcp::{self, JsonMcpSpec};
+use super::process::mdfind_bundle_cached;
 use super::{AiClient, ConnectError};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::sync::Mutex;
+use std::time::Instant;
 
 pub(super) const ID: &str = "cursor";
 const CURSOR_BUNDLE_ID: &str = "com.todesktop.230313mzl4w4u92";
 const CONFIG_FILE: &str = "mcp.json";
 
-static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static LOCK: Mutex<()> = Mutex::new(());
+static MDFIND_CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
 const SPEC: JsonMcpSpec = JsonMcpSpec {
     id: ID,
@@ -28,18 +31,19 @@ pub(super) fn config_path() -> Option<PathBuf> {
     config_dir().map(|d| d.join(CONFIG_FILE))
 }
 
-/// Cursor 설치 여부를 확인한다(`~/.cursor`·표준 앱 폴더 우선, 미발견 시 `/usr/bin/mdfind`).
-pub(super) fn cursor_installed() -> bool {
+fn cursor_installed_inner(fresh: bool) -> bool {
     if config_dir().is_some_and(|d| d.is_dir())
         || PathBuf::from("/Applications/Cursor.app").is_dir()
         || dirs::home_dir().is_some_and(|h| h.join("Applications/Cursor.app").is_dir())
     {
         return true;
     }
-    Command::new("/usr/bin/mdfind")
-        .arg(format!("kMDItemCFBundleIdentifier == '{CURSOR_BUNDLE_ID}'"))
-        .output()
-        .is_ok_and(|o| o.status.success() && !o.stdout.trim_ascii().is_empty())
+    mdfind_bundle_cached(&MDFIND_CACHE, CURSOR_BUNDLE_ID, fresh)
+}
+
+/// Cursor 설치 여부를 확인한다(`~/.cursor`·표준 앱 폴더 우선, 미발견 시 `/usr/bin/mdfind` 2초 제한·30초 캐시).
+pub(super) fn cursor_installed() -> bool {
+    cursor_installed_inner(false)
 }
 
 pub(super) fn read_entry() -> Option<Value> {
@@ -57,7 +61,7 @@ pub(super) fn config_with_command(old: &str, mcp: &Path) -> Result<Option<String
 }
 
 fn register(password: Option<String>) -> Result<(), ConnectError> {
-    if !cursor_installed() {
+    if !cursor_installed_inner(true) {
         return Err(json_mcp::missing_app_error("Cursor"));
     }
     let Some(path) = config_path() else {

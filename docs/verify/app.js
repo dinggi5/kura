@@ -2,7 +2,7 @@
 // 판정은 verify.js · rpc.js · codec.js · crypto.js가 수행하고, 여기서는 입력·표시·로컬 SHA-256 대조만 담당한다.
 // XSS 방지를 위해 모든 동적 텍스트는 textContent로만 삽입한다.
 
-import { AGENTS, formatUnits, parseInput } from "./codec.js";
+import { agentLabel, formatUnits, parseInput } from "./codec.js";
 import { sha256Hex, utf8 } from "./crypto.js";
 import { COPY, fmtDate, short } from "./i18n.js";
 import { verifyOnChain } from "./rpc.js";
@@ -184,7 +184,7 @@ function renderResult(result) {
   if (txFact.blockTime !== null) addRow(T.d.time, fmtDate(txFact.blockTime, lang));
   if (mandate?.agent || receipt?.agent) {
     const id = mandate?.agent ?? receipt?.agent;
-    addRow(T.d.agent, AGENTS[id] ?? id);
+    addRow(T.d.agent, agentLabel(id));
   }
   if (receipt?.project) addRow(T.d.project, receipt.project);
   if (mandate?.id) addRow(T.d.mandate, mandate.id, true);

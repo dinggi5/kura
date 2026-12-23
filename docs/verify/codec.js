@@ -17,6 +17,10 @@ export function agentIdOk(id) {
   return typeof id === "string" && (Object.hasOwn(AGENTS, id) || (CUSTOM_AGENT_RE.test(id) && !id.includes("--")));
 }
 
+export function agentLabel(id) {
+  return typeof id === "string" && Object.hasOwn(AGENTS, id) ? AGENTS[id] : String(id ?? "");
+}
+
 const MAX_NOTE_B64_CHARS = 24 * 1024;
 const MAX_RECEIPT_BYTES = 8 * 1024;
 const MAX_MANDATE_BYTES = 16 * 1024;
@@ -301,8 +305,7 @@ export function verifyReceiptNote(note) {
     !isNonNegSafeInt(raw.bytes) ||
     typeof raw.content_type !== "string" ||
     typeof project !== "string" ||
-    typeof raw.agent !== "string" ||
-    !raw.agent.trim()
+    !agentIdOk(raw.agent)
   ) {
     return null;
   }
