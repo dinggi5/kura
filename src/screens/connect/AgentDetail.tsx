@@ -315,7 +315,7 @@ export function AgentDetail({
         )}
       </section>
 
-      {(state === "set" || state === "live") && <FirstPaymentHint />}
+      {(state === "set" || state === "live") && <FirstPaymentHint showRestartNotice={state !== "live"} />}
       {view?.registered && <MandatePanel id={id} view={view} usage={usage} onChanged={onChanged} />}
       {view?.registered && <RevokeKey id={id} onChanged={onChanged} />}
     </div>

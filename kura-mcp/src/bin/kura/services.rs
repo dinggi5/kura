@@ -1,46 +1,15 @@
-// `kura services` 하위 명령의 필터링·JSON 직렬화·한/영 터미널 출력 포맷터.
+// `kura services` 하위 명령의 필터링·JSON 위임·한/영 터미널 출력 포맷터.
+// `--json` 출력은 MCP `list_services`와 `kura_mcp::catalog`의 단일 응답 계약을 공유한다.
 
+use kura_mcp::catalog::{services_response_from, ServicesResponse, SERVICES_NOTICE};
 use kura_mcp::chain::ChainConfig;
 use kura_mcp::i18n::Lang;
 use kura_mcp::policy::{
     filter_catalog_services, ServiceEntry, BASE_MAINNET_ID, BASE_SEPOLIA_ID, CATALOG_CATEGORIES,
     CATALOG_VERIFIED_AT,
 };
-use serde::Serialize;
 
-const NOTICE_EN: &str = "Example list only — not auto-trusted or auto-approved. Confirm the live price in the 402 response and approval window.";
 const NOTICE_KO: &str = "안내: 예시 목록이며 자동 신뢰·자동 승인 대상이 아닙니다. 최신 가격과 조건은 402 응답과 승인 창에서 확인하십시오.";
-
-#[derive(Serialize)]
-struct CliServiceItem<'a> {
-    id: &'a str,
-    name: &'a str,
-    category: &'a str,
-    chain_id: u64,
-    network: &'a str,
-    origin: &'a str,
-    method: &'a str,
-    url: &'a str,
-    approx_usdc: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sample_body: Option<serde_json::Value>,
-    docs_url: &'a str,
-    summary_ko: &'a str,
-    summary_en: &'a str,
-    note_ko: &'a str,
-    note_en: &'a str,
-}
-
-#[derive(Serialize)]
-pub(crate) struct CliServicesJson<'a> {
-    chain_id: u64,
-    network: &'static str,
-    all_networks: bool,
-    verified_at: &'static str,
-    categories: &'static [&'static str],
-    notice: &'static str,
-    services: Vec<CliServiceItem<'a>>,
-}
 
 /// 지정 체인과 옵션으로 정적 카탈로그를 조회한다(알 수 없는 카테고리는 현재 언어로 오류 반환).
 pub(crate) fn query_services(
@@ -60,41 +29,13 @@ pub(crate) fn query_services(
     })
 }
 
-/// `kura services --json` 출력 구조체를 생성한다.
+/// `kura services --json` 출력 구조체를 MCP `list_services`와 동일한 스키마로 생성한다.
 pub(crate) fn services_json(
     entries: &[&'static ServiceEntry],
     chain: ChainConfig,
     all_networks: bool,
-) -> CliServicesJson<'static> {
-    let services = entries
-        .iter()
-        .map(|entry| CliServiceItem {
-            id: entry.id.as_ref(),
-            name: entry.name.as_ref(),
-            category: entry.category.as_ref(),
-            chain_id: entry.chain_id,
-            network: entry.network.as_ref(),
-            origin: entry.origin.as_ref(),
-            method: entry.method.as_ref(),
-            url: entry.url.as_ref(),
-            approx_usdc: entry.approx_usdc.as_ref(),
-            sample_body: entry.sample_body_json(),
-            docs_url: entry.docs_url.as_ref(),
-            summary_ko: entry.summary_ko.as_ref(),
-            summary_en: entry.summary_en.as_ref(),
-            note_ko: entry.note_ko.as_ref(),
-            note_en: entry.note_en.as_ref(),
-        })
-        .collect();
-    CliServicesJson {
-        chain_id: chain.chain_id,
-        network: chain.x402_network_v1,
-        all_networks,
-        verified_at: CATALOG_VERIFIED_AT,
-        categories: CATALOG_CATEGORIES,
-        notice: NOTICE_EN,
-        services,
-    }
+) -> ServicesResponse<'static> {
+    services_response_from(entries, chain, all_networks)
 }
 
 fn network_label(chain_id: u64, lang: Lang) -> String {
@@ -162,7 +103,7 @@ pub(crate) fn format_services(
     out.push(
         match lang {
             Lang::Ko => NOTICE_KO,
-            Lang::En => NOTICE_EN,
+            Lang::En => SERVICES_NOTICE,
         }
         .into(),
     );

@@ -25,7 +25,6 @@ export interface ServiceEntry {
 export interface CatalogOrigin {
   origin: string;
   label: string;
-  host: string;
 }
 
 export interface FirstPaymentExample {
@@ -35,6 +34,20 @@ export interface FirstPaymentExample {
   approxUsdc: string;
   prompt: string;
 }
+
+const FALLBACK_MAINNET = {
+  id: "exa-search",
+  name: "Exa Search",
+  approxUsdc: "0.007",
+  url: "https://api.exa.ai/search",
+} as const;
+
+const FALLBACK_TESTNET = {
+  id: "weatherxm-testnet",
+  name: "WeatherXM Testnet",
+  approxUsdc: "0.005",
+  url: "https://agent-testnet.weatherxm.com/api/current?lat=37.5665&lon=126.9780",
+} as const;
 
 let cachedCatalog: Promise<ServiceEntry[]> | null = null;
 
@@ -107,11 +120,6 @@ function commonOriginLabel(names: string[]): string {
   return shared.length > 0 ? shared.join(" ") : names[0];
 }
 
-function originHost(origin: string): string {
-  const idx = origin.indexOf("://");
-  return idx >= 0 ? origin.slice(idx + 3) : origin;
-}
-
 /** 현재 체인에 속한 카탈로그 항목에서 고유 origin 목록을 순서대로 추출한다. */
 export function uniqueCatalogOrigins(entries: ServiceEntry[], chainId: number): CatalogOrigin[] {
   const groups = new Map<string, { origin: string; names: string[] }>();
@@ -128,32 +136,42 @@ export function uniqueCatalogOrigins(entries: ServiceEntry[], chainId: number): 
   return Array.from(groups.values()).map(({ origin, names }) => ({
     origin,
     label: commonOriginLabel(names),
-    host: originHost(origin),
   }));
 }
 
-/** 지정 체인 기준 첫 결제 예시 프롬프트를 생성한다(메인넷: Exa Search / 테스트넷: WeatherXM Testnet). */
-export function firstPaymentExample(chainId: number): FirstPaymentExample {
+/** 지정 체인 기준 첫 결제 예시 프롬프트를 카탈로그 항목에서 조립한다(로딩 전·실패 시 정적 폴백). */
+export function firstPaymentExample(
+  chainId: number,
+  entries: ServiceEntry[] = [],
+): FirstPaymentExample {
   if (chainId === BASE_SEPOLIA.id) {
+    const item = entries.find((e) => e.id === FALLBACK_TESTNET.id);
+    const serviceName = item?.name ?? FALLBACK_TESTNET.name;
+    const approxUsdc = item?.approx_usdc ?? FALLBACK_TESTNET.approxUsdc;
+    const url = item?.url ?? FALLBACK_TESTNET.url;
     return {
       chainId: BASE_SEPOLIA.id,
       testnet: true,
-      serviceName: "WeatherXM Testnet",
-      approxUsdc: "0.005",
+      serviceName,
+      approxUsdc,
       prompt: t(
-        "Kura로 WeatherXM 테스트넷(https://agent-testnet.weatherxm.com/api/current?lat=37.5665&lon=126.9780)에서 서울 현재 날씨를 가져와 줘.",
-        "Use Kura to fetch Seoul's current weather from WeatherXM Testnet (https://agent-testnet.weatherxm.com/api/current?lat=37.5665&lon=126.9780).",
+        `Kura로 ${serviceName}(${url})에서 서울 현재 날씨를 가져와 줘.`,
+        `Use Kura to fetch Seoul's current weather from ${serviceName} (${url}).`,
       ),
     };
   }
+  const item = entries.find((e) => e.id === FALLBACK_MAINNET.id);
+  const serviceName = item?.name ?? FALLBACK_MAINNET.name;
+  const approxUsdc = item?.approx_usdc ?? FALLBACK_MAINNET.approxUsdc;
+  const url = item?.url ?? FALLBACK_MAINNET.url;
   return {
     chainId: BASE_MAINNET.id,
     testnet: false,
-    serviceName: "Exa Search",
-    approxUsdc: "0.007",
+    serviceName,
+    approxUsdc,
     prompt: t(
-      "Kura로 Exa Search(https://api.exa.ai/search)에서 최근 Base x402 소식 3건을 찾아 요약해 줘.",
-      "Use Kura to search Exa (https://api.exa.ai/search) for 3 recent Base x402 updates and summarize them.",
+      `Kura로 ${serviceName}(${url})에서 최근 Base x402 소식 3건을 찾아 요약해 줘.`,
+      `Use Kura to search ${serviceName} (${url}) for 3 recent Base x402 updates and summarize them.`,
     ),
   };
 }

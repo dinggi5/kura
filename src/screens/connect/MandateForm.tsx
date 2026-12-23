@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { cn } from "@/lib/cn";
 import type { AgentId, AgentView, MandateView } from "@/lib/agentTypes";
 import { friendlyError } from "@/lib/agents";
+import { splitSellerLines } from "@/lib/catalog";
 import { useChain } from "@/lib/chain";
 import { parseBaseUnits } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -33,14 +34,12 @@ function check(f: Fields): string | null {
   const budget = parseBaseUnits(f.budget, 6);
   if (budget == null || budget <= 0n) return t("예산은 0보다 큰 USDC 금액이어야 합니다.", "Budget must be a USDC amount above 0.");
   if (f.daily.trim() && parseBaseUnits(f.daily, 6) == null) return t("하루 한도를 확인해 주십시오.", "Check the daily limit.");
-  if (splitSellers(f.sellers).length > MAX_SELLERS) return t(`판매자는 ${MAX_SELLERS}곳까지입니다.`, `Up to ${MAX_SELLERS} sellers.`);
+  if (splitSellerLines(f.sellers).length > MAX_SELLERS) return t(`판매자는 ${MAX_SELLERS}곳까지입니다.`, `Up to ${MAX_SELLERS} sellers.`);
   if (!/^\d+$/.test(f.days.trim()) || Number(f.days) > MAX_DAYS) {
     return t(`기간은 0에서 ${MAX_DAYS} 사이 정수(일)로 입력하십시오. 0 = 끝 없음.`, `Enter days as a whole number from 0 to ${MAX_DAYS} (0 = no end).`);
   }
   return null;
 }
-
-const splitSellers = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
 
 export function MandateForm({
   id,
@@ -86,7 +85,7 @@ export function MandateForm({
           password,
           budget: f.budget.trim(),
           daily: f.daily.trim() || "0",
-          sellers: splitSellers(f.sellers),
+          sellers: splitSellerLines(f.sellers),
           expiresDays: Number(f.days.trim()),
           preserveExpiresAt: live && !daysEdited,
         });

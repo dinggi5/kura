@@ -1,5 +1,5 @@
-// 읽기 전용 CLI 하위 명령(`status`·`balance`·`history`).
-// 비밀 정보 없이 지갑 상태·잔액·거래 내역을 사람용 또는 JSON으로 출력한다.
+// 읽기 전용 CLI 하위 명령(`status`·`balance`·`history`·`services`).
+// 비밀 정보 없이 지갑 상태·잔액·거래 내역·검증된 x402 예시 서비스 목록을 사람용 또는 JSON으로 출력한다.
 
 use kura_mcp::chain::active_chain;
 use kura_mcp::i18n::lang;

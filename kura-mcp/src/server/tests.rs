@@ -378,7 +378,7 @@ fn project_and_fresh_args_are_parsed_and_checked() {
 /// `list_services`가 활성 네트워크 필터·`all_networks`·카테고리 정규화·JSON 객체 `sample_body`·오류를 올바르게 처리한다.
 #[tokio::test]
 async fn list_services_filters_formats_and_rejects_unknown_category() {
-    use super::services::list_services_response;
+    use kura_mcp::catalog::list_services_response;
     use kura_mcp::chain::{BASE_MAINNET, BASE_SEPOLIA};
     use rmcp::handler::server::wrapper::Parameters;
     use rmcp::model::ErrorCode;
