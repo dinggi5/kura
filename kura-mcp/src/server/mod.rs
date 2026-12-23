@@ -12,7 +12,6 @@ use rmcp::{
 };
 
 mod args;
-mod services;
 #[cfg(test)]
 mod tests;
 
@@ -156,7 +155,7 @@ impl WalletServer {
         &self,
         Parameters(args): Parameters<ListServicesArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let resp = services::list_services_response(
+        let resp = kura_mcp::catalog::list_services_response(
             args.category.as_deref(),
             args.all_networks.unwrap_or(false),
             kura_mcp::chain::active_chain(),

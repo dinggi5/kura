@@ -9,6 +9,7 @@ import { cardBase, primaryBtn, secondaryBtn, shell, FlowIcon } from "@/component
 import { FirstPaymentHint } from "@/components/FirstPaymentHint";
 import { ConnectStep } from "@/screens/welcome/ConnectStep";
 import { t } from "@/lib/i18n";
+import { isWindow } from "@/lib/win";
 
 const byId = (id: string): HelpSection => HELP_SECTIONS.find((s) => s.id === id)!;
 
@@ -57,7 +58,7 @@ export function WelcomeTour({
       aria-modal={inert ? undefined : "true"}
       aria-label={t("Kura 환영 투어", "Welcome tour")}
       inert={inert ? true : undefined}
-      className={cn(shell, "fixed inset-0 z-40 overflow-y-auto")}
+      className={cn(shell, "fixed inset-0 z-40 overflow-y-auto gap-4")}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -91,7 +92,12 @@ export function WelcomeTour({
             transition={{ duration: 0.2, ease: [0.25, 0.1, 0.3, 1] }}
             className={cn(
               cardBase,
-              page.kind === "connect" || page.kind === "outro" ? "px-7 py-7" : "px-7 py-9",
+              "min-w-0",
+              page.kind === "outro"
+                ? "px-5 py-5 win:px-7 win:py-7"
+                : page.kind === "connect"
+                  ? "px-7 py-7"
+                  : "px-7 py-9",
             )}
           >
             {page.kind === "intro" && (
@@ -150,10 +156,10 @@ export function WelcomeTour({
                 <FlowIcon>
                   <Check size={22} />
                 </FlowIcon>
-                <h1 className="mt-5 text-lg font-semibold tracking-tight text-ink-900">
+                <h1 className="mt-3 win:mt-5 text-lg font-semibold tracking-tight text-ink-900">
                   {t("준비되었습니다", "You're set")}
                 </h1>
-                <p className="mt-3 text-md leading-relaxed text-ink-500">
+                <p className="mt-2 win:mt-3 text-md leading-relaxed text-ink-500">
                   {t(
                     <>
                       받기로 USDC를 채우면 바로 쓸 수 있습니다.
@@ -168,7 +174,7 @@ export function WelcomeTour({
                     </>,
                   )}
                 </p>
-                <FirstPaymentHint surface="bg" className="mt-5 text-left" />
+                <FirstPaymentHint surface="bg" compact={!isWindow} className="mt-4 win:mt-5 text-left" />
               </div>
             )}
           </motion.section>

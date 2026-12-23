@@ -141,20 +141,21 @@ AI 연결 화면에서 설치된 앱을 찾아 원클릭으로 등록합니다. 
 
 ### Tools
 
-AI 에이전트가 호출할 수 있는 MCP 도구 6종입니다. 읽기 전용 도구는 자금을 움직이지 않으며 별도 승인 없이 동작합니다.
+AI 에이전트가 호출할 수 있는 MCP 도구 7종입니다. 읽기 전용 도구는 자금을 움직이지 않으며 별도 승인 없이 동작합니다.
 
 | 도구 | 하는 일 |
 | :--- | :--- |
 | `get_wallet_status` | 지갑 잠금 상태, 활성 네트워크 및 주소를 조회합니다 |
 | `get_balances` | 현재 계정의 USDC 및 가스 잔액을 조회합니다 |
 | `get_history` | 결제·송금·차단 내역을 조회합니다 |
+| `list_services` | 현재 Base 네트워크의 검증된 x402 예시 서비스 목록을 오프라인으로 조회합니다 |
 | `request_payment` | 지정 주소로 송금을 요청합니다(앱 승인 필요) |
 | `x402_fetch` | 유료 URL·API를 호출하고 402 응답 시 결제를 요청합니다(GET·POST JSON 및 이미지 등 파일 저장 지원, `project`로 프로젝트 묶기, `fresh`로 캐시 건너뛰기) |
 | `lookup_agent` | 온체인 ERC-8004 에이전트 등록 정보를 조회합니다 |
 
 판매자가 `Cache-Control: max-age`로 허락한 GET 응답은 최대 24시간 로컬에 보관해, 같은 요청을 다시 사면 결제 없이 돌려주고 아낀 금액을 내역 위에 보여 줍니다. 같은 판매자에게 1분에 10건을 넘는 결제는 반복 구매로 보고 막습니다.
 
-예시로 [Exa](https://exa.ai/docs/reference/x402-guide) 검색이나 [AiSpace](https://x402.aispace.bot/) 이미지 생성 같은 Base `x402` 서비스를 가입·API 키 없이 건당 결제해 쓸 수 있습니다(이미지 결과는 `~/Downloads/Kura/`에 저장).
+예시로 [Exa](https://exa.ai/docs/reference/x402-guide) 검색이나 [AiSpace](https://x402.aispace.bot/) 이미지 생성 같은 Base `x402` 서비스를 가입·API 키 없이 건당 결제해 쓸 수 있습니다(이미지 결과는 `~/Downloads/Kura/`에 저장). 검증된 예시 목록은 `list_services` 또는 CLI의 `kura services`로 확인하며, 목록 항목은 예시일 뿐 자동 신뢰·자동 승인 대상이 아닙니다.
 
 <br />
 
