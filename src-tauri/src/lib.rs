@@ -7,6 +7,7 @@ mod app_lock;
 mod app_menu;
 mod appwin;
 mod autostart;
+mod catalog;
 mod chain;
 mod confirm;
 mod connect;
@@ -269,6 +270,7 @@ pub fn run() {
             project::project_status,
             project::end_project,
             history::savings::get_savings,
+            catalog::get_service_catalog,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

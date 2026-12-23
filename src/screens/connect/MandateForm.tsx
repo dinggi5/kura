@@ -12,6 +12,7 @@ import { t } from "@/lib/i18n";
 import { inputBase } from "@/components/ui";
 import { WalletPasswordAction } from "@/components/WalletPasswordAction";
 import { useSealContext } from "@/screens/wallet/useSeal";
+import { CatalogChips } from "./CatalogChips";
 
 const MAX_SELLERS = 16;
 const MAX_DAYS = 3650;
@@ -133,6 +134,7 @@ export function MandateForm({
               className={cn(inputBase, "h-auto py-2.5 font-mono text-sm resize-none")}
             />
           </Field>
+          <CatalogChips value={f.sellers} maxSellers={MAX_SELLERS} onChange={set("sellers")} />
           <Field label={t("기간 (일, 0 = 끝 없음)", "Period (days, 0 = no end)")}>
             <input
               value={f.days}
