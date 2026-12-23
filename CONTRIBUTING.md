@@ -1,22 +1,22 @@
 # 개발하기
 
-Kura를 소스에서 빌드하거나 고치려는 분을 위한 문서예요. 앱을 쓰기만 한다면 [README](README.md)로 충분해요.
+Kura를 소스에서 빌드하거나 고치려는 분을 위한 문서입니다. 앱을 쓰기만 한다면 [README](README.md)로 충분합니다.
 
 English below: [English](#english)
 
 ## 소스에서 빌드
 
-[Rust](https://rustup.rs)와 [Node.js](https://nodejs.org) 20.19 이상 또는 22.12 이상이 필요해요.
+[Rust](https://rustup.rs)와 [Node.js](https://nodejs.org) 20.19 이상 또는 22.12 이상이 필요합니다.
 
 ```bash
 git clone https://github.com/dinggi5/kura.git
 cd kura
-# 배포본 소스를 그대로 재현할 때만 릴리스 태그로 이동하세요 (PR·개발 작업은 최신 main 사용)
-git checkout v0.8.0   # Releases 의 최신 버전으로 바꾸세요
+# 배포본 소스를 그대로 재현할 때만 릴리스 태그로 이동하십시오 (PR·개발 작업은 최신 main 사용)
+git checkout v0.8.0   # Releases의 최신 버전으로 바꾸십시오
 npm ci
 ```
 
-배포된 앱과 같은 소스를 재현할 때는 [Releases](https://github.com/dinggi5/kura/releases/latest)에 나온 최신 버전을 넣으세요. 릴리스 태그는 배포한 앱을 빌드한 커밋에 찍혀 있습니다. **PR이나 기능 개발을 할 때는 태그 checkout 없이 최신 `main` 브랜치를 사용하세요**(최신 검사 스크립트 `npm run check`는 `main`에 있습니다). `npm ci`는 `package-lock.json`에 적힌 버전 그대로 설치해요.
+배포된 앱과 같은 소스를 재현할 때는 [Releases](https://github.com/dinggi5/kura/releases/latest)에 나온 최신 버전을 넣으십시오. 릴리스 태그는 배포한 앱을 빌드한 커밋에 찍혀 있습니다. **PR이나 기능 개발을 할 때는 태그 checkout 없이 최신 `main` 브랜치를 사용하십시오**(최신 검사 스크립트 `npm run check`는 `main`에 있습니다). `npm ci`는 `package-lock.json`에 적힌 버전 그대로 설치합니다.
 
 개발 모드로 실행하려면:
 
@@ -34,15 +34,15 @@ open /Applications/Kura.app
 
 ## MCP를 붙여서 개발하기
 
-저장소 루트의 [`.mcp.json`](.mcp.json)이 [`mcpb/server/kura-mcp`](mcpb/server/kura-mcp)를 가리켜요. 이 폴더에서 `claude`를 실행하면 처음에 이 서버를 쓸지 묻는데, 승인하면 붙어요. 이 파일은 설치된 `Kura.app`의 Apple Developer ID 서명을 확인하고 그 안의 MCP 서버를 실행하는 런처라서, **공식 서명된 배포본 `Kura.app`** 이 설치돼 있을 때만 빌드 없이 바로 쓸 수 있어요. 위에서 `--no-sign`으로 직접 빌드한 앱은 Developer ID 서명이 없어 이 런처를 통과하지 못해요.
+저장소 루트의 [`.mcp.json`](.mcp.json)이 [`mcpb/server/kura-mcp`](mcpb/server/kura-mcp)를 가리킵니다. 이 폴더에서 `claude`를 실행하면 처음에 이 서버를 쓸지 묻는데, 승인하면 연결됩니다. 이 파일은 설치된 `Kura.app`의 Apple Developer ID 서명을 확인하고 그 안의 MCP 서버를 실행하는 런처이므로, **공식 서명된 배포본 `Kura.app`** 이 설치되어 있을 때만 빌드 없이 바로 쓸 수 있습니다. 위에서 `--no-sign`으로 직접 빌드한 앱은 Developer ID 서명이 없어 이 런처를 통과하지 못합니다.
 
-`--no-sign` 빌드 앱과 함께 개발하거나 `kura-mcp` 소스를 고치는 중이라면 `.mcp.json`을 아래처럼 바꿔 쓰세요.
+`--no-sign` 빌드 앱과 함께 개발하거나 `kura-mcp` 소스를 고치는 중이라면 `.mcp.json`을 아래처럼 바꿔 쓰십시오.
 
 ```json
 { "mcpServers": { "kura": { "command": "cargo", "args": ["run", "--quiet", "--manifest-path", "./kura-mcp/Cargo.toml"] } } }
 ```
 
-`target/`이 비어 있으면 첫 빌드가 30초를 넘겨서 AI 앱이 연결을 포기할 수 있어요. 먼저 `cargo build`를 한 번 돌리고 AI 앱을 다시 켜세요. MCP 도구를 고친 뒤에도 AI 앱을 다시 켜야 반영돼요.
+`target/`이 비어 있으면 첫 빌드가 30초를 넘겨 AI 앱이 연결을 포기할 수 있습니다. 먼저 `cargo build`를 한 번 돌리고 AI 앱을 다시 켜십시오. MCP 도구를 고친 뒤에도 AI 앱을 다시 켜야 반영됩니다.
 
 ## CLI를 소스에서 돌리기
 
@@ -56,13 +56,13 @@ cargo run --manifest-path ./kura-mcp/Cargo.toml --bin kura -- fetch <URL>
 
 ## 테스트 및 전체 검사
 
-PR 전에 아래 한 줄 검사를 통과시켜 주세요. PR에서도 같은 검사가 자동으로 실행됩니다.
+PR 전에 아래 한 줄 검사를 통과시켜 주십시오. PR에서도 같은 검사가 자동으로 실행됩니다.
 
 ```bash
 npm run check
 ```
 
-핵심 문서 링크·앵커·마크다운, 디자인 규칙, 프런트엔드 빌드(`tsc` · `vite build`), 사이드카·`.mcpb` 패키징, `kura-shared`·`kura-mcp`·`src-tauri`의 `clippy --locked -D warnings` 및 전체 단위 테스트를 한 번에 확인합니다. 결제 코어(서명·한도·송금·정산)를 고쳤다면 PR 설명 첫 줄에 **«결제 코어 변경»** 이라고 적어 주세요. 시드·비밀번호·키 파일은 절대 커밋하지 마세요.
+핵심 문서 링크·앵커·마크다운, 디자인 규칙, 프런트엔드 빌드(`tsc` · `vite build`), 사이드카·`.mcpb` 패키징, `kura-shared`·`kura-mcp`·`src-tauri`의 `clippy --locked -D warnings` 및 전체 단위 테스트를 한 번에 확인합니다. 결제 코어(서명·한도·송금·정산)를 고쳤다면 PR 설명 첫 줄에 **«결제 코어 변경»** 이라고 적어 주십시오. 시드·비밀번호·키 파일은 절대 커밋하지 마십시오.
 
 개별 실행이 필요하면(신규 체크아웃에서는 `src-tauri` 테스트 전 `npm run sidecars`가 먼저 필요합니다):
 
@@ -74,11 +74,11 @@ npm run sidecars
 npx tsc --noEmit && npx vite build
 ```
 
-순서대로 공유 정책, 지갑 코어(암호화, 한도, 송금), MCP와 CLI, 화면이에요. 상세 구조는 [공식 위키](https://github.com/dinggi5/kura/wiki/Architecture)를 참고해 주세요.
+순서대로 공유 정책, 지갑 코어(암호화, 한도, 송금), MCP와 CLI, 화면입니다. 상세 구조는 [공식 위키](https://github.com/dinggi5/kura/wiki/Architecture)를 참고해 주십시오.
 
 ## 구조
 
-Rust 코어(`src-tauri`)가 지갑의 일을 하고, MCP 서버와 CLI(`kura-mcp`)는 그 코어를 부르는 어댑터예요. 키로 서명할 수 있는 건 앱 프로세스뿐이에요. MCP나 CLI 쪽에 문제가 생겨도 키에는 닿지 못하게 하려는 거예요.
+Rust 코어(`src-tauri`)가 지갑의 일을 하고, MCP 서버와 CLI(`kura-mcp`)는 그 코어를 부르는 어댑터입니다. 키로 서명할 수 있는 것은 앱 프로세스뿐입니다. MCP나 CLI 쪽에 문제가 생겨도 키에는 닿지 못하게 하기 위해서입니다.
 
 | | |
 |---|---|
@@ -88,11 +88,11 @@ Rust 코어(`src-tauri`)가 지갑의 일을 하고, MCP 서버와 CLI(`kura-mcp
 | 결제 | x402, EIP-3009 서명 (페이실리테이터 정산) |
 | AI 연결 | MCP 서버 (rmcp) |
 
-MCP 도구 설명은 영어로만 둬요. 읽는 쪽이 모델이고, 도구 설명이 컴파일할 때 정해지는 상수라 실행 중에 언어를 바꿀 수 없어요.
+MCP 도구 설명은 영어로만 둡니다. 읽는 쪽이 모델이고, 도구 설명이 컴파일할 때 정해지는 상수라 실행 중에 언어를 바꿀 수 없습니다.
 
 ## 배포
 
-서명하고 공증한 DMG를 만드는 방법은 [docs/RELEASE.md](docs/RELEASE.md)에 있어요. Apple Developer 계정과 처음 한 번의 설정이 필요하고, 그다음부터는 `./scripts/release.sh` 한 줄이에요.
+서명하고 공증한 DMG를 만드는 방법은 [docs/RELEASE.md](docs/RELEASE.md)에 있습니다. Apple Developer 계정과 처음 한 번의 설정이 필요하고, 그다음부터는 `./scripts/release.sh` 한 줄입니다.
 
 ---
 
