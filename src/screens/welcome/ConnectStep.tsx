@@ -1,18 +1,20 @@
 // 첫 실행 환영 투어 내 원클릭 AI·자동 시작 연결 단계. 이 맥에서 찾은 AI만 보여 준다.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import type { AgentView } from "@/lib/agentTypes";
 import {
   AGENT_NAME,
   CONNECT_COMMAND,
   cancelled,
   errText,
+  friendlyError,
   registration,
   withSealPassword,
 } from "@/lib/agents";
-import { isSealNeedsUnlock } from "@/lib/seal";
+import { isSealBlocked, isSealNeedsUnlock } from "@/lib/seal";
 import type { ConnectStatus } from "@/lib/types";
 import { primaryBtn, secondaryBtn, Switch } from "@/components/ui";
 import { t } from "@/lib/i18n";
@@ -69,6 +71,7 @@ const DESC: Record<BatchAgentId, [string, string]> = {
 export function ConnectStep({ onSettled }: { onSettled: () => void }) {
   const seal = useSealContext();
   const [status, setStatus] = useState<ConnectStatus | null>(null);
+  const [agents, setAgents] = useState<AgentView[] | null>(null);
   const [autostartOn, setAutostartOn] = useState<boolean | null>(null);
   const [skip, setSkip] = useState<Partial<Record<BatchAgentId, boolean>>>({});
   const [pickAutostart, setPickAutostart] = useState(true);
@@ -76,23 +79,44 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
   const [result, setResult] = useState<{ errors: string[]; ok: BatchAgentId[] } | null>(null);
   const [desktopBusy, setDesktopBusy] = useState(false);
   const [desktopMsg, setDesktopMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const actionRunning = useRef(false);
+  const fetchGen = useRef(0);
 
-  useEffect(() => {
-    invoke<ConnectStatus>("get_connect_status").then(setStatus).catch(() => {});
-    invoke<boolean>("get_autostart").then(setAutostartOn).catch(() => setAutostartOn(false));
+  const refresh = useCallback(async () => {
+    const gen = ++fetchGen.current;
+    const [st, ag] = await Promise.all([
+      invoke<ConnectStatus>("get_connect_status").catch(() => null),
+      invoke<AgentView[]>("get_agents").catch(() => [] as AgentView[]),
+    ]);
+    if (gen !== fetchGen.current) return;
+    if (st) setStatus(st);
+    setAgents(ag);
   }, []);
 
+  useEffect(() => {
+    void refresh();
+    invoke<boolean>("get_autostart").then(setAutostartOn).catch(() => setAutostartOn(false));
+  }, [refresh]);
+
+  const viewOf = (id: string) => agents?.find((a) => a.id === id) ?? null;
   const tempNoPath = !!status && status.temp_location && !status.mcp_path;
   const isDone = (id: BatchAgentId) => {
     const r = registration(status, id);
-    return (r.on && r.keyed && !r.other) || !!result?.ok.includes(id);
+    const v = viewOf(id);
+    return (r.on && r.keyed && !r.other && !!v?.registered && v.key_file) || !!result?.ok.includes(id);
   };
+  const desktopView = viewOf("claude-desktop");
   const desktopDone =
-    !!status && status.desktop_ext_installed && !status.desktop_ext_disabled && status.desktop_ext_keyed;
+    !!status &&
+    status.desktop_ext_installed &&
+    !status.desktop_ext_disabled &&
+    status.desktop_ext_keyed &&
+    !!desktopView?.registered &&
+    desktopView.key_file;
   const desktopActionable = !!status && status.desktop_installed && !desktopDone && !status.desktop_ext_disabled;
   const shown = BATCH_IDS.filter((id) => registration(status, id).tool && (!tempNoPath || isDone(id)));
   const todo = shown.filter((id) => !isDone(id) && !skip[id]);
-  const loaded = !!status && autostartOn !== null;
+  const loaded = !!status && agents !== null && autostartOn !== null;
   const actionable = loaded && (shown.some((id) => !isDone(id)) || !autostartOn || desktopActionable);
   useEffect(() => {
     if (loaded && !actionable && !result) onSettled();
@@ -100,7 +124,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded]);
 
-  if (!status || autostartOn === null) {
+  if (!status || agents === null || autostartOn === null) {
     return (
       <div className="flex justify-center py-6 text-ink-300">
         <Loader2 size={16} className="animate-spin" />
@@ -110,48 +134,60 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
 
   const doAutostart = !autostartOn && pickAutostart;
   const nothingToDo = todo.length === 0 && !doAutostart;
+  const locked = busy || desktopBusy;
 
   const run = async () => {
+    if (actionRunning.current) return;
+    actionRunning.current = true;
     setBusy(true);
     const errors: string[] = [];
     const ok: BatchAgentId[] = [];
     // 봉인이 잠겨 있으면 비밀번호를 한 번만 묻고 같은 실행 안에서만 다시 쓴다.
     let password: string | null = null;
     let declined = false;
-    if (doAutostart) {
-      await invoke("set_autostart", { enabled: true })
-        .then(() => setAutostartOn(true))
-        .catch((e) => errors.push(t(`자동 시작: ${String(e)}`, `Start at login: ${String(e)}`)));
-    }
-    for (const id of todo) {
-      if (declined) break;
-      const attempt = () => invoke(CONNECT_COMMAND[id], { password });
-      try {
-        await attempt().catch(async (e) => {
-          if (!isSealNeedsUnlock(errText(e)) || password) throw e;
-          password = await seal.ask(t("AI 연결", "Connect an AI"));
-          if (!password) {
-            declined = true;
-            return;
-          }
-          await attempt();
-        });
-        if (!declined) ok.push(id);
-      } catch (e) {
-        const msg = isSealNeedsUnlock(errText(e)) ? t("비밀번호가 맞지 않습니다.", "That password didn't match.") : errText(e);
-        errors.push(`${AGENT_NAME[id]}: ${msg}`);
+    try {
+      if (doAutostart) {
+        await invoke("set_autostart", { enabled: true })
+          .then(() => setAutostartOn(true))
+          .catch((e) => errors.push(t(`자동 시작: ${String(e)}`, `Start at login: ${String(e)}`)));
       }
+      for (const id of todo) {
+        if (declined) break;
+        const attempt = () => invoke(CONNECT_COMMAND[id], { password });
+        try {
+          await attempt().catch(async (e) => {
+            if (!isSealNeedsUnlock(errText(e)) || password) throw e;
+            password = await seal.ask(t("AI 연결", "Connect an AI"));
+            if (!password) {
+              declined = true;
+              return;
+            }
+            await attempt();
+          });
+          if (!declined) ok.push(id);
+        } catch (e) {
+          const text = errText(e);
+          const msg = isSealNeedsUnlock(text)
+            ? t("비밀번호가 맞지 않습니다.", "That password didn't match.")
+            : friendlyError(e, seal.block);
+          errors.push(`${AGENT_NAME[id]}: ${msg}`);
+          if (isSealBlocked(text)) break;
+        }
+      }
+      if (declined) errors.push(t("비밀번호를 넣지 않아 연결하지 않았습니다.", "No password was entered, so nothing was connected."));
+      password = null;
+      await refresh();
+      setResult({ errors, ok });
+      onSettled();
+    } finally {
+      actionRunning.current = false;
+      setBusy(false);
     }
-    if (declined) errors.push(t("비밀번호를 넣지 않아 연결하지 않았습니다.", "No password was entered, so nothing was connected."));
-    password = null;
-    await invoke<ConnectStatus>("get_connect_status").then(setStatus).catch(() => {});
-    setResult({ errors, ok });
-    setBusy(false);
-    onSettled();
   };
 
   const openDesktopInstaller = async () => {
-    if (desktopBusy) return;
+    if (actionRunning.current) return;
+    actionRunning.current = true;
     setDesktopBusy(true);
     setDesktopMsg(null);
     try {
@@ -167,13 +203,14 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
           "Claude Desktop opened its installer. Press Install there and you're done.",
         ),
       });
-      await invoke<ConnectStatus>("get_connect_status").then(setStatus).catch(() => {});
+      await refresh();
       onSettled();
     } catch (e) {
       if (e !== cancelled) {
-        setDesktopMsg({ ok: false, text: errText(e) });
+        setDesktopMsg({ ok: false, text: friendlyError(e, seal.block) });
       }
     } finally {
+      actionRunning.current = false;
       setDesktopBusy(false);
     }
   };
@@ -228,11 +265,13 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
               <span className="shrink-0 inline-flex items-center gap-1 text-sm font-medium text-ok">
                 <Check size={13} /> {t("완료", "Done")}
               </span>
+            ) : status.desktop_ext_disabled ? (
+              <span className="shrink-0 text-sm text-ink-500">{t("확장 꺼짐", "Turned off")}</span>
             ) : (
               <button
                 type="button"
                 onClick={() => void openDesktopInstaller()}
-                disabled={desktopBusy}
+                disabled={locked}
                 className={cn(secondaryBtn, "shrink-0 h-8 px-3 text-sm")}
               >
                 {desktopBusy ? (
@@ -283,7 +322,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
         </div>
       ) : (
         !nothingToDo && (
-          <button type="button" onClick={() => void run()} disabled={busy} className={cn(primaryBtn, "w-full")}>
+          <button type="button" onClick={() => void run()} disabled={locked} className={cn(primaryBtn, "w-full")}>
             {busy ? <Loader2 size={15} className="animate-spin" /> : t("연결하기", "Connect")}
           </button>
         )

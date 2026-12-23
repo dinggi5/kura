@@ -37,7 +37,8 @@ pub async fn run_x402_with(
     }
     let owner = crate::taint::current_owner();
     // 판매자가 허락한 기간 안의 같은 칸 응답은 판매자에게 묻지 않고 돌려준다.
-    let scope = cache::Scope::current(url, request);
+    // KURA_AGENT 오타·손상 키는 캐시 조회로 우회하지 않고 여기서 즉시 차단한다.
+    let scope = cache::Scope::current(url, request)?;
     if let (Some(scope), false) = (&scope, opts.fresh) {
         if let Some(outcome) = cache::serve(scope, owner.as_deref(), &opts.project)? {
             return Ok(X402Result {

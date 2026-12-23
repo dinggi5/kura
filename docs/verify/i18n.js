@@ -1,6 +1,6 @@
 // Kura 무서버 결제 검증 페이지 한/영 문구 사전(합니다체 통일).
 
-import { AGENTS, formatUnits } from "./codec.js";
+import { agentLabel, formatUnits } from "./codec.js";
 
 export function short(addr) {
   if (!addr || addr.length <= 14) return addr ?? "";
@@ -71,7 +71,7 @@ export const COPY = {
       "payment:self": () => "보낸 주소와 받는 주소가 같은 자기 이체입니다.",
       "payment:unsupported": () => "공식 Base USDC 정산·송금이나 직접 ETH 송금 형태가 아닙니다.",
       "mandate:": (d) => {
-        const name = AGENTS[d.body.agent] ?? d.body.agent;
+        const name = agentLabel(d.body.agent);
         const budget = `${formatUnits(BigInt(d.body.budget), 6)} USDC`;
         const daily = d.body.daily !== "0" ? ` · 하루 ${formatUnits(BigInt(d.body.daily), 6)} USDC` : "";
         return `${name} · 총액 ${budget}${daily} · 지갑 ${short(d.signer)} 서명 일치`;
@@ -89,7 +89,7 @@ export const COPY = {
       "receipt:nonce": () => "영수증의 인가 nonce가 체인 정산 로그와 다릅니다.",
       "receipt:terms": () => "영수증의 금액이나 받는 주소가 체인 정산 내용과 다릅니다.",
       "link:receipt-signed": (d) =>
-        `지갑이 승인한 AI 예산의 ${AGENTS[d.agent] ?? d.agent} 키(${short(d.signer)})가 이 정산의 영수증에 서명했습니다.`,
+        `지갑이 승인한 AI 예산의 ${agentLabel(d.agent)} 키(${short(d.signer)})가 이 정산의 영수증에 서명했습니다.`,
       "link:agent": () => "AI 예산에 적힌 에이전트 키와 조달 영수증을 서명한 키가 다릅니다.",
       "link:no-receipt": () =>
         "조달 영수증이 없어 이 결제가 AI 예산으로 실행된 결제인지 체인만으로는 연결하지 못했습니다.",
@@ -191,7 +191,7 @@ export const COPY = {
       "payment:self": () => "Sender and recipient are the same address (self-transfer).",
       "payment:unsupported": () => "Not a standard Base USDC settlement/transfer or direct ETH transfer.",
       "mandate:": (d) => {
-        const name = AGENTS[d.body.agent] ?? d.body.agent;
+        const name = agentLabel(d.body.agent);
         const budget = `${formatUnits(BigInt(d.body.budget), 6)} USDC`;
         const daily = d.body.daily !== "0" ? ` · daily ${formatUnits(BigInt(d.body.daily), 6)} USDC` : "";
         return `${name} · total ${budget}${daily} · signed by ${short(d.signer)}`;
@@ -209,7 +209,7 @@ export const COPY = {
       "receipt:nonce": () => "The receipt's authorization nonce does not match the on-chain settlement log.",
       "receipt:terms": () => "The receipt's amount or recipient does not match the on-chain settlement.",
       "link:receipt-signed": (d) =>
-        `The ${AGENTS[d.agent] ?? d.agent} key (${short(d.signer)}) approved in the AI budget signed this settlement's receipt.`,
+        `The ${agentLabel(d.agent)} key (${short(d.signer)}) approved in the AI budget signed this settlement's receipt.`,
       "link:agent": () => "The receipt was not signed by the agent key authorized in the AI budget.",
       "link:no-receipt": () =>
         "Without a procurement receipt, the chain alone cannot tie this payment to the AI budget.",

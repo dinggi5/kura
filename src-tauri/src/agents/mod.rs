@@ -12,7 +12,9 @@ mod tests;
 pub(crate) mod view;
 
 pub(crate) use keys::ensure_key;
-pub(crate) use mandate::{mandate_for, note_by_id as mandate_note_by_id, stem_members};
+pub(crate) use mandate::{
+    mandate_for, note_by_id as mandate_note_by_id, stem_members, MandateStore,
+};
 
 use crate::i18n::tf;
 use crate::ipc::PaymentRequest;
@@ -45,10 +47,11 @@ pub(crate) fn fence_active(chain_id: u64, owner: &WalletOwner) -> bool {
     let Ok(sealed) = crate::seal::gate::sealed_agents() else {
         return true;
     };
+    let store = MandateStore::load(chain_id);
     sealed
         .agents
         .iter()
-        .any(|(id, e)| !matches!(mandate::active_in(e, id, chain_id, owner), Ok(None)))
+        .any(|(id, e)| !matches!(store.active_for(e, id, chain_id, owner), Ok(None)))
 }
 
 pub(crate) fn verdict(req: &PaymentRequest) -> Verdict {

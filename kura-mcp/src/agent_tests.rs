@@ -320,3 +320,45 @@ fn desktop_cursor_and_custom_agents_load_while_typos_are_rejected() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn slot_trims_valid_ids_and_fails_closed_on_typo_or_broken_key() {
+    let dir = temp_dir("slot");
+    assert_eq!(slot_in(&dir, None).unwrap(), AgentSlot::Keyless(String::new()));
+    assert_eq!(
+        slot_in(&dir, Some("   ")).unwrap(),
+        AgentSlot::Keyless(String::new())
+    );
+    // 키 파일이 없으면 trim된 id로 keyless 슬롯을 만든다.
+    assert_eq!(
+        slot_in(&dir, Some(" custom-bot ")).unwrap().cache_pair(),
+        ("keyless:custom-bot".into(), "custom-bot".into())
+    );
+    let addr = write_key(&dir, "cursor", KEY_A);
+    assert_eq!(
+        slot_in(&dir, Some(" cursor ")).unwrap().cache_pair(),
+        (addr.to_ascii_lowercase(), "cursor".into())
+    );
+
+    // 오타 이름은 keyless로 떨어지지 않고 즉시 Err를 반환한다.
+    assert!(slot_in(&dir, Some("custom-Bad")).is_err());
+    assert!(slot_in(&dir, Some("claude")).is_err());
+
+    // 손상 키 파일과 심볼릭 링크 키 파일도 Err를 반환한다.
+    let key_path = agent_key_path(&dir, "cursor").unwrap();
+    fs::write(&key_path, "{broken").unwrap();
+    assert!(slot_in(&dir, Some("cursor")).is_err());
+    #[cfg(unix)]
+    {
+        fs::remove_file(&key_path).unwrap();
+        let target = dir.join("other.key");
+        fs::write(
+            &target,
+            serde_json::json!({"v": 1, "id": "cursor", "secret": KEY_A}).to_string(),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&target, &key_path).unwrap();
+        assert!(slot_in(&dir, Some("cursor")).is_err());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

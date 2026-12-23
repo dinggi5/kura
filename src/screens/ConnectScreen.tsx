@@ -132,7 +132,10 @@ export function ConnectScreen({ onClose }: { onClose: () => void }) {
           tempNoPath={tempNoPath}
           existingIds={ids}
           registeredCount={registeredCount}
-          onCreated={() => refreshAll()}
+          onCreated={(id) => {
+            setPick(id);
+            refreshAll();
+          }}
         />
       </motion.div>
     </SubPageShell>
