@@ -303,10 +303,18 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
       {result ? (
         <div className="space-y-1.5 pt-1">
           {result.errors.length === 0 ? (
-            <p className="flex items-center justify-center gap-1.5 text-sm font-medium text-ok">
-              <Check size={14} />
-              {t("연결했습니다.", "Connected.")}
-            </p>
+            <div className="space-y-1 text-center">
+              <p className="flex items-center justify-center gap-1.5 text-sm font-medium text-ok">
+                <Check size={14} />
+                {t("연결했습니다.", "Connected.")}
+              </p>
+              <p className="text-sm text-ink-500">
+                {t(
+                  "열려 있는 AI 앱을 다시 시작해야 연결이 적용됩니다.",
+                  "Restart any open AI app for the connection to take effect.",
+                )}
+              </p>
+            </div>
           ) : (
             <>
               {result.errors.map((e) => (

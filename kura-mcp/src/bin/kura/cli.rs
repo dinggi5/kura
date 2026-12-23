@@ -14,6 +14,8 @@ Kura — AI 에이전트 전용 로컬 지갑 CLI
   kura status                  지갑 상태와 주소
   kura balance                 USDC(결제) · ETH(가스) 잔액
   kura history [--limit N]     최근 거래 내역 (기본 20)
+  kura services [--category <종류>] [--all] [--json]
+                               검증된 x402 예시 서비스 목록 (오프라인)
   kura pay <주소> <금액> [옵션]    결제(송금) 요청 → 지갑 앱에서 비밀번호로 승인
        --token USDC|ETH        토큰 (기본 USDC)
        --memo \"사유\"            승인 창에 보일 결제 사유
@@ -42,6 +44,8 @@ Usage:
   kura status                     wallet state and address
   kura balance                    USDC (payments) and ETH (gas) balances
   kura history [--limit N]        recent transactions (default 20)
+  kura services [--category <kind>] [--all] [--json]
+                                  verified x402 example services (offline)
   kura pay <address> <amount>     ask to pay → approve with your password in the app
        --token USDC|ETH           token (USDC by default)
        --memo \"reason\"            what the payment is for, shown in the approval window
@@ -74,16 +78,16 @@ pub(crate) struct Cli {
     pub(crate) json: bool,
     pub(crate) positionals: Vec<String>,
     pub(crate) opts: HashMap<String, String>,
-    /// 값 없이 켜는 옵션(`--fresh`).
+    /// 값 없이 켜는 옵션(`--fresh`·`--all`).
     pub(crate) flags: HashSet<String>,
 }
 
 /// 값을 받는 옵션 목록(`--key value` 또는 `--key=value`).
-const VALUE_OPTS: [&str; 7] = [
-    "token", "memo", "limit", "agent", "method", "data", "project",
+const VALUE_OPTS: [&str; 8] = [
+    "token", "memo", "limit", "agent", "method", "data", "project", "category",
 ];
 /// 값 없이 켜는 옵션 목록.
-const FLAG_OPTS: [&str; 1] = ["fresh"];
+const FLAG_OPTS: [&str; 2] = ["fresh", "all"];
 
 pub(crate) enum Parsed {
     Run(Cli),

@@ -7,7 +7,10 @@ use kura_mcp::wallet;
 use kura_mcp::{tf, ts};
 
 use crate::cli::Cli;
-use crate::format::{format_history_line, network_label_for, now_secs, print_json, trim_zeros};
+use crate::format::{
+    format_history_line, format_services, network_label_for, now_secs, print_json, trim_zeros,
+};
+use crate::services::{query_services, services_json};
 
 pub(crate) async fn cmd_status(cli: &Cli) -> Result<(), String> {
     let s = wallet::wallet_status()?;
@@ -137,5 +140,18 @@ pub(crate) async fn cmd_history(cli: &Cli) -> Result<(), String> {
     for e in &list {
         println!("{}", format_history_line(e, now, current_lang));
     }
+    Ok(())
+}
+
+pub(crate) fn cmd_services(cli: &Cli) -> Result<(), String> {
+    let chain = active_chain();
+    let all = cli.flags.contains("all");
+    let category = cli.opts.get("category").map(String::as_str);
+    let current_lang = lang();
+    let entries = query_services(category, all, chain, current_lang)?;
+    if cli.json {
+        return print_json(&services_json(&entries, chain, all));
+    }
+    println!("{}", format_services(&entries, chain.chain_id, all, current_lang));
     Ok(())
 }

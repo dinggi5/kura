@@ -42,6 +42,10 @@
       "description": "Transaction history (read only)"
     },
     {
+      "name": "list_services",
+      "description": "List verified x402 example endpoints on Base (read only, offline)"
+    },
+    {
       "name": "request_payment",
       "description": "Request a payment to an address. A person approves it in the app, unless autopay is on and the payment fits its limit and trusted addresses"
     },

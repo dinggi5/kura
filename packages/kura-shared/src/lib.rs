@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod approval;
+pub mod catalog;
 pub mod export;
 pub mod guard;
 mod history;
@@ -31,6 +32,10 @@ pub use approval::{
     APPROVAL_KEEP_SECS, ATTEMPT_DONE, ATTEMPT_FAILED, ATTEMPT_HANDED, ATTEMPT_SENDING,
     ATTEMPT_UNKNOWN, ATTEMPT_VERSION, KIND_TRANSFER, KIND_X402, LEASE_TOUCH_SECS,
     REQUEST_LEASE_SECS,
+};
+pub use catalog::{
+    catalog_services, filter_catalog_services, ServiceEntry, CATALOG_CATEGORIES,
+    CATALOG_VERIFIED_AT,
 };
 pub use guard::{
     has_unsafe_control_chars, is_valid_evm_address, normalize_evm_address, normalize_origin_parts,
@@ -68,6 +73,8 @@ pub use verify_link::{base64url_encode, build_verify_link, VERIFY_PAGE_URL};
 
 #[cfg(test)]
 mod agent_tests;
+#[cfg(test)]
+mod catalog_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]

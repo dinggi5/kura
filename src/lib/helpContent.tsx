@@ -70,17 +70,26 @@ const USES: HelpSection = {
       </p>
       <ul className="space-y-1.5">
         <li>
-          <b className={em}>자료 찾기</b> — «이 주제의 최신 자료를 찾아 줘»라고 하면 AI가 검색 서비스(예:
-          Exa)에 묻고, 검색 한 번 값을 냅니다.
+          <b className={em}>검색 · 웹 본문 추출</b> — Exa 같은 서비스에서 최신 자료를 찾거나 웹페이지
+          본문만 깨끗이 가져옵니다.
         </li>
         <li>
-          <b className={em}>이미지 만들기</b> — «이런 그림을 만들어 줘»라고 하면 AI가 이미지 서비스(예:
-          AiSpace)에 요청합니다. 이미지는 다운로드 폴더 안 Kura 폴더에 저장되고, 작으면 AI도 바로 봅니다.
+          <b className={em}>LLM · 이미지 생성</b> — BlockRun으로 다른 모델을 호출하거나, AiSpace로
+          이미지를 만들어 다운로드 안 Kura 폴더에 저장합니다.
+        </li>
+        <li>
+          <b className={em}>저장 · 실시간 데이터 · 테스트넷 연습</b> — Pinata IPFS 업로드, WeatherXM
+          기상 조회를 쓰고, Base Sepolia에서는 WeatherXM 테스트넷으로 실제 자금 없이 연습합니다.
         </li>
       </ul>
+      <p>
+        AI에게 «Kura 서비스 목록 보여 줘»라고 물으면 <b className={em}>list_services</b> 도구로 현재
+        네트워크의 검증된 예시 목록을 바로 볼 수 있습니다. 터미널에서는{" "}
+        <b className={em}>kura services</b> 명령으로 확인합니다.
+      </p>
       <p className="text-ink-500">
-        서비스 이름은 예시입니다. 값과 네트워크는 서비스마다 다르고 바뀔 수 있으니, 승인 창의 금액과
-        주소를 보고 정하십시오.
+        목록의 서비스는 예시일 뿐이며 자동 신뢰나 자동 승인을 주지 않습니다. 값과 네트워크는 바뀔 수
+        있으니 402 응답과 승인 창의 금액·주소를 보고 정하십시오.
       </p>
     </div>,
     <div className="space-y-2.5">
@@ -90,18 +99,27 @@ const USES: HelpSection = {
       </p>
       <ul className="space-y-1.5">
         <li>
-          <b className={em}>Finding sources</b> — ask "find recent material on this" and the AI queries
-          a search service (for example Exa) and pays for that one search.
+          <b className={em}>Search &amp; page extraction</b> — query recent sources or pull clean page
+          text from services like Exa.
         </li>
         <li>
-          <b className={em}>Making images</b> — ask "make a picture like this" and the AI asks an image
-          service (for example AiSpace). Images are saved to a Kura folder in Downloads, and the AI can
-          see small ones right away.
+          <b className={em}>LLMs &amp; images</b> — call models on BlockRun or generate images with
+          AiSpace, saved to a Kura folder in Downloads.
+        </li>
+        <li>
+          <b className={em}>Storage, live data &amp; testnet practice</b> — pin files with Pinata IPFS,
+          read live WeatherXM stations, or practice without real funds on Base Sepolia with WeatherXM
+          Testnet.
         </li>
       </ul>
+      <p>
+        Ask your AI to list Kura services to inspect verified examples for the active network via{" "}
+        <b className={em}>list_services</b>, or run <b className={em}>kura services</b> in your
+        terminal.
+      </p>
       <p className="text-ink-500">
-        These names are only examples. Prices and networks differ by service and can change, so
-        decide from the amount and address in the approval window.
+        Listed services are examples only — they are never auto-trusted or auto-approved. Prices and
+        networks can change, so decide from the live 402 response and the approval window.
       </p>
     </div>,
   ),

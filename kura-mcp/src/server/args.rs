@@ -46,6 +46,18 @@ pub(super) struct HistoryArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct ListServicesArgs {
+    /// Optional category filter: search, crawl, llm, image, storage, data, or test.
+    #[serde(default)]
+    #[schemars(transform = plain_optional)]
+    pub(super) category: Option<String>,
+    /// Optional: true lists examples across all supported Base networks instead of only the active network.
+    #[serde(default)]
+    #[schemars(transform = plain_optional)]
+    pub(super) all_networks: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct PayArgs {
     /// Recipient address (42 characters, starting with 0x).
     pub(super) to: String,
