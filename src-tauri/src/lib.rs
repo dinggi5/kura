@@ -352,6 +352,7 @@ mod tests {
         let connect_src = directives
             .get("connect-src")
             .expect("connect-src 디렉티브 누락");
+        assert!(connect_src.iter().any(|v| v == "'self'"));
         assert!(connect_src.iter().any(|v| v == "ipc:"));
         assert!(connect_src.iter().any(|v| v == "http://ipc.localhost"));
         assert!(

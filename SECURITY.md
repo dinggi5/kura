@@ -16,7 +16,7 @@ English below: [English](#english)
 
 보안 수정은 최신 릴리스에만 들어갑니다. 아직 0.x 버전이라 이전 버전은 따로 고치지 않습니다.
 
-앱이 새 버전을 확인하지만 설치는 직접 눌러야 합니다. 설정 → 정보에서 '시작할 때 확인'을 꺼 두셨다면 [Releases](https://github.com/dinggi5/kura/releases)를 Watch 해 두십시오. Homebrew로 설치했어도 `brew upgrade`만으로는 Kura가 올라가지 않습니다. 앱이 스스로 업데이트하는 캐스크이므로 `brew upgrade --cask --greedy dinggi5/tap/kura`처럼 `--greedy`를 붙여야 합니다.
+앱에서 새 버전을 확인할 수 있지만 설치는 직접 눌러야 합니다. 신규 설치에서는 설정 → 정보의 '시작할 때 확인'이 기본으로 꺼져 있으며(이전 설치는 기존 설정 유지), 설정에서 켜거나 수동으로 확인할 때만 GitHub에 요청합니다. 자동 확인을 쓰지 않는다면 [Releases](https://github.com/dinggi5/kura/releases)를 Watch 해 두십시오. Homebrew로 설치했어도 `brew upgrade`만으로는 Kura가 올라가지 않습니다. 앱이 스스로 업데이트하는 캐스크이므로 `brew upgrade --cask --greedy dinggi5/tap/kura`처럼 `--greedy`를 붙여야 합니다.
 
 ## 특히 알고 싶은 것
 
@@ -58,15 +58,15 @@ Kura는 [GitHub Releases](https://github.com/dinggi5/kura/releases)와 Homebrew 
 다음 장치로 막아 두었습니다.
 
 - 서명 검사는 끌 수 없습니다. 받은 파일은 앱에 들어 있는 공개키(minisign)로 검증되어야만 설치되며, 설정에도 코드에도 이를 건너뛰는 길은 없습니다.
-- 몰래 설치되지 않습니다. 자동으로 하는 일은 새 버전이 있는지 확인하는 데까지입니다. 내려받고 설치하는 작업은 사람이 버전과 바뀐 내용을 보고 버튼을 눌러야 시작됩니다.
+- 몰래 설치되지 않습니다. 자동 확인을 켠 경우에도 자동으로 하는 일은 새 버전이 있는지 확인하는 데까지입니다. 내려받고 설치하는 작업은 사람이 버전과 바뀐 내용을 보고 버튼을 눌러야 시작됩니다.
 - 화면(웹뷰)은 업데이터를 직접 부를 수 없습니다. 위 규칙을 지키는 앱 쪽 명령만 부를 수 있으므로, 화면 코드에 문제가 생겨도 규칙을 건너뛸 수 없습니다.
 - 승인을 기다리는 결제가 있으면 설치하지 않습니다. 설치가 끝나면 앱이 다시 시작되는데, 그때 기다리던 요청이 응답 없이 끊기지 않게 하기 위해서입니다.
-- 확인 자체를 끌 수 있습니다. 설정 → 정보 → '시작할 때 확인'을 끄면 GitHub로 나가는 통신이 없어집니다.
+- 자동 확인은 신규 설치에서 기본으로 꺼져 있습니다(이전 설치는 기존 설정 유지). 설정 → 정보 → '시작할 때 확인'을 켜거나 수동으로 확인하지 않으면 GitHub로 나가는 통신이 없습니다.
 - 서명 키는 개발자 맥에 암호를 걸어 보관하고 CI에는 두지 않습니다. 배포 스크립트는 매번 산출물의 서명이 앱에 든 공개키와 짝이 맞는지 대조하고, 맞지 않으면 배포를 멈춥니다.
 
 직접 확인하고 싶다면 릴리스의 `latest.json`에 든 서명과 `src-tauri/tauri.conf.json`의 `plugins.updater.pubkey`를 대조해 보십시오. 둘 다 공개되어 있습니다.
 
-업데이트를 아예 쓰고 싶지 않다면 확인을 끄고, 새 버전은 Releases에서 직접 받거나 `brew upgrade --cask --greedy dinggi5/tap/kura`로 설치하면 됩니다.
+업데이트를 아예 쓰고 싶지 않다면 '시작할 때 확인'을 꺼 둔 채로 두고, 새 버전은 Releases에서 직접 받거나 `brew upgrade --cask --greedy dinggi5/tap/kura`로 설치하면 됩니다.
 
 ---
 
@@ -78,7 +78,7 @@ Kura handles private keys. If you find a vulnerability, please report it private
 
 Use Security → Report a vulnerability on this repository, or email `dinggi5@proton.me`. This is a one-person project, so I aim to reply within a week. If you don't hear back, please send it again. Please don't publish details until a fix ships. I'm happy to credit you in the release notes. There's no bug bounty.
 
-Security fixes go into the latest release only. If you turn off the update check, watch Releases. With Homebrew, plain `brew upgrade` skips Kura because the cask updates itself; use `brew upgrade --cask --greedy dinggi5/tap/kura`.
+Security fixes go into the latest release only. On fresh installs, automatic update checks are off by default (earlier installs keep their existing setting), and Kura contacts GitHub only when you turn on "Check at startup" in Settings → About or check manually. If you don't use automatic checks, watch [Releases](https://github.com/dinggi5/kura/releases). With Homebrew, plain `brew upgrade` skips Kura because the cask updates itself; use `brew upgrade --cask --greedy dinggi5/tap/kura`.
 
 ### What I most want to hear about
 
@@ -100,6 +100,6 @@ Run the three commands in the Korean section above. The first should print nothi
 
 ### Updates
 
-Since 0.1.1 Kura updates itself, which makes the update signing key a second thing you have to trust: whoever holds it could push code into wallets that are already installed. So signature verification can't be turned off, and a download installs only if it verifies against the minisign public key built into the app. Nothing installs silently. Only the check is automatic, and installing starts when a person reads the notes and presses the button. The webview has no updater permission. Installing is refused while a payment is waiting for approval. The check itself can be turned off in Settings → About → Check at startup. If you turn it off, download new versions from Releases or run `brew upgrade --cask --greedy dinggi5/tap/kura`.
+Since 0.1.1 Kura updates itself, which makes the update signing key a second thing you have to trust: whoever holds it could push code into wallets that are already installed. So signature verification can't be turned off, and a download installs only if it verifies against the minisign public key built into the app. Nothing installs silently. Even with automatic checks enabled, only the check is automatic, and installing starts when a person reads the notes and presses the button. The webview has no updater permission. Installing is refused while a payment is waiting for approval. On fresh installs, Settings → About → Check at startup is off by default (earlier installs keep their existing setting), so Kura contacts GitHub only when you turn it on or check manually. If you don't use automatic checks, watch Releases and download new versions directly or run `brew upgrade --cask --greedy dinggi5/tap/kura`.
 
 The signing key is kept on the developer's Mac under a passphrase and never goes into CI. The release script stops if an artifact's signature doesn't match the key built into the app. To check this yourself, compare the signature in the release's `latest.json` with `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. Both are public.

@@ -48,11 +48,14 @@
   </div>
 
   <div class="card">
-    <h3>3. 업데이트 확인</h3>
-    <p>시작할 때 GitHub(<code>github.com</code>)에 새 버전이 있는지 묻습니다. 요청에는 IP와
-    일반적인 HTTP 정보가 담기고, 그 처리는 GitHub의 방침을 따릅니다.</p>
-    <p><strong>설정 → 정보 → “시작할 때 확인”에서 끌 수 있습니다.</strong> 끄면 GitHub으로 나가는
-    통신이 없어집니다.</p>
+    <h3>3. 업데이트 확인 (신규 설치 기본 꺼짐)</h3>
+    <p>신규 설치에서는 <strong>설정 → 정보 → “시작할 때 확인”이 기본으로 꺼져 있습니다.</strong>
+    이 설정을 켜거나 “업데이트 확인”을 직접 누를 때만 GitHub(<code>github.com</code>)에 새 버전이
+    있는지 묻습니다(이전 버전에서 이어 쓰는 경우 기존 설정을 유지합니다). 요청에는 IP와 일반적인
+    HTTP 정보가 담기고, 그 처리는 GitHub의 방침을 따릅니다.</p>
+    <p>자동 확인을 켜지 않고 수동 확인도 누르지 않으면 GitHub으로 나가는 통신이 없으며, 새 버전 알림은
+    <a href="https://github.com/dinggi5/kura/releases">GitHub Releases</a>를 Watch 해 받아 볼 수
+    있습니다.</p>
   </div>
 
   <div class="card">
@@ -86,7 +89,7 @@
   <p>앱을 지우고 <code>~/.kura</code>(이전 버전 설치는 <code>~/.jigap</code>) 폴더를 삭제하면 이 맥에서 Kura의 데이터가 완전히
   사라집니다. 🔴 <strong>12단어 복구 문구가 손에 없는 상태로 지우면 그 지갑의 자산은 누구도
   되찾을 수 없습니다.</strong> 순서는
-  <a href="https://github.com/dinggi5/kura#설치">설치·삭제 안내</a>를 따르세요.</p>
+  <a href="https://github.com/dinggi5/kura#설치">설치·삭제 안내</a>를 따르십시오.</p>
 
   <h2>아동</h2>
   <p>만 14세 미만을 대상으로 하지 않으며, 어차피 누구에게서도 정보를 수집하지 않습니다.</p>
@@ -99,7 +102,7 @@
   <p><a href="https://github.com/dinggi5/kura/issues">GitHub 이슈</a> ·
   <code>dinggi5@proton.me</code><br>
   보안 취약점은 <a href="https://github.com/dinggi5/kura/blob/main/SECURITY.md">SECURITY.md</a>의
-  절차대로 비공개로 알려주세요.</p>
+  절차대로 비공개로 알려 주십시오.</p>
 
   <hr>
 
@@ -111,8 +114,11 @@
   <p>At most four connections leave your machine. <strong>(1) An RPC server for the network you chose</strong>, to read balances, find incoming
   payments (while the app runs, even with its window closed, and once back 90 days), and broadcast transactions — it can see your IP and wallet address, and transactions are permanently
   public on-chain. <strong>(2) x402 resources</strong>, only URLs you or your agent ask for; that
-  server sees your IP, address, and payment signature. <strong>(3) An update check</strong> to GitHub
-  at launch, which you can turn off in Settings → About. <strong>(4) An exchange-rate request</strong>,
+  server sees your IP, address, and payment signature. <strong>(3) An update check</strong> to GitHub:
+  off by default on fresh installs (earlier installs keep their existing setting), so Kura contacts
+  GitHub only when you turn on "Check at startup" or check manually in Settings → About (if you don't
+  use automatic checks, watch <a href="https://github.com/dinggi5/kura/releases">GitHub Releases</a>
+  for new versions). <strong>(4) An exchange-rate request</strong>,
   off by default: if you pick a second currency in Settings → App, Kura asks Coinbase for one fixed URL
   (<code>api.coinbase.com/v2/exchange-rates?currency=USDC</code>) to show a rough amount under your
   balance. It never carries your address, balance, or chosen currency, is not sent on testnet, and is
