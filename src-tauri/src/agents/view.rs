@@ -90,6 +90,9 @@ fn alive(id: &str) -> Option<Alive> {
 #[tauri::command]
 pub(crate) fn get_agents() -> Vec<AgentView> {
     let sealed = crate::seal::gate::sealed_agents().ok();
+    let store = sealed
+        .as_ref()
+        .map(|s| mandate::MandateStore::load(s.chain_id));
     let mut ids: Vec<String> = AGENT_IDS.iter().map(|&id| id.to_string()).collect();
     if let Some(s) = &sealed {
         for id in s.agents.keys() {
@@ -101,8 +104,8 @@ pub(crate) fn get_agents() -> Vec<AgentView> {
     ids.into_iter()
         .map(|id| {
             let entry = sealed.as_ref().and_then(|s| s.agents.get(&id));
-            let (mandate, mandate_error) = match (sealed.as_ref(), entry) {
-                (Some(s), Some(e)) => match mandate::active_in(e, &id, s.chain_id, &s.owner) {
+            let (mandate, mandate_error) = match (sealed.as_ref(), store.as_ref(), entry) {
+                (Some(s), Some(st), Some(e)) => match st.active_for(e, &id, s.chain_id, &s.owner) {
                     Ok(m) => (m.as_ref().map(MandateView::from), None),
                     Err(err) => (None, Some(err)),
                 },

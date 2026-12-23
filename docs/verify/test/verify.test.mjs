@@ -8,6 +8,7 @@ import { bytesToHex, eip191Hash, keccak256, recoverEip191, sha256Hex, utf8 } fro
 import {
   AGENTS,
   agentIdOk,
+  agentLabel,
   b64urlDecode,
   b64urlEncode,
   formatUnits,
@@ -15,6 +16,7 @@ import {
   normalizeSeller,
   parseDecimalUnits,
   parseInput,
+  receiptSigningBytes,
   verifyMandateNote,
   verifyReceiptNote,
 } from "../codec.js";
@@ -422,12 +424,15 @@ test("verifyOnChain checks eth_chainId and rejects non-https RPC URLs", async ()
   assert.equal(badEnvelope.error, "rpc");
 });
 
-function signTestEip191(messageBytes) {
+function signTestEip191(
+  messageBytes,
+  privKey = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80n,
+) {
   const P = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fn;
   const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
   const GX = 0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n;
   const GY = 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n;
-  const D = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80n;
+  const D = privKey;
   const K = 0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20n;
   const mod = (a, m) => ((a % m) + m) % m;
   const inv = (a, m) => {
@@ -485,8 +490,30 @@ test("verifyMandateNote accepts official 5 + custom-<slug> and rejects unknown o
     assert.ok(res, ok);
     assert.equal(res.body.agent, ok);
   }
-  for (const bad of ["other", "claude", "nobody", "custom-", "custom--a", "custom-a-", "custom-a--b", "custom-A", "custom-" + "a".repeat(33)]) {
+  for (const bad of ["other", "claude", "nobody", "custom-", "custom--a", "custom-a-", "custom-a--b", "custom-A", "toString", "constructor", "__proto__", "custom-" + "a".repeat(33)]) {
     assert.equal(agentIdOk(bad), false, bad);
     assert.equal(verifyMandateNote(signedMandate(bad)), null, bad);
   }
+
+  // verifyReceiptNote도 동일한 agentIdOk 규칙을 적용하고, agentLabel은 프로토타입 키를 반환하지 않는다.
+  const AGENT_PRIV = 0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690dn;
+  const baseReceipt = JSON.parse(VEC.receipt.message);
+  const signedReceipt = (agent) => {
+    const message = JSON.stringify({ ...baseReceipt, agent });
+    return { message, signer: VEC.agentAddress, sig: signTestEip191(receiptSigningBytes(message), AGENT_PRIV) };
+  };
+  for (const ok of ["antigravity", "claude-code", "codex", "claude-desktop", "cursor", "custom-research"]) {
+    const res = verifyReceiptNote(signedReceipt(ok));
+    assert.ok(res, ok);
+    assert.equal(res.body.agent, ok);
+  }
+  for (const bad of ["other", "custom-", "custom-A", "toString", "constructor", "__proto__", "   "]) {
+    assert.equal(verifyReceiptNote(signedReceipt(bad)), null, bad);
+  }
+  assert.equal(agentLabel("claude-desktop"), "Claude Desktop");
+  assert.equal(agentLabel("cursor"), "Cursor");
+  assert.equal(agentLabel("custom-research"), "custom-research");
+  assert.equal(agentLabel("toString"), "toString");
+  assert.equal(agentLabel("constructor"), "constructor");
+  assert.equal(agentLabel("__proto__"), "__proto__");
 });

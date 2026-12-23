@@ -11,7 +11,7 @@ mod tests;
 mod ttl;
 
 use crate::fetch::FetchRequest;
-use kura_shared::{normalize_evm_address, AGENT_ENV};
+use kura_shared::normalize_evm_address;
 use reqwest::header::HeaderMap;
 use std::sync::Mutex;
 
@@ -45,15 +45,21 @@ pub struct Scope {
 }
 
 impl Scope {
-    /// 지금 사이드카가 이 요청으로 쓸 캐시 칸. 평문 GET이 아니거나 지갑을 확정하지 못하면 None.
-    pub fn current(url: &str, request: &FetchRequest) -> Option<Scope> {
+    /// 지금 사이드카가 이 요청으로 쓸 캐시 칸. `KURA_AGENT` 오타·손상 키는 Err로 즉시 막는다.
+    /// 평문 GET이 아니거나 지갑을 확정하지 못하면 Ok(None).
+    pub fn current(url: &str, request: &FetchRequest) -> Result<Option<Scope>, String> {
+        let (agent, agent_id) = crate::agent::slot()?.cache_pair();
         if !request.is_plain_get() {
-            return None;
+            return Ok(None);
         }
-        let url = cache_url(url)?;
-        let status = crate::wallet::wallet_status().ok()?;
+        let Some(url) = cache_url(url) else {
+            return Ok(None);
+        };
+        let Ok(status) = crate::wallet::wallet_status() else {
+            return Ok(None);
+        };
         if status.state != "encrypted" {
-            return None;
+            return Ok(None);
         }
         let find = |index: u32| {
             status
@@ -62,30 +68,18 @@ impl Scope {
                 .find(|a| a.index == index)
                 .and_then(|a| normalize_evm_address(&a.address).ok())
         };
-        let owner = find(0)?;
-        let from = find(status.account)?;
-        let (agent, agent_id) = agent_slot();
-        Some(Scope {
+        let (Some(owner), Some(from)) = (find(0), find(status.account)) else {
+            return Ok(None);
+        };
+        Ok(Some(Scope {
             chain_id: crate::chain::active_chain().chain_id,
             owner,
             from,
             agent,
             agent_id,
             url,
-        })
+        }))
     }
-}
-
-/// 키가 있는 에이전트는 주소로, 키 없는 연결은 선언한 id로 나눈다(서로의 구매를 돌려주지 않는다).
-fn agent_slot() -> (String, String) {
-    if let Some(a) = crate::agent::current() {
-        return (a.address.to_ascii_lowercase(), a.id);
-    }
-    let id = std::env::var(AGENT_ENV)
-        .ok()
-        .filter(|id| kura_shared::agent_id_ok(id))
-        .unwrap_or_default();
-    (format!("keyless:{id}"), id)
 }
 
 /// 캐시 키로 쓸 URL. 인증정보가 든 URL은 디스크에 남기지 않도록 캐시하지 않는다.

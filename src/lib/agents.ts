@@ -43,7 +43,9 @@ export function isCustomAgent(id: string): boolean {
 }
 
 export function agentName(id: string): string {
-  return (AGENT_NAME as Record<string, string>)[id] ?? id;
+  return isOfficialAgent(id) && Object.prototype.hasOwnProperty.call(AGENT_NAME, id)
+    ? AGENT_NAME[id]
+    : id;
 }
 
 export type Registration = {
@@ -96,7 +98,7 @@ export function agentState(reg: Registration, view: AgentView | null, id?: Agent
   }
   if (reg.other) return "stale";
   if (!reg.on) return "off";
-  if (!reg.keyed || !view?.registered) return "keyless";
+  if (!reg.keyed || !view?.registered || !view.key_file) return "keyless";
   if (view.alive) return view.keyed ? "live" : "keyless";
   return "set";
 }

@@ -50,6 +50,12 @@ function desktopSummary(state: AgentState, reg: Registration, view: AgentView | 
         "Connected with an older extension without a key. Reinstall the extension to link a key for this AI.",
       );
     }
+    if (view?.registered && !view.key_file) {
+      return t(
+        "이 맥에서 키 파일을 찾지 못했거나 손상되었습니다. 확장을 다시 설치하면 새 키를 만들고 연결합니다.",
+        "The key file on this Mac is missing or damaged. Reinstall the extension to create and link a new key.",
+      );
+    }
     if (view?.alive && !view.keyed) {
       return t(
         "실행 중인 Claude 데스크톱이 키를 읽지 못했습니다. Claude 데스크톱을 다시 시작하십시오.",
@@ -108,6 +114,12 @@ function summary(id: AgentId, state: AgentState, reg: Registration, view: AgentV
     );
   }
   if (state === "keyless") {
+    if (reg.keyed && view?.registered && !view.key_file) {
+      return t(
+        "이 맥에서 키 파일을 찾지 못했거나 손상되었습니다. 다시 등록하면 새 키를 만듭니다.",
+        "The key file on this Mac is missing or damaged. Register again to create a new key.",
+      );
+    }
     return view?.alive && !view.keyed && reg.keyed
       ? t("실행 중인 AI가 키를 읽지 못했습니다. AI를 다시 시작하십시오.", "The running AI couldn't read its key. Restart the AI.")
       : t(

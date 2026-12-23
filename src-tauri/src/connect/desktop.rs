@@ -2,32 +2,35 @@
 
 use super::common::{bare, try_guard};
 use super::fsutil::read_to_string_limited;
+use super::process::mdfind_bundle_cached;
 use super::ConnectError;
 use crate::i18n::{tf, ts};
 use kura_shared::agent::AGENT_ENV;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use std::time::Instant;
 
 pub(super) const ID: &str = "claude-desktop";
 /// Claude 데스크톱 번들 ID(`open -b`로 지정해 .mcpb 기본 핸들러 변경 환경에서도 Claude로 연다).
 pub(super) const CLAUDE_DESKTOP_BUNDLE_ID: &str = "com.anthropic.claudefordesktop";
 const MANIFEST_MAX_BYTES: u64 = 256 * 1024;
 
-static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static LOCK: Mutex<()> = Mutex::new(());
+static MDFIND_CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
-/// Claude 데스크톱 설치 여부를 확인한다(표준 폴더 우선, 미발견 시 `/usr/bin/mdfind`로 번들 ID 검색).
-pub(super) fn desktop_installed() -> bool {
+fn desktop_installed_inner(fresh: bool) -> bool {
     if PathBuf::from("/Applications/Claude.app").is_dir()
         || dirs::home_dir().is_some_and(|h| h.join("Applications/Claude.app").is_dir())
     {
         return true;
     }
-    Command::new("/usr/bin/mdfind")
-        .arg(format!(
-            "kMDItemCFBundleIdentifier == '{CLAUDE_DESKTOP_BUNDLE_ID}'"
-        ))
-        .output()
-        .is_ok_and(|o| o.status.success() && !o.stdout.trim_ascii().is_empty())
+    mdfind_bundle_cached(&MDFIND_CACHE, CLAUDE_DESKTOP_BUNDLE_ID, fresh)
+}
+
+/// Claude 데스크톱 설치 여부를 확인한다(표준 폴더 우선, 미발견 시 `/usr/bin/mdfind` 2초 제한·30초 캐시).
+pub(super) fn desktop_installed() -> bool {
+    desktop_installed_inner(false)
 }
 
 /// 확장 manifest JSON의 name이 `"kura"`인지 확인한다.
@@ -141,7 +144,7 @@ pub(super) fn connect_blocking(
 ) -> Result<(), ConnectError> {
     use tauri::path::BaseDirectory;
     use tauri::Manager;
-    if !desktop_installed() {
+    if !desktop_installed_inner(true) {
         return Err(bare(
             ts!(
                 "Claude 데스크톱이 설치돼 있지 않습니다. claude.ai/download 에서 먼저 설치하십시오.",

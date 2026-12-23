@@ -135,9 +135,7 @@ fn json_cmd(entry: Option<&serde_json::Value>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// AI 연결 화면에 표시할 로컬 감지 상태를 반환한다(파일 읽기뿐이라 폴링해도 가볍다).
-#[tauri::command]
-pub(crate) fn get_connect_status() -> ConnectStatus {
+fn read_connect_status() -> ConnectStatus {
     let (mcp, temp_location) = registerable_mcp_path();
     let app_version = env!("CARGO_PKG_VERSION").to_string();
     let installed_version_mismatch = classify_installed_mismatch(
@@ -201,6 +199,14 @@ pub(crate) fn get_connect_status() -> ConnectStatus {
         app_version,
         installed_version_mismatch,
     }
+}
+
+/// AI 연결 화면에 표시할 로컬 감지 상태를 블로킹 스레드에서 읽어 메인 스레드 지연을 막는다.
+#[tauri::command]
+pub(crate) async fn get_connect_status() -> Result<ConnectStatus, String> {
+    tauri::async_runtime::spawn_blocking(read_connect_status)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Antigravity 설정 파일에 kura를 등록한다(실행 중인 Antigravity는 다시 시작해야 읽는다).
