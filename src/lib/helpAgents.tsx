@@ -21,7 +21,8 @@ export const MANDATE_HELP: HelpSection = {
         없습니다.
       </p>
       <p className="text-ink-500">
-        «다른 앱»으로 붙인 AI는 키 없는 연결이라 AI 예산과 프로젝트 예산을 쓸 수 없습니다.
+        키 없이 서버 경로만 등록한 AI는 키 없는 연결이라 AI 예산과 프로젝트 예산을 쓸 수 없습니다. 다른 앱도
+        «다른 앱»에서 사용자 지정 키를 만들면 쓸 수 있습니다.
       </p>
     </div>,
     <div className="space-y-2.5">
@@ -34,7 +35,8 @@ export const MANDATE_HELP: HelpSection = {
         outside the app can change it.
       </p>
       <p className="text-ink-500">
-        AIs added through «Other apps» have no key, so AI and project budgets don't apply to them.
+        AIs registered with only the server path have no key, so AI and project budgets don't apply.
+        Create a custom key under «Other apps» to use budgets with other apps too.
       </p>
     </div>,
   ),

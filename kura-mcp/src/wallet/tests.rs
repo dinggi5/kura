@@ -5,12 +5,25 @@ use alloy::{
     hex,
     signers::{local::PrivateKeySigner, SignerSync},
 };
-use kura_shared::{wallet_accounts_sign_message, WalletOwner};
+use kura_shared::{
+    agents_hash_preimage, wallet_accounts_sign_message, RegisteredAgent, WalletOwner, AGENT_IDS,
+    MAX_REGISTERED_AGENTS,
+};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 pub(crate) const SUB: &str = "0x2222222222222222222222222222222222222222";
 
 pub(crate) fn seal_for(root: &PrivateKeySigner, id: [u8; 16], seq: u64) -> Value {
+    seal_for_with_agents(root, id, seq, None)
+}
+
+pub(crate) fn seal_for_with_agents(
+    root: &PrivateKeySigner,
+    id: [u8; 16],
+    seq: u64,
+    agents: Option<&BTreeMap<String, RegisteredAgent>>,
+) -> Value {
     use alloy::primitives::keccak256;
     let owner = WalletOwner::parse(&root.address().to_string()).unwrap();
     let rpc_hash = keccak256("");
@@ -46,7 +59,7 @@ pub(crate) fn seal_for(root: &PrivateKeySigner, id: [u8; 16], seq: u64) -> Value
         ])
         .unwrap(),
     );
-    let agents_hash = keccak256(b"");
+    let agents_hash = keccak256(agents_hash_preimage(agents));
     let mut msg = [0u8; 163];
     msg[..22].copy_from_slice(b"Kura/settings-seal/v1\0");
     msg[22] = 1;
@@ -64,6 +77,30 @@ pub(crate) fn seal_for(root: &PrivateKeySigner, id: [u8; 16], seq: u64) -> Value
         "daily_eth": units.3,
         "auto_approve_usdc": units.4,
     });
+    let mut snapshot = json!({
+        "settings": {
+            "wallet_owner": owner,
+            "chain_id": 8453,
+            "rpc_hash": hex::encode_prefixed(rpc_hash),
+            "auto_lock_mins": "30",
+            "lock_on_blur": false,
+            "auto_trusted_only": true,
+            "agent_lookup": true,
+            "notify_auto": true,
+            "notify_hide_amount": false,
+            "limits_by_chain": {
+                "8453": units_json,
+                "84532": units_json,
+            }
+        },
+        "trusted": {
+            "8453": [],
+            "84532": []
+        }
+    });
+    if let Some(agents) = agents {
+        snapshot["agents"] = serde_json::to_value(agents).unwrap();
+    }
     json!({
         "v": 1,
         "owner": owner,
@@ -72,27 +109,7 @@ pub(crate) fn seal_for(root: &PrivateKeySigner, id: [u8; 16], seq: u64) -> Value
         "settings_hash": hex::encode_prefixed(settings_hash),
         "trusted_hash": hex::encode_prefixed(trusted_hash),
         "agents_hash": hex::encode_prefixed(agents_hash),
-        "snapshot": {
-            "settings": {
-                "wallet_owner": owner,
-                "chain_id": 8453,
-                "rpc_hash": hex::encode_prefixed(rpc_hash),
-                "auto_lock_mins": "30",
-                "lock_on_blur": false,
-                "auto_trusted_only": true,
-                "agent_lookup": true,
-                "notify_auto": true,
-                "notify_hide_amount": false,
-                "limits_by_chain": {
-                    "8453": units_json,
-                    "84532": units_json,
-                }
-            },
-            "trusted": {
-                "8453": [],
-                "84532": []
-            }
-        },
+        "snapshot": snapshot,
         "sig": hex::encode_prefixed(sig.as_bytes())
     })
 }
@@ -315,6 +332,106 @@ fn seal_verifies_gui_eip191_golden_vector() {
         wallet_status_in(&dir).unwrap().address.as_deref(),
         Some(checksummed)
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn seal_accepts_agents_registry_and_rejects_invalid_or_tampered_agents() {
+    let dir = std::env::temp_dir().join(crate::payment::new_id());
+    fs::create_dir(&dir).unwrap();
+    let root = PrivateKeySigner::random();
+    let owner = WalletOwner::parse(&root.address().to_string()).unwrap();
+    let id = [9u8; 16];
+    let id_hex = hex::encode_prefixed(id);
+    fs::write(
+        dir.join("wallet.enc"),
+        json!({"version": 4, "address": owner, "wallet_id": id_hex}).to_string(),
+    )
+    .unwrap();
+    let write_seal = |v: &Value| fs::write(dir.join("seal.json"), v.to_string()).unwrap();
+
+    // 구버전(agents 없음) 통과
+    write_seal(&seal_for_with_agents(&root, id, 1, None));
+    assert!(wallet_status_in(&dir).is_ok());
+
+    // 공식 5종 + custom-bot + 유효한 mandate_heads 통과
+    let mut agents = BTreeMap::new();
+    for (i, name) in AGENT_IDS.iter().chain(&["custom-bot"]).enumerate() {
+        let mut heads = BTreeMap::new();
+        if i == 0 {
+            heads.insert(8453, "ab".repeat(32));
+            heads.insert(84_532, "01".repeat(32));
+        }
+        agents.insert(
+            (*name).to_string(),
+            RegisteredAgent {
+                address: format!("0x{:040x}", i + 1),
+                registered_at: 1_700_000_000 + i as u64,
+                mandate_heads: heads,
+            },
+        );
+    }
+    let valid = seal_for_with_agents(&root, id, 2, Some(&agents));
+    write_seal(&valid);
+    assert!(wallet_status_in(&dir).is_ok());
+
+    // agents 해시·내용 변조 거부
+    let mut tampered = valid.clone();
+    tampered["snapshot"]["agents"]["cursor"]["registered_at"] = json!(999);
+    write_seal(&tampered);
+    assert!(wallet_status_in(&dir).is_err());
+
+    let mut bad_hash = valid.clone();
+    bad_hash["agents_hash"] =
+        json!("0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470");
+    write_seal(&bad_hash);
+    assert!(wallet_status_in(&dir).is_err());
+
+    // 비객체 agents(null, 배열) 거부
+    for bad_shape in [json!(null), json!([])] {
+        let mut shaped = valid.clone();
+        shaped["snapshot"]["agents"] = bad_shape;
+        write_seal(&shaped);
+        assert!(wallet_status_in(&dir).is_err());
+    }
+
+    // 잘못된 에이전트 ID·상한 초과·비정규 주소·잘못된 mandate_heads는 서명이 맞아도 거부
+    let mk_agent = |addr: &str, heads: BTreeMap<u64, String>| RegisteredAgent {
+        address: addr.into(),
+        registered_at: 1,
+        mandate_heads: heads,
+    };
+    let mut bad_id = BTreeMap::new();
+    bad_id.insert("nobody".into(), mk_agent(SUB, BTreeMap::new()));
+    let mut bad_custom = BTreeMap::new();
+    bad_custom.insert("custom-A".into(), mk_agent(SUB, BTreeMap::new()));
+    let mut bad_addr = BTreeMap::new();
+    bad_addr.insert(
+        "cursor".into(),
+        mk_agent("0x222222222222222222222222222222222222222A", BTreeMap::new()),
+    );
+    let mut bad_chain = BTreeMap::new();
+    bad_chain.insert(
+        "cursor".into(),
+        mk_agent(SUB, BTreeMap::from([(1, "aa".repeat(32))])),
+    );
+    let mut bad_head = BTreeMap::new();
+    bad_head.insert(
+        "cursor".into(),
+        mk_agent(SUB, BTreeMap::from([(8453, format!("0x{}", "aa".repeat(32)))])),
+    );
+    let mut too_many = BTreeMap::new();
+    for i in 0..=MAX_REGISTERED_AGENTS {
+        too_many.insert(
+            format!("custom-a{i}"),
+            mk_agent(&format!("0x{:040x}", i + 1), BTreeMap::new()),
+        );
+    }
+    for bad_map in [bad_id, bad_custom, bad_addr, bad_chain, bad_head, too_many] {
+        write_seal(&seal_for_with_agents(&root, id, 3, Some(&bad_map)));
+        assert!(wallet_status_in(&dir).is_err());
+    }
+
     fs::remove_dir_all(dir).unwrap();
 }
 

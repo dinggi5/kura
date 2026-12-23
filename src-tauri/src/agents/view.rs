@@ -4,7 +4,7 @@ use super::{
     keys, mandate, usdc_display, ActiveMandate,
 };
 use crate::i18n::ts;
-use crate::policy::{AGENTS_DIR, AGENT_IDS};
+use crate::policy::{is_official_agent_id, AGENTS_DIR, AGENT_IDS};
 use crate::store::{data_dir, now_secs};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -90,27 +90,34 @@ fn alive(id: &str) -> Option<Alive> {
 #[tauri::command]
 pub(crate) fn get_agents() -> Vec<AgentView> {
     let sealed = crate::seal::gate::sealed_agents().ok();
-    AGENT_IDS
-        .iter()
-        .map(|&id| {
-            let entry = sealed.as_ref().and_then(|s| s.agents.get(id));
+    let mut ids: Vec<String> = AGENT_IDS.iter().map(|&id| id.to_string()).collect();
+    if let Some(s) = &sealed {
+        for id in s.agents.keys() {
+            if !is_official_agent_id(id) {
+                ids.push(id.clone());
+            }
+        }
+    }
+    ids.into_iter()
+        .map(|id| {
+            let entry = sealed.as_ref().and_then(|s| s.agents.get(&id));
             let (mandate, mandate_error) = match (sealed.as_ref(), entry) {
-                (Some(s), Some(e)) => match mandate::active_in(e, id, s.chain_id, &s.owner) {
+                (Some(s), Some(e)) => match mandate::active_in(e, &id, s.chain_id, &s.owner) {
                     Ok(m) => (m.as_ref().map(MandateView::from), None),
                     Err(err) => (None, Some(err)),
                 },
                 _ => (None, None),
             };
-            let beat = alive(id);
+            let beat = alive(&id);
             AgentView {
-                id: id.into(),
                 registered: entry.is_some(),
                 address: entry.map(|e| e.address.clone()),
-                key_file: keys::read_key(id).is_ok_and(|k| k.is_some()),
+                key_file: keys::read_key(&id).is_ok_and(|k| k.is_some()),
                 alive: beat.is_some(),
                 keyed: beat.is_some_and(|b| b.keyed),
                 mandate,
                 mandate_error,
+                id,
             }
         })
         .collect()

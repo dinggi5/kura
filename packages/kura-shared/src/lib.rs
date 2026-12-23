@@ -16,12 +16,12 @@ pub mod taint;
 pub mod verify_link;
 
 pub use agent::{
-    agent_id_ok, agent_key_path, agents_hash_preimage, mandate_signing_bytes, normalize_seller,
-    project_ok, receipt_signing_bytes, request_message, AgentKeyFile, AgentSig, AgentsFile,
-    MandateBody, ReceiptBody, RegisteredAgent, RequestFields, SignedNote, AGENTS_DIR, AGENTS_FILE,
-    AGENTS_FILE_MAX_BYTES, AGENTS_FILE_VERSION, AGENT_ENV, AGENT_IDS, AGENT_KEY_MAX_BYTES,
-    AGENT_KEY_VERSION, MANDATE_KIND, MANDATE_MAX_DAYS, MANDATE_MAX_SELLERS, PROJECT_MAX_CHARS,
-    RECEIPT_KIND,
+    agent_id_ok, agent_key_path, agents_hash_preimage, is_custom_agent_id, is_official_agent_id,
+    mandate_signing_bytes, normalize_seller, project_ok, receipt_signing_bytes, request_message,
+    AgentKeyFile, AgentSig, AgentsFile, MandateBody, ReceiptBody, RegisteredAgent, RequestFields,
+    SignedNote, AGENTS_DIR, AGENTS_FILE, AGENTS_FILE_MAX_BYTES, AGENTS_FILE_VERSION, AGENT_ENV,
+    AGENT_IDS, AGENT_KEY_MAX_BYTES, AGENT_KEY_VERSION, CUSTOM_AGENT_PREFIX, MANDATE_KIND,
+    MANDATE_MAX_DAYS, MANDATE_MAX_SELLERS, MAX_REGISTERED_AGENTS, PROJECT_MAX_CHARS, RECEIPT_KIND,
 };
 pub use approval::{
     after_timeout, attempt_allows_retry, attempt_id_ok, attempt_path, attempt_prunable,
