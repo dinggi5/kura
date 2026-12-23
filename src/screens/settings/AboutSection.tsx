@@ -199,17 +199,20 @@ export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCh
           <>
             지갑 키·설정·거래 내역은 이 컴퓨터의 <span className="font-mono text-ink-700">{dataDir}</span>{" "}
             폴더에만 저장됩니다. 외부 통신은 네 가지뿐입니다. «보안»에서 고른 RPC 서버(잔액 조회·입금
-            찾기·송금 — 주소·IP 노출, 거래는 공개 체인에 기록), x402 요청 시 해당 판매 서버, 시작 시
-            GitHub 업데이트 확인(위에서 끌 수 있음), «앱»에서 보조 통화를 켠 경우의 Coinbase 시세
-            조회(기본 꺼짐, 주소·잔액 미전송)입니다.
+            찾기·송금 — 주소·IP 노출, 거래는 공개 체인에 기록), x402 요청 시 해당 판매 서버, GitHub
+            업데이트 확인(신규 설치는 위 «시작할 때 확인» 기본 꺼짐 — 켜거나 수동 확인할 때만 요청, 이전
+            설치는 기존 설정 유지), «앱»에서 보조 통화를 켠 경우의 Coinbase 시세 조회(기본 꺼짐,
+            주소·잔액 미전송)입니다.
           </>,
           <>
             Your key, settings, and history stay in the <span className="font-mono text-ink-700">{dataDir}</span>{" "}
             folder on this computer. Only four external connections can happen: the RPC server picked under
             Security (balances, incoming payments, and transfers — it sees your address and IP, and sent
-            transactions stay public on-chain), the seller server on x402 requests, GitHub update checks at
-            launch (can be turned off above), and Coinbase exchange rates if Secondary currency is on under
-            App (off by default, never sends your address or balance).
+            transactions stay public on-chain), the seller server on x402 requests, GitHub update checks
+            ("Check at startup" above is off by default on fresh installs, so Kura contacts GitHub only when
+            you turn it on or check manually; earlier installs keep their existing setting), and Coinbase
+            exchange rates if Secondary currency is on under App (off by default, never sends your address
+            or balance).
           </>,
         )}
       </p>
