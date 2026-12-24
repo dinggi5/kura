@@ -90,6 +90,9 @@ fn autonomous(snapshot: &SealSnapshot) -> bool {
         || limits.test.auto_approve_usdc != "0"
         || limits.main.auto_daily_usdc.is_some()
         || limits.test.auto_daily_usdc.is_some()
+        || !snapshot.settings.auto_trusted_only
+        || !snapshot.trusted.main.is_empty()
+        || !snapshot.trusted.test.is_empty()
         || snapshot.trusted_sellers.is_some()
         || snapshot.agents.as_ref().is_some_and(|a| !a.is_empty())
 }

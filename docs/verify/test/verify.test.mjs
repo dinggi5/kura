@@ -609,6 +609,8 @@ test("normalizeSeller and normalizeOriginParts enforce strict ASCII/IPv6 host ru
   assert.equal(normalizeOriginParts("https", "[::::]", null, false), null);
   assert.equal(normalizeOriginParts("https", "[:]", null, false), null);
   assert.equal(originOfUrl("https://@api.example.com/pay"), null);
+  assert.equal(originOfUrl("https:///@api.example.com/pay"), null);
+  assert.equal(originOfUrl("https://\\@api.example.com/pay"), null);
   assert.equal(originOfUrl("https://user@api.example.com/pay"), null);
   assert.equal(originOfUrl("https://api.example.com/@user?a=x@y"), "https://api.example.com");
   assert.equal(
@@ -627,6 +629,10 @@ test("normalizeSeller and normalizeOriginParts enforce strict ASCII/IPv6 host ru
   assert.equal(normalizeSeller("http://[::1]:80/"), "http://[::1]");
   assert.equal(normalizeSeller("https://[2001:0db8::1]:443/"), "https://[2001:db8::1]");
   assert.equal(normalizeSeller("https://[2001:db8::1]:443/"), "https://[2001:db8::1]");
+  assert.equal(normalizeSeller("https://[::ffff:127.0.0.1]/"), "https://[::ffff:127.0.0.1]");
+  assert.equal(normalizeSeller("https://[::ffff:7f00:1]/"), "https://[::ffff:127.0.0.1]");
+  assert.equal(normalizeSeller("https://[::ffff:0:0]/"), "https://[::ffff:0.0.0.0]");
+  assert.equal(originOfUrl("https://[::ffff:127.0.0.1]/pay"), "https://[::ffff:127.0.0.1]");
   assert.equal(normalizeSeller("https://api.example.com."), "https://api.example.com");
   assert.equal(normalizeOriginParts("http", "::1", 8080, false), "http://[::1]:8080");
   assert.equal(normalizeOriginParts("https", "2001:0db8::1", null, false), "https://[2001:db8::1]");
