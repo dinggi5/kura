@@ -77,6 +77,7 @@ export type UpdateProgress = {
 export type SessionStatus = {
   unlocked: boolean;
   verification_required?: boolean;
+  daily_limit_required?: boolean;
   remaining_secs: number;
   auto_limit: string;
   auto_daily_limit: string;

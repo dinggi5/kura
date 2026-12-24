@@ -14,6 +14,13 @@ import { AddressBookRow, type RowMode } from "./AddressBookRow";
 import { TrustedSellerRow } from "./TrustedSellerRow";
 
 type Entry = { addr: string; name: string | null; trusted: boolean };
+type RefocusTarget =
+  | { kind: "addr"; addr: string; index: number }
+  | { kind: "seller"; key: string; index: number }
+  | "add"
+  | null;
+
+const sellerKey = (s: TrustedSeller) => `${s.origin}|${s.pay_to}`;
 
 export function AddressBookModal({
   chainName,
@@ -39,11 +46,14 @@ export function AddressBookModal({
   const [activeSeller, setActiveSeller] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [refocus, setRefocus] = useState<{ addr: string; index: number } | "add" | null>(null);
+  const [refocus, setRefocus] = useState<RefocusTarget>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const addBtnRef = useRef<HTMLButtonElement>(null);
   const actionRefs = useRef(new Map<string, HTMLButtonElement>());
+  const sellerActionRefs = useRef(new Map<string, HTMLButtonElement>());
   const entriesRef = useRef<Entry[]>([]);
+  const sellersRef = useRef<TrustedSeller[]>([]);
+  sellersRef.current = trustedSellers;
 
   const entries = useMemo<Entry[]>(() => {
     const trusted = new Set(trustedAddrs);
@@ -57,7 +67,16 @@ export function AddressBookModal({
 
   function finish(addr: string) {
     setActive(null);
-    setRefocus({ addr, index: entriesRef.current.findIndex((e) => e.addr === addr) });
+    setRefocus({ kind: "addr", addr, index: entriesRef.current.findIndex((e) => e.addr === addr) });
+  }
+
+  function finishSeller(key: string) {
+    setActiveSeller(null);
+    setRefocus({
+      kind: "seller",
+      key,
+      index: sellersRef.current.findIndex((s) => sellerKey(s) === key),
+    });
   }
 
   function closeAdd() {
@@ -86,13 +105,21 @@ export function AddressBookModal({
     const index = entriesRef.current.findIndex((e) => e.addr === addr);
     if (await run(task)) {
       setActive(null);
-      setRefocus({ addr, index });
+      setRefocus({ kind: "addr", addr, index });
+    }
+  }
+
+  async function actSeller(key: string, task: () => Promise<void>) {
+    const index = sellersRef.current.findIndex((s) => sellerKey(s) === key);
+    if (await run(task)) {
+      setActiveSeller(null);
+      setRefocus({ kind: "seller", key, index });
     }
   }
 
   const dialogRef = useDialogFocus(() => {
     if (active) finish(active.addr);
-    else if (activeSeller) setActiveSeller(null);
+    else if (activeSeller) finishSeller(activeSeller);
     else if (adding) closeAdd();
     else onClose();
   });
@@ -106,15 +133,25 @@ export function AddressBookModal({
     const frame = requestAnimationFrame(() => {
       setRefocus(null);
       const list = entriesRef.current;
-      const el = target === "add"
-        ? addBtnRef.current
-        : actionRefs.current.get(target.addr) ??
+      const sellers = sellersRef.current;
+      let el: HTMLElement | null;
+      if (target === "add") {
+        el = addBtnRef.current;
+      } else if (target.kind === "seller") {
+        const at = (i: number) => (i >= 0 && i < sellers.length ? sellerKey(sellers[i]) : "");
+        el = sellerActionRefs.current.get(target.key) ??
+          sellerActionRefs.current.get(at(target.index) || at(target.index - 1)) ??
+          actionRefs.current.get(list[0]?.addr ?? "") ??
+          closeBtnRef.current;
+      } else {
+        el = actionRefs.current.get(target.addr) ??
           actionRefs.current.get(list[target.index]?.addr ?? list[target.index - 1]?.addr ?? "") ??
           closeBtnRef.current;
+      }
       if (el && !el.closest("[inert]")) el.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [refocus, entries]);
+  }, [refocus, entries, trustedSellers]);
 
   return (
     <motion.div
@@ -168,7 +205,7 @@ export function AddressBookModal({
             </p>
             <ul className="mt-1.5 max-h-40 overflow-y-auto flex flex-col gap-1 -mx-2">
               {trustedSellers.map((s) => {
-                const key = `${s.origin}|${s.pay_to}`;
+                const key = sellerKey(s);
                 return (
                   <TrustedSellerRow
                     key={key}
@@ -176,16 +213,18 @@ export function AddressBookModal({
                     chainName={chainName}
                     confirming={activeSeller === key}
                     busy={busy}
+                    actionRef={(el) => {
+                      if (el) sellerActionRefs.current.set(key, el);
+                      else sellerActionRefs.current.delete(key);
+                    }}
                     onAskRemove={() => {
+                      setAdding(false);
                       setActive(null);
                       setActiveSeller(key);
                     }}
-                    onCancel={() => setActiveSeller(null)}
+                    onCancel={() => finishSeller(key)}
                     onConfirmRemove={() =>
-                      void run(async () => {
-                        await onRevokeSeller(s.origin, s.pay_to);
-                        setActiveSeller(null);
-                      })
+                      void actSeller(key, () => onRevokeSeller(s.origin, s.pay_to))
                     }
                   />
                 );
@@ -218,10 +257,12 @@ export function AddressBookModal({
                     else actionRefs.current.delete(e.addr);
                   }}
                   onEdit={() => {
+                    setAdding(false);
                     setActiveSeller(null);
                     setActive({ addr: e.addr, mode: "edit" });
                   }}
                   onAskRemove={() => {
+                    setAdding(false);
                     setActiveSeller(null);
                     setActive({ addr: e.addr, mode: "confirm" });
                   }}
@@ -242,7 +283,7 @@ export function AddressBookModal({
             onSave={async (addr, name) => {
               if (await run(() => saveAddressName(addr, name))) {
                 setAdding(false);
-                setRefocus({ addr, index: 0 });
+                setRefocus({ kind: "addr", addr, index: 0 });
               }
             }}
           />
@@ -252,6 +293,7 @@ export function AddressBookModal({
             type="button"
             onClick={() => {
               setActive(null);
+              setActiveSeller(null);
               setAdding(true);
             }}
             className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-ok hover:underline"

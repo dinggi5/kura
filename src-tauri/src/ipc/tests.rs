@@ -872,3 +872,37 @@ fn review_digest_includes_displayed_agent_identity() {
     req.agent.as_mut().unwrap().feedback_clients = Some(12);
     assert_ne!(review::request_digest(&req), checked);
 }
+
+#[tokio::test]
+async fn approve_with_budget_rejects_simultaneous_project_budget_and_trust() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let dir = crate::store::test_dir::use_temp("approve-project-trust-conflict");
+    crate::wallet::fixture_wallet();
+    let chain_id = crate::settings::read_settings().chain_id;
+    let mut req = req_created(now_secs());
+    req.id = "conflict-1".into();
+    req.kind = crate::policy::KIND_X402.into();
+    req.token = "USDC".into();
+    req.resource = "https://api.example/v1".into();
+    req.chain_id = chain_id;
+    write_json(request_path().unwrap(), &req).unwrap();
+
+    let err = commands::approve_with_budget(
+        req.id.clone(),
+        "pw".into(),
+        (None, None, None, None),
+        Some("1".into()),
+        true,
+    )
+    .await
+    .err()
+    .expect("project_budget + trust must fail");
+    assert!(
+        err.contains("프로젝트 예산") || err.contains("project budget"),
+        "unexpected error: {err}"
+    );
+    assert!(live_request().is_some_and(|r| r.id == "conflict-1"));
+    assert!(crate::policy::read_attempt_at(&dir.0, "conflict-1")
+        .unwrap()
+        .is_none());
+}

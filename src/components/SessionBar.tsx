@@ -27,31 +27,37 @@ export function SessionBar({
   const spent = fmtExact(session.auto_spent_today);
   const hasPerTx = Number(session.auto_limit) > 0;
   const hasDaily = Number(session.auto_daily_limit) > 0;
-  const needsDaily = hasPerTx && !hasDaily && !session.verification_required;
+  const active = hasPerTx && hasDaily;
+  const needsDaily = Boolean(session.daily_limit_required) || (hasPerTx && !hasDaily && !session.verification_required);
 
   if (session.unlocked) {
     return (
       <motion.div
         {...enter}
-        className="w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-card)] bg-ok-tint"
+        className={cn(
+          "w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-card)]",
+          active ? "bg-ok-tint" : "bg-surface",
+        )}
       >
-        <Zap size={16} className="shrink-0 text-ok" />
+        <Zap size={16} className={cn("shrink-0", active ? "text-ok" : "text-ink-300")} />
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium leading-snug tracking-tight text-ink-900">
-            {hasPerTx && hasDaily ? t(
+          <p className={cn(
+            "text-sm leading-snug tracking-tight",
+            active ? "font-medium text-ink-900" : "text-ink-700",
+          )}>
+            {active ? t(
               <>
                 자율 결제 켜짐 · 건당 <span className="num">{limit}</span> · 하루 <span className="num">{spent}/{daily}</span> USDC
               </>,
               <>
                 Autopay on · <span className="num">{limit}</span>/tx · <span className="num">{spent}/{daily}</span> USDC today
               </>,
+            ) : needsDaily ? t(
+              "자율 결제 하루 한도가 설정되지 않아 멈춰 있습니다. 설정에서 하루 한도를 정해 주십시오.",
+              "Autopay is paused because no daily autopay limit is set. Set one in Settings.",
             ) : t(
-              <>
-                자율 결제 켜짐 · 한도 <span className="num">{limit}</span> USDC
-              </>,
-              <>
-                Autopay on · up to <span className="num">{limit}</span> USDC
-              </>,
+              "세션 열림 · 전역 자율 결제 꺼짐",
+              "Session unlocked · global autopay off",
             )}
           </p>
           {session.remaining_secs > 0 && (
@@ -68,17 +74,32 @@ export function SessionBar({
             </p>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onLock}
-          className={cn(
-            "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-sm font-medium tracking-tight",
-            "bg-bg text-ink-700 hover:bg-surface-hover",
-            "transition-colors duration-[var(--duration-base)]",
+        <div className="flex shrink-0 items-center gap-1.5">
+          {needsDaily && onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className={cn(
+                "h-8 px-3.5 rounded-[var(--radius-pill)] text-sm font-medium tracking-tight",
+                "bg-bg text-ink-700 hover:bg-surface-hover",
+                "transition-colors duration-[var(--duration-base)]",
+              )}
+            >
+              {t("설정", "Settings")}
+            </button>
           )}
-        >
-          {t("잠그기", "Lock")}
-        </button>
+          <button
+            type="button"
+            onClick={onLock}
+            className={cn(
+              "h-8 px-3.5 rounded-[var(--radius-pill)] text-sm font-medium tracking-tight",
+              "bg-bg text-ink-700 hover:bg-surface-hover",
+              "transition-colors duration-[var(--duration-base)]",
+            )}
+          >
+            {t("잠그기", "Lock")}
+          </button>
+        </div>
       </motion.div>
     );
   }

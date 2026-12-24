@@ -54,7 +54,7 @@ pub fn normalize_origin_parts(
     if scheme != "http" && scheme != "https" {
         return Err("Only http/https schemes are allowed".into());
     }
-    let trimmed_host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let trimmed_host = host.trim().to_ascii_lowercase();
     if trimmed_host.is_empty()
         || trimmed_host.chars().any(|c| {
             c.is_whitespace()
@@ -64,27 +64,24 @@ pub fn normalize_origin_parts(
     {
         return Err("Invalid host".into());
     }
-    // IPv6 주소는 대괄호 표현을 유지한다.
+    // IPv6 주소는 표준 파싱으로 검증하고 RFC 5952 압축 대괄호 표현으로 정규화한다.
     let host_repr = if trimmed_host.starts_with('[') || trimmed_host.contains(':') {
         let inner = trimmed_host
             .strip_prefix('[')
             .map_or(Some(trimmed_host.as_str()), |v| v.strip_suffix(']'))
-            .filter(|v| {
-                !v.is_empty()
-                    && v.contains(':')
-                    && v.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.'))
-            })
             .ok_or("Invalid host")?;
-        format!("[{inner}]")
+        let addr: std::net::Ipv6Addr = inner.parse().map_err(|_| "Invalid host")?;
+        format!("[{addr}]")
     } else {
-        // 와일드카드·유니코드 혼동을 막기 위해 ASCII 레이블(Punycode 포함)만 받는다.
+        // FQDN 끝 단일 점(`.`)만 허용하고 연속 점(`..`)·빈 레이블·비-ASCII는 거부한다.
+        let bare = trimmed_host.strip_suffix('.').unwrap_or(&trimmed_host);
         let label_ok = |l: &str| {
             !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         };
-        if !trimmed_host.split('.').all(label_ok) {
+        if bare.is_empty() || !bare.split('.').all(label_ok) {
             return Err("Invalid host".into());
         }
-        trimmed_host
+        bare.to_string()
     };
     let explicit_port = match (scheme.as_str(), port) {
         ("http", Some(80)) | ("https", Some(443)) => None,

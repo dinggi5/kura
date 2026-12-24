@@ -1,6 +1,9 @@
 // 설정 Tauri 커맨드 — 조회·다중 창 편집 병합·앱 관리 필드 갱신.
 
-use super::validate::{preserved_unknown_for, validate_for_save};
+use super::validate::{
+    preserved_legacy_auto_for, preserved_legacy_auto_unchanged, preserved_unknown_for,
+    validate_for_save,
+};
 use super::{
     normalized_chain_id, read_settings, read_settings_for_update, save_settings, ChainLimits,
     Settings,
@@ -35,7 +38,10 @@ pub(crate) struct SettingsEdit {
 #[tauri::command]
 pub(crate) fn set_settings(settings: Settings, password: Option<String>) -> Result<(), String> {
     let permit = crate::finance::wallet_mutation()?;
-    let settings = validate_for_save(settings, &BTreeMap::new())?;
+    let legacy_auto = read_settings_for_update()
+        .map(|cur| preserved_legacy_auto_unchanged(&cur, &settings))
+        .unwrap_or_default();
+    let settings = validate_for_save(settings, &BTreeMap::new(), &legacy_auto)?;
     let change =
         crate::seal::change::SealChange::begin(&permit).map_err(|_| crate::seal::gate::BLOCKED)?;
     save_change(&permit, change, settings, password)
@@ -50,7 +56,6 @@ fn save_change(
     preserve_managed(&mut settings, change.source());
     settings.stamp_owner();
     change.settings(&settings)?;
-    let clear_session = change.relaxes_policy();
     let keys = change.signing_keys(password)?;
     change.commit(permit, keys.as_ref(), || {
         let _guard = super::settings_guard();
@@ -59,11 +64,7 @@ fn save_change(
             &read_settings_for_update().ok_or(crate::seal::STALE)?,
         );
         save_settings(&settings)
-    })?;
-    if clear_session {
-        crate::session::clear();
-    }
-    Ok(())
+    })
 }
 
 fn is_limit_field(k: &str) -> bool {
@@ -115,10 +116,11 @@ pub(crate) fn save_settings_edit(
     cur.prepare_edit(&edit.form)?;
     let merged = merge_edit(&cur, &edit.form, &edit.changed, edit.base_chain_id)?;
     let preserved = preserved_unknown_for(&cur, merged.chain_id, &edit.changed);
+    let legacy_auto = preserved_legacy_auto_for(&cur, merged.chain_id, &edit.changed);
     save_change(
         &permit,
         change,
-        validate_for_save(merged, &preserved)?,
+        validate_for_save(merged, &preserved, &legacy_auto)?,
         password,
     )
 }

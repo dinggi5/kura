@@ -247,7 +247,6 @@ pub(super) fn write(
         .entry(owner.to_string())
         .or_default()
         .insert(agent.into(), prefix.clone());
-    let clear_session = change.relaxes_policy();
     change.commit(&permit, Some(&keys), || {
         // 손상된 파일은 보존하고 새로 시작한다. 다른 에이전트는 머리가 어긋나 닫힌 쪽으로 남는다.
         if damaged {
@@ -257,9 +256,6 @@ pub(super) fn write(
         }
         write_store(chain, &store)
     })?;
-    if clear_session {
-        crate::session::clear();
-    }
     if body.revoked {
         return Ok(None);
     }

@@ -4,10 +4,18 @@ use super::{ChainLimits, Settings, SUPPORTED_CHAIN_IDS};
 use crate::chain::chain_by_id;
 use crate::i18n::ts;
 use crate::limits::{parse_eth_nonneg, parse_usdc_nonneg};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 지정 체인의 결제·자율 한도를 검증한다. Base 메인넷에서는 4개 결제 한도의 0(무제한)을 거부한다.
 pub(super) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Result<(), String> {
+    validate_chain_limits_with(chain_id, limits, false)
+}
+
+fn validate_chain_limits_with(
+    chain_id: u64,
+    limits: &ChainLimits,
+    allow_legacy_auto: bool,
+) -> Result<(), String> {
     let chain = chain_by_id(chain_id).ok_or(ts!(
         "지원하지 않는 체인입니다",
         "That chain isn't supported"
@@ -58,14 +66,16 @@ pub(super) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Resu
         .to_string()
     })?;
     // 소액 반복 결제가 하루 한도 전체를 소진하지 않도록 자율 결제에는 별도 하루 한도를 요구한다.
+    // 편집하지 않은 비활성 체인의 구버전(v0.8) 자율 설정은 런타임에서 이미 차단되므로 저장만 보존한다.
     if !auto.is_zero() && auto_daily.is_zero() {
-        return Err(ts!(
-            "자율 결제를 켜려면 자율 결제 하루 한도를 0보다 크게 입력해 주십시오",
-            "To turn on autopay, set a daily autopay limit above 0"
-        )
-        .into());
-    }
-    if !auto.is_zero() && auto_daily < auto {
+        if !allow_legacy_auto {
+            return Err(ts!(
+                "자율 결제를 켜려면 자율 결제 하루 한도를 0보다 크게 입력해 주십시오",
+                "To turn on autopay, set a daily autopay limit above 0"
+            )
+            .into());
+        }
+    } else if !auto.is_zero() && auto_daily < auto {
         return Err(ts!(
             "자율 결제 하루 한도는 자율 결제 건당 한도 이상이어야 합니다",
             "The daily autopay limit has to be at least the per-payment autopay limit"
@@ -108,9 +118,11 @@ pub(super) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Resu
 
 /// 설정 저장 전 체인·한도·자동 잠금·RPC 를 검증하고 체인별 한도 맵을 정규화한다.
 /// `preserved_unknown` 에 포함된 미수정 비활성 체인의 미확인 한도는 기본값으로 완화하지 않고 그대로 보존한다.
+/// `preserved_legacy_auto` 에 포함된 미수정 비활성 체인은 구버전의 자율 건당 한도(>0)·하루 한도(0) 조합을 보존한다.
 pub(super) fn validate_for_save(
     mut settings: Settings,
     preserved_unknown: &BTreeMap<String, ChainLimits>,
+    preserved_legacy_auto: &BTreeSet<String>,
 ) -> Result<Settings, String> {
     // 체인을 먼저 검증하고, 활성 체인의 최상위 폼 필드를 체인별 한도 맵과 동기화한다.
     let active_chain = chain_by_id(settings.chain_id).ok_or(ts!(
@@ -142,8 +154,9 @@ pub(super) fn validate_for_save(
                 continue;
             }
         }
+        let allow_legacy_auto = key != active_key && preserved_legacy_auto.contains(&key);
         if let Some(lim) = settings.limits_by_chain.get(&key) {
-            validate_chain_limits(cid, lim)?;
+            validate_chain_limits_with(cid, lim, allow_legacy_auto)?;
         }
     }
     for id in SUPPORTED_CHAIN_IDS {
@@ -193,6 +206,70 @@ pub(super) fn preserved_unknown_for(
         let lim = baseline.limits_for(id);
         if lim.has_unknown() {
             out.insert(id.to_string(), lim);
+        }
+    }
+    out
+}
+
+fn is_legacy_auto(chain_id: u64, lim: &ChainLimits) -> bool {
+    let Some(chain) = chain_by_id(chain_id) else {
+        return false;
+    };
+    let dec = chain.usdc_decimals;
+    let Ok(auto) = parse_usdc_nonneg(&lim.auto_approve_usdc, dec) else {
+        return false;
+    };
+    let Ok(daily) = parse_usdc_nonneg(&lim.auto_daily_usdc, dec) else {
+        return false;
+    };
+    !auto.is_zero() && daily.is_zero()
+}
+
+/// 편집하지 않은 비활성 체인 중 구버전 자율 한도(`auto_approve_usdc > 0` · `auto_daily_usdc == 0`) 체인을 수집한다.
+pub(super) fn preserved_legacy_auto_for(
+    baseline: &Settings,
+    active_chain_id: u64,
+    changed: &[String],
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for id in SUPPORTED_CHAIN_IDS {
+        if id == active_chain_id {
+            continue;
+        }
+        let edited_auto = changed.iter().any(|k| {
+            k == &format!("limits:{id}:auto_approve_usdc")
+                || k == &format!("limits:{id}:auto_daily_usdc")
+        });
+        if edited_auto {
+            continue;
+        }
+        if is_legacy_auto(id, &baseline.limits_for(id)) {
+            out.insert(id.to_string());
+        }
+    }
+    out
+}
+
+/// `set_settings` 직접 호출에서 기존 비활성 체인의 구버전 자율 한도를 변경 없이 그대로 전달한 체인을 수집한다.
+pub(super) fn preserved_legacy_auto_unchanged(
+    baseline: &Settings,
+    incoming: &Settings,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for id in SUPPORTED_CHAIN_IDS {
+        if id == incoming.chain_id {
+            continue;
+        }
+        let key = id.to_string();
+        let cur = baseline.limits_for(id);
+        let Some(next) = incoming.limits_by_chain.get(&key) else {
+            continue;
+        };
+        if is_legacy_auto(id, &cur)
+            && next.auto_approve_usdc == cur.auto_approve_usdc
+            && next.auto_daily_usdc == cur.auto_daily_usdc
+        {
+            out.insert(key);
         }
     }
     out
