@@ -63,11 +63,36 @@ fn unreadable() -> String {
 fn recover(chain_id: u64, today: u64) -> Result<LoadedLedger, String> {
     eprintln!("[limits] 사용액 장부가 기준점과 달라 내역으로 다시 셉니다");
     let (file, counted) = super::recover::rebuild(chain_id, today).map_err(|_| unreadable())?;
+    // 다시 센 장부를 기준점과 함께 남겨야 자동 승인 멈춤이 그날로 끝나고, 조회마다 내역을 다시 읽지 않는다.
+    if let Err(e) = persist_recovered(chain_id, &file) {
+        eprintln!("[limits] 다시 센 사용액 장부를 저장하지 못했습니다: {e}");
+    }
     Ok(LoadedLedger {
         file,
         recovered_counted: Some(counted),
         existed: false,
     })
+}
+
+/// 바깥에서 바뀐 사본의 해시는 기준점에 끼우지 않고 다시 센 내용으로만 교체한다.
+fn persist_recovered(chain_id: u64, file: &SpendFileV2) -> Result<(), String> {
+    let path = spend_path(chain_id)?;
+    let json = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
+    crate::integrity::commit_replace(
+        &path,
+        json.as_bytes(),
+        || durable_write(&path, json.as_bytes()),
+        |e| e,
+    )
+}
+
+/// 기준점을 좁히기 전에 파일이 디스크에 내려가야 전원 장애 뒤 거짓 «변조» 가 생기지 않는다.
+pub(super) fn durable_write(path: &PathBuf, bytes: &[u8]) -> Result<(), WriteErr<String>> {
+    match crate::store::write_atomic_durable(path, bytes) {
+        Ok(()) => Ok(()),
+        Err(crate::store::DurableError::NotWritten(e)) => Err(WriteErr::NotWritten(e)),
+        Err(crate::store::DurableError::NotDurable(e)) => Err(WriteErr::Uncertain(e)),
+    }
 }
 
 /// 장부를 쓰기 전에 기준점을 함께 옮긴다.
