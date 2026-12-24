@@ -84,7 +84,9 @@ pub(crate) fn verification_required() -> bool {
             settings
                 .limits_by_chain
                 .get(settings.chain_id)
-                .is_ok_and(|limits| limits.auto_approve_usdc != "0")
+                .is_ok_and(|limits| {
+                    limits.auto_approve_usdc != "0" && limits.auto_daily_usdc.is_some()
+                })
         })
 }
 
@@ -141,6 +143,8 @@ pub(crate) struct VerifiedPolicy {
     pub account: u32,
     pub limits: ChainLimits,
     pub trusted: Vec<String>,
+    /// 현재 체인의 x402 허용 판매자 쌍(정렬됨).
+    pub trusted_sellers: Vec<crate::policy::TrustedSeller>,
     pub rpc_url: String,
     pub auto_lock_secs: u64,
     pub auto_trusted_only: bool,
@@ -246,6 +250,10 @@ impl VerifiedPolicy {
                 .get(s.chain_id)?
                 .display()?,
             trusted: record.snapshot.trusted.get(s.chain_id)?.clone(),
+            trusted_sellers: match &record.snapshot.trusted_sellers {
+                Some(list) => list.get(s.chain_id)?.clone(),
+                None => Vec::new(),
+            },
             rpc_url: pick_rpc(s.rpc_url.trim(), false, chain.default_rpc),
             auto_lock_secs: s
                 .auto_lock_mins

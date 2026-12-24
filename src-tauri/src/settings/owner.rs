@@ -38,8 +38,10 @@ impl Settings {
     pub(super) fn reset_auto(&mut self) {
         self.auto_trusted_only = true;
         self.auto_approve_usdc = "0".into();
+        self.auto_daily_usdc = "0".into();
         for limits in self.limits_by_chain.values_mut() {
             limits.auto_approve_usdc = "0".into();
+            limits.auto_daily_usdc = "0".into();
         }
     }
 

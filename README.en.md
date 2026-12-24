@@ -133,7 +133,7 @@ If you add `KURA_AGENT` by hand, create that agent's key on the AI connection sc
 
 #### AI budgets & project budgets
 
-- **AI budget**: Give each agent a total, a daily limit, allowed sellers and a period. Payments outside it are refused without opening the approval window. The budget is signed with account 0's key and tied to the settings seal, so deleting the file or rolling it back to an older version doesn't work. While any AI budget is set, payments that arrive without a key never go through autopay; they open the approval window.
+- **AI budget**: Give each agent a total, a daily limit, an optional autopay per-tx cap, allowed sellers and a period. Payments outside the budget are refused without opening the approval window. The budget is signed with account 0's key and tied to the settings seal, so deleting the file or rolling it back doesn't work. A registered agent with an autopay per-tx cap auto-approves only when the session is unlocked, the `(origin, pay_to)` seller is explicitly allowed, and the payment fits within `min(global, AI)` per-tx and daily autopay limits; while any AI budget is active, keyless requests always open the approval window.
 - **Project budget**: When an agent tags payments with the same `project` name and you approve one with «Whole project», later payments in that project — to sellers you've already approved, within what's left — go through on their own while the wallet is unlocked.
 - **Procurement receipts & serverless verification**: Each settled payment gets a receipt with the SHA-256 of the response body, signed by the agent's key and kept in the history. Copy a **Verify link** from History or paste a Base transaction hash into the [Payment Verifier](https://dinggi5.github.io/kura/verify/) to verify Base settlement, AI budget signatures, procurement receipts, and response SHA-256 directly in the browser with no server. History can also be exported as generic CSV or a printable HTML statement.
 
@@ -179,7 +179,7 @@ Works out of the box with Base `x402` services such as [Exa](https://exa.ai/docs
     </tr>
     <tr>
       <td nowrap><strong>Autopay &amp; Redirect Guard</strong></td>
-      <td>Every payment requires your password by default. With autopay enabled and the session unlocked, payments within your small limit auto-approve (trusted-address restriction is on by default and can be toggled in Settings). Duplicate amounts to the same recipient within 10 minutes always re-prompt, and paid retries never follow redirects</td>
+      <td>Every payment requires your password by default. With autopay enabled and the session unlocked, payments within the smaller of your global per-tx/daily autopay caps and the agent's autopay per-tx cap auto-approve. x402 trust is bound to an `(origin, pay_to)` pair added only via the opt-in approval checkbox. Repeat payments, amount changes, recipient changes, tainted sources, and IDN/Punycode domains always re-prompt, while the 10-per-minute hard cap and paid-retry redirect block remain enforced</td>
     </tr>
     <tr>
       <td nowrap><strong>Signed Releases</strong></td>

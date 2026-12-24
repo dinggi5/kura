@@ -25,6 +25,8 @@ pub(crate) struct MandateView {
     pub(crate) expires_at: u64,
     pub(crate) issued_at: u64,
     pub(crate) stale: bool,
+    /// 세션 자율 승인 건당 한도(USDC 십진), "0"이면 자율 승인하지 않는다.
+    pub(crate) auto_per_tx: String,
 }
 
 impl From<&ActiveMandate> for MandateView {
@@ -38,6 +40,7 @@ impl From<&ActiveMandate> for MandateView {
             expires_at: m.body.expires_at,
             issued_at: m.body.issued_at,
             stale: m.stale,
+            auto_per_tx: usdc_display(m.body.auto_per_tx.as_deref().unwrap_or("0")),
         }
     }
 }
@@ -149,6 +152,7 @@ pub(crate) fn set_mandate(
     sellers: Vec<String>,
     expires_days: u64,
     preserve_expires_at: bool,
+    auto_per_tx: Option<String>,
 ) -> Result<MandateView, String> {
     let edit = Edit::Set {
         budget: usdc_units(&budget)?,
@@ -156,6 +160,7 @@ pub(crate) fn set_mandate(
         sellers,
         expires_days,
         preserve_expires_at,
+        auto_per_tx: auto_per_tx.as_deref().map(usdc_units).transpose()?,
     };
     let active = issue::write(&agent, edit, password)?.ok_or(crate::seal::STALE)?;
     Ok(MandateView::from(&active))

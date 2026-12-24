@@ -220,6 +220,9 @@ pub struct MandateBody {
     /// 직전 판의 `id`(첫 판은 빈 문자열).
     pub prev: String,
     pub revoked: bool,
+    /// 세션 자율 승인 건당 한도(USDC 최소 단위). 없으면 이 에이전트는 자율 승인하지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_per_tx: Option<String>,
 }
 
 /// 위임장 판매자 항목을 정규화한다(EVM 주소 또는 경로 없는 http(s) origin).

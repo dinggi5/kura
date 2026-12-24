@@ -288,6 +288,7 @@ fn set(
         sellers.iter().map(|s| s.to_string()).collect(),
         30,
         preserve,
+        None,
     )
 }
 
@@ -410,7 +411,108 @@ fn body(budget: &str, daily: &str, sellers: &[&str], expires_at: u64) -> Mandate
         issued_at: 1,
         prev: String::new(),
         revoked: false,
+        auto_per_tx: None,
     }
+}
+
+#[test]
+fn autopay_per_tx_widening_and_validation() {
+    let old = body("100", "10", &[], 50);
+    let with = |v: Option<&str>| MandateBody {
+        auto_per_tx: v.map(Into::into),
+        ..old.clone()
+    };
+    // 자율 건당 한도를 켜거나 올리는 것은 넓힘이고, 내리거나 끄는 것은 좁히기다.
+    assert!(widens(Some(&old), &with(Some("1"))));
+    assert!(widens(Some(&with(Some("1"))), &with(Some("2"))));
+    assert!(!widens(Some(&with(Some("2"))), &with(Some("1"))));
+    assert!(!widens(Some(&with(Some("2"))), &with(None)));
+
+    use super::issue::clean_auto_per_tx;
+    assert_eq!(clean_auto_per_tx(None, "100", "10").unwrap(), None);
+    assert_eq!(clean_auto_per_tx(Some("0".into()), "100", "10").unwrap(), None);
+    assert_eq!(clean_auto_per_tx(Some(String::new()), "100", "10").unwrap(), None);
+    assert_eq!(
+        clean_auto_per_tx(Some("10".into()), "100", "10").unwrap().as_deref(),
+        Some("10")
+    );
+    assert!(clean_auto_per_tx(Some("11".into()), "100", "10").is_err());
+    assert!(clean_auto_per_tx(Some("101".into()), "100", "0").is_err());
+    assert!(clean_auto_per_tx(Some("50".into()), "100", "0").is_ok());
+    assert!(clean_auto_per_tx(Some("01".into()), "100", "10").is_err());
+
+    // 새 필드는 맨 끝에만 붙고 없으면 직렬화에서 빠져 기존 판과 같은 바이트를 유지한다.
+    let plain = serde_json::to_string(&old).unwrap();
+    assert!(plain.ends_with("\"revoked\":false}"));
+    let autopay = serde_json::to_string(&with(Some("5"))).unwrap();
+    assert!(autopay.ends_with("\"revoked\":false,\"auto_per_tx\":\"5\"}"));
+}
+
+#[test]
+fn mandate_auto_per_tx_round_trips_and_rejects_zero_in_notes() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let _dir = test_dir::use_temp("agents-auto-per-tx");
+    wallet::fixture_wallet();
+    ensure_key("codex", Some("pw".into())).unwrap();
+    let edit = |auto: Option<&str>, pw: Option<&str>| {
+        set_mandate(
+            "codex".into(),
+            pw.map(Into::into),
+            "10".into(),
+            "5".into(),
+            vec![],
+            7,
+            false,
+            auto.map(Into::into),
+        )
+    };
+    assert!(edit(Some("6"), Some("pw")).is_err());
+    let view = edit(Some("0.5"), Some("pw")).unwrap();
+    assert_eq!(view.auto_per_tx, "0.5");
+    assert_eq!(
+        active().unwrap().unwrap().body.auto_per_tx.as_deref(),
+        Some("500000")
+    );
+    // 자율 건당 한도를 올리면 열린 세션만으로 서명하지 않는다.
+    crate::session::unlock_for_test().unwrap();
+    assert_eq!(edit(Some("1"), None).unwrap_err(), NEEDS_UNLOCK);
+    let off = set_mandate(
+        "codex".into(),
+        None,
+        "10".into(),
+        "5".into(),
+        vec![],
+        0,
+        true,
+        Some("0".into()),
+    )
+    .unwrap();
+    assert_eq!(off.auto_per_tx, "0");
+    assert_eq!(active().unwrap().unwrap().body.auto_per_tx, None);
+
+    let signer: alloy::signers::local::PrivateKeySigner =
+        "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+            .parse()
+            .unwrap();
+    let owner = crate::policy::WalletOwner::parse(&signer.address().to_string()).unwrap();
+    let note = |auto: &str| {
+        use alloy::signers::SignerSync;
+        let mut b = body("100", "10", &[], 0);
+        b.owner = owner.to_string();
+        b.auto_per_tx = Some(auto.into());
+        let message = serde_json::to_string(&b).unwrap();
+        let sig = signer
+            .sign_message_sync(&crate::policy::mandate_signing_bytes(&message))
+            .unwrap();
+        crate::policy::SignedNote {
+            message,
+            signer: owner.to_string(),
+            sig: alloy::primitives::hex::encode_prefixed(sig.as_bytes()),
+        }
+    };
+    assert!(mandate::parse_note(&note("5"), &owner, "codex", 84532).is_some());
+    assert!(mandate::parse_note(&note("0"), &owner, "codex", 84532).is_none());
+    assert!(mandate::parse_note(&note("05"), &owner, "codex", 84532).is_none());
 }
 
 #[test]
@@ -472,7 +574,7 @@ fn mandate_note_by_id_requires_sealed_head_and_skips_revoked_notes() {
     let dir = test_dir::use_temp("agents-note-by-id");
     wallet::fixture_wallet();
     ensure_key("codex", Some("pw".into())).unwrap();
-    let first = set_mandate("codex".into(), Some("pw".into()), "10".into(), "5".into(), vec![], 7, false).unwrap();
+    let first = set_mandate("codex".into(), Some("pw".into()), "10".into(), "5".into(), vec![], 7, false, None).unwrap();
     let own = crate::wallet::identity::current_root_owner().unwrap();
     let cid = chain();
 

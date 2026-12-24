@@ -6,8 +6,8 @@ use alloy::{
     signers::{local::PrivateKeySigner, SignerSync},
 };
 use kura_shared::{
-    agents_hash_preimage, wallet_accounts_sign_message, RegisteredAgent, WalletOwner, AGENT_IDS,
-    MAX_REGISTERED_AGENTS,
+    agents_hash_preimage, wallet_accounts_sign_message, RegisteredAgent, TrustedSeller,
+    WalletOwner, AGENT_IDS, MAX_REGISTERED_AGENTS,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -432,6 +432,175 @@ fn seal_accepts_agents_registry_and_rejects_invalid_or_tampered_agents() {
         assert!(wallet_status_in(&dir).is_err());
     }
 
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// 자율 하루 한도·허용 판매자 쌍을 담은 봉인을 앱과 같은 v2 원상으로 서명한다.
+fn seal_v09(
+    root: &PrivateKeySigner,
+    id: [u8; 16],
+    auto_daily: [Option<&str>; 2],
+    sellers: Option<[Vec<TrustedSeller>; 2]>,
+) -> Value {
+    use alloy::primitives::keccak256;
+    let mut seal = seal_for(root, id, 1);
+    let owner = WalletOwner::parse(&root.address().to_string()).unwrap();
+    let u = ("5000000", "20000000", "10000000000000000", "50000000000000000", "0");
+    let base = (
+        &owner,
+        8453u64,
+        keccak256(""),
+        "30",
+        false,
+        true,
+        true,
+        true,
+        false,
+        [
+            (8453u64, u.0, u.1, u.2, u.3, u.4),
+            (84_532u64, u.0, u.1, u.2, u.3, u.4),
+        ],
+    );
+    let daily = auto_daily.map(|d| d.map(String::from));
+    let settings_hash = if daily.iter().all(Option::is_none) {
+        keccak256(serde_json::to_vec(&base).unwrap())
+    } else {
+        keccak256(serde_json::to_vec(&("settings-v2", base, &daily)).unwrap())
+    };
+    let empty = Vec::<String>::new();
+    let trusted = [(8453u64, &empty), (84_532u64, &empty)];
+    let trusted_hash = match &sellers {
+        None => keccak256(serde_json::to_vec(&trusted).unwrap()),
+        Some([main, test]) => keccak256(
+            serde_json::to_vec(&(
+                "trusted-v2",
+                trusted,
+                [(8453u64, main), (84_532u64, test)],
+            ))
+            .unwrap(),
+        ),
+    };
+    for (key, d) in ["8453", "84532"].iter().zip(&daily) {
+        if let Some(d) = d {
+            seal["snapshot"]["settings"]["limits_by_chain"][key]["auto_daily_usdc"] = json!(d);
+        }
+    }
+    if let Some([main, test]) = &sellers {
+        seal["snapshot"]["trusted_sellers"] = json!({"8453": main, "84532": test});
+    }
+    let agents_hash = keccak256(agents_hash_preimage(None));
+    let mut msg = [0u8; 163];
+    msg[..22].copy_from_slice(b"Kura/settings-seal/v1\0");
+    msg[22] = 1;
+    msg[23..43].copy_from_slice(&owner.as_bytes20());
+    msg[43..59].copy_from_slice(&id);
+    msg[59..67].copy_from_slice(&1u64.to_be_bytes());
+    msg[67..99].copy_from_slice(settings_hash.as_slice());
+    msg[99..131].copy_from_slice(trusted_hash.as_slice());
+    msg[131..].copy_from_slice(agents_hash.as_slice());
+    let sig = root.sign_message_sync(&msg).unwrap();
+    seal["settings_hash"] = json!(hex::encode_prefixed(settings_hash));
+    seal["trusted_hash"] = json!(hex::encode_prefixed(trusted_hash));
+    seal["sig"] = json!(hex::encode_prefixed(sig.as_bytes()));
+    seal
+}
+
+#[test]
+fn seal_accepts_v09_autopay_fields_and_rejects_noncanonical_or_tampered_ones() {
+    let dir = std::env::temp_dir().join(crate::payment::new_id());
+    fs::create_dir(&dir).unwrap();
+    let root = PrivateKeySigner::random();
+    let owner = WalletOwner::parse(&root.address().to_string()).unwrap();
+    let id = [5u8; 16];
+    fs::write(
+        dir.join("wallet.enc"),
+        json!({"version": 4, "address": owner, "wallet_id": hex::encode_prefixed(id)}).to_string(),
+    )
+    .unwrap();
+    let ok = |v: &Value| {
+        fs::write(dir.join("seal.json"), v.to_string()).unwrap();
+        wallet_status_in(&dir).is_ok()
+    };
+    let pair = |origin: &str, pay: &str| TrustedSeller::normalize(origin, pay).unwrap();
+    let a = pair("https://a.example", SUB);
+    let b = pair("https://b.example:8443", SUB);
+
+    // v0.8 봉인은 새 필드 없이 그대로 통과하고, 빈 v0.9 입력은 v0.8과 같은 바이트를 만든다.
+    let legacy = seal_for(&root, id, 1);
+    assert!(ok(&legacy));
+    assert_eq!(seal_v09(&root, id, [None, None], None), legacy);
+    let full = seal_v09(
+        &root,
+        id,
+        [Some("3000000"), None],
+        Some([vec![a.clone(), b.clone()], vec![]]),
+    );
+    assert!(ok(&full));
+    assert!(ok(&seal_v09(&root, id, [None, Some("1")], None)));
+    assert!(ok(&seal_v09(&root, id, [None, None], Some([vec![], vec![a.clone()]]))));
+
+    // 서명이 맞아도 비정규 형식은 거부한다.
+    for bad in [
+        seal_v09(&root, id, [Some("0"), None], None),
+        seal_v09(&root, id, [Some("03"), None], None),
+        seal_v09(&root, id, [None, None], Some([vec![], vec![]])),
+        seal_v09(&root, id, [None, None], Some([vec![b.clone(), a.clone()], vec![]])),
+        seal_v09(&root, id, [None, None], Some([vec![a.clone(), a.clone()], vec![]])),
+        seal_v09(
+            &root,
+            id,
+            [None, None],
+            Some([
+                vec![TrustedSeller {
+                    origin: "https://A.example".into(),
+                    pay_to: SUB.into(),
+                }],
+                vec![],
+            ]),
+        ),
+        seal_v09(
+            &root,
+            id,
+            [None, None],
+            Some([
+                vec![TrustedSeller {
+                    origin: "https://xn--80ak6aa92e.com".into(),
+                    pay_to: SUB.into(),
+                }],
+                vec![],
+            ]),
+        ),
+    ] {
+        assert!(!ok(&bad), "{bad}");
+    }
+
+    // 내용·해시 변조와 배열 모양 위장은 거부한다.
+    let mut moved = full.clone();
+    moved["snapshot"]["trusted_sellers"]["8453"][0]["pay_to"] =
+        json!("0x3333333333333333333333333333333333333333");
+    assert!(!ok(&moved));
+    let mut raised = full.clone();
+    raised["snapshot"]["settings"]["limits_by_chain"]["8453"]["auto_daily_usdc"] = json!("9000000");
+    assert!(!ok(&raised));
+    let mut dropped = full.clone();
+    dropped["snapshot"]
+        .as_object_mut()
+        .unwrap()
+        .remove("trusted_sellers");
+    assert!(!ok(&dropped));
+    for shape in [
+        json!(null),
+        json!([]),
+        json!({"8453": {}, "84532": []}),
+        json!({"8453": [["https://a.example", SUB]], "84532": []}),
+    ] {
+        let mut shaped = full.clone();
+        shaped["snapshot"]["trusted_sellers"] = shape;
+        assert!(!ok(&shaped));
+    }
+    let mut extra = full.clone();
+    extra["snapshot"]["trusted_sellers"]["8453"][0]["note"] = json!("x");
+    assert!(!ok(&extra));
     fs::remove_dir_all(dir).unwrap();
 }
 

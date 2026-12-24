@@ -2,28 +2,29 @@ import type { RequestAgentView } from "@/lib/agentTypes";
 import { agentName } from "@/lib/agents";
 import { useAddressBook } from "@/lib/addressBook";
 import { useChain, isLegacyArcChain } from "@/lib/chain";
+import type { ResourceOriginInfo } from "@/lib/domain";
 import { accountName, fmtExact } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { Account, PaymentRequest } from "@/lib/types";
-import { useReviewQuery } from "@/lib/useReviewQuery";
 import { AgentTrustLines } from "./AgentTrustLines";
 
-export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, who }: {
+export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, trusted, originInfo, who }: {
   request: PaymentRequest;
   who: RequestAgentView | null;
   accounts: Account[];
   chainMismatch: boolean;
   showTrust: boolean;
+  trusted: boolean | null;
+  originInfo: ResourceOriginInfo | null;
 }) {
   const chain = useChain();
+  const isX402 = request.kind === "x402";
   const from = accounts.find((a) => request.from
     ? a.address.toLowerCase() === request.from.toLowerCase()
     : a.index === (request.account ?? 0));
-  const trusted = useReviewQuery<boolean>("is_trusted_addr",
-    showTrust && !chainMismatch ? { to: request.to } : null, String(chain.id));
-  // 이름표는 봉인 밖 파일이라, 승인 창에서는 비밀번호로 승인한 신뢰 주소일 때만 이름을 붙인다.
+  // 이름표는 봉인 밖 파일이라, 승인 창에서는 허용된 판매자·신뢰 주소일 때만 이름을 붙인다.
   const label = useAddressBook().nameOf(request.to);
-  const toName = trusted.data === true ? label : null;
+  const toName = trusted === true ? label : null;
   return (
     <section className="space-y-2 text-sm">
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-ink-700 [overflow-wrap:anywhere]">
@@ -37,9 +38,18 @@ export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, who
         ) : <>{chain.name}{!chain.testnet && t(" · 실제 자금", " · real funds")}</>}</dd>
         <dt className="text-ink-500">{t("보내는 계정", "From")}</dt>
         <dd>{from ? accountName(from) : request.from || t("알 수 없는 계정", "Unknown account")}</dd>
-        {request.kind === "x402" && request.resource && <>
+        {isX402 && request.resource && <>
           <dt className="text-ink-500">{t("결제 대상", "Resource")}</dt>
-          <dd className="font-mono break-all"><bdi>{request.resource}</bdi></dd>
+          <dd className="space-y-1">
+            <p className="font-mono break-all"><bdi>{request.resource}</bdi></p>
+            {originInfo?.isIdn && (
+              <p className="text-danger break-all">
+                {t("Punycode 도메인: ", "Punycode domain: ")}
+                <span className="font-mono" dir="ltr">{originInfo.host}</span>
+                {t(" · 유사 문자 위장에 주의하십시오.", " · Check carefully for lookalike characters.")}
+              </p>
+            )}
+          </dd>
         </>}
         {who && <>
           <dt className="text-ink-500">AI</dt>
@@ -57,10 +67,14 @@ export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, who
           <p className="font-mono break-all select-text" dir="ltr">{request.to}</p>
         </dd>
       </dl>
-      {trusted.data != null && showTrust && (
-        <p className="text-ink-700">{trusted.data
-          ? t("신뢰 주소로 등록되어 있습니다.", "This address is on your trusted list.")
-          : t("신뢰 주소가 아닙니다.", "This address isn't on your trusted list.")}</p>
+      {trusted != null && showTrust && (
+        <p className="text-ink-700">{isX402
+          ? (trusted
+            ? t("허용 판매자(도메인·수취 주소 쌍)로 등록되어 있습니다.", "This seller (domain + recipient pair) is on your allowlist.")
+            : t("아직 허용 판매자로 등록되지 않았습니다.", "This seller isn't on your allowlist yet."))
+          : (trusted
+            ? t("신뢰 주소로 등록되어 있습니다.", "This address is on your trusted list.")
+            : t("신뢰 주소가 아닙니다.", "This address isn't on your trusted list."))}</p>
       )}
       {request.agent && <AgentTrustLines agent={request.agent} />}
     </section>

@@ -157,7 +157,7 @@ export function SecuritySection({
   onToggle: (key: BoolSettingKey) => void;
 }) {
   // 잠금은 자율 결제 세션에만 의미가 있어 자율 결제가 꺼져 있으면 흐리게 둔다.
-  const autopayOff = !(Number(s.auto_approve_usdc) > 0);
+  const autopayOff = !(Number(s.auto_approve_usdc) > 0 && Number(s.auto_daily_usdc) > 0);
   const presets = rpcPresets(chain);
   return (
     <Section icon={<ShieldCheck size={15} className="text-ok" />} title={t("보안", "Security")}>

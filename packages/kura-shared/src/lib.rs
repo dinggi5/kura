@@ -38,9 +38,10 @@ pub use catalog::{
     CATALOG_VERIFIED_AT,
 };
 pub use guard::{
-    has_unsafe_control_chars, is_valid_evm_address, normalize_evm_address, normalize_origin_parts,
-    normalize_target_parts, origin_host, sanitize_display_label, RAPID_MAX, REPEAT_WINDOW_SECS,
-    SIMILAR_MAX_MATCHES, SIMILAR_MAX_TYPO_DIFF, SIMILAR_MIN_EDGE, SIMILAR_VANITY_EDGE,
+    has_unsafe_control_chars, host_is_idn_or_punycode, is_valid_evm_address,
+    normalize_evm_address, normalize_origin_parts, normalize_target_parts, origin_host,
+    origin_is_idn, sanitize_display_label, TrustedSeller, MAX_TRUSTED_SELLERS, RAPID_MAX,
+    REPEAT_WINDOW_SECS, SIMILAR_MAX_MATCHES, SIMILAR_MAX_TYPO_DIFF, SIMILAR_MIN_EDGE, SIMILAR_VANITY_EDGE,
     TAINT_FUTURE_TOLERANCE_SECS, TAINT_MAX_ENTRIES, TAINT_MAX_ITEMS_PER_ENTRY,
     TAINT_MAX_SCAN_BYTES, TAINT_MAX_STR_CHARS, TAINT_TTL_SECS,
 };

@@ -75,23 +75,28 @@ export function normalizeTxHash(raw) {
   return s.toLowerCase();
 }
 
-export function normalizeBytes32(raw) {
-  return normalizeTxHash(raw);
-}
+export const normalizeBytes32 = normalizeTxHash;
 
 /** Rust `kura_shared::normalize_origin_parts` + `normalize_seller` 동일 규칙. */
 export function normalizeOriginParts(schemeRaw, hostRaw, port, hasUserinfo) {
   if (hasUserinfo) return null;
   const scheme = String(schemeRaw).trim().toLowerCase();
   if (scheme !== "http" && scheme !== "https") return null;
-  const trimmedHost = String(hostRaw).trim().replace(/\.+$/, "").toLowerCase();
-  if (!trimmedHost || /[\s\x00-\x1f\x7f/?#@]/.test(trimmedHost)) return null;
-  const hostRepr =
-    trimmedHost.includes(":") && !trimmedHost.startsWith("[") ? `[${trimmedHost}]` : trimmedHost;
-  let explicitPort = port;
-  if ((scheme === "http" && port === 80) || (scheme === "https" && port === 443)) {
-    explicitPort = null;
+  const rawTrimmed = String(hostRaw).trim().replace(/\.+$/, "");
+  if (!rawTrimmed || /[^\x21-\x7e]/.test(rawTrimmed)) return null;
+  const trimmedHost = rawTrimmed.toLowerCase();
+  let hostRepr;
+  if (trimmedHost.startsWith("[") || trimmedHost.includes(":")) {
+    const inner = trimmedHost.startsWith("[")
+      ? (trimmedHost.endsWith("]") ? trimmedHost.slice(1, -1) : "")
+      : trimmedHost;
+    if (!inner || !inner.includes(":") || !/^[0-9a-f:.]+$/.test(inner)) return null;
+    hostRepr = `[${inner}]`;
+  } else {
+    if (!trimmedHost.split(".").every((l) => l.length > 0 && /^[a-z0-9-]+$/.test(l))) return null;
+    hostRepr = trimmedHost;
   }
+  const explicitPort = (scheme === "http" && port === 80) || (scheme === "https" && port === 443) ? null : port;
   return explicitPort != null ? `${scheme}://${hostRepr}:${explicitPort}` : `${scheme}://${hostRepr}`;
 }
 
@@ -139,31 +144,20 @@ export function originOfUrl(rawUrl) {
   }
 }
 
-export function mandateSigningBytes(message) {
-  const prefix = utf8("Kura/mandate/v1\0");
-  const body = utf8(message);
-  const out = new Uint8Array(prefix.length + body.length);
-  out.set(prefix, 0);
-  out.set(body, prefix.length);
+function prefixedBytes(prefix, message) {
+  const p = utf8(prefix);
+  const b = utf8(message);
+  const out = new Uint8Array(p.length + b.length);
+  out.set(p, 0);
+  out.set(b, p.length);
   return out;
 }
 
-export function receiptSigningBytes(message) {
-  const prefix = utf8("Kura/receipt/v1\0");
-  const body = utf8(message);
-  const out = new Uint8Array(prefix.length + body.length);
-  out.set(prefix, 0);
-  out.set(body, prefix.length);
-  return out;
-}
+export const mandateSigningBytes = (message) => prefixedBytes("Kura/mandate/v1\0", message);
+export const receiptSigningBytes = (message) => prefixedBytes("Kura/receipt/v1\0", message);
 
-function isPlainObject(v) {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
-
-function isNonNegSafeInt(v) {
-  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-}
+const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isNonNegSafeInt = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 function unitsOk(s) {
   if (typeof s !== "string" || !s || s.length > 20 || !/^\d+$/.test(s)) return false;
@@ -223,7 +217,11 @@ export function verifyMandateNote(note) {
   }
   if (!isPlainObject(raw)) return null;
   const keys = Object.keys(raw);
-  if (keys.length !== MANDATE_KEYS.length || !MANDATE_KEYS.every((k) => Object.hasOwn(raw, k))) {
+  const hasAuto = Object.hasOwn(raw, "auto_per_tx");
+  if (
+    keys.length !== MANDATE_KEYS.length + (hasAuto ? 1 : 0) ||
+    !MANDATE_KEYS.every((k) => Object.hasOwn(raw, k))
+  ) {
     return null;
   }
   if (
@@ -240,6 +238,7 @@ export function verifyMandateNote(note) {
     normalizeEvmAddress(raw.agent_address) !== raw.agent_address ||
     !unitsOk(raw.budget) ||
     !unitsOk(raw.daily) ||
+    (hasAuto && (!unitsOk(raw.auto_per_tx) || raw.auto_per_tx === "0")) ||
     typeof raw.revoked !== "boolean" ||
     (!raw.revoked && raw.budget === "0") ||
     !Array.isArray(raw.sellers) ||
@@ -255,12 +254,13 @@ export function verifyMandateNote(note) {
     if (typeof s !== "string" || normalizeSeller(s) !== s) return null;
     if (i > 0 && !(raw.sellers[i - 1] < s)) return null;
   }
-  const canonical = JSON.stringify({
+  const canonObj = {
     v: raw.v, kind: raw.kind, id: raw.id, chain_id: raw.chain_id, owner: raw.owner,
     agent: raw.agent, agent_address: raw.agent_address, budget: raw.budget, daily: raw.daily,
     sellers: raw.sellers, expires_at: raw.expires_at, issued_at: raw.issued_at, prev: raw.prev, revoked: raw.revoked,
-  });
-  if (canonical !== note.message) return null;
+  };
+  if (hasAuto) canonObj.auto_per_tx = raw.auto_per_tx;
+  if (JSON.stringify(canonObj) !== note.message) return null;
   const recovered = recoverEip191(mandateSigningBytes(note.message), note.sig);
   if (!recovered || recovered !== raw.owner) return null;
   return { body: raw, signer: recovered };

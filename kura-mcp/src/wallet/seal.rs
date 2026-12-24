@@ -4,10 +4,11 @@
 use crate::ts;
 use alloy::primitives::{hex, keccak256, FixedBytes, Signature, B256};
 use kura_shared::{
-    agent_id_ok, agents_hash_preimage, normalize_evm_address, RegisteredAgent, WalletOwner,
-    BASE_MAINNET_ID, BASE_SEPOLIA_ID, MAX_REGISTERED_AGENTS,
+    agent_id_ok, agents_hash_preimage, normalize_evm_address, RegisteredAgent, TrustedSeller,
+    WalletOwner, BASE_MAINNET_ID, BASE_SEPOLIA_ID, MAX_REGISTERED_AGENTS, MAX_TRUSTED_SELLERS,
 };
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Read};
@@ -68,6 +69,9 @@ struct SealSnapshot {
     trusted: Chains<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agents: Option<BTreeMap<String, RegisteredAgent>>,
+    /// 앱 봉인과 같은 규칙: 두 체인 모두 비어 있으면 필드 자체가 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trusted_sellers: Option<Chains<Vec<TrustedSeller>>>,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +98,16 @@ struct Units {
     single_eth: String,
     daily_eth: String,
     auto_approve_usdc: String,
+    /// 자율 하루 한도. "0"은 필드 없음으로만 적는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auto_daily_usdc: Option<String>,
+}
+
+fn units_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 77
+        && s.bytes().all(|b| b.is_ascii_digit())
+        && (s == "0" || !s.starts_with('0'))
 }
 
 impl Units {
@@ -106,12 +120,11 @@ impl Units {
             &self.auto_approve_usdc,
         ]
         .into_iter()
-        .all(|s| {
-            !s.is_empty()
-                && s.len() <= 77
-                && s.bytes().all(|b| b.is_ascii_digit())
-                && (s == "0" || !s.starts_with('0'))
-        })
+        .all(|s| units_ok(s))
+            && self
+                .auto_daily_usdc
+                .as_deref()
+                .is_none_or(|s| units_ok(s) && s != "0")
     }
 
     fn tuple(&self, id: u64) -> (u64, &str, &str, &str, &str, &str) {
@@ -159,6 +172,21 @@ impl SealSnapshot {
                 return Err(invalid());
             }
         }
+        if let Some(sellers) = &self.trusted_sellers {
+            let canonical = |list: &[TrustedSeller]| {
+                list.len() <= MAX_TRUSTED_SELLERS
+                    && list.windows(2).all(|w| w[0] < w[1])
+                    && list.iter().all(|s| {
+                        TrustedSeller::normalize(&s.origin, &s.pay_to).as_ref() == Ok(s)
+                    })
+            };
+            if (sellers.main.is_empty() && sellers.test.is_empty())
+                || !canonical(&sellers.main)
+                || !canonical(&sellers.test)
+            {
+                return Err(invalid());
+            }
+        }
         if let Some(agents) = &self.agents {
             if agents.len() > MAX_REGISTERED_AGENTS {
                 return Err(invalid());
@@ -179,10 +207,11 @@ impl SealSnapshot {
         Ok(())
     }
 
+    /// 앱 봉인(`src-tauri/src/seal/model.rs`)과 같은 원상. 새 필드가 없으면 기존 판 그대로 해시한다.
     fn hashes(&self) -> (B256, B256, B256) {
         let s = &self.settings;
         let limits = &s.limits_by_chain;
-        let settings_hash = json_hash((
+        let base = (
             &s.wallet_owner,
             s.chain_id,
             s.rpc_hash,
@@ -193,11 +222,29 @@ impl SealSnapshot {
             s.notify_auto,
             s.notify_hide_amount,
             [limits.main.tuple(CHAINS[0]), limits.test.tuple(CHAINS[1])],
-        ));
-        let trusted_hash = json_hash([
+        );
+        let settings_hash =
+            if limits.main.auto_daily_usdc.is_none() && limits.test.auto_daily_usdc.is_none() {
+                json_hash(base)
+            } else {
+                json_hash((
+                    "settings-v2",
+                    base,
+                    [&limits.main.auto_daily_usdc, &limits.test.auto_daily_usdc],
+                ))
+            };
+        let trusted = [
             (CHAINS[0], &self.trusted.main),
             (CHAINS[1], &self.trusted.test),
-        ]);
+        ];
+        let trusted_hash = match &self.trusted_sellers {
+            None => json_hash(trusted),
+            Some(list) => json_hash((
+                "trusted-v2",
+                trusted,
+                [(CHAINS[0], &list.main), (CHAINS[1], &list.test)],
+            )),
+        };
         let agents_hash = keccak256(agents_hash_preimage(self.agents.as_ref()));
         (settings_hash, trusted_hash, agents_hash)
     }
@@ -210,7 +257,7 @@ impl SealV1 {
         }
         let seal: Self = serde_json::from_slice(bytes).map_err(|_| invalid())?;
         // serde 구조체는 위치 기반 배열도 읽는다. 디스크 스키마는 이름이 있는 객체만 허용한다.
-        let raw: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        let raw: Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
         let snapshot = &raw["snapshot"];
         let settings = &snapshot["settings"];
         let limits = &settings["limits_by_chain"];
@@ -221,12 +268,21 @@ impl SealV1 {
                 })
             })
         });
+        let sellers_ok = snapshot.get("trusted_sellers").is_none_or(|t| {
+            t.is_object()
+                && CHAINS.iter().all(|id| {
+                    t[id.to_string()]
+                        .as_array()
+                        .is_some_and(|list| list.iter().all(Value::is_object))
+                })
+        });
         if !raw.is_object()
             || !snapshot.is_object()
             || !settings.is_object()
             || !snapshot["trusted"].is_object()
             || !limits.is_object()
             || !agents_ok
+            || !sellers_ok
             || CHAINS.iter().any(|id| !limits[id.to_string()].is_object())
         {
             return Err(invalid());

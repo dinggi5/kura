@@ -32,6 +32,7 @@ export const DEFAULT_CHAIN_LIMITS: ChainLimits = {
   single_eth: "0.01",
   daily_eth: "0.05",
   auto_approve_usdc: "0",
+  auto_daily_usdc: "0",
 };
 
 export const LIMIT_FIELDS = [
@@ -40,6 +41,7 @@ export const LIMIT_FIELDS = [
   "single_eth",
   "daily_eth",
   "auto_approve_usdc",
+  "auto_daily_usdc",
 ] as const;
 
 export type LimitFieldKey = (typeof LIMIT_FIELDS)[number];
@@ -52,7 +54,7 @@ export function isLimitField(key: keyof Settings): key is LimitFieldKey {
 export function limitsForChain(settings: Settings, chainId: number): ChainLimits {
   const normId = chainFromId(chainId).id;
   const found = settings.limits_by_chain?.[String(normId)];
-  if (found) return { ...found };
+  if (found) return { ...DEFAULT_CHAIN_LIMITS, ...found };
   if (normId === chainFromId(settings.chain_id).id) {
     return {
       single_usdc: settings.single_usdc,
@@ -60,6 +62,7 @@ export function limitsForChain(settings: Settings, chainId: number): ChainLimits
       single_eth: settings.single_eth,
       daily_eth: settings.daily_eth,
       auto_approve_usdc: settings.auto_approve_usdc,
+      auto_daily_usdc: settings.auto_daily_usdc ?? "0",
     };
   }
   return { ...DEFAULT_CHAIN_LIMITS };

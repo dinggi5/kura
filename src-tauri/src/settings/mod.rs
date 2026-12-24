@@ -6,6 +6,7 @@ mod owner;
 mod storage;
 #[cfg(test)]
 mod tests;
+mod validate;
 
 pub(crate) use crate::policy::redact_urls;
 pub(crate) use commands::*;
@@ -40,6 +41,9 @@ pub(crate) struct ChainLimits {
     /// 자율 결제 한도(USDC). "0" 이면 비활성(항상 비밀번호 승인).
     #[serde(default = "default_auto_approve_usdc")]
     pub(crate) auto_approve_usdc: String,
+    /// 자율 결제 하루 한도(USDC). 자율 결제를 켜면 0보다 커야 한다.
+    #[serde(default = "default_auto_approve_usdc")]
+    pub(crate) auto_daily_usdc: String,
 }
 
 impl Default for ChainLimits {
@@ -50,6 +54,7 @@ impl Default for ChainLimits {
             single_eth: DEFAULT_SINGLE_ETH.into(),
             daily_eth: DEFAULT_DAILY_ETH.into(),
             auto_approve_usdc: DEFAULT_AUTO_APPROVE_USDC.into(),
+            auto_daily_usdc: DEFAULT_AUTO_APPROVE_USDC.into(),
         }
     }
 }
@@ -63,6 +68,7 @@ impl ChainLimits {
             single_eth: crate::limits::LIMIT_UNKNOWN.into(),
             daily_eth: crate::limits::LIMIT_UNKNOWN.into(),
             auto_approve_usdc: DEFAULT_AUTO_APPROVE_USDC.into(),
+            auto_daily_usdc: DEFAULT_AUTO_APPROVE_USDC.into(),
         }
     }
 
@@ -112,6 +118,9 @@ pub(crate) struct Settings {
     /// 자율 결제 한도(USDC). "0" 이면 비활성(항상 비밀번호 승인).
     #[serde(default = "default_auto_approve_usdc")]
     pub(crate) auto_approve_usdc: String,
+    /// 자율 결제 하루 한도(USDC). "0" 이면 자율 결제를 쓸 수 없다.
+    #[serde(default = "default_auto_approve_usdc")]
+    pub(crate) auto_daily_usdc: String,
     /// 체인별 한도 맵(키는 체인 ID 문자열, 예: "8453" / "84532").
     /// 최상위 `single_*` / `daily_*` / `auto_approve_usdc` 는 현재 `chain_id` 의 미러로 함께 유지한다.
     #[serde(default)]
@@ -185,6 +194,7 @@ impl Default for Settings {
             single_eth: DEFAULT_SINGLE_ETH.into(),
             daily_eth: DEFAULT_DAILY_ETH.into(),
             auto_approve_usdc: DEFAULT_AUTO_APPROVE_USDC.into(),
+            auto_daily_usdc: DEFAULT_AUTO_APPROVE_USDC.into(),
             limits_by_chain: BTreeMap::new(),
             auto_lock_mins: DEFAULT_AUTO_LOCK_MINS.into(),
             rpc_url: String::new(),
@@ -213,6 +223,7 @@ impl Settings {
             single_eth: self.single_eth.clone(),
             daily_eth: self.daily_eth.clone(),
             auto_approve_usdc: self.auto_approve_usdc.clone(),
+            auto_daily_usdc: self.auto_daily_usdc.clone(),
         }
     }
 
@@ -223,6 +234,7 @@ impl Settings {
         self.single_eth = limits.single_eth.clone();
         self.daily_eth = limits.daily_eth.clone();
         self.auto_approve_usdc = limits.auto_approve_usdc.clone();
+        self.auto_daily_usdc = limits.auto_daily_usdc.clone();
     }
 
     /// 지정 체인의 한도를 반환한다.

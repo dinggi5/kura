@@ -23,7 +23,7 @@ English below: [English](#english)
 - 개인키나 복구 단어가 암호화된 파일(`~/.kura/wallet.enc`, 이전 설치는 `~/.jigap/wallet.enc`) 밖으로 새는 경로
 - 비밀번호 없이 서명하거나 송금할 수 있는 경로
 - MCP로 사람의 승인 없이 결제가 나가는 경로. 승인 창을 건너뛰거나 요청을 위조하는 경우
-- 한도, 긴급 잠금, 신뢰 주소, 자율 결제 조건(10분 안의 같은 결제는 사람에게 묻기)을 우회하는 방법
+- 한도(전역 건당·하루 · 자율 건당·하루), 긴급 잠금, 허용 판매자 `(origin, pay_to)`·신뢰 주소, 자율 결제 조건(반복·금액/주소 변경·오염·IDN 도메인 재승인)을 우회하는 방법
 - 승인 창이 실제와 다른 금액이나 주소를 보여 주게 만드는 방법
 - AI 예산(위임장)이나 프로젝트 예산 밖의 결제를 통과시키는 방법, 다른 에이전트로 행세하는 방법
 - 배포본의 서명, 공증, 업데이트 경로를 깨는 방법
@@ -85,7 +85,7 @@ Security fixes go into the latest release only. On fresh installs, automatic upd
 - The private key or recovery words leaving `~/.kura/wallet.enc` (or `~/.jigap/wallet.enc` on earlier installs)
 - Signing or sending without the password
 - A payment going out over MCP without a person approving it
-- Getting around the limits, the emergency lock, trusted addresses, or the autopay conditions (a repeat payment within 10 minutes goes to a person)
+- Getting around the limits (global & autopay per-tx/daily), the emergency lock, allowed `(origin, pay_to)` sellers or trusted addresses, or the autopay conditions (repeat, amount/recipient change, taint, or IDN domains always re-prompt)
 - Making the approval window show a different amount or address from what gets signed
 - Getting a payment past an AI budget (mandate) or project budget, or posing as a different agent
 - Breaking the signing, notarization, or update path of a release

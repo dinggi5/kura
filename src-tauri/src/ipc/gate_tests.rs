@@ -10,6 +10,9 @@ const AGENT_ADDR: &str = "0x3333333333333333333333333333333333333333";
 const SELLER: &str = "https://data.example";
 const NOW: u64 = 20_000 * 86_400 + 100;
 const SESSION: &str = "boot:1";
+const AUTO: Mode = Mode::Auto {
+    auto_daily: U256::from_limbs([1_000_000, 0, 0, 0]),
+};
 
 fn u(v: u64) -> U256 {
     U256::from(v)
@@ -31,6 +34,7 @@ pub(crate) fn body(budget: &str, daily: &str, sellers: &[&str], expires_at: u64)
         issued_at: 1,
         prev: String::new(),
         revoked: false,
+        auto_per_tx: None,
     }
 }
 
@@ -242,13 +246,13 @@ fn auto_path_joins_open_project_and_keyless_needs_no_ledger() {
     let c = ctx(registered(), None, 10_000);
     let mut o = OwnerAgentSpend::default();
     assert!(
-        !apply_plan(&mut o, &r, &c, Mode::Auto, env(600)).unwrap(),
+        !apply_plan(&mut o, &r, &c, AUTO, env(600)).unwrap(),
         "열린 프로젝트가 없으면 예약 없음"
     );
     apply_plan(&mut o, &r, &c, Mode::Human(Some(u(100_000))), env(600)).unwrap();
     let mut next = r.clone();
     next.id = "req-2".into();
-    assert!(apply_plan(&mut o, &next, &c, Mode::Auto, env(600)).unwrap());
+    assert!(apply_plan(&mut o, &next, &c, AUTO, env(600)).unwrap());
     let key = crate::project::project_key("claude-code", FROM, "port-report");
     assert_eq!(o.projects[&key].spent, "20000");
 }

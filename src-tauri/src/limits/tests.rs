@@ -74,7 +74,7 @@ fn refund_once_per_record() {
     let one = U256::from(1_000_000u64);
     ledger::apply_reserve(&mut s, &owner, 7, true, one * U256::from(5)).unwrap();
     let refund = |s: &mut SpendFileV2, day, key: &str| {
-        ledger::apply_refund_once(s, &owner, day, key, true, one).unwrap()
+        ledger::apply_refund_once(s, &owner, day, key, true, one, false).unwrap()
     };
     assert!(refund(&mut s, 7, "id-a"));
     assert!(!refund(&mut s, 7, "id-a"));

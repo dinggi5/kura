@@ -22,7 +22,10 @@ pub(super) fn widens(old: Option<&MandateBody>, new: &MandateBody) -> bool {
     let n = |s: &str| s.parse::<u64>().unwrap_or(u64::MAX);
     // 0은 «제한 없음»이다.
     let lifted = |a: u64, b: u64| a != 0 && (b == 0 || b > a);
+    // 자율 건당 한도는 없으면 자율 승인을 하지 않으므로 0과 같다.
+    let auto = |b: &MandateBody| b.auto_per_tx.as_deref().map_or(0, n);
     new.revoked
+        || auto(new) > auto(old)
         || n(&new.budget) > n(&old.budget)
         || lifted(n(&old.daily), n(&new.daily))
         || lifted(old.expires_at, new.expires_at)
@@ -38,8 +41,30 @@ pub(super) enum Edit {
         sellers: Vec<String>,
         expires_days: u64,
         preserve_expires_at: bool,
+        /// 세션 자율 승인 건당 한도. 없거나 "0"이면 자율 승인을 하지 않는다.
+        auto_per_tx: Option<String>,
     },
     End,
+}
+
+/// 자율 건당 한도를 검증한다. 총액·하루 한도를 넘을 수 없고 "0"은 끔(None)으로 바꾼다.
+pub(super) fn clean_auto_per_tx(
+    raw: Option<String>,
+    budget: &str,
+    daily: &str,
+) -> Result<Option<String>, String> {
+    let Some(v) = raw.filter(|v| !v.is_empty() && v != "0") else {
+        return Ok(None);
+    };
+    let n = |s: &str| s.parse::<u64>().unwrap_or(u64::MAX);
+    if !units_ok(&v) || n(&v) > n(budget) || (daily != "0" && n(&v) > n(daily)) {
+        return Err(ts!(
+            "자율 결제 건당 한도는 AI 예산 총액과 하루 한도를 넘을 수 없습니다.",
+            "The per-payment autopay limit can't exceed the AI budget total or its daily limit."
+        )
+        .into());
+    }
+    Ok(Some(v))
 }
 
 pub(super) fn clean_sellers(list: &[String]) -> Result<Vec<String>, String> {
@@ -120,6 +145,7 @@ pub(super) fn write(
             sellers,
             expires_days,
             preserve_expires_at,
+            auto_per_tx,
         } => {
             if !units_ok(&budget) || budget == "0" || !units_ok(&daily) {
                 return Err(ts!(
@@ -128,6 +154,7 @@ pub(super) fn write(
                 )
                 .into());
             }
+            let auto_per_tx = clean_auto_per_tx(auto_per_tx, &budget, &daily)?;
             let expires_at = match (preserve_expires_at, usable) {
                 (true, Some(prev)) => prev.expires_at,
                 (true, None) => {
@@ -155,6 +182,7 @@ pub(super) fn write(
                 issued_at: now,
                 prev: last.map(|b| b.id.clone()).unwrap_or_default(),
                 revoked: false,
+                auto_per_tx,
             }
         }
         Edit::End => {
@@ -180,6 +208,7 @@ pub(super) fn write(
                 sellers: base.as_ref().map(|b| b.sellers.clone()).unwrap_or_default(),
                 expires_at: base.as_ref().map_or(0, |b| b.expires_at),
                 issued_at: now,
+                auto_per_tx: base.as_ref().and_then(|b| b.auto_per_tx.clone()),
                 prev: base.map(|b| b.id).unwrap_or_default(),
                 revoked: true,
             }

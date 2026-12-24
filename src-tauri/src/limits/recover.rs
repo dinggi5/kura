@@ -23,52 +23,66 @@ fn amount(e: &HistoryEntry, usdc_decimals: u8) -> Result<(bool, U256), ()> {
     }
 }
 
+/// 내역에서 다시 센 당일 사용액.
+#[derive(Debug, Default)]
+pub(super) struct Totals {
+    pub usdc: U256,
+    pub eth: U256,
+    /// `usdc` 중 세션 자율 승인 예약분.
+    pub auto_usdc: U256,
+    /// 이미 환불된 예약 id.
+    pub refunded: Vec<String>,
+    /// 합계에 포함된 예약 id.
+    pub counted: HashSet<String>,
+}
+
 /// 같은 예약 id 의 사본 중 하나라도 아직 남아 있으면 센다.
-/// 반환: `(usdc, eth, 이미 환불된 id 목록, 합계에 포함된 예약 id 집합)`.
-pub(super) fn totals(
-    rows: &[HistoryEntry],
-    usdc_decimals: u8,
-) -> Result<(U256, U256, Vec<String>, HashSet<String>), ()> {
-    let mut by_id = BTreeMap::<&str, (bool, U256, bool)>::new();
+pub(super) fn totals(rows: &[HistoryEntry], usdc_decimals: u8) -> Result<Totals, ()> {
+    let mut by_id = BTreeMap::<&str, (bool, U256, bool, bool)>::new();
     for e in rows {
         let (is_usdc, value) = amount(e, usdc_decimals)?;
         let keep = still_reserved(e);
-        let slot = by_id.entry(&e.id).or_insert((is_usdc, value, keep));
-        if (slot.0, slot.1) != (is_usdc, value) {
+        let slot = by_id
+            .entry(&e.id)
+            .or_insert((is_usdc, value, keep, e.auto));
+        if (slot.0, slot.1, slot.3) != (is_usdc, value, e.auto) {
             return Err(());
         }
         slot.2 |= keep;
     }
-    let (mut usdc, mut eth) = (U256::ZERO, U256::ZERO);
-    let (mut refunded, mut counted) = (Vec::new(), HashSet::new());
-    for (id, (is_usdc, value, keep)) in by_id {
+    let mut out = Totals::default();
+    for (id, (is_usdc, value, keep, auto)) in by_id {
         if !keep {
-            refunded.push(id.to_string());
-        } else {
-            counted.insert(id.to_string());
-            if is_usdc {
-                usdc = usdc.checked_add(value).ok_or(())?;
-            } else {
-                eth = eth.checked_add(value).ok_or(())?;
+            out.refunded.push(id.to_string());
+            continue;
+        }
+        out.counted.insert(id.to_string());
+        if is_usdc {
+            out.usdc = out.usdc.checked_add(value).ok_or(())?;
+            if auto {
+                out.auto_usdc = out.auto_usdc.checked_add(value).ok_or(())?;
             }
+        } else {
+            out.eth = out.eth.checked_add(value).ok_or(())?;
         }
     }
-    Ok((usdc, eth, refunded, counted))
+    Ok(out)
 }
 
 pub(super) fn rebuild(chain_id: u64, today: u64) -> Result<(SpendFileV2, HashSet<String>), ()> {
     let chain = crate::chain::chain_by_id(chain_id).ok_or(())?;
     let owner = crate::wallet::identity::current_root_owner().map_err(|_| ())?;
     let rows = crate::history::reserved::reserved_on(chain_id, &owner, today)?;
-    let (usdc, eth, refunded, counted) = totals(&rows, chain.usdc_decimals)?;
+    let t = totals(&rows, chain.usdc_decimals)?;
     let mut by_owner = BTreeMap::new();
     by_owner.insert(
         owner.to_string(),
         OwnerSpend {
             day: today,
-            usdc: usdc.to_string(),
-            eth: eth.to_string(),
-            refunded,
+            usdc: t.usdc.to_string(),
+            eth: t.eth.to_string(),
+            refunded: t.refunded,
+            auto_usdc: t.auto_usdc.to_string(),
         },
     );
     Ok((
@@ -78,6 +92,6 @@ pub(super) fn rebuild(chain_id: u64, today: u64) -> Result<(SpendFileV2, HashSet
             legacy_floor: None,
             recovered_day: Some(today),
         },
-        counted,
+        t.counted,
     ))
 }

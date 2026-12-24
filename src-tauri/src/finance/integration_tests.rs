@@ -28,6 +28,7 @@ async fn reserve(owner: &WalletOwner, units: u64) -> Reservation {
         U256::MAX,
         U256::MAX,
         6,
+        None,
     )
     .await
     .unwrap()
@@ -43,11 +44,12 @@ fn assert_reset(owner: &WalletOwner) {
     assert!(settings.wallet_owner_matches(owner));
     assert!(settings.auto_trusted_only);
     assert_eq!(settings.auto_approve_usdc, "0");
+    assert_eq!(settings.auto_daily_usdc, "0");
     assert_eq!(settings.limits_by_chain.len(), 2);
     assert!(settings
         .limits_by_chain
         .values()
-        .all(|l| l.auto_approve_usdc == "0"));
+        .all(|l| l.auto_approve_usdc == "0" && l.auto_daily_usdc == "0"));
 }
 
 #[tokio::test]
@@ -65,8 +67,10 @@ async fn accounts_share_policy_but_seeds_keep_separate_ledgers_and_trust() {
     assert!(form.wallet_owner_matches(&a));
     form.auto_trusted_only = false;
     form.auto_approve_usdc = "2".into();
+    form.auto_daily_usdc = "4".into();
     for limit in form.limits_by_chain.values_mut() {
         limit.auto_approve_usdc = "2".into();
+        limit.auto_daily_usdc = "4".into();
     }
     settings::set_settings(form, Some("pw".into())).unwrap();
     let stale = settings::read_settings();
@@ -159,9 +163,18 @@ async fn operations_exclude_commands_and_exit_but_allow_managed_preferences() {
             Err(busy.clone())
         );
         assert_eq!(
-            crate::ipc::approve_payment("1".into(), "pw".into(), None, None, None, None, None)
-                .await
-                .err(),
+            crate::ipc::approve_payment(
+                "1".into(),
+                "pw".into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None
+            )
+            .await
+            .err(),
             Some(busy.clone())
         );
         assert_eq!(
@@ -313,6 +326,7 @@ async fn manual_x402_binds_preview_review_history_and_trust_to_account_zero() {
         "created":store::now_secs(),"resource":resource, "taint_checked":true,"tainted_from":""
     });
     store::write_json(path.clone(), &req).unwrap();
+    crate::session::unlock_for_test().unwrap();
     let report = ipc::risk::payment_risks("825".into()).unwrap();
     assert_eq!(report.request_digest.len(), 64);
     let preview = preview::preview_payment("825".into(), Some(report.request_digest.clone()))
@@ -328,6 +342,7 @@ async fn manual_x402_binds_preview_review_history_and_trust_to_account_zero() {
             None,
             None,
             None,
+            Some(true),
         )
     };
     assert_eq!(
@@ -345,46 +360,121 @@ async fn manual_x402_binds_preview_review_history_and_trust_to_account_zero() {
     );
     req["amount"] = "0.25".into();
     store::write_json(path, &req).unwrap();
+    let session = FINANCE_GATE.session_epoch();
     let result = approve(Some(true)).await.unwrap();
     assert!(result.x402.is_none());
+    let (origin, _) = crate::history::guard::normalize_resource_url(resource).unwrap();
     let row = crate::history::get_history(None).unwrap().remove(0);
     assert_eq!(
         (row.origin, row.target_hash),
         crate::history::guard::normalize_resource_url(resource).unwrap()
     );
-    assert!(trusted::is_trusted(&to));
+    // x402 허용은 주소가 아니라 origin·수취 주소 쌍으로만 들어가고, 넓힌 즉시 기존 자율 세션을 끝낸다.
+    assert!(!trusted::is_trusted(&to));
+    assert!(trusted::is_trusted_seller(resource.into(), to.clone()));
+    assert!(!trusted::is_trusted_seller("https://other.example/x".into(), to.clone()));
+    assert_ne!(FINANCE_GATE.session_epoch(), session);
+    assert_eq!(
+        serde_json::to_value(crate::session::session_status()).unwrap()["unlocked"],
+        false
+    );
+    let listed = trusted::get_trusted_addrs();
+    assert!(listed.addrs.is_empty());
+    assert_eq!(listed.sellers.len(), 1);
     assert!(!seal_check().blocked);
-    crate::session::clear();
-    assert_eq!(
-        trusted::remove_trusted_addr(to.clone(), Some("pw".into()), None)
-            .err()
-            .unwrap(),
-        crate::seal::STALE
-    );
-    assert_eq!(
-        trusted::remove_trusted_addr(to.clone(), None, Some(chain))
-            .err()
-            .unwrap(),
-        "SEAL_NEEDS_UNLOCK"
-    );
-    assert!(trusted::is_trusted(&to));
+    let remove = |pw: Option<&str>, chain: Option<u64>| {
+        trusted::remove_trusted_seller(origin.clone(), to.clone(), pw.map(Into::into), chain)
+    };
+    assert_eq!(remove(Some("pw"), None).err().unwrap(), crate::seal::STALE);
+    assert_eq!(remove(None, Some(chain)).err().unwrap(), "SEAL_NEEDS_UNLOCK");
     let wrong_chain = if chain == 8453 { 84532 } else { 8453 };
     assert_eq!(
-        trusted::remove_trusted_addr(to.clone(), Some("pw".into()), Some(wrong_chain))
-            .err()
-            .unwrap(),
+        remove(Some("pw"), Some(wrong_chain)).err().unwrap(),
         crate::seal::STALE
     );
-    assert!(trusted::is_trusted(&to));
-    trusted::remove_trusted_addr(to.clone(), Some("pw".into()), Some(chain)).unwrap();
+    assert!(trusted::is_trusted_seller(resource.into(), to.clone()));
+    assert!(remove(Some("pw"), Some(chain)).unwrap().sellers.is_empty());
     assert_eq!(
-        trusted::remove_trusted_addr(to.clone(), Some("pw".into()), Some(chain))
-            .err()
-            .unwrap(),
+        remove(Some("pw"), Some(chain)).err().unwrap(),
         crate::seal::STALE
     );
-    assert!(!trusted::is_trusted(&to));
+    assert!(!trusted::is_trusted_seller(resource.into(), to.clone()));
     assert!(!seal_check().blocked);
+    // 판매자 쌍이 모두 빠지면 봉인도 기존 형식으로 돌아간다.
+    let seal: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.0.join("seal.json")).unwrap()).unwrap();
+    assert!(seal["snapshot"].get("trusted_sellers").is_none());
+}
+
+#[tokio::test]
+async fn approval_without_trust_choice_or_with_ineligible_request_adds_nothing() {
+    use crate::{ipc, simulate::tests::payment_rpc, store};
+    let _serial = TEST_GATE.lock().await;
+    let dir = test_dir::use_temp("approval-no-trust");
+    let w = wallet::fixture_wallet();
+    let _rpc = payment_rpc(|r| {
+        assert_ne!(r["method"], "eth_sendRawTransaction");
+        None
+    });
+    let chain = active_chain().chain_id;
+    let path = dir.0.join("payment_request.json");
+    let seal_before = fs::read(dir.0.join("seal.json")).unwrap();
+    for (id, choice, amount) in [("901", None, "0.1"), ("902", Some(false), "0.2")] {
+        let req = serde_json::json!({
+            "id":id, "kind":"x402","token":"USDC","amount":amount,"to":PAYEE,
+            "from":w.address, "chain_id":chain, "memo":"", "created":store::now_secs(),
+            "resource":format!("https://plain{id}.example/pay"), "taint_checked":true,"tainted_from":""
+        });
+        store::write_json(path.clone(), &req).unwrap();
+        let report = ipc::risk::payment_risks(id.into()).unwrap();
+        let result = ipc::approve_payment(
+            id.into(),
+            "pw".into(),
+            Some(report.review_id),
+            Some(true),
+            None,
+            None,
+            None,
+            choice,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.status, "approved");
+        assert!(!trusted::is_trusted(PAYEE));
+        assert!(trusted::get_trusted_addrs().sellers.is_empty());
+    }
+    assert_eq!(fs::read(dir.0.join("seal.json")).unwrap(), seal_before);
+
+    // 출처가 오염됐거나 국제화 도메인이면 허용을 고른 채로는 결제하지 않는다.
+    for (id, resource, tainted, amount) in [
+        ("903", "https://clean.example/pay", "https://evil.example", "0.3"),
+        ("904", "https://xn--80ak6aa92e.com/pay", "", "0.4"),
+    ] {
+        let req = serde_json::json!({
+            "id":id, "kind":"x402","token":"USDC","amount":amount,"to":PAYEE,
+            "from":w.address, "chain_id":chain, "memo":"", "created":store::now_secs(),
+            "resource":resource, "taint_checked":true,"tainted_from":tainted
+        });
+        store::write_json(path.clone(), &req).unwrap();
+        let report = ipc::risk::payment_risks(id.into()).unwrap();
+        let err = ipc::approve_payment(
+            id.into(),
+            "pw".into(),
+            Some(report.review_id),
+            Some(true),
+            None,
+            None,
+            None,
+            Some(true),
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(!err.is_empty());
+        assert!(ipc::live_request().is_some_and(|r| r.id == id));
+        assert!(trusted::get_trusted_addrs().sellers.is_empty());
+    }
+    assert_eq!(fs::read(dir.0.join("seal.json")).unwrap(), seal_before);
 }
 
 #[tokio::test]
@@ -488,6 +578,7 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
         None,
         None,
         None,
+        Some(true),
     )
     .await
     .err()
@@ -508,17 +599,13 @@ async fn failed_simulations_never_submit_reserve_or_grant_trust() {
 }
 
 #[tokio::test]
-async fn confirmed_transfer_survives_a_post_submit_seal_failure() {
-    use crate::{seal, simulate::tests::payment_rpc, store, transfer};
+async fn manual_transfer_never_grants_trust_or_rewrites_the_seal() {
+    use crate::{seal, simulate::tests::payment_rpc, transfer};
     let _serial = TEST_GATE.lock().await;
-    let _dir = test_dir::use_temp("post-submit");
+    let dir = test_dir::use_temp("post-submit");
     wallet::fixture_wallet();
-    let _rpc = payment_rpc(|r| {
-        if r["method"] == "eth_sendRawTransaction" {
-            store::fault::next(store::fault::Fail::NotWritten);
-        }
-        None
-    });
+    let _rpc = payment_rpc(|_| None);
+    let seal_before = fs::read(dir.0.join("seal.json")).unwrap();
     let chain = active_chain().chain_id;
     let to = "0x6d0d156b637f602e04ebb8da964eefd1cfa04c9a";
     let check = crate::similar::check_similar_address(to.into(), chain, 0).unwrap();
@@ -546,15 +633,12 @@ async fn confirmed_transfer_survives_a_post_submit_seal_failure() {
     .unwrap();
     assert!(hash.starts_with("0x"));
     assert_eq!(today(), U256::from(500_000));
-    assert!(FINANCE_GATE.seal_blocked());
-    assert_eq!(
-        seal::commands::seal_check().state,
-        seal::diff::SealState::WriteFailed
-    );
-    assert_eq!(
-        FINANCE_GATE.try_enter(AutoApproval).err(),
-        Some(GateError::SealBlocked)
-    );
+    // 직접 송금은 받는 주소를 자율 결제 신뢰 목록에 넣지 않는다.
+    assert!(!trusted::is_trusted(to));
+    assert!(trusted::get_trusted_addrs().addrs.is_empty());
+    assert_eq!(fs::read(dir.0.join("seal.json")).unwrap(), seal_before);
+    assert!(!FINANCE_GATE.seal_blocked());
+    assert_eq!(seal::commands::seal_check().state, seal::diff::SealState::Ok);
 }
 
 #[tokio::test]
@@ -759,6 +843,7 @@ async fn approval_checks_fees_and_does_not_persist_rpc_rejection_text() {
             Some(true),
             Some(cap.into()),
             pid,
+            None,
             None,
         )
     };

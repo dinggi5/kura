@@ -5,6 +5,7 @@ import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
 import type { ChainConfig } from "@/lib/chain";
 import type { Settings, SpendView, TrustedAddrs } from "@/lib/types";
+import { fmtExact } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { LimitGroup, UnitInput } from "./Rows";
 import { Row, RowGroup, Section, ToggleRow } from "./Section";
@@ -27,10 +28,11 @@ export function PaySection({
   onToggle: (key: BoolSettingKey) => void;
   onOpenAddressBook: () => void;
 }) {
-  // 신뢰 주소 제한은 자율 결제에만 의미가 있어 금액이 0(꺼짐)이면 흐리게 둔다. 미리 맞춰 둘 수는 있다.
-  const autopayOff = !(Number(s.auto_approve_usdc) > 0);
+  // 신뢰 목록 제한은 자율 결제가 켜져 있을 때만 의미가 있어 꺼져 있으면 흐리게 둔다. 미리 맞춰 둘 수는 있다.
+  const autopayOff = !(Number(s.auto_approve_usdc) > 0 && Number(s.auto_daily_usdc) > 0);
   const { names } = useAddressBook();
   const bookSize = trusted === null ? 0 : new Set([...trusted.addrs, ...Object.keys(names)]).size;
+  const sellerCount = trusted?.sellers.length ?? 0;
   return (
     <Section
       icon={<CreditCard size={15} className="text-ok" />}
@@ -65,28 +67,50 @@ export function PaySection({
         />
       </div>
 
-      <p className="mt-7 text-sm leading-relaxed text-ink-500">
+      <div className="mt-7 flex items-baseline justify-between gap-2">
+        <span className="text-md font-medium tracking-tight text-ink-900">
+          {t("자율 결제", "Autopay")}
+        </span>
+        <span className="text-sm text-ink-500 num">
+          {t(`오늘 자율 ${fmtExact(spend?.auto_usdc)} 사용`, `${fmtExact(spend?.auto_usdc)} autopay today`)}
+        </span>
+      </div>
+      <p className="mt-1.5 text-sm leading-relaxed text-ink-500">
         {t(
-          "이 금액 이하의 결제를 자동으로 승인합니다. (0이면 항상 비밀번호를 묻습니다)",
-          "Payments up to the amount you set are approved automatically. (0 means always ask for the password.)",
+          "건당·하루 한도를 모두 0보다 크게 정해야 자율 결제가 켜집니다. (0이면 항상 비밀번호를 묻습니다)",
+          "Set both per-payment and daily limits above 0 to enable autopay. (0 always asks for your password.)",
         )}
       </p>
-      <div className="mt-3 max-w-[calc(50%-6px)]">
+      <div className="mt-3 grid grid-cols-2 gap-3">
         <UnitInput
-          label={t("자율 결제 한도", "Autopay limit")}
+          label={t("건당 한도", "Per-payment limit")}
           unit="USDC"
           value={s.auto_approve_usdc}
           onChange={(v) => onField("auto_approve_usdc", v)}
         />
+        <UnitInput
+          label={t("하루 한도", "Daily limit")}
+          unit="USDC"
+          value={s.auto_daily_usdc}
+          onChange={(v) => onField("auto_daily_usdc", v)}
+        />
       </div>
+      {Number(s.auto_approve_usdc) > 0 && !(Number(s.auto_daily_usdc) > 0) && (
+        <p className="mt-2 text-sm text-danger">
+          {t(
+            "자율 결제를 켜려면 하루 한도도 0보다 크게 입력하십시오.",
+            "Set a daily limit above 0 to enable autopay.",
+          )}
+        </p>
+      )}
 
       <div className={cn("transition-opacity duration-[var(--duration-base)]", autopayOff && "opacity-40")}>
         <RowGroup>
           <ToggleRow
-            title={t("신뢰 주소에만 자율 결제", "Autopay to trusted addresses only")}
+            title={t("허용된 판매자·주소에만 자율 결제", "Autopay to allowed sellers & addresses only")}
             desc={t(
-              "비밀번호로 승인한 적 있는 주소에만 자율 결제를 허용합니다. 새 주소는 첫 결제만 비밀번호가 필요합니다.",
-              "Autopay only goes to addresses you've approved with your password before. A new address needs your password once.",
+              "승인 창에서 명시적으로 허용한 x402 판매자(도메인·수취 주소 쌍)와 주소에만 자율 결제를 허용합니다.",
+              "Autopay only goes to x402 sellers (domain + recipient pair) and addresses you explicitly allowed in the approval window.",
             )}
             checked={s.auto_trusted_only}
             onToggle={() => onToggle("auto_trusted_only")}
@@ -96,13 +120,19 @@ export function PaySection({
 
       <RowGroup>
         <Row
-          title={t("주소록", "Address book")}
+          title={t("주소록 · 허용 판매자", "Address book · Allowed sellers")}
           desc={
             trusted === null
               ? t("불러오는 중…", "Loading…")
-              : bookSize === 0
-                ? t("아직 없습니다. 비밀번호로 승인한 주소는 신뢰 주소로 추가됩니다.", "None yet. Addresses you approve with your password are added as trusted.")
-                : t(`${bookSize}곳 · 신뢰 ${trusted.addrs.length}곳`, `${bookSize} · ${trusted.addrs.length} trusted`)
+              : bookSize === 0 && sellerCount === 0
+                ? t(
+                    "아직 없습니다. 승인 창에서 자율 결제 허용을 선택하면 추가됩니다.",
+                    "None yet. Select autopay allowance in the approval window to add one.",
+                  )
+                : t(
+                    `허용 판매자 ${sellerCount}곳 · 주소 ${bookSize}곳 (신뢰 ${trusted.addrs.length}곳)`,
+                    `${sellerCount} allowed sellers · ${bookSize} addresses (${trusted.addrs.length} trusted)`,
+                  )
           }
         >
           <button

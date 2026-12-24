@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     finance::{self, FINANCE_GATE},
+    policy::TrustedSeller,
     settings::{self, Settings},
     wallet::{self, protection::WalletProtection, EncryptedWallet},
 };
@@ -48,13 +49,17 @@ pub(crate) fn bootstrap(w: &EncryptedWallet, phrase: &str) -> Result<(), String>
             settings: expected,
             trusted: Chains::default(),
             agents: None,
+            trusted_sellers: None,
         };
         let record = SealV1::sign(snapshot, id, 1, &root)?;
         write_settings(&s)?;
         // 같은 시드의 이전 신뢰 목록은 검토용으로만 남긴다. 새 기준에는 포함하지 않는다.
         let prior = disk.current(&owner, true)?.snapshot;
-        disk.write_trusted(&owner, &prior.trusted)?;
-        if prior.trusted != record.snapshot.trusted || prior.agents.is_some() {
+        disk.write_trusted(&owner, &prior.trusted, prior.trusted_sellers.as_ref())?;
+        if prior.trusted != record.snapshot.trusted
+            || prior.trusted_sellers.is_some()
+            || prior.agents.is_some()
+        {
             persist(w, &record, &prior)?;
             storage::block(&owner, id, SealState::Changed);
             return Ok(());
@@ -89,9 +94,12 @@ pub(crate) fn upgrade_legacy(
     let limits = &snapshot.settings.limits_by_chain;
     let pending = limits.main.auto_approve_usdc != "0"
         || limits.test.auto_approve_usdc != "0"
+        || limits.main.auto_daily_usdc.is_some()
+        || limits.test.auto_daily_usdc.is_some()
         || view.disk.has_unassigned_trust()
         || !snapshot.trusted.main.is_empty()
         || !snapshot.trusted.test.is_empty()
+        || snapshot.trusted_sellers.is_some()
         || snapshot.agents.is_some()
         || !matches!(view.disk.seal, storage::FileData::Missing)
         || anchor::verdict(&owner, WalletProtection::Legacy, None) != anchor::Verdict::Fresh;
@@ -102,7 +110,8 @@ pub(crate) fn upgrade_legacy(
             return Err(STALE.into());
         }
         write_settings(&current.settings)?;
-        view.disk.write_trusted(&owner, &snapshot.trusted)?;
+        view.disk
+            .write_trusted(&owner, &snapshot.trusted, snapshot.trusted_sellers.as_ref())?;
         if pending {
             storage::block(&owner, id, SealState::Uninitialized);
             return Err(gate::BLOCKED.into());
@@ -153,7 +162,8 @@ pub(super) fn finish(
     Ok(check)
 }
 
-type Plan = (Settings, Chains<Vec<String>>, Option<Registry>);
+type Sellers = Option<Chains<Vec<TrustedSeller>>>;
+type Plan = (Settings, Chains<Vec<String>>, Sellers, Option<Registry>);
 
 fn plan(review: &Review, action: Action) -> Result<Plan, String> {
     if action != Action::Reset && !review.disk.can_write_trusted() {
@@ -179,6 +189,7 @@ fn plan(review: &Review, action: Action) -> Result<Plan, String> {
             Ok((
                 current.settings.clone(),
                 s.trusted.clone(),
+                s.trusted_sellers.clone(),
                 s.agents.clone(),
             ))
         }
@@ -191,6 +202,7 @@ fn plan(review: &Review, action: Action) -> Result<Plan, String> {
             Ok((
                 snapshot.settings.restore(raw())?,
                 snapshot.trusted.clone(),
+                snapshot.trusted_sellers.clone(),
                 snapshot.agents.clone(),
             ))
         }
@@ -210,7 +222,7 @@ fn plan(review: &Review, action: Action) -> Result<Plan, String> {
                 ..Settings::default()
             };
             // 등록부를 비우고 키도 지워 이전 등록이 새 기준에 남지 않게 한다.
-            Ok((s.hydrated(), Chains::default(), None))
+            Ok((s.hydrated(), Chains::default(), None, None))
         }
     }
 }
@@ -221,11 +233,12 @@ fn next_record(
     id: [u8; 16],
     root: &PrivateKeySigner,
 ) -> Result<(Settings, SealV1), String> {
-    let (settings, trusted, agents) = plan(view, action)?;
+    let (settings, trusted, trusted_sellers, agents) = plan(view, action)?;
     let snapshot = SealSnapshot {
         settings: SealedSettings::parse(&settings, &view.owner)?,
         trusted,
         agents,
+        trusted_sellers,
     };
     let seq = match &view.record {
         Some(r) => r.seq.checked_add(1).ok_or_else(invalid)?,
@@ -274,9 +287,11 @@ pub(super) fn run(action: Action, password: &str, expected: &str) -> Result<Seal
             latest.disk.reset_trusted(&reviewed.owner)?;
             registry::discard_keys();
         } else {
-            latest
-                .disk
-                .write_trusted(&reviewed.owner, &record.snapshot.trusted)?;
+            latest.disk.write_trusted(
+                &reviewed.owner,
+                &record.snapshot.trusted,
+                record.snapshot.trusted_sellers.as_ref(),
+            )?;
         }
         registry::write(record.snapshot.agents.as_ref())?;
         finish(&target, &record, true)

@@ -163,6 +163,10 @@ pub(super) fn parse_note(
         && units_ok(&body.budget)
         && units_ok(&body.daily)
         && (body.revoked || body.budget != "0")
+        && body
+            .auto_per_tx
+            .as_deref()
+            .is_none_or(|s| units_ok(s) && s != "0")
         && sellers_ok
         && recover(&mandate_signing_bytes(&note.message), &note.sig)
             .is_some_and(|a| a == owner.as_bytes20());

@@ -13,8 +13,9 @@ export const MANDATE_HELP: HelpSection = {
   body: t(
     <div className="space-y-2.5">
       <p>
-        AI마다 <b className={em}>총액 · 하루 한도 · 판매자 · 기간</b>을 정해 둘 수 있습니다. 이 범위를 벗어난
-        결제는 묻지 않고 막습니다.
+        AI마다 <b className={em}>총액 · 하루 한도 · 자율 건당 한도 · 판매자 · 기간</b>을 정해 둘 수 있습니다.
+        총액·하루·판매자·기간을 벗어난 결제는 묻지 않고 막고, 자율 건당 한도를 정한 AI는 세션 해제 상태에서
+        허용 판매자 소액 결제만 비밀번호 없이 승인합니다.
       </p>
       <p>
         AI 연결 화면에서 AI를 고른 뒤 정합니다. 지갑 비밀번호로 서명해 남기므로 앱 밖에서 바꿀 수
@@ -27,8 +28,9 @@ export const MANDATE_HELP: HelpSection = {
     </div>,
     <div className="space-y-2.5">
       <p>
-        Give each AI a <b className={em}>total, daily limit, sellers and period</b>. Payments outside
-        it are blocked without asking.
+        Give each AI a <b className={em}>total, daily limit, autopay per-tx cap, sellers and period</b>.
+        Payments outside the budget are blocked without asking; an AI with an autopay per-tx cap can
+        auto-approve small payments to allowed sellers while autopay is unlocked.
       </p>
       <p>
         Set it per AI on the Connect an AI screen. It's signed with your wallet password, so nothing
@@ -50,33 +52,40 @@ export const AUTOPAY_HELP: HelpSection[] = [
     body: t(
       <div className="space-y-2.5">
         <p>
-          비밀번호를 한 번 넣어 자율 결제를 풀면, <b className={em}>자율 결제 한도</b> 이하의 결제는 비밀번호
-          없이 승인합니다. 기본 설정에서는 <b className={em}>신뢰 주소</b>로 가는 결제만 해당합니다.
+          비밀번호를 한 번 넣어 자율 결제를 풀면, 전역 <b className={em}>건당 · 하루 자율 한도</b>와 AI 예산의{" "}
+          <b className={em}>자율 건당 한도</b> 중 작은 값 이하의 결제를 비밀번호 없이 승인합니다. 기본 설정에서는
+          승인 창에서 명시적으로 허용한 <b className={em}>x402 판매자(도메인·수취 주소 쌍)</b>와{" "}
+          <b className={em}>신뢰 주소</b>만 해당합니다.
         </p>
         <p>
-          신뢰 주소는 비밀번호로 승인한 적 있는 주소입니다. 설정 → 결제 → <b className={em}>주소록</b>에서
-          방패 표시로 보이고, 이름을 붙여 둘 수 있습니다. 신뢰를 철회할 때는 비밀번호를 다시 묻습니다.
+          비밀번호 승인만으로는 자동 허용되지 않으며, 승인 창의 체크박스를 켠 경우에만 추가됩니다. 설정 → 결제 →{" "}
+          <b className={em}>주소록 · 허용 판매자</b>에서 확인하고 철회할 수 있습니다. 한도를 높이거나 허용 판매자를
+          추가하면 보안을 위해 비밀번호 재인증이 필요하며 기존 자율 세션은 즉시 잠깁니다.
         </p>
         <p className="text-ink-500">
-          승인 창에 경고가 뜨는 결제(예: 같은 곳에 같은 금액을 10분 안에 또 보낼 때)와 ETH 결제는 자율 결제 중에도 비밀번호를 묻습니다. 마지막 결제 뒤 자동 잠금 시간이
-          지나거나, 앱을 종료하거나, 긴급 잠금을 켜면 다시 잠깁니다.
+          외부 응답 오염, 수취 주소 변경, 금액 변경, 반복 결제, 국제화 도메인(Punycode) 및 ETH 결제는 자율 결제
+          중에도 항상 비밀번호를 묻습니다. 마지막 결제 뒤 자동 잠금 시간이 지나거나, 앱을 종료하거나, 긴급 잠금을
+          켜면 다시 잠깁니다.
         </p>
       </div>,
       <div className="space-y-2.5">
         <p>
-          Unlock autopay once with your password and payments up to your{" "}
-          <b className={em}>autopay limit</b> go through without it. By default, only payments to{" "}
-          <b className={em}>trusted addresses</b> qualify.
+          Unlock autopay once with your password and payments within the smaller of your global{" "}
+          <b className={em}>per-payment &amp; daily autopay limits</b> and each AI's{" "}
+          <b className={em}>autopay per-tx cap</b> go through without asking. By default, only{" "}
+          <b className={em}>x402 sellers (domain + recipient pair)</b> and{" "}
+          <b className={em}>trusted addresses</b> you explicitly allowed qualify.
         </p>
         <p>
-          A trusted address is one you've approved with your password before. They carry a shield in
-          Settings → Payments → <b className={em}>Address book</b>, where you can name them. Removing
-          trust asks for your password again.
+          Password approval alone no longer auto-trusts recipients; check the box in the approval
+          window to add one. Review or remove entries in Settings → Payments →{" "}
+          <b className={em}>Address book · Allowed sellers</b>. Relaxing limits or adding allowed
+          sellers requires your password and immediately locks any active autopay session.
         </p>
         <p className="text-ink-500">
-          Payments that raise a warning (such as the same amount to the same place within ten minutes) and ETH payments still ask for your password during autopay. Autopay locks
-          again after the auto-lock time since your last payment, when you quit, or with emergency
-          lock.
+          Tainted requests, changed recipient addresses, changed amounts, repeated payments,
+          internationalized (Punycode) domains, and ETH transfers always require your password.
+          Autopay locks again after the auto-lock time, when you quit, or with emergency lock.
         </p>
       </div>,
     ),

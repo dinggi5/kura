@@ -1,8 +1,10 @@
 use crate::i18n::ts;
-use crate::policy::{owner::deserialize_by_owner, WalletOwner};
+use crate::policy::{
+    owner::deserialize_by_owner, TrustedSeller, WalletOwner, MAX_TRUSTED_SELLERS,
+};
 #[cfg(test)]
 use crate::store::DurableError;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -11,6 +13,13 @@ pub(crate) struct TrustedFileV2 {
     pub(crate) v: u8,
     #[serde(deserialize_with = "deserialize_by_owner")]
     pub(crate) by_owner: BTreeMap<String, Vec<String>>,
+    /// 소유자별 x402 허용 판매자 쌍. 비어 있으면 생략해 기존 파일과 같은 바이트를 쓴다.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_sellers_by_owner"
+    )]
+    pub(crate) sellers_by_owner: BTreeMap<String, Vec<TrustedSeller>>,
 }
 
 impl Default for TrustedFileV2 {
@@ -18,8 +27,48 @@ impl Default for TrustedFileV2 {
         Self {
             v: 2,
             by_owner: BTreeMap::new(),
+            sellers_by_owner: BTreeMap::new(),
         }
     }
+}
+
+/// 허용 판매자 쌍을 정규화·정렬·중복 제거하고 상한을 확인한다.
+pub(crate) fn normalize_sellers(list: &[TrustedSeller]) -> Result<Vec<TrustedSeller>, String> {
+    let mut out = list
+        .iter()
+        .map(|s| TrustedSeller::normalize(&s.origin, &s.pay_to))
+        .collect::<Result<Vec<_>, _>>()?;
+    out.sort_unstable();
+    out.dedup();
+    if out.len() > MAX_TRUSTED_SELLERS {
+        return Err(ts!(
+            "허용 판매자가 너무 많습니다.",
+            "There are too many allowed sellers."
+        )
+        .into());
+    }
+    Ok(out)
+}
+
+fn deserialize_sellers_by_owner<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, Vec<TrustedSeller>>, D::Error> {
+    let raw: BTreeMap<String, Vec<TrustedSeller>> = deserialize_by_owner(d)?;
+    raw.into_iter()
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(owner, list)| {
+            normalize_sellers(&list)
+                .map(|list| (owner, list))
+                .map_err(serde::de::Error::custom)
+        })
+        .collect()
+}
+
+pub(crate) fn sellers_for(file: &TrustedFileV2, owner: &WalletOwner) -> Vec<TrustedSeller> {
+    file.sellers_by_owner
+        .get(owner.as_str())
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn normalize(addr: &str) -> String {

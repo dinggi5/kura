@@ -117,6 +117,7 @@ fn make_reservation(
         amount,
         day,
         id: refund_key(e),
+        auto: e.auto,
     }
 }
 

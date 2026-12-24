@@ -181,8 +181,8 @@ impl AgentContext {
 pub(crate) enum Mode {
     /// 사람의 비밀번호 승인. `Some`이면 «프로젝트 전체» 예산(최소 단위).
     Human(Option<U256>),
-    /// 전역 자율 한도 승인.
-    Auto,
+    /// 전역 자율 한도 승인. `auto_daily`는 자율 하루 한도(최소 단위)다.
+    Auto { auto_daily: U256 },
     /// 열린 프로젝트 예산 승인.
     Project,
 }
@@ -258,7 +258,7 @@ pub(crate) fn apply_plan(
             charged = true;
         }
         (Mode::Project, None) => return Err(crate::session::NEEDS_PASSWORD.into()),
-        (Mode::Human(None) | Mode::Auto, Some(f)) if crate::policy::project_ok(f.project) => {
+        (Mode::Human(None) | Mode::Auto { .. }, Some(f)) if crate::policy::project_ok(f.project) => {
             charged |= project::join_open(o, f, &req.id, clock)?;
         }
         _ => {}

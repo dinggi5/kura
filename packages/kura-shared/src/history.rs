@@ -62,6 +62,9 @@ pub struct HistoryEntry {
     /// 에이전트 키로 서명된 조달 영수증(`ReceiptBody`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<crate::SignedNote>,
+    /// 세션 자율 승인으로 예약한 결제. 환불·복구 시 자율 일일 사용액에도 반영한다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 fn is_zero_u64(v: &u64) -> bool {

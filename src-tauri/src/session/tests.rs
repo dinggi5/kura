@@ -149,6 +149,7 @@ async fn autopay_requires_bound_settings_and_trust_for_verified_owner() {
     crate::store::write_json(dir.0.join("payment_request.json"), &req).unwrap();
     let mut settings = crate::settings::get_settings();
     settings.auto_approve_usdc = "2".into();
+    settings.auto_daily_usdc = "4".into();
     settings.notify_auto = false;
     assert_eq!(
         crate::settings::set_settings(settings.clone(), None).unwrap_err(),
@@ -163,15 +164,36 @@ async fn autopay_requires_bound_settings_and_trust_for_verified_owner() {
         Some(NEEDS_PASSWORD)
     );
     assert!(!dir.0.join("payment_result.json").exists());
-    {
+    let trust = |req: &crate::ipc::PaymentRequest| {
         let permit = FINANCE_GATE
             .try_enter(crate::finance::FinanceOp::ManualSend)
             .unwrap();
         let keys = crate::wallet::unlock_verified("pw").unwrap();
         let policy = VerifiedPolicy::for_payment(&keys).unwrap();
-        crate::trusted::after_payment(&permit, &policy, &keys, payee);
-    }
-    assert!(crate::trusted::is_trusted_for_owner(chain, &owner, payee));
+        crate::trusted::after_payment_explicit(&permit, &policy, &keys, req);
+    };
+    // 같은 수취 주소라도 다른 origin을 허용한 쌍은 이 요청을 자율 승인하지 않는다.
+    let mut other: crate::ipc::PaymentRequest = serde_json::from_value(req.clone()).unwrap();
+    other.resource = "https://other.example/pay".into();
+    trust(&other);
+    assert!(!session_status().unlocked);
+    assert!(!crate::trusted::is_trusted_for_owner(chain, &owner, payee));
+    unlock_for_test().unwrap();
+    assert_eq!(
+        auto_approve_payment("1234".into()).await.err().as_deref(),
+        Some(NEEDS_PASSWORD)
+    );
+    trust(&crate::ipc::live_request().unwrap());
+    // 허용 목록을 넓히면 열린 세션은 끝난다.
+    assert!(!session_status().unlocked);
+    assert!(crate::trusted::is_trusted_seller(
+        "https://session.example/other-path".into(),
+        payee.into()
+    ));
+    unlock_for_test().unwrap();
+    let status = serde_json::to_value(session_status()).unwrap();
+    assert_eq!(status["auto_daily_limit"], "4");
+    assert_eq!(status["auto_spent_today"], "0");
     let result = auto_approve_payment("1234".into()).await.unwrap();
     assert_eq!(result.status, "approved");
     assert!(result.x402.is_none());
@@ -180,6 +202,10 @@ async fn autopay_requires_bound_settings_and_trust_for_verified_owner() {
     assert_eq!(delivered["x402"]["authorization"]["from"], w.address);
     assert!(dir.0.join("payment_result.json").exists());
     assert!(!FINANCE_GATE.is_busy());
+    let status = serde_json::to_value(session_status()).unwrap();
+    assert_eq!(status["auto_spent_today"], "1");
+    let rows = crate::history::get_history(None).unwrap();
+    assert!(rows[0].auto);
     let mut tampered = crate::settings::get_settings();
     tampered.wallet_owner = None;
     crate::settings::save_settings(&tampered).unwrap();
@@ -230,6 +256,7 @@ async fn taint_holds_autopay_and_simulation_rechecks_the_same_request_before_sig
     let mut form = crate::settings::get_settings();
     form.auto_trusted_only = false;
     form.auto_approve_usdc = "1".into();
+    form.auto_daily_usdc = "2".into();
     form.notify_auto = false;
     crate::settings::set_settings(form, Some("pw".into())).unwrap();
     unlock_for_test().unwrap();
@@ -258,6 +285,7 @@ fn cold_start_exposes_only_an_unlock_prompt_for_signed_autopay() {
     crate::wallet::fixture_wallet();
     let mut settings = crate::settings::get_settings();
     settings.auto_approve_usdc = "1".into();
+    settings.auto_daily_usdc = "1".into();
     crate::settings::set_settings(settings, Some("pw".into())).unwrap();
     // 프로세스 재시작: 디스크 파일과 키체인 기준은 유지하고 실행 중 메모리 상태만 비운다.
     clear();
@@ -289,6 +317,7 @@ async fn idle_timeout_during_simulation_prevents_commit_release_and_activity() {
     let mut settings = crate::settings::get_settings();
     settings.auto_lock_mins = "1".into();
     settings.auto_approve_usdc = "1".into();
+    settings.auto_daily_usdc = "1".into();
     settings.auto_trusted_only = false;
     crate::settings::set_settings(settings, Some("pw".into())).unwrap();
     unlock_for_test().unwrap();
@@ -338,6 +367,7 @@ async fn autopay_respects_the_active_eth_cap_and_testnet_fallback() {
         let mut settings = crate::settings::get_settings();
         settings.single_eth = single_eth.into();
         settings.auto_approve_usdc = "1".into();
+        settings.auto_daily_usdc = "1".into();
         settings.auto_trusted_only = false;
         crate::settings::set_settings(settings, Some("pw".into())).unwrap();
         unlock_for_test().unwrap();
@@ -355,4 +385,205 @@ async fn autopay_respects_the_active_eth_cap_and_testnet_fallback() {
         assert!(!dir.0.join(crate::chain::chain_file("spend")).exists());
     }
     clear();
+}
+
+mod route {
+    use super::super::autopay::{decide_auto_route, trusted_match, AutoFacts};
+    use crate::ipc::risk::{Risk, RiskReport, UnverifiedField};
+    use crate::ipc::PaymentRequest;
+    use crate::policy::TrustedSeller;
+    use alloy::primitives::U256;
+
+    const PAY: &str = "0x4444444444444444444444444444444444444444";
+    const ORIGIN: &str = "https://data.example";
+
+    fn req(kind: &str, resource: &str, to: &str) -> PaymentRequest {
+        serde_json::from_value(serde_json::json!({
+            "id":"r1", "token":"USDC", "to":to, "amount":"0.5", "memo":"", "created":1,
+            "kind":kind, "resource":resource, "taint_checked":true, "tainted_from":""
+        }))
+        .unwrap()
+    }
+
+    fn report(risks: Vec<Risk>) -> RiskReport {
+        RiskReport {
+            review_id: String::new(),
+            request_digest: String::new(),
+            risks,
+        }
+    }
+
+    fn u(v: u64) -> U256 {
+        U256::from(v)
+    }
+
+    struct Case {
+        req: PaymentRequest,
+        report: RiskReport,
+        amount: u64,
+        spent: u64,
+        per_tx: u64,
+        daily: u64,
+        trusted: Vec<String>,
+        sellers: Vec<TrustedSeller>,
+        trusted_only: bool,
+        mandate: Option<Option<&'static str>>,
+    }
+
+    impl Case {
+        fn x402() -> Self {
+            Self {
+                req: req("x402", "https://data.example/q?x=1", PAY),
+                report: report(vec![]),
+                amount: 500_000,
+                spent: 0,
+                per_tx: 1_000_000,
+                daily: 3_000_000,
+                trusted: vec![],
+                sellers: vec![TrustedSeller::normalize(ORIGIN, PAY).unwrap()],
+                trusted_only: true,
+                mandate: None,
+            }
+        }
+
+        fn run(&self) -> Result<U256, ()> {
+            decide_auto_route(&AutoFacts {
+                req: &self.req,
+                report: &self.report,
+                amount: u(self.amount),
+                per_tx: u(self.per_tx),
+                daily: u(self.daily),
+                spent_today: u(self.spent),
+                trusted: &self.trusted,
+                sellers: &self.sellers,
+                trusted_only: self.trusted_only,
+                mandate_auto: self.mandate,
+            })
+        }
+    }
+
+    #[test]
+    fn x402_trust_is_the_origin_and_pay_to_pair() {
+        let base = Case::x402();
+        assert_eq!(base.run(), Ok(u(3_000_000)));
+        // 같은 수취 주소라도 origin이 다르면 허용 판매자가 아니다.
+        let mut other = Case::x402();
+        other.req = req("x402", "https://evil.example/q", PAY);
+        assert!(other.run().is_err());
+        other.trusted_only = false;
+        assert!(other.run().is_ok());
+        // 같은 origin이라도 수취 주소가 바뀌면 허용 쌍이 아니고, 바뀐 주소 경고가 있으면 항상 사람 승인이다.
+        let mut moved = Case::x402();
+        let new_pay = "0x5555555555555555555555555555555555555555";
+        moved.req = req("x402", "https://data.example/q", new_pay);
+        assert!(moved.run().is_err());
+        moved.trusted_only = false;
+        moved.report = report(vec![Risk::PayToChanged {
+            host: "data.example".into(),
+            known: vec![PAY.into()],
+            more: 0,
+        }]);
+        assert!(moved.run().is_err());
+        // 송금은 받는 주소 목록을 쓴다.
+        let mut transfer = Case::x402();
+        transfer.req = req("transfer", "", PAY);
+        assert!(transfer.run().is_err());
+        transfer.trusted = vec![PAY.into()];
+        assert!(transfer.run().is_ok());
+    }
+
+    #[test]
+    fn internationalized_domains_never_autopay() {
+        let mut idn = Case::x402();
+        idn.req = req("x402", "https://xn--80ak6aa92e.com/pay", PAY);
+        idn.trusted_only = false;
+        assert!(trusted_match(&idn.req, &[], &[]).is_err());
+        assert!(idn.run().is_err());
+        // 유니코드 호스트는 URL 파서가 Punycode로 바꾸므로 같은 규칙으로 막힌다.
+        let mut unicode = Case::x402();
+        unicode.req = req("x402", "https://\u{0430}pple.com/pay", PAY);
+        unicode.trusted_only = false;
+        assert!(unicode.run().is_err());
+    }
+
+    #[test]
+    fn global_and_agent_limits_combine_to_the_smaller_cap() {
+        let mut c = Case::x402();
+        c.per_tx = 0;
+        assert!(c.run().is_err());
+        c.per_tx = 1_000_000;
+        c.daily = 0;
+        assert!(c.run().is_err());
+        c.daily = 3_000_000;
+        c.amount = 1_000_001;
+        assert!(c.run().is_err());
+        // 자율 하루 한도는 오늘 자율 사용액과 합쳐 본다.
+        c.amount = 500_000;
+        c.spent = 2_600_000;
+        assert!(c.run().is_err());
+        c.spent = 2_500_000;
+        assert!(c.run().is_ok());
+        c.spent = 0;
+        // AI 예산이 있으면 자율 건당 한도가 있어야 하고 min(전역, AI)를 쓴다.
+        c.mandate = Some(None);
+        assert!(c.run().is_err());
+        c.mandate = Some(Some("0"));
+        assert!(c.run().is_err());
+        c.mandate = Some(Some("400000"));
+        assert!(c.run().is_err());
+        c.mandate = Some(Some("500000"));
+        assert!(c.run().is_ok());
+        c.mandate = Some(Some("9000000"));
+        c.amount = 1_000_001;
+        assert!(c.run().is_err());
+        // AI 예산 경로는 전역 설정과 관계없이 허용 판매자만 받는다.
+        c.amount = 500_000;
+        c.trusted_only = false;
+        c.req = req("x402", "https://evil.example/q", PAY);
+        assert!(c.run().is_err());
+    }
+
+    #[test]
+    fn rapid_is_relaxed_only_for_allowed_sellers_and_other_risks_always_hold() {
+        let rapid = Risk::Rapid { count: 4, mins: 10 };
+        let mut c = Case::x402();
+        c.report = report(vec![rapid.clone()]);
+        assert!(c.run().is_ok());
+        c.req = req("x402", "https://evil.example/q", PAY);
+        c.trusted_only = false;
+        assert!(c.run().is_err());
+        for risk in [
+            Risk::Tainted {
+                source: "https://x.example".into(),
+                reason: crate::policy::TaintReason::Body,
+            },
+            Risk::AmountChanged {
+                secs: 1,
+                amount: "1".into(),
+            },
+            Risk::Repeat { secs: 1 },
+            Risk::SimilarAddress { matches: vec![] },
+            Risk::Unverified {
+                what: UnverifiedField::History,
+            },
+        ] {
+            let mut held = Case::x402();
+            held.report = report(vec![rapid.clone(), risk.clone()]);
+            assert!(held.run().is_err(), "{risk:?}");
+        }
+        let only_rapid = report(vec![rapid]);
+        assert!(crate::ipc::risk::holds_autopay_for(&only_rapid, false));
+        assert!(!crate::ipc::risk::holds_autopay_for(&only_rapid, true));
+        assert!(!crate::ipc::risk::holds_autopay_for(&report(vec![]), false));
+    }
+
+    #[test]
+    fn only_usdc_x402_and_transfers_qualify() {
+        let mut c = Case::x402();
+        c.req.token = "ETH".into();
+        assert!(c.run().is_err());
+        let mut c = Case::x402();
+        c.req.kind = "other".into();
+        assert!(c.run().is_err());
+    }
 }

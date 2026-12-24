@@ -299,6 +299,8 @@ fn items(before: Option<&SealSnapshot>, after: Option<&SealSnapshot>) -> Vec<Sea
         limit!(single_eth);
         limit!(daily_eth);
         limit!(auto_approve_usdc);
+        limit!(auto_daily_usdc);
+        seller_items(before, after, id, &mut push);
         let old = before
             .and_then(|s| s.trusted.get(id).ok())
             .map(Vec::as_slice)
@@ -324,6 +326,23 @@ fn items(before: Option<&SealSnapshot>, after: Option<&SealSnapshot>) -> Vec<Sea
 }
 
 type Push<'a> = dyn FnMut(&str, Option<u64>, Option<String>, Option<String>) + 'a;
+
+fn seller_items(
+    before: Option<&SealSnapshot>,
+    after: Option<&SealSnapshot>,
+    id: u64,
+    push: &mut Push<'_>,
+) {
+    let old = before.map_or(&[][..], |s| s.sellers_on(id));
+    let new = after.map_or(&[][..], |s| s.sellers_on(id));
+    let show = |s: &crate::policy::TrustedSeller| format!("{} · {}", s.origin, s.pay_to);
+    for s in old.iter().filter(|s| new.binary_search(s).is_err()) {
+        push("trusted_seller", Some(id), Some(show(s)), None);
+    }
+    for s in new.iter().filter(|s| old.binary_search(s).is_err()) {
+        push("trusted_seller", Some(id), None, Some(show(s)));
+    }
+}
 
 fn agent_items(
     before: Option<&super::registry::Registry>,

@@ -56,16 +56,34 @@ pub fn normalize_origin_parts(
     }
     let trimmed_host = host.trim().trim_end_matches('.').to_ascii_lowercase();
     if trimmed_host.is_empty()
-        || trimmed_host
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '?' | '#' | '@'))
+        || trimmed_host.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '/' | '?' | '#' | '@' | '*' | '\\' | ',')
+        })
     {
         return Err("Invalid host".into());
     }
     // IPv6 주소는 대괄호 표현을 유지한다.
-    let host_repr = if trimmed_host.contains(':') && !trimmed_host.starts_with('[') {
-        format!("[{trimmed_host}]")
+    let host_repr = if trimmed_host.starts_with('[') || trimmed_host.contains(':') {
+        let inner = trimmed_host
+            .strip_prefix('[')
+            .map_or(Some(trimmed_host.as_str()), |v| v.strip_suffix(']'))
+            .filter(|v| {
+                !v.is_empty()
+                    && v.contains(':')
+                    && v.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.'))
+            })
+            .ok_or("Invalid host")?;
+        format!("[{inner}]")
     } else {
+        // 와일드카드·유니코드 혼동을 막기 위해 ASCII 레이블(Punycode 포함)만 받는다.
+        let label_ok = |l: &str| {
+            !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        };
+        if !trimmed_host.split('.').all(label_ok) {
+            return Err("Invalid host".into());
+        }
         trimmed_host
     };
     let explicit_port = match (scheme.as_str(), port) {
@@ -96,6 +114,94 @@ pub fn origin_host(origin: &str) -> &str {
     origin
         .split_once("://")
         .map_or(origin, |(_, rest)| rest)
+}
+
+/// 호스트가 국제화 도메인(비-ASCII 또는 `xn--` Punycode 레이블)인지 판별한다.
+/// 생김새가 비슷한 문자로 위장할 수 있어 원클릭 허용·자율 신뢰 매칭에서 뺀다.
+pub fn host_is_idn_or_punycode(host: &str) -> bool {
+    let host = host.trim();
+    if host.starts_with('[') {
+        return false;
+    }
+    let host = match host.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => host,
+    };
+    host.split('.').any(|label| {
+        !label.is_ascii()
+            || label
+                .get(..4)
+                .is_some_and(|p| p.eq_ignore_ascii_case("xn--"))
+    })
+}
+
+/// 정규화 origin(`scheme://host[:port]`)의 호스트가 국제화 도메인인지 판별한다.
+pub fn origin_is_idn(origin: &str) -> bool {
+    host_is_idn_or_punycode(origin_host(origin))
+}
+
+/// 허용 판매자 쌍 상한(체인·소유자별).
+pub const MAX_TRUSTED_SELLERS: usize = 256;
+
+/// x402 자율 결제 신뢰 단위. 정규화 origin과 고정 수취 주소가 모두 일치해야 한다.
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TrustedSeller {
+    pub origin: String,
+    pub pay_to: String,
+}
+
+// serde 기본 struct 역직렬화는 위치 기반 JSON 배열(["origin", "pay_to"])도 받으므로 객체 맵만 허용한다.
+impl<'de> serde::Deserialize<'de> for TrustedSeller {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = TrustedSeller;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a trusted seller object with origin and pay_to")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let (mut origin, mut pay_to) = (None, None);
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "origin" => {
+                            if origin.replace(map.next_value()?).is_some() {
+                                return Err(A::Error::duplicate_field("origin"));
+                            }
+                        }
+                        "pay_to" => {
+                            if pay_to.replace(map.next_value()?).is_some() {
+                                return Err(A::Error::duplicate_field("pay_to"));
+                            }
+                        }
+                        other => return Err(A::Error::unknown_field(other, &["origin", "pay_to"])),
+                    }
+                }
+                Ok(TrustedSeller {
+                    origin: origin.ok_or_else(|| A::Error::missing_field("origin"))?,
+                    pay_to: pay_to.ok_or_else(|| A::Error::missing_field("pay_to"))?,
+                })
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+impl TrustedSeller {
+    /// http(s) origin과 EVM 수취 주소를 정규화한다(국제화 도메인 거부).
+    pub fn normalize(origin: &str, pay_to: &str) -> Result<Self, String> {
+        let origin = crate::agent::normalize_seller(origin)?;
+        if !origin.starts_with("http://") && !origin.starts_with("https://") {
+            return Err("Seller must be an http(s) origin".into());
+        }
+        if origin_is_idn(&origin) {
+            return Err("Internationalized domains cannot be trusted".into());
+        }
+        Ok(Self {
+            origin,
+            pay_to: normalize_evm_address(pay_to)?,
+        })
+    }
 }
 
 /// 방향 제어문자·제어문자가 포함됐는지 검사한다(UI/IPC 문자열 위생 검사용).

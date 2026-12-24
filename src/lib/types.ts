@@ -25,8 +25,10 @@ export type ChainLimits = {
   daily_usdc: string;
   single_eth: string;
   daily_eth: string;
-  /** 자율 결제 한도(USDC). "0"이면 비활성. */
+  /** 자율 결제 건당 한도(USDC). "0"이면 비활성. */
   auto_approve_usdc: string;
+  /** 자율 결제 하루 한도(USDC). "0"이면 비활성. */
+  auto_daily_usdc: string;
 };
 
 export type Settings = {
@@ -35,8 +37,10 @@ export type Settings = {
   daily_usdc: string;
   single_eth: string;
   daily_eth: string;
-  /** 자율 결제 한도(USDC). "0"이면 비활성. */
+  /** 자율 결제 건당 한도(USDC). "0"이면 비활성. */
   auto_approve_usdc: string;
+  /** 자율 결제 하루 한도(USDC). "0"이면 비활성. */
+  auto_daily_usdc: string;
   /** 체인별 한도(키는 체인 ID 문자열, 예: "8453" / "84532"). */
   limits_by_chain?: Record<string, ChainLimits>;
   /** 세션 자동 잠금 유휴 시간(분). "0"이면 유휴 잠금 안 함. */
@@ -75,12 +79,17 @@ export type SessionStatus = {
   verification_required?: boolean;
   remaining_secs: number;
   auto_limit: string;
+  auto_daily_limit: string;
+  auto_spent_today: string;
 };
 
-export type SpendView = { usdc: string; eth: string };
+export type SpendView = { usdc: string; eth: string; auto_usdc: string };
 
-/** 체인 ID를 함께 각인한 신뢰 주소 스냅샷(다른 창 네트워크 전환 뒤 오철회 방지). */
-export type TrustedAddrs = { chain_id: number; addrs: string[] };
+/** x402 허용 판매자 결합 쌍(정규화 origin + 소문자 수취 주소). */
+export type TrustedSeller = { origin: string; pay_to: string };
+
+/** 체인 ID를 함께 각인한 신뢰 목록 스냅샷(다른 창 네트워크 전환 뒤 오철회 방지). */
+export type TrustedAddrs = { chain_id: number; addrs: string[]; sellers: TrustedSeller[] };
 
 /** 거래 내역 항목(상태·`detail` 계약의 정본은 `packages/kura-shared`의 `HistoryEntry` 참조). */
 export type HistoryEntry = {

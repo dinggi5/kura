@@ -107,7 +107,7 @@ export function useSeal() {
   }
 
   async function protectedEdit<T>(
-    command: "save_settings_edit" | "set_settings" | "remove_trusted_addr",
+    command: "save_settings_edit" | "set_settings" | "remove_trusted_addr" | "remove_trusted_seller",
     args: Record<string, unknown>,
     title: string,
     validate?: () => Promise<void>,

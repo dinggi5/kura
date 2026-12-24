@@ -1,11 +1,15 @@
+mod sellers;
 pub(crate) mod store;
+
+pub(crate) use sellers::*;
 
 use crate::chain::active_chain;
 use crate::finance::FinancePermit;
 #[cfg(test)]
 use crate::i18n::tf;
 use crate::i18n::ts;
-use crate::policy::{self, WalletOwner};
+use crate::ipc::PaymentRequest;
+use crate::policy::{self, TrustedSeller, WalletOwner, KIND_X402, MAX_TRUSTED_SELLERS};
 use crate::seal::change::SealChange;
 use crate::seal::gate::{VerifiedPolicy, BLOCKED};
 use crate::store::{data_dir, write_json};
@@ -48,6 +52,8 @@ fn verify_trusted_chain(active_chain_id: u64, expected_chain_id: u64) -> Result<
 pub(crate) struct TrustedAddrs {
     pub chain_id: u64,
     pub addrs: Vec<String>,
+    /// x402 허용 판매자(origin·수취 주소 쌍).
+    pub sellers: Vec<TrustedSeller>,
 }
 
 // 승인과 철회가 겹쳐도 철회한 주소가 되살아나지 않도록 직렬화한다.
@@ -81,21 +87,33 @@ pub(crate) fn is_trusted_for_owner(chain_id: u64, owner: &WalletOwner, addr: &st
         .is_ok_and(|(file, _)| store::is_trusted_for(&file, owner, addr))
 }
 
-pub(crate) fn checked_addrs(chain_id: u64, owner: &WalletOwner) -> Result<Vec<String>, String> {
+/// 유사 주소 비교용으로 신뢰 주소와 허용 판매자 수취 주소를 합친다.
+pub(crate) fn checked_known_addrs(
+    chain_id: u64,
+    owner: &WalletOwner,
+) -> Result<Vec<String>, String> {
     let _guard = trusted_guard();
     let (file, _) = read_trusted_checked_for(chain_id)?;
-    store::addrs_for(&file, owner)
+    let mut out = store::addrs_for(&file, owner)
         .iter()
+        .chain(store::sellers_for(&file, owner).iter().map(|s| &s.pay_to))
         .map(|a| policy::normalize_evm_address(a))
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
 }
 
 pub(crate) fn get_trusted_addrs_for_owner(chain_id: u64, owner: &WalletOwner) -> TrustedAddrs {
     let _guard = trusted_guard();
-    let addrs = read_trusted_checked_for(chain_id)
-        .map(|(file, _)| store::addrs_for(&file, owner))
+    let (addrs, sellers) = read_trusted_checked_for(chain_id)
+        .map(|(file, _)| (store::addrs_for(&file, owner), store::sellers_for(&file, owner)))
         .unwrap_or_default();
-    TrustedAddrs { chain_id, addrs }
+    TrustedAddrs {
+        chain_id,
+        addrs,
+        sellers,
+    }
 }
 
 #[cfg(test)]
@@ -118,6 +136,7 @@ pub(crate) fn revoke_trusted_for_owner(
     Ok(TrustedAddrs {
         chain_id,
         addrs: store::addrs_for(&file, owner),
+        sellers: store::sellers_for(&file, owner),
     })
 }
 
@@ -138,6 +157,7 @@ pub(crate) fn get_trusted_addrs() -> TrustedAddrs {
         Err(_) => TrustedAddrs {
             chain_id: active_chain().chain_id,
             addrs: Vec::new(),
+            sellers: Vec::new(),
         },
     }
 }
@@ -146,6 +166,7 @@ fn save_list(
     chain_id: u64,
     owner: &WalletOwner,
     addrs: Vec<String>,
+    sellers: Vec<TrustedSeller>,
 ) -> Result<TrustedAddrs, String> {
     let _guard = trusted_guard();
     let (mut file, legacy) = read_trusted_checked_for(chain_id)?;
@@ -153,8 +174,18 @@ fn save_list(
         return Err(crate::seal::STALE.into());
     }
     file.by_owner.insert(owner.to_string(), addrs.clone());
+    if sellers.is_empty() {
+        file.sellers_by_owner.remove(owner.as_str());
+    } else {
+        file.sellers_by_owner
+            .insert(owner.to_string(), sellers.clone());
+    }
     write_json(trusted_path_for(chain_id)?, &file)?;
-    Ok(TrustedAddrs { chain_id, addrs })
+    Ok(TrustedAddrs {
+        chain_id,
+        addrs,
+        sellers,
+    })
 }
 
 #[tauri::command]
@@ -176,34 +207,55 @@ pub(crate) fn remove_trusted_addr(
     let index = list.binary_search(&addr).map_err(|_| crate::seal::STALE)?;
     list.remove(index);
     change.trusted(chain, &owner, &list)?;
+    let sellers = change.trusted_sellers_source()?.to_vec();
     let keys = change.signing_keys(password)?;
-    change.commit(&permit, keys.as_ref(), || save_list(chain, &owner, list))
+    change.commit(&permit, keys.as_ref(), || {
+        save_list(chain, &owner, list, sellers)
+    })
 }
 
-/// 결제 결과를 확정한 다음에만 호출한다. 실패하면 결제 결과는 유지하고 자율 승인을 중지한다.
-pub(crate) fn after_payment(
+/// 사람이 승인 창에서 허용을 고른 결제가 성공한 다음에만 호출한다.
+/// x402는 origin·수취 주소 쌍을, 송금은 받는 주소를 넣는다. 새로 넣었으면 기존 자율 세션을 끝낸다.
+/// 실패하면 결제 결과는 유지하고 자율 승인을 중지한다.
+pub(crate) fn after_payment_explicit(
     permit: &FinancePermit<'_>,
     policy: &VerifiedPolicy,
     keys: &VerifiedSigners,
-    to: &str,
+    req: &PaymentRequest,
 ) {
-    let update = || -> Result<(), String> {
+    let update = || -> Result<bool, String> {
         policy.revalidate()?;
         let mut change = SealChange::begin(permit)?;
-        let mut list = change.trusted_source()?.to_vec();
-        let addr = policy::normalize_evm_address(to)?;
-        let Err(index) = list.binary_search(&addr) else {
-            return Ok(());
-        };
-        list.insert(index, addr);
-        change.trusted(policy.chain_id, &keys.owner, &list)?;
+        let mut addrs = change.trusted_source()?.to_vec();
+        let mut sellers = change.trusted_sellers_source()?.to_vec();
+        if req.kind == KIND_X402 {
+            let seller = request_seller(req)?;
+            let Err(index) = sellers.binary_search(&seller) else {
+                return Ok(false);
+            };
+            // 승인 전에 확인했지만 그 사이 목록이 찼으면 넣지 않고 결제 결과만 남긴다.
+            if sellers.len() >= MAX_TRUSTED_SELLERS {
+                return Ok(false);
+            }
+            sellers.insert(index, seller);
+        } else {
+            let addr = policy::normalize_evm_address(&req.to)?;
+            let Err(index) = addrs.binary_search(&addr) else {
+                return Ok(false);
+            };
+            addrs.insert(index, addr);
+        }
+        change.trusted(policy.chain_id, &keys.owner, &addrs)?;
+        change.trusted_sellers(policy.chain_id, &keys.owner, &sellers)?;
         change.commit(permit, Some(keys), || {
-            save_list(policy.chain_id, &keys.owner, list)
+            save_list(policy.chain_id, &keys.owner, addrs, sellers)
         })?;
-        Ok(())
+        Ok(true)
     };
-    if update().is_err() {
-        policy.block_after_write_failure();
+    match update() {
+        Ok(true) => crate::session::clear(),
+        Ok(false) => {}
+        Err(_) => policy.block_after_write_failure(),
     }
 }
 

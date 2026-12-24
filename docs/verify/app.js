@@ -188,6 +188,7 @@ function renderResult(result) {
   }
   if (receipt?.project) addRow(T.d.project, receipt.project);
   if (mandate?.id) addRow(T.d.mandate, mandate.id, true);
+  if (mandate?.auto_per_tx) addRow(T.d.autoPerTx, `${formatUnits(BigInt(mandate.auto_per_tx), 6)} USDC`);
   if (receipt?.url) addRow(T.d.url, receipt.url, true);
   if (receipt?.sha256) addRow(T.d.sha256, receipt.sha256, true);
   if (receipt) addRow(T.d.bytes, `${receipt.bytes.toLocaleString()} bytes`);

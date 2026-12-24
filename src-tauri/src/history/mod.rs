@@ -261,6 +261,7 @@ fn log_entry_with(
         agent: tag.map(|t| t.agent.clone()).unwrap_or_default(),
         project: tag.map(|t| t.project.clone()).unwrap_or_default(),
         mandate: tag.map(|t| t.mandate.clone()).unwrap_or_default(),
+        auto: reservation.is_some_and(|r| r.auto),
         ..Default::default()
     };
     // 디스크 저장 실패 시에도 10분 중복 검사가 동작하도록 메모리에 기록한다.

@@ -110,8 +110,9 @@ export function WalletScreen({
 
   const seal = useSealContext();
   const blocked = !seal.check || seal.blocked;
+  const autopayReady = Number(state.session.auto_limit) > 0 && Number(state.session.auto_daily_limit) > 0;
   const canUnlock = !state.locked && !state.session.unlocked && (!blocked || seal.check?.state === "unverified")
-    && (state.session.verification_required === true || Number(state.session.auto_limit) > 0);
+    && (state.session.verification_required === true || autopayReady);
   useEffect(() => {
     if (!canUnlock) setShowUnlock(false);
   }, [canUnlock]);

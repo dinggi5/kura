@@ -1,8 +1,7 @@
 // 설정 읽기·복구·병합·유효성 검증 단위 테스트.
 
-use super::commands::{
-    merge_edit, preserve_managed, preserved_unknown_for, validate_chain_limits, validate_for_save,
-};
+use super::commands::{merge_edit, preserve_managed};
+use super::validate::{preserved_unknown_for, validate_chain_limits, validate_for_save};
 use super::storage::{settings_for_read, settings_for_update};
 use super::*;
 use crate::policy::SettingsFile;
@@ -560,6 +559,45 @@ fn mainnet_rejects_zero_spend_caps_but_allows_zero_autopay_and_testnet_zero() {
     assert!(set_settings(bad_key, None).is_err());
 }
 
+// 자율 결제를 켜면 자율 하루 한도가 필요하고, 건당 자율 한도보다 작을 수 없다.
+#[test]
+fn autopay_requires_daily_autopay_limit_at_least_per_payment() {
+    let lim = |auto: &str, daily: &str| ChainLimits {
+        auto_approve_usdc: auto.into(),
+        auto_daily_usdc: daily.into(),
+        ..Default::default()
+    };
+    for chain in [BASE_MAINNET.chain_id, BASE_SEPOLIA.chain_id] {
+        assert!(validate_chain_limits(chain, &lim("0", "0")).is_ok());
+        assert!(validate_chain_limits(chain, &lim("0", "3")).is_ok());
+        assert!(validate_chain_limits(chain, &lim("1", "0")).is_err());
+        assert!(validate_chain_limits(chain, &lim("2", "1.5")).is_err());
+        assert!(validate_chain_limits(chain, &lim("1", "1")).is_ok());
+        assert!(validate_chain_limits(chain, &lim("1", "-1")).is_err());
+        assert!(validate_chain_limits(chain, &lim("1", "x")).is_err());
+    }
+    let legacy: ChainLimits = serde_json::from_str(
+        r#"{"single_usdc":"5","daily_usdc":"20","single_eth":"0.01","daily_eth":"0.05","auto_approve_usdc":"1"}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy.auto_daily_usdc, "0");
+    let mut s = Settings {
+        auto_approve_usdc: "1".into(),
+        auto_daily_usdc: "4".into(),
+        ..Default::default()
+    };
+    s.reset_auto();
+    assert_eq!((s.auto_approve_usdc.as_str(), s.auto_daily_usdc.as_str()), ("0", "0"));
+    let cur = Settings::default().hydrated();
+    let form = Settings {
+        auto_daily_usdc: "6".into(),
+        ..cur.clone()
+    };
+    let out = merge_edit(&cur, &form, &["auto_daily_usdc".into()], cur.chain_id).unwrap();
+    assert_eq!(out.auto_daily_usdc, "6");
+    assert_eq!(out.limits_for(cur.chain_id).auto_daily_usdc, "6");
+}
+
 // 체인 전환·다중 창 병합 시 타 체인 한도 보존 및 교차 전파 차단을 검증한다.
 #[test]
 fn edit_merge_isolates_per_chain_limits_across_switches() {
@@ -575,6 +613,7 @@ fn edit_merge_isolates_per_chain_limits_across_switches() {
             single_eth: "0".into(),
             daily_eth: "0".into(),
             auto_approve_usdc: "4".into(),
+            auto_daily_usdc: "8".into(),
         },
     );
     cur.limits_by_chain.insert(
@@ -585,6 +624,7 @@ fn edit_merge_isolates_per_chain_limits_across_switches() {
             single_eth: "0.02".into(),
             daily_eth: "0.1".into(),
             auto_approve_usdc: "0".into(),
+            auto_daily_usdc: "0".into(),
         },
     );
     let cur = cur.hydrated();
@@ -765,6 +805,7 @@ fn saving_one_chain_never_relaxes_other_chain_unknown_limits_to_defaults() {
         single_eth: "0.01".into(),
         daily_eth: "0.05".into(),
         auto_approve_usdc: "0".into(),
+        auto_daily_usdc: "0".into(),
     };
     let mut confirm_main = saved.clone();
     confirm_main.chain_id = BASE_MAINNET.chain_id;

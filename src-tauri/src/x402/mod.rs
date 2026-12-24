@@ -49,6 +49,13 @@ pub(crate) struct X402Payment {
 /// x402 인가의 고정 유효 시간(초). `confirm` 모듈이 온체인 만료 판정에 동일한 값을 사용한다.
 pub(crate) const DEFAULT_VALID_SECS: u64 = 600;
 
+/// 자율 하루 한도에 걸린 요청은 사람 승인으로 넘기므로 차단 내역을 남기지 않는다.
+pub(crate) fn log_blocked(token: &str, to: &str, amount: &str, e: &str) {
+    if e != crate::session::NEEDS_PASSWORD {
+        log_attempt(token, to, amount, "blocked", e);
+    }
+}
+
 fn random_nonce() -> B256 {
     let mut nonce_bytes = [0u8; 32];
     OsRng.fill_bytes(&mut nonce_bytes);
@@ -75,16 +82,18 @@ pub(crate) async fn do_sign_x402(
     signer: &PrivateKeySigner,
     req: &PaymentRequest,
 ) -> Result<X402Payment, String> {
-    do_sign_x402_tagged(permit, policy, signer, req, None).await
+    do_sign_x402_tagged(permit, policy, signer, req, None, None).await
 }
 
 /// 서명 기록에 등록 에이전트 표지(`tag`)를 함께 남긴다.
+/// `auto_daily`는 세션 자율 승인일 때만 넘기는 자율 하루 한도(최소 단위)다.
 pub(crate) async fn do_sign_x402_tagged(
     permit: &FinancePermit<'_>,
     policy: &VerifiedPolicy,
     signer: &PrivateKeySigner,
     req: &PaymentRequest,
     tag: Option<&AgentTag>,
+    auto_daily: Option<U256>,
 ) -> Result<X402Payment, String> {
     if req.kind != crate::policy::KIND_X402 || req.token != "USDC" {
         return Err("SIMULATION_BLOCKED: INVALID_PAYMENT".into());
@@ -111,9 +120,18 @@ pub(crate) async fn do_sign_x402_tagged(
         .await
         .map_err(|e| e.to_string())?;
     policy.validate_payment(permit, Some(req))?;
-    let reservation = reserve_spend(permit, &policy.owner, "USDC", value, single, daily, dec)
-        .await
-        .inspect_err(|e| log_attempt("USDC", to, amt, "blocked", e))?;
+    let reservation = reserve_spend(
+        permit,
+        &policy.owner,
+        "USDC",
+        value,
+        single,
+        daily,
+        dec,
+        auto_daily,
+    )
+    .await
+    .inspect_err(|e| log_blocked("USDC", to, amt, e))?;
     let signed = (|| {
         policy.validate_payment(permit, Some(req))?;
         let bytes = sign::sign(signer, &draft)?;

@@ -9,27 +9,34 @@ import { isAddressLike } from "@/lib/format";
 import { saveAddressName, useAddressBook } from "@/lib/addressBook";
 import { modalCard, modalOverlay, inputBase, useDialogFocus, FieldHint } from "@/components/ui";
 import { t } from "@/lib/i18n";
+import type { TrustedSeller } from "@/lib/types";
 import { AddressBookRow, type RowMode } from "./AddressBookRow";
+import { TrustedSellerRow } from "./TrustedSellerRow";
 
 type Entry = { addr: string; name: string | null; trusted: boolean };
 
 export function AddressBookModal({
   chainName,
   trustedAddrs,
+  trustedSellers,
   error,
   setError,
   onRevoke,
+  onRevokeSeller,
   onClose,
 }: {
   chainName: string;
   trustedAddrs: string[];
+  trustedSellers: TrustedSeller[];
   error: string | null;
   setError: (error: string | null) => void;
   onRevoke: (addr: string) => Promise<void>;
+  onRevokeSeller: (origin: string, payTo: string) => Promise<void>;
   onClose: () => void;
 }) {
   const { names } = useAddressBook();
   const [active, setActive] = useState<{ addr: string; mode: RowMode } | null>(null);
+  const [activeSeller, setActiveSeller] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [refocus, setRefocus] = useState<{ addr: string; index: number } | "add" | null>(null);
@@ -85,11 +92,13 @@ export function AddressBookModal({
 
   const dialogRef = useDialogFocus(() => {
     if (active) finish(active.addr);
+    else if (activeSeller) setActiveSeller(null);
     else if (adding) closeAdd();
     else onClose();
   });
   useEffect(() => {
     setActive(null);
+    setActiveSeller(null);
   }, [chainName]);
   useEffect(() => {
     if (!refocus) return;
@@ -146,38 +155,84 @@ export function AddressBookModal({
         </div>
         <p className="mt-3 text-sm leading-relaxed text-ink-500">
           {t(
-            "이름은 이 기기에서 알아보기 위한 표시입니다. 방패 표시는 비밀번호로 승인한 신뢰 주소이고, 철회하면 다음 결제 때 다시 비밀번호를 받습니다.",
-            "Names are just labels on this device. The shield marks addresses you approved with your password. Remove trust and the next payment asks again.",
+            "이름은 이 기기에서 알아보기 위한 표시입니다. 방패 표시는 승인 창에서 자율 결제를 허용한 판매자·주소이며, 철회하면 다음 결제 때 다시 비밀번호를 묻습니다.",
+            "Names are labels on this device. The shield marks sellers and addresses you explicitly allowed for autopay. Remove allowance and the next payment asks again.",
           )}
         </p>
         {error && <p role="alert" className="mt-2.5 text-sm leading-snug text-danger">{error}</p>}
 
+        {trustedSellers.length > 0 && (
+          <div className="mt-4">
+            <p className="text-sm font-medium text-ink-500">
+              {t("허용 판매자 (x402)", "Allowed sellers (x402)")}
+            </p>
+            <ul className="mt-1.5 max-h-40 overflow-y-auto flex flex-col gap-1 -mx-2">
+              {trustedSellers.map((s) => {
+                const key = `${s.origin}|${s.pay_to}`;
+                return (
+                  <TrustedSellerRow
+                    key={key}
+                    seller={s}
+                    chainName={chainName}
+                    confirming={activeSeller === key}
+                    busy={busy}
+                    onAskRemove={() => {
+                      setActive(null);
+                      setActiveSeller(key);
+                    }}
+                    onCancel={() => setActiveSeller(null)}
+                    onConfirmRemove={() =>
+                      void run(async () => {
+                        await onRevokeSeller(s.origin, s.pay_to);
+                        setActiveSeller(null);
+                      })
+                    }
+                  />
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
         {entries.length === 0 ? (
-          <p className="mt-5 mb-1 text-sm text-ink-500">
-            {t("아직 주소가 없습니다.", "No addresses yet.")}
-          </p>
+          trustedSellers.length === 0 && (
+            <p className="mt-5 mb-1 text-sm text-ink-500">
+              {t("아직 허용 판매자나 주소가 없습니다.", "No allowed sellers or addresses yet.")}
+            </p>
+          )
         ) : (
-          <ul className="mt-4 max-h-72 overflow-y-auto flex flex-col gap-1 -mx-2">
-            {entries.map((e) => (
-              <AddressBookRow
-                key={e.addr}
-                {...e}
-                chainName={chainName}
-                mode={active?.addr === e.addr ? active.mode : "view"}
-                busy={busy}
-                actionRef={(el) => {
-                  if (el) actionRefs.current.set(e.addr, el);
-                  else actionRefs.current.delete(e.addr);
-                }}
-                onEdit={() => setActive({ addr: e.addr, mode: "edit" })}
-                onAskRemove={() => setActive({ addr: e.addr, mode: "confirm" })}
-                onCancel={() => finish(e.addr)}
-                onSaveName={(name) => void act(e.addr, () => saveAddressName(e.addr, name))}
-                onConfirmRemove={() => void act(e.addr, () =>
-                  e.trusted ? onRevoke(e.addr) : saveAddressName(e.addr, ""))}
-              />
-            ))}
-          </ul>
+          <div className={cn(trustedSellers.length > 0 ? "mt-5" : "mt-4")}>
+            {trustedSellers.length > 0 && (
+              <p className="text-sm font-medium text-ink-500">{t("주소록", "Address book")}</p>
+            )}
+            <ul className="mt-1.5 max-h-60 overflow-y-auto flex flex-col gap-1 -mx-2">
+              {entries.map((e) => (
+                <AddressBookRow
+                  key={e.addr}
+                  {...e}
+                  chainName={chainName}
+                  mode={active?.addr === e.addr ? active.mode : "view"}
+                  busy={busy}
+                  actionRef={(el) => {
+                    if (el) actionRefs.current.set(e.addr, el);
+                    else actionRefs.current.delete(e.addr);
+                  }}
+                  onEdit={() => {
+                    setActiveSeller(null);
+                    setActive({ addr: e.addr, mode: "edit" });
+                  }}
+                  onAskRemove={() => {
+                    setActiveSeller(null);
+                    setActive({ addr: e.addr, mode: "confirm" });
+                  }}
+                  onCancel={() => finish(e.addr)}
+                  onSaveName={(name) => void act(e.addr, () => saveAddressName(e.addr, name))}
+                  onConfirmRemove={() => void act(e.addr, () =>
+                    e.trusted ? onRevoke(e.addr) : saveAddressName(e.addr, ""))}
+                />
+              ))}
+            </ul>
+          </div>
         )}
 
         {adding ? (
