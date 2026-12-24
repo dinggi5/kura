@@ -179,7 +179,7 @@ Works out of the box with Base `x402` services such as [Exa](https://exa.ai/docs
     </tr>
     <tr>
       <td nowrap><strong>Autopay &amp; Redirect Guard</strong></td>
-      <td>Every payment requires your password by default. With autopay enabled and the session unlocked, payments within the smaller of your global per-tx/daily autopay caps and the agent's autopay per-tx cap auto-approve. x402 trust is bound to an `(origin, pay_to)` pair added only via the opt-in approval checkbox. Repeat payments, amount changes, recipient changes, tainted sources, and IDN/Punycode domains always re-prompt, while the 10-per-minute hard cap and paid-retry redirect block remain enforced</td>
+      <td>Every payment requires your password by default. With autopay enabled and the session unlocked, payments within the smaller of your global per-tx/daily autopay caps and the agent's autopay per-tx cap auto-approve. x402 trust is bound to an <code>(origin, pay_to)</code> pair added only via the opt-in approval checkbox. Repeat payments, amount changes, recipient changes, tainted sources, and IDN/Punycode domains always re-prompt, while the 10-per-minute hard cap and paid-retry redirect block remain enforced</td>
     </tr>
     <tr>
       <td nowrap><strong>Signed Releases</strong></td>

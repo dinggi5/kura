@@ -88,6 +88,9 @@ fn autonomous(snapshot: &SealSnapshot) -> bool {
     let limits = &snapshot.settings.limits_by_chain;
     limits.main.auto_approve_usdc != "0"
         || limits.test.auto_approve_usdc != "0"
+        || limits.main.auto_daily_usdc.is_some()
+        || limits.test.auto_daily_usdc.is_some()
+        || snapshot.trusted_sellers.is_some()
         || snapshot.agents.as_ref().is_some_and(|a| !a.is_empty())
 }
 

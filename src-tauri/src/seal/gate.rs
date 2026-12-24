@@ -73,21 +73,33 @@ pub(crate) fn checked_settings() -> Result<crate::settings::Settings, String> {
     read_checked(false)
 }
 
-pub(crate) fn verification_required() -> bool {
+fn unverified_active_auto_limits() -> Option<(bool, bool)> {
     let _guard = storage::guard();
-    let Ok(view) = Review::read() else {
-        return false;
-    };
-    view.check.state == SealState::Unverified
-        && view.record.is_some_and(|record| {
-            let settings = record.snapshot.settings;
-            settings
-                .limits_by_chain
-                .get(settings.chain_id)
-                .is_ok_and(|limits| {
-                    limits.auto_approve_usdc != "0" && limits.auto_daily_usdc.is_some()
-                })
-        })
+    let view = Review::read().ok()?;
+    if view.check.state != SealState::Unverified {
+        return None;
+    }
+    let record = view.record?;
+    let settings = record.snapshot.settings;
+    let limits = settings.limits_by_chain.get(settings.chain_id).ok()?;
+    Some((
+        limits.auto_approve_usdc != "0",
+        limits.auto_daily_usdc.is_some(),
+    ))
+}
+
+#[cfg(test)]
+pub(crate) fn verification_required() -> bool {
+    matches!(unverified_active_auto_limits(), Some((true, true)))
+}
+
+/// 미확인 봉인의 활성 체인에 대한 `(지갑 확인 필요, 자율 하루 한도 설정 필요)` 안내 상태.
+pub(crate) fn unverified_autopay_notice() -> (bool, bool) {
+    match unverified_active_auto_limits() {
+        Some((true, true)) => (true, false),
+        Some((true, false)) => (false, true),
+        _ => (false, false),
+    }
 }
 
 /// 서명과 디스크가 일치하는 봉인의 등록부. 검증하지 못하면 등록 에이전트로 인정하지 않는다.

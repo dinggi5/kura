@@ -292,12 +292,41 @@ fn cold_start_exposes_only_an_unlock_prompt_for_signed_autopay() {
     crate::seal::restart_for_test();
     let status = session_status();
     assert!(status.verification_required);
+    assert!(!status.daily_limit_required);
     assert!(!status.unlocked);
     assert_eq!(status.auto_limit, "0");
     unlock_for_test().unwrap();
     let status = session_status();
-    assert!(status.unlocked && !status.verification_required);
+    assert!(status.unlocked && !status.verification_required && !status.daily_limit_required);
     assert_eq!(status.auto_limit, "1");
+    clear();
+}
+
+#[test]
+fn cold_start_exposes_daily_limit_notice_for_v08_seal_without_auto_daily() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let _dir = crate::store::test_dir::use_temp("session-cold-v08");
+    crate::wallet::fixture_wallet();
+    // v0.8 봉인 직후(auto_approve_usdc > 0, auto_daily_usdc 없음) 상태를 구성한다.
+    let mut s = crate::settings::read_settings();
+    s.auto_approve_usdc = "1".into();
+    s.auto_daily_usdc = "0".into();
+    s.limits_by_chain.insert(s.chain_id.to_string(), s.top_limits());
+    crate::store::write_json(crate::store::data_dir().unwrap().join("settings.json"), &s).unwrap();
+    let digest = crate::seal::commands::seal_check().digest.unwrap();
+    assert_eq!(
+        crate::seal::commands::seal_accept("pw".into(), digest)
+            .unwrap()
+            .state,
+        crate::seal::diff::SealState::Ok
+    );
+    clear();
+    crate::seal::restart_for_test();
+    let status = session_status();
+    assert!(!status.verification_required);
+    assert!(status.daily_limit_required);
+    assert!(!status.unlocked);
+    assert_eq!(status.auto_limit, "0");
     clear();
 }
 

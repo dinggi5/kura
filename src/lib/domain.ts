@@ -8,8 +8,6 @@ export type ResourceOriginInfo = {
   host: string;
   /** 레이블에 `xn--` Punycode가 있거나 원문 호스트에 비-ASCII 문자가 포함됐는지. */
   isIdn: boolean;
-  /** 원문 URL에 적힌 호스트가 정규화 Punycode 호스트와 다른지(유니코드 호모그래프 등). */
-  rawHostDiffers: boolean;
 };
 
 /** 호스트 문자열이 IDN(비-ASCII) 또는 Punycode(`xn--`) 레이블을 포함하는지 판별한다. */
@@ -20,27 +18,30 @@ export function isIdnHost(host: string): boolean {
   return clean.split(".").some((label) => label.toLowerCase().startsWith("xn--"));
 }
 
-/** 원문 URL 문자열에서 authority 호스트 조각(포트·인증정보 제외)만 그대로 추출한다. */
-function extractRawHost(raw: string): string {
+/** 원문 URL의 authority 조각(인증정보 포함 여부 검사용)을 추출한다. */
+function extractAuthority(raw: string): string {
   const sep = raw.indexOf("://");
   if (sep < 1) return "";
-  const afterScheme = raw.slice(sep + 3);
-  const authority = afterScheme.split(/[/?#\\]/, 1)[0] ?? "";
-  const atIdx = authority.lastIndexOf("@");
-  const hostPort = atIdx >= 0 ? authority.slice(atIdx + 1) : authority;
-  if (hostPort.startsWith("[")) {
-    const end = hostPort.indexOf("]");
-    return end >= 0 ? hostPort.slice(0, end + 1) : hostPort;
+  return raw.slice(sep + 3).split(/[/?#\\]/, 1)[0] ?? "";
+}
+
+/** authority에서 포트를 제외한 호스트 조각을 추출한다. */
+function hostOfAuthority(authority: string): string {
+  if (authority.startsWith("[")) {
+    const end = authority.indexOf("]");
+    return end >= 0 ? authority.slice(0, end + 1) : authority;
   }
-  const colon = hostPort.lastIndexOf(":");
-  return colon >= 0 ? hostPort.slice(0, colon) : hostPort;
+  const colon = authority.lastIndexOf(":");
+  return colon >= 0 ? authority.slice(0, colon) : authority;
 }
 
 /** x402 리소스 URL에서 정규화 origin과 IDN/Punycode 정보를 추출한다. 유효하지 않으면 null. */
 export function inspectResourceOrigin(raw: string | undefined): ResourceOriginInfo | null {
   if (!raw || !raw.trim()) return null;
   const trimmed = raw.trim();
-  const rawHost = extractRawHost(trimmed);
+  const authority = extractAuthority(trimmed);
+  if (!authority || authority.includes("@")) return null;
+  const rawHost = hostOfAuthority(authority);
   if (rawHost.includes("*")) return null;
   try {
     const u = new URL(trimmed);
@@ -54,10 +55,8 @@ export function inspectResourceOrigin(raw: string | undefined): ResourceOriginIn
       (u.protocol === "https:" && u.port === "443");
     const port = u.port && !isDefaultPort ? `:${u.port}` : "";
     const origin = `${u.protocol}//${host}${port}`;
-    const rawHostNorm = rawHost.replace(/\.+$/, "").toLowerCase();
     const isIdn = isIdnHost(host) || isIdnHost(rawHost);
-    const rawHostDiffers = Boolean(rawHostNorm) && rawHostNorm !== host;
-    return { origin, host, isIdn, rawHostDiffers };
+    return { origin, host, isIdn };
   } catch {
     return null;
   }

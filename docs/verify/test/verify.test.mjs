@@ -13,8 +13,10 @@ import {
   b64urlEncode,
   formatUnits,
   mandateSigningBytes,
+  normalizeEvmAddress,
   normalizeOriginParts,
   normalizeSeller,
+  originOfUrl,
   parseDecimalUnits,
   parseInput,
   receiptSigningBytes,
@@ -586,6 +588,11 @@ test("normalizeSeller and normalizeOriginParts enforce strict ASCII/IPv6 host ru
     "http://[::1*]:8080",
     "http://[]/",
     "https://[cafe]",
+    "https://[::::]",
+    "https://[:]",
+    "https://[::1].",
+    "https://::1",
+    "https://api.example.com..",
     "https://[::1",
     "https://[::1]extra",
   ]) {
@@ -597,14 +604,30 @@ test("normalizeSeller and normalizeOriginParts enforce strict ASCII/IPv6 host ru
   assert.equal(normalizeOriginParts("https", "한글.kr", null, false), null);
   assert.equal(normalizeOriginParts("https", "*.example.com", null, false), null);
   assert.equal(normalizeOriginParts("https", "a..b.com", null, false), null);
+  assert.equal(normalizeOriginParts("https", "api.example.com..", null, false), null);
   assert.equal(normalizeOriginParts("https", ".example.com", null, false), null);
+  assert.equal(normalizeOriginParts("https", "[::::]", null, false), null);
+  assert.equal(normalizeOriginParts("https", "[:]", null, false), null);
+  assert.equal(originOfUrl("https://@api.example.com/pay"), null);
+  assert.equal(originOfUrl("https://user@api.example.com/pay"), null);
+  assert.equal(originOfUrl("https://api.example.com/@user?a=x@y"), "https://api.example.com");
+  assert.equal(
+    normalizeEvmAddress("0XAbCdEF0123456789aBcDeF0123456789AbCdEf01"),
+    "0xabcdef0123456789abcdef0123456789abcdef01",
+  );
+  assert.equal(
+    normalizeSeller("0XAbCdEF0123456789aBcDeF0123456789AbCdEf01"),
+    "0xabcdef0123456789abcdef0123456789abcdef01",
+  );
 
-  // Punycode ASCII 및 IPv6 리터럴 정상 통과
+  // Punycode ASCII 및 IPv6 리터럴 정상 통과(RFC 5952 압축 포함)
   assert.equal(normalizeSeller("https://xn--80ak6aa92e.com"), "https://xn--80ak6aa92e.com");
   assert.equal(normalizeSeller("https://XN--80AK6AA92E.COM:443/"), "https://xn--80ak6aa92e.com");
   assert.equal(normalizeSeller("http://[::1]:8080"), "http://[::1]:8080");
   assert.equal(normalizeSeller("http://[::1]:80/"), "http://[::1]");
+  assert.equal(normalizeSeller("https://[2001:0db8::1]:443/"), "https://[2001:db8::1]");
   assert.equal(normalizeSeller("https://[2001:db8::1]:443/"), "https://[2001:db8::1]");
   assert.equal(normalizeSeller("https://api.example.com."), "https://api.example.com");
   assert.equal(normalizeOriginParts("http", "::1", 8080, false), "http://[::1]:8080");
+  assert.equal(normalizeOriginParts("https", "2001:0db8::1", null, false), "https://[2001:db8::1]");
 });

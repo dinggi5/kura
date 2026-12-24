@@ -236,10 +236,15 @@ pub fn normalize_seller(raw: &str) -> Result<String, String> {
     if rest.is_empty() || rest.contains(['/', '?', '#', '@']) {
         return Err("Seller origin must not include a path, query or credentials".into());
     }
-    // IPv6 리터럴(`[..]`) 안의 콜론은 포트 구분자가 아니다.
+    // IPv6 리터럴(`[..]`) 안의 콜론은 포트 구분자가 아니다. 대괄호 없는 다중 콜론은 거부한다.
     let split_at = match rest.strip_prefix('[') {
         Some(v6) => v6.find(']').map(|i| i + 2),
-        None => rest.rfind(':'),
+        None => {
+            if rest.matches(':').count() > 1 {
+                return Err("Invalid seller host".into());
+            }
+            rest.rfind(':')
+        }
     };
     let (host, port) = match split_at.filter(|&i| i < rest.len() && rest.as_bytes()[i] == b':') {
         Some(i) => {

@@ -11,6 +11,7 @@ export function TrustedSellerRow({
   chainName,
   confirming,
   busy,
+  actionRef,
   onAskRemove,
   onConfirmRemove,
   onCancel,
@@ -19,6 +20,7 @@ export function TrustedSellerRow({
   chainName: string;
   confirming: boolean;
   busy: boolean;
+  actionRef?: (el: HTMLButtonElement | null) => void;
   onAskRemove: () => void;
   onConfirmRemove: () => void;
   onCancel: () => void;
@@ -66,6 +68,7 @@ export function TrustedSellerRow({
         </span>
       ) : (
         <button
+          ref={actionRef}
           type="button"
           disabled={busy}
           onClick={onAskRemove}

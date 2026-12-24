@@ -1,7 +1,11 @@
 // 설정 읽기·복구·병합·유효성 검증 단위 테스트.
 
 use super::commands::{merge_edit, preserve_managed};
-use super::validate::{preserved_unknown_for, validate_chain_limits, validate_for_save};
+use super::validate::{
+    preserved_legacy_auto_for, preserved_legacy_auto_unchanged, preserved_unknown_for,
+    validate_chain_limits, validate_for_save,
+};
+use std::collections::BTreeSet;
 use super::storage::{settings_for_read, settings_for_update};
 use super::*;
 use crate::policy::SettingsFile;
@@ -757,7 +761,7 @@ fn saving_one_chain_never_relaxes_other_chain_unknown_limits_to_defaults() {
     form.auto_lock_mins = "30".into();
     let changed = vec!["auto_lock_mins".to_string()];
     let preserved = preserved_unknown_for(&salvaged, form.chain_id, &changed);
-    let saved = validate_for_save(form, &preserved).unwrap();
+    let saved = validate_for_save(form, &preserved, &BTreeSet::new()).unwrap();
     // 메인넷 한도는 5/20 기본값으로 완화되지 않고 LIMIT_UNKNOWN 으로 유지돼 결제가 차단된다.
     let main = saved.limits_for(BASE_MAINNET.chain_id);
     assert_eq!(main.single_usdc, crate::limits::LIMIT_UNKNOWN);
@@ -786,7 +790,7 @@ fn saving_one_chain_never_relaxes_other_chain_unknown_limits_to_defaults() {
     ];
     let merged = merge_edit(&cur, &cleared, &blank_changed, BASE_MAINNET.chain_id).unwrap();
     let preserved_normal = preserved_unknown_for(&cur, merged.chain_id, &blank_changed);
-    assert!(validate_for_save(merged, &preserved_normal).is_err());
+    assert!(validate_for_save(merged, &preserved_normal, &BTreeSet::new()).is_err());
 
     // 3) 직접 set_settings 호출에서도 빈 비활성 체인을 기본값으로 완화하지 않고 거절한다.
     let mut direct = Settings {
@@ -828,7 +832,68 @@ fn saving_one_chain_never_relaxes_other_chain_unknown_limits_to_defaults() {
     )
     .unwrap();
     let preserved2 = preserved_unknown_for(&saved, merged2.chain_id, &confirm_changed);
-    let saved2 = validate_for_save(merged2, &preserved2).unwrap();
+    let saved2 = validate_for_save(merged2, &preserved2, &BTreeSet::new()).unwrap();
     assert_eq!(saved2.limits_for(BASE_MAINNET.chain_id).single_usdc, "2");
     assert_eq!(saved2.limits_for(BASE_SEPOLIA.chain_id).single_usdc, "0.5");
+}
+
+// 업그레이드 직후 비활성 체인의 구버전 자율 한도(건당>0, 하루=0)는 미수정 시 보존되고,
+// 해당 체인을 편집하거나 활성 체인으로 전환해 저장하면 하루 한도를 요구한다.
+#[test]
+fn inactive_chain_legacy_autopay_is_preserved_until_edited() {
+    let legacy_main = ChainLimits {
+        auto_approve_usdc: "1".into(),
+        auto_daily_usdc: "0".into(),
+        ..Default::default()
+    };
+    let mut cur = Settings {
+        chain_id: BASE_SEPOLIA.chain_id,
+        auto_lock_mins: "30".into(),
+        ..Default::default()
+    }
+    .hydrated();
+    cur.limits_by_chain
+        .insert(BASE_MAINNET.chain_id.to_string(), legacy_main.clone());
+
+    // 1) Sepolia에서 auto_lock_mins만 변경: 비활성 메인넷의 구버전 자율 설정이 저장을 막지 않는다.
+    let mut form = cur.clone();
+    form.auto_lock_mins = "15".into();
+    let changed = vec!["auto_lock_mins".to_string()];
+    let merged = merge_edit(&cur, &form, &changed, BASE_SEPOLIA.chain_id).unwrap();
+    let legacy = preserved_legacy_auto_for(&cur, merged.chain_id, &changed);
+    assert!(legacy.contains(&BASE_MAINNET.chain_id.to_string()));
+    let saved = validate_for_save(merged, &BTreeMap::new(), &legacy).unwrap();
+    assert_eq!(saved.auto_lock_mins, "15");
+    assert_eq!(saved.limits_for(BASE_MAINNET.chain_id).auto_approve_usdc, "1");
+    assert_eq!(saved.limits_for(BASE_MAINNET.chain_id).auto_daily_usdc, "0");
+
+    // 2) 비활성 메인넷의 자율 한도를 직접 편집하면 하루 한도 0을 거부한다.
+    let mut edited_main = cur.clone();
+    edited_main.limits_by_chain.insert(
+        BASE_MAINNET.chain_id.to_string(),
+        ChainLimits {
+            auto_approve_usdc: "2".into(),
+            auto_daily_usdc: "0".into(),
+            ..Default::default()
+        },
+    );
+    let edit_changed = vec![format!("limits:{}:auto_approve_usdc", BASE_MAINNET.chain_id)];
+    let merged_edit = merge_edit(&cur, &edited_main, &edit_changed, BASE_SEPOLIA.chain_id).unwrap();
+    let legacy_edit = preserved_legacy_auto_for(&cur, merged_edit.chain_id, &edit_changed);
+    assert!(legacy_edit.is_empty());
+    assert!(validate_for_save(merged_edit, &BTreeMap::new(), &legacy_edit).is_err());
+
+    // 3) 메인넷을 활성 체인으로 전환해 하루 한도 없이 저장하면 거부한다.
+    let mut switch_main = cur.clone();
+    switch_main.chain_id = BASE_MAINNET.chain_id;
+    switch_main.apply_top_limits(&legacy_main);
+    let switch_changed = vec!["chain_id".to_string()];
+    let merged_switch =
+        merge_edit(&cur, &switch_main, &switch_changed, BASE_SEPOLIA.chain_id).unwrap();
+    let legacy_switch = preserved_legacy_auto_for(&cur, merged_switch.chain_id, &switch_changed);
+    assert!(validate_for_save(merged_switch, &BTreeMap::new(), &legacy_switch).is_err());
+
+    // 4) set_settings 직접 호출에서도 변경 없는 비활성 레거시 체인만 보존된다.
+    assert!(preserved_legacy_auto_unchanged(&cur, &form).contains(&BASE_MAINNET.chain_id.to_string()));
+    assert!(preserved_legacy_auto_unchanged(&cur, &edited_main).is_empty());
 }

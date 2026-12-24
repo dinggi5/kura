@@ -51,6 +51,10 @@ fn normalize_origin_parts_rejects_wildcards_and_malformed_hosts() {
         "a_b.example",
         "[::1",
         "[g::1]",
+        "[::::]",
+        "[:]",
+        "[::1].",
+        "api.example..",
         "fe80::1%en0",
     ] {
         assert!(
@@ -67,10 +71,21 @@ fn normalize_origin_parts_rejects_wildcards_and_malformed_hosts() {
         "http://[::1]:8080"
     );
     assert_eq!(
+        normalize_origin_parts("https", "[2001:0db8::1]", None, false).unwrap(),
+        "https://[2001:db8::1]"
+    );
+    assert_eq!(
         normalize_origin_parts("https", "127.0.0.1", None, false).unwrap(),
         "https://127.0.0.1"
     );
     assert!(normalize_seller("https://*.example.com").is_err());
+    assert!(normalize_seller("https://::1").is_err());
+    assert!(normalize_seller("https://[::::]").is_err());
+    assert!(normalize_seller("https://api.example.com..").is_err());
+    assert_eq!(
+        normalize_seller("https://[2001:0db8::1]:443/").unwrap(),
+        "https://[2001:db8::1]"
+    );
 }
 
 #[test]

@@ -1,4 +1,4 @@
-// AI 예산(위임장) 현황 — 예산 · 오늘 · 판매자 · 기간 넷을 한 줄로 보여 주고, 수정·종료는 폼으로 넘긴다.
+// AI 예산(위임장) 현황 — 예산 · 오늘 · 자율 건당 · 판매자 · 기간을 보여 주고, 수정·종료는 폼으로 넘긴다.
 
 import { useState } from "react";
 import { cn } from "@/lib/cn";
@@ -103,7 +103,7 @@ function MandateFacts({
   const today = usage ? fmtExact(usage.used_today) : "—";
   return (
     <>
-      <div className="grid grid-cols-2 min-[900px]:grid-cols-5 gap-x-6 gap-y-5">
+      <div className="grid grid-cols-2 min-[720px]:grid-cols-3 gap-x-6 gap-y-5">
         <Fact label={t("예산 (USDC)", "Budget (USDC)")} value={`${used} / ${fmtExact(m.budget)}`} />
         <Fact label={t("오늘", "Today")} value={m.daily === "0" ? t(`${today} · 한도 없음`, `${today} · no cap`) : `${today} / ${fmtExact(m.daily)}`} />
         <Fact

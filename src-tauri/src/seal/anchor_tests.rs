@@ -188,3 +188,35 @@ fn legacy_wallet_downgrade_is_a_rollback_once_anchored() {
     restart();
     assert_eq!(seal_check().state, SealState::Uninitialized);
 }
+
+#[test]
+fn missing_anchor_quarantines_seal_with_trusted_sellers_even_when_autopay_is_zero() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("anchor-trusted-sellers");
+    wallet::fixture_wallet();
+    let owner = owner();
+    let chain_id = crate::settings::read_settings().chain_id;
+    let seller = crate::policy::TrustedSeller::normalize(
+        "https://api.example",
+        "0x1111111111111111111111111111111111111111",
+    )
+    .unwrap();
+    let trusted_path = dir.0.join(crate::policy::chain_file_name(chain_id, "trusted"));
+    let payload = serde_json::json!({
+        "v": 2,
+        "by_owner": {},
+        "sellers_by_owner": { owner.as_str(): [seller] }
+    });
+    fs::write(&trusted_path, serde_json::to_vec(&payload).unwrap()).unwrap();
+    assert_eq!(seal_check().state, SealState::Changed);
+    assert_eq!(
+        seal_accept("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+
+    anchor::erase(&owner);
+    restart();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Unanchored);
+    assert!(check.blocked && check.can_accept);
+}

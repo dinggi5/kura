@@ -82,6 +82,14 @@ pub(crate) async fn approve_with_budget(
         settings.chain_id,
         crate::wallet::with_pinned_account(account, async {
             super::ensure_request_chain(&req)?;
+            // 프로젝트 예산 열기는 봉인 순번을 올리므로 결제 후 허용 목록 갱신과 함께 선택할 수 없다.
+            if project_budget.as_deref().is_some_and(|s| !s.trim().is_empty()) && trust {
+                return Err(ts!(
+                    "프로젝트 예산 열기와 허용 판매자 추가는 함께 선택할 수 없습니다.",
+                    "You can't open a project budget and add an allowed seller at the same time."
+                )
+                .into());
+            }
             let agent = agent_gate::context(&req).map_err(|e| e.message())?;
             let mode = agent_gate::human_mode(&req, &agent, project_budget.as_deref())?;
             let scope = GuardScope::active()?;

@@ -651,3 +651,39 @@ fn official_and_custom_agents_ordering_cap_and_reset_discard() {
     assert!(fs::symlink_metadata(&link).is_ok(), "심볼릭 링크는 유지");
     assert_eq!(fs::read(&outside).unwrap(), b"keep");
 }
+
+#[test]
+fn revoking_agent_with_mandate_clears_unlocked_session() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let _dir = test_dir::use_temp("agents-revoke-clears-session");
+    wallet::fixture_wallet();
+    ensure_key("codex", Some("pw".into())).unwrap();
+    ensure_key("cursor", Some("pw".into())).unwrap();
+    set_mandate(
+        "codex".into(),
+        Some("pw".into()),
+        "10".into(),
+        "5".into(),
+        vec![],
+        7,
+        false,
+        Some("1".into()),
+    )
+    .unwrap();
+
+    // 위임장 없는 에이전트 회수는 정책 완화가 아니므로 열린 세션이 유지된다.
+    crate::session::unlock_for_test().unwrap();
+    assert!(crate::session::session_status().unlocked);
+    revoke_agent_key("cursor".into(), None).unwrap();
+    assert!(crate::session::session_status().unlocked);
+
+    // 위임장 머리가 있는 에이전트 회수는 울타리를 없애는 완화이므로 비밀번호가 필요하고 열린 세션을 폐기한다.
+    assert_eq!(
+        revoke_agent_key("codex".into(), None).unwrap_err(),
+        crate::seal::NEEDS_UNLOCK
+    );
+    assert!(crate::session::session_status().unlocked);
+    revoke_agent_key("codex".into(), Some("pw".into())).unwrap();
+    assert!(!crate::session::session_status().unlocked);
+    crate::session::clear();
+}

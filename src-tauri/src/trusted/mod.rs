@@ -223,7 +223,7 @@ pub(crate) fn after_payment_explicit(
     keys: &VerifiedSigners,
     req: &PaymentRequest,
 ) {
-    let update = || -> Result<bool, String> {
+    let update = || -> Result<(), String> {
         policy.revalidate()?;
         let mut change = SealChange::begin(permit)?;
         let mut addrs = change.trusted_source()?.to_vec();
@@ -231,17 +231,17 @@ pub(crate) fn after_payment_explicit(
         if req.kind == KIND_X402 {
             let seller = request_seller(req)?;
             let Err(index) = sellers.binary_search(&seller) else {
-                return Ok(false);
+                return Ok(());
             };
             // 승인 전에 확인했지만 그 사이 목록이 찼으면 넣지 않고 결제 결과만 남긴다.
             if sellers.len() >= MAX_TRUSTED_SELLERS {
-                return Ok(false);
+                return Ok(());
             }
             sellers.insert(index, seller);
         } else {
             let addr = policy::normalize_evm_address(&req.to)?;
             let Err(index) = addrs.binary_search(&addr) else {
-                return Ok(false);
+                return Ok(());
             };
             addrs.insert(index, addr);
         }
@@ -250,12 +250,10 @@ pub(crate) fn after_payment_explicit(
         change.commit(permit, Some(keys), || {
             save_list(policy.chain_id, &keys.owner, addrs, sellers)
         })?;
-        Ok(true)
+        Ok(())
     };
-    match update() {
-        Ok(true) => crate::session::clear(),
-        Ok(false) => {}
-        Err(_) => policy.block_after_write_failure(),
+    if update().is_err() {
+        policy.block_after_write_failure();
     }
 }
 

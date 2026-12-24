@@ -62,7 +62,7 @@ export function b64urlEncode(bytes) {
 export function normalizeEvmAddress(raw) {
   if (typeof raw !== "string") return null;
   const s = raw.trim();
-  if (!/^0x[0-9a-fA-F]{40}$/.test(s)) return null;
+  if (!/^0[xX][0-9a-fA-F]{40}$/.test(s)) return null;
   const lower = s.toLowerCase();
   if (lower === "0x0000000000000000000000000000000000000000") return null;
   return lower;
@@ -82,19 +82,18 @@ export function normalizeOriginParts(schemeRaw, hostRaw, port, hasUserinfo) {
   if (hasUserinfo) return null;
   const scheme = String(schemeRaw).trim().toLowerCase();
   if (scheme !== "http" && scheme !== "https") return null;
-  const rawTrimmed = String(hostRaw).trim().replace(/\.+$/, "");
-  if (!rawTrimmed || /[^\x21-\x7e]/.test(rawTrimmed)) return null;
-  const trimmedHost = rawTrimmed.toLowerCase();
+  const raw = String(hostRaw).trim();
+  if (!raw || /[^\x21-\x7e]/.test(raw)) return null;
+  const lower = raw.toLowerCase();
   let hostRepr;
-  if (trimmedHost.startsWith("[") || trimmedHost.includes(":")) {
-    const inner = trimmedHost.startsWith("[")
-      ? (trimmedHost.endsWith("]") ? trimmedHost.slice(1, -1) : "")
-      : trimmedHost;
+  if (lower.startsWith("[") || lower.includes(":")) {
+    const inner = lower.startsWith("[") ? (lower.endsWith("]") ? lower.slice(1, -1) : "") : lower;
     if (!inner || !inner.includes(":") || !/^[0-9a-f:.]+$/.test(inner)) return null;
-    hostRepr = `[${inner}]`;
+    try { hostRepr = new URL(`http://[${inner}]`).hostname; } catch { return null; }
   } else {
-    if (!trimmedHost.split(".").every((l) => l.length > 0 && /^[a-z0-9-]+$/.test(l))) return null;
-    hostRepr = trimmedHost;
+    const bare = lower.endsWith(".") ? lower.slice(0, -1) : lower;
+    if (!bare || !bare.split(".").every((l) => l.length > 0 && /^[a-z0-9-]+$/.test(l))) return null;
+    hostRepr = bare;
   }
   const explicitPort = (scheme === "http" && port === 80) || (scheme === "https" && port === 443) ? null : port;
   return explicitPort != null ? `${scheme}://${hostRepr}:${explicitPort}` : `${scheme}://${hostRepr}`;
@@ -115,6 +114,7 @@ export function normalizeSeller(raw) {
     const end = rest.indexOf("]");
     if (end >= 0 && rest[end + 1] === ":") splitAt = end + 1;
   } else {
+    if (rest.indexOf(":") !== rest.lastIndexOf(":")) return null;
     splitAt = rest.lastIndexOf(":");
   }
   let host = rest;
@@ -133,15 +133,12 @@ export function normalizeSeller(raw) {
 /** 영수증 URL에서 정규화된 판매자 origin 추출. */
 export function originOfUrl(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
+  const sep = rawUrl.indexOf("://");
+  if (sep < 1 || rawUrl.slice(sep + 3).split(/[/?#\\]/, 1)[0].includes("@")) return null;
   try {
     const u = new URL(rawUrl);
-    const scheme = u.protocol.replace(/:$/, "");
-    const port = u.port ? Number(u.port) : null;
-    const hasUser = Boolean(u.username || u.password);
-    return normalizeOriginParts(scheme, u.hostname, port, hasUser);
-  } catch {
-    return null;
-  }
+    return normalizeOriginParts(u.protocol.replace(/:$/, ""), u.hostname, u.port ? Number(u.port) : null, Boolean(u.username || u.password));
+  } catch { return null; }
 }
 
 function prefixedBytes(prefix, message) {

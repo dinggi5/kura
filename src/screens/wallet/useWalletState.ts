@@ -317,6 +317,7 @@ export function useWalletState({
         setSession((prev) =>
           prev.unlocked === s.unlocked &&
           prev.verification_required === s.verification_required &&
+          prev.daily_limit_required === s.daily_limit_required &&
           prev.remaining_secs === s.remaining_secs &&
           prev.auto_limit === s.auto_limit &&
           prev.auto_daily_limit === s.auto_daily_limit &&
