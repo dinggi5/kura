@@ -1810,6 +1810,7 @@ mod ipc_guards {
             day: 1,
             is_usdc: true,
             amount: U256::from(90_000),
+            auto: false,
         };
         let log = |o: &str, h: &str| {
             log_signed_with_target(

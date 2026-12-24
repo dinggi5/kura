@@ -61,8 +61,17 @@ pub(crate) struct RiskReport {
     pub risks: Vec<Risk>,
 }
 
+#[cfg(test)]
 pub(crate) fn holds_autopay(report: &RiskReport) -> bool {
-    !report.risks.is_empty()
+    holds_autopay_for(report, false)
+}
+
+/// 허용 판매자의 소액 연속 결제(`Rapid`)만 자율 승인에서 풀어 준다. 다른 위험은 하나라도 있으면 사람에게 넘긴다.
+pub(crate) fn holds_autopay_for(report: &RiskReport, allow_rapid: bool) -> bool {
+    report
+        .risks
+        .iter()
+        .any(|r| !(allow_rapid && matches!(r, Risk::Rapid { .. })))
 }
 
 fn unverified(risks: &mut Vec<Risk>, what: UnverifiedField) {

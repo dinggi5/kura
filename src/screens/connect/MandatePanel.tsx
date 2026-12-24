@@ -103,9 +103,13 @@ function MandateFacts({
   const today = usage ? fmtExact(usage.used_today) : "—";
   return (
     <>
-      <div className="grid grid-cols-2 min-[900px]:grid-cols-4 gap-x-6 gap-y-5">
+      <div className="grid grid-cols-2 min-[900px]:grid-cols-5 gap-x-6 gap-y-5">
         <Fact label={t("예산 (USDC)", "Budget (USDC)")} value={`${used} / ${fmtExact(m.budget)}`} />
         <Fact label={t("오늘", "Today")} value={m.daily === "0" ? t(`${today} · 한도 없음`, `${today} · no cap`) : `${today} / ${fmtExact(m.daily)}`} />
+        <Fact
+          label={t("자율 건당", "Autopay/tx")}
+          value={m.auto_per_tx === "0" ? t("꺼짐", "Off") : `${fmtExact(m.auto_per_tx)} USDC`}
+        />
         <Fact label={t("판매자", "Sellers")} value={m.sellers.length === 0 ? t("아무나", "Any") : t(`${m.sellers.length}곳`, `${m.sellers.length}`)} />
         <Fact
           label={t("기간", "Until")}

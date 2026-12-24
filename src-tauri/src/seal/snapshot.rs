@@ -1,12 +1,15 @@
 // 화면용 설정 복구·기본값 보충을 거치지 않고 같은 바이트에서 정책과 RPC를 읽는다.
 use super::{
     invalid,
-    model::{addresses, Chains, SealSnapshot, SealedSettings, Units, MAX_SEAL_BYTES},
+    model::{
+        addresses, seller_chains, sellers, Chains, SealSnapshot, SealedSettings, Units,
+        MAX_SEAL_BYTES,
+    },
     storage::{read, write, FileData},
     CHAINS, STALE,
 };
 use crate::{
-    policy::{chain_file_name, WalletOwner},
+    policy::{chain_file_name, TrustedSeller, WalletOwner},
     settings::Settings,
     store::{create_durable, data_dir},
     trusted::store::TrustedFileV2,
@@ -65,27 +68,29 @@ impl Disk {
         };
         let list = |file: &FileData| {
             let trusted = parse_trusted(file, legacy)?;
-            addresses(
+            let addrs = addresses(
                 trusted
                     .by_owner
                     .get(owner.as_str())
                     .map(Vec::as_slice)
                     .unwrap_or_default(),
-            )
+            )?;
+            let sellers = sellers(&crate::trusted::store::sellers_for(&trusted, owner))?;
+            Ok::<_, String>((addrs, sellers))
         };
+        let (main, main_sellers) = list(&self.trusted[0])?;
+        let (test, test_sellers) = list(&self.trusted[1])?;
         let snapshot = SealSnapshot {
             settings: SealedSettings::parse(&settings, owner)?,
-            trusted: Chains {
-                main: list(&self.trusted[0])?,
-                test: list(&self.trusted[1])?,
-            },
+            trusted: Chains { main, test },
             agents: super::registry::parse(&self.agents)?,
+            trusted_sellers: seller_chains(main_sellers, test_sellers),
         };
         Ok(Current { snapshot, settings })
     }
 
     pub fn reset_trusted(&self, owner: &WalletOwner) -> Result<(), String> {
-        self.save_trusted(owner, &Chains::default(), true)
+        self.save_trusted(owner, &Chains::default(), None, true)
     }
 
     // 다른 지갑 버킷은 정규화하거나 삭제하지 않는다.
@@ -93,14 +98,16 @@ impl Disk {
         &self,
         owner: &WalletOwner,
         lists: &Chains<Vec<String>>,
+        sellers: Option<&Chains<Vec<TrustedSeller>>>,
     ) -> Result<(), String> {
-        self.save_trusted(owner, lists, false)
+        self.save_trusted(owner, lists, sellers, false)
     }
 
     fn save_trusted(
         &self,
         owner: &WalletOwner,
         lists: &Chains<Vec<String>>,
+        sellers: Option<&Chains<Vec<TrustedSeller>>>,
         reset: bool,
     ) -> Result<(), String> {
         for (id, raw) in CHAINS.into_iter().zip(&self.trusted) {
@@ -141,6 +148,14 @@ impl Disk {
             }
             file.by_owner
                 .insert(owner.to_string(), lists.get(id)?.clone());
+            match sellers.map(|s| s.get(id)).transpose()? {
+                Some(list) if !list.is_empty() => {
+                    file.sellers_by_owner.insert(owner.to_string(), list.clone());
+                }
+                _ => {
+                    file.sellers_by_owner.remove(owner.as_str());
+                }
+            }
             if read(&path, MAX_POLICY).evidence() != raw.evidence() {
                 return Err(STALE.into());
             }
@@ -165,17 +180,36 @@ impl Disk {
 }
 
 fn salvage_buckets(bytes: &[u8]) -> TrustedFileV2 {
+    type Raw = std::collections::BTreeMap<String, serde_json::Value>;
     #[derive(Deserialize)]
     struct Buckets {
         v: u8,
         #[serde(deserialize_with = "crate::policy::owner::deserialize_by_owner")]
-        by_owner: std::collections::BTreeMap<String, serde_json::Value>,
+        by_owner: Raw,
+        #[serde(
+            default,
+            deserialize_with = "crate::policy::owner::deserialize_by_owner"
+        )]
+        sellers_by_owner: Raw,
     }
     let mut file = TrustedFileV2::default();
-    if let Ok(Buckets { v: 2, by_owner }) = serde_json::from_slice(bytes) {
+    if let Ok(Buckets {
+        v: 2,
+        by_owner,
+        sellers_by_owner,
+    }) = serde_json::from_slice(bytes)
+    {
         for (owner, raw) in by_owner {
             if let Ok(list) = serde_json::from_value(raw) {
                 file.by_owner.insert(owner, list);
+            }
+        }
+        for (owner, raw) in sellers_by_owner {
+            let list = serde_json::from_value::<Vec<TrustedSeller>>(raw)
+                .ok()
+                .and_then(|l| crate::trusted::store::normalize_sellers(&l).ok());
+            if let Some(list) = list.filter(|l| !l.is_empty()) {
+                file.sellers_by_owner.insert(owner, list);
             }
         }
     }
@@ -264,7 +298,7 @@ pub(super) fn write_settings(s: &Settings) -> Result<(), String> {
         if !s.auto_trusted_only
             || s.limits_by_chain
                 .values()
-                .any(|l| l.auto_approve_usdc != "0")
+                .any(|l| l.auto_approve_usdc != "0" || l.auto_daily_usdc != "0")
         {
             return Err(invalid());
         }
@@ -287,7 +321,12 @@ pub(super) fn initial_settings(
     s.wallet_owner = Some(owner.to_string());
     let mut expected = SealedSettings::parse(&s, owner)?;
     expected.auto_trusted_only = true;
-    expected.limits_by_chain.main.auto_approve_usdc = "0".into();
-    expected.limits_by_chain.test.auto_approve_usdc = "0".into();
+    for units in [
+        &mut expected.limits_by_chain.main,
+        &mut expected.limits_by_chain.test,
+    ] {
+        units.auto_approve_usdc = "0".into();
+        units.auto_daily_usdc = None;
+    }
     Ok(expected)
 }

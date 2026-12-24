@@ -22,11 +22,12 @@ const fields: Record<string, string> = {
   daily_usdc: t("하루 한도", "Daily limit"),
   single_eth: t("건당 한도", "Per-payment limit"),
   daily_eth: t("하루 한도", "Daily limit"),
-  auto_approve_usdc: t("자율 결제 한도", "Autopay limit"),
+  auto_approve_usdc: t("자율 결제 건당 한도", "Autopay per-payment limit"),
+  auto_daily_usdc: t("자율 결제 하루 한도", "Autopay daily limit"),
   chain_id: t("네트워크", "Network"),
   auto_lock_mins: t("자동 잠금", "Auto-lock"),
   lock_on_blur: t("자리 비우면 자동 잠금", "Lock when you step away"),
-  auto_trusted_only: t("신뢰 주소에만 자율 결제", "Autopay to trusted addresses only"),
+  auto_trusted_only: t("허용된 판매자·주소에만 자율 결제", "Autopay to allowed sellers & addresses only"),
   notify_auto: t("자동 승인 결제 완료 알림", "Auto-approved payment notifications"),
   notify_hide_amount: t("알림에 금액 표시 숨기기", "Hide amounts in notifications"),
   agent_lookup: t("에이전트 신원 조회", "Agent identity lookup"),
@@ -57,12 +58,15 @@ function display(field: string, value: string | null) {
 
 function Item({ item, diff }: { item: SealItem; diff: boolean }) {
   const { field, before, after, chain_id } = item;
-  const trusted = field === "trusted";
+  const trusted = field === "trusted" || field === "trusted_seller";
   if (!diff && after == null) return null;
-  const label = trusted
-    ? !diff ? t("신뢰 주소", "Trusted address")
-      : after ? t("신뢰 주소 추가", "Added trusted address") : t("신뢰 주소 삭제", "Removed trusted address")
-    : fields[field] ?? t("기타 설정", "Other setting");
+  const label = field === "trusted_seller"
+    ? !diff ? t("허용 판매자", "Allowed seller")
+      : after ? t("허용 판매자 추가", "Added allowed seller") : t("허용 판매자 삭제", "Removed allowed seller")
+    : field === "trusted"
+      ? !diff ? t("신뢰 주소", "Trusted address")
+        : after ? t("신뢰 주소 추가", "Added trusted address") : t("신뢰 주소 삭제", "Removed trusted address")
+      : fields[field] ?? t("기타 설정", "Other setting");
   return (
     <div className="space-y-1">
       <dt className="text-ink-500">{chain_id && <>{network(chain_id)} · </>}{label}</dt>

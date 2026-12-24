@@ -1,14 +1,16 @@
 use super::{
     diff::{Review, SealState},
     invalid,
-    model::{addresses, SealSnapshot, SealV1, SealedSettings},
+    model::{addresses, seller_chains, sellers, SealSnapshot, SealV1, SealedSettings},
     recovery,
     registry::{self, Registry},
     snapshot::Disk,
     storage, NEEDS_UNLOCK, STALE,
 };
 use crate::{
-    finance::FinancePermit, policy::WalletOwner, settings::Settings,
+    finance::FinancePermit,
+    policy::{TrustedSeller, WalletOwner},
+    settings::Settings,
     wallet::protection::VerifiedSigners,
 };
 
@@ -60,7 +62,8 @@ impl SealChange {
         // 봉인에는 소수점과 선행 0이 없는 최소 단위 정수만 들어간다.
         let raised = |a: &str, b: &str| (a.len(), a) < (b.len(), b);
         let extended = |a: &str, b: &str| a != "0" && (b == "0" || raised(a, b));
-        (self.agents_relax && self.before.agents != self.candidate.agents)
+        self.trust_added()
+            || (self.agents_relax && self.before.agents != self.candidate.agents)
             || old.chain_id != new.chain_id
             || old.rpc_hash != new.rpc_hash
             || (old.auto_trusted_only && !new.auto_trusted_only)
@@ -73,6 +76,7 @@ impl SealChange {
                     return true;
                 };
                 raised(&a.auto_approve_usdc, &b.auto_approve_usdc)
+                    || raised(a.auto_daily(), b.auto_daily())
                     || extended(&a.single_usdc, &b.single_usdc)
                     || extended(&a.daily_usdc, &b.daily_usdc)
                     || extended(&a.single_eth, &b.single_eth)
@@ -80,6 +84,19 @@ impl SealChange {
                     || (a.single_eth == "0" && raised(&crate::transfer::prepare::DEFAULT_AUTO_FEE_WEI.to_string(), &b.single_eth))
                     || extended(&a.daily_eth, &b.daily_eth)
             })
+    }
+
+    /// 신뢰 주소나 허용 판매자 쌍이 하나라도 새로 생기면 자율 결제 범위가 넓어진다.
+    fn trust_added(&self) -> bool {
+        super::CHAINS.into_iter().any(|id| {
+            let (Ok(old), Ok(new)) = (self.before.trusted.get(id), self.candidate.trusted.get(id))
+            else {
+                return true;
+            };
+            let (old_s, new_s) = (self.before.sellers_on(id), self.candidate.sellers_on(id));
+            new.iter().any(|a| old.binary_search(a).is_err())
+                || new_s.iter().any(|s| old_s.binary_search(s).is_err())
+        })
     }
 
     pub(crate) fn signing_keys(
@@ -131,6 +148,34 @@ impl SealChange {
         } else {
             trusted.test = addresses(list)?;
         }
+        Ok(())
+    }
+
+    /// 검증된 봉인의 현재 체인 허용 판매자 쌍(없으면 빈 목록).
+    pub(crate) fn trusted_sellers_source(&self) -> Result<&[TrustedSeller], String> {
+        if !super::CHAINS.contains(&self.source.chain_id) {
+            return Err(super::invalid());
+        }
+        Ok(self.before.sellers_on(self.source.chain_id))
+    }
+
+    pub(crate) fn trusted_sellers(
+        &mut self,
+        chain: u64,
+        owner: &WalletOwner,
+        list: &[TrustedSeller],
+    ) -> Result<(), String> {
+        if owner != &self.owner || chain != self.before.settings.chain_id {
+            return Err(STALE.into());
+        }
+        let current = self.candidate.trusted_sellers.take().unwrap_or_default();
+        let list = sellers(list)?;
+        let (main, test) = if chain == super::CHAINS[0] {
+            (list, current.test)
+        } else {
+            (current.main, list)
+        };
+        self.candidate.trusted_sellers = seller_chains(main, test);
         Ok(())
     }
 

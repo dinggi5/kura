@@ -172,6 +172,7 @@ fn switching_seeds_preserves_independent_reservations() {
             day: TODAY,
             is_usdc: true,
             amount: U256::from(5),
+            auto: false,
         };
         apply_reserve(
             &mut file,
@@ -198,14 +199,14 @@ fn refunds_cannot_consume_another_owner_or_legacy_floor() {
     let (a, b) = owners();
     let mut file = parse_spend_file(&legacy(TODAY, "3", "4"), TODAY).unwrap();
     apply_reserve(&mut file, &a, TODAY, true, U256::from(8)).unwrap();
-    assert!(!apply_refund_once(&mut file, &b, TODAY, "k", true, U256::ONE).unwrap());
+    assert!(!apply_refund_once(&mut file, &b, TODAY, "k", true, U256::ONE, false).unwrap());
     apply_reserve(&mut file, &b, TODAY, false, U256::from(5)).unwrap();
-    assert!(!apply_refund_once(&mut file, &a, TODAY - 1, "k", true, U256::ONE).unwrap());
-    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", true, U256::ZERO).unwrap());
+    assert!(!apply_refund_once(&mut file, &a, TODAY - 1, "k", true, U256::ONE, false).unwrap());
+    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", true, U256::ZERO, false).unwrap());
     totals(&file, &a, TODAY, 11, 4);
-    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", true, U256::MAX).unwrap());
-    assert!(apply_refund_once(&mut file, &a, TODAY, "k", true, U256::from(8)).unwrap());
-    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", true, U256::ONE).unwrap());
+    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", true, U256::MAX, false).unwrap());
+    assert!(apply_refund_once(&mut file, &a, TODAY, "k", true, U256::from(8), false).unwrap());
+    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", true, U256::ONE, false).unwrap());
     totals(&file, &a, TODAY, 3, 4);
     totals(&file, &b, TODAY, 3, 9);
 }
@@ -216,19 +217,19 @@ fn refund_keys_are_scoped_to_owner_and_day_across_reloads() {
     let mut file = parse_spend_file(&legacy(TODAY, "1", "0"), TODAY).unwrap();
     for owner in [&a, &b] {
         apply_reserve(&mut file, owner, TODAY, false, U256::from(6)).unwrap();
-        assert!(!apply_refund_once(&mut file, owner, TODAY - 1, "k", false, U256::ONE).unwrap());
-        assert!(!apply_refund_once(&mut file, owner, TODAY, "", false, U256::ONE).unwrap());
-        assert!(apply_refund_once(&mut file, owner, TODAY, "k", false, U256::ONE).unwrap());
+        assert!(!apply_refund_once(&mut file, owner, TODAY - 1, "k", false, U256::ONE, false).unwrap());
+        assert!(!apply_refund_once(&mut file, owner, TODAY, "", false, U256::ONE, false).unwrap());
+        assert!(apply_refund_once(&mut file, owner, TODAY, "k", false, U256::ONE, false).unwrap());
     }
     let mut file = parse_spend_file(&serde_json::to_string(&file).unwrap(), TODAY).unwrap();
-    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", false, U256::ONE).unwrap());
+    assert!(!apply_refund_once(&mut file, &a, TODAY, "k", false, U256::ONE, false).unwrap());
     totals(&file, &a, TODAY, 1, 5);
     totals(&file, &b, TODAY, 1, 5);
     let other = file.by_owner[B].clone();
     apply_reserve(&mut file, &a, TODAY + 1, true, U256::from(4)).unwrap();
     assert!(file.legacy_floor.is_none());
     assert!(file.by_owner[A].refunded.is_empty());
-    assert!(apply_refund_once(&mut file, &a, TODAY + 1, "k", true, U256::ONE).unwrap());
+    assert!(apply_refund_once(&mut file, &a, TODAY + 1, "k", true, U256::ONE, false).unwrap());
     totals(&file, &a, TODAY + 1, 3, 0);
     totals(&file, &b, TODAY + 1, 0, 0);
     assert_eq!(file.by_owner[B], other);
@@ -250,5 +251,56 @@ fn totals_and_reservations_reject_overflow_without_mutation() {
         let mut file = parse_spend_file(&legacy(TODAY, "1", "1"), TODAY).unwrap();
         assert!(apply_reserve(&mut file, &a, TODAY, usdc, U256::MAX).is_err());
         assert!(file.by_owner.is_empty());
+    }
+}
+
+#[test]
+fn autopay_share_is_tracked_separately_and_refunded_only_for_autopay() {
+    let (a, b) = owners();
+    let mut file = empty();
+    let cap = U256::from(10);
+    let auto = |file: &mut SpendFileV2, v: u64| {
+        apply_reserve(file, &a, TODAY, true, U256::from(v)).unwrap();
+        apply_auto_reserve(file, &a, TODAY, U256::from(v), cap).unwrap()
+    };
+    // 소액 반복은 전역 하루 한도보다 먼저 자율 하루 한도에서 멈춘다.
+    for _ in 0..3 {
+        assert!(auto(&mut file, 3));
+    }
+    let mut over = file.clone();
+    assert!(!auto(&mut over, 3));
+    assert_eq!(auto_today(&file, &a, TODAY).unwrap(), U256::from(9));
+    assert!(!apply_auto_reserve(&mut file.clone(), &a, TODAY, U256::ONE, U256::ZERO).unwrap());
+    assert!(apply_auto_reserve(&mut file.clone(), &b, TODAY, U256::ONE, cap).is_err());
+
+    // 수동 결제 환불은 자율 사용액을 깎지 않는다.
+    apply_reserve(&mut file, &a, TODAY, true, U256::from(5)).unwrap();
+    assert!(apply_refund_once(&mut file, &a, TODAY, "manual", true, U256::from(5), false).unwrap());
+    assert_eq!(auto_today(&file, &a, TODAY).unwrap(), U256::from(9));
+    // 자율 결제 환불은 둘 다 돌려준다.
+    assert!(apply_refund_once(&mut file, &a, TODAY, "auto", true, U256::from(3), true).unwrap());
+    assert_eq!(auto_today(&file, &a, TODAY).unwrap(), U256::from(6));
+    totals(&file, &a, TODAY, 6, 0);
+    // 자율 사용액보다 큰 자율 환불은 아무것도 바꾸지 않는다.
+    let before = file.clone();
+    assert!(!apply_refund_once(&mut file, &a, TODAY, "x", true, U256::from(7), true).unwrap());
+    assert_eq!(file, before);
+
+    let saved = serde_json::to_string(&file).unwrap();
+    assert!(saved.contains("\"auto_usdc\":\"6\""));
+    assert_eq!(parse_spend_file(&saved, TODAY).unwrap(), file);
+    // 다음 날에는 자율 사용액도 새로 시작한다.
+    assert_eq!(auto_today(&file, &a, TODAY + 1).unwrap(), U256::ZERO);
+}
+
+#[test]
+fn ledger_without_autopay_share_stays_byte_compatible() {
+    let v08 = format!(r#"{{"v":2,"by_owner":{{"{A}":{{"day":{TODAY},"usdc":"5","eth":"0"}}}}}}"#);
+    let file = parse_spend_file(&v08, TODAY).unwrap();
+    assert_eq!(file.by_owner[A].auto_usdc, "0");
+    assert_eq!(serde_json::to_string(&file).unwrap(), v08);
+    for bad in [json!("x"), json!(""), json!("6"), json!(1)] {
+        let raw = json!({"v":2,"by_owner":{(A):{"day":TODAY,"usdc":"5","eth":"0","auto_usdc":bad}}});
+        assert!(parse_spend_file(&raw.to_string(), TODAY).is_err(), "{bad}");
     }
 }

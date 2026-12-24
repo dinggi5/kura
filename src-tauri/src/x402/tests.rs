@@ -142,3 +142,18 @@ async fn x402_domain_matches_usdc_onchain() {
         assert_eq!(local, onchain, "체인 {} 도메인 불일치", chain.chain_id);
     }
 }
+
+#[test]
+fn autopay_handoff_is_not_recorded_as_a_blocked_payment() {
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let _dir = crate::store::test_dir::use_temp("x402-handoff-log");
+    crate::wallet::fixture_wallet();
+    let to = "0x4444444444444444444444444444444444444444";
+    log_blocked("USDC", to, "1", crate::session::NEEDS_PASSWORD);
+    assert!(crate::history::get_history(None).unwrap().is_empty());
+    log_blocked("USDC", to, "1", "over the limit");
+    let rows = crate::history::get_history(None).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, "blocked");
+    assert!(!rows[0].auto);
+}

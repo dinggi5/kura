@@ -43,6 +43,7 @@ pub(crate) fn get_pending_request(
 
 /// 결제 요청을 비밀번호로 승인해 송금·서명을 실행하고 결과를 기록한다.
 /// `project_budget`(USDC 십진)이 있으면 이 프로젝트 전체의 예산을 연다.
+/// `trust_seller`가 참이면 결제 성공 뒤 이 판매자(x402는 origin·수취 주소 쌍)를 자율 결제 허용 목록에 넣는다.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn approve_payment(
@@ -53,9 +54,10 @@ pub(crate) async fn approve_payment(
     max_fee_wei: Option<String>,
     preview_review_id: Option<String>,
     project_budget: Option<String>,
+    trust_seller: Option<bool>,
 ) -> Result<PaymentResult, String> {
     let review = (review_id, address_confirmed, max_fee_wei, preview_review_id);
-    approve_with_budget(id, password, review, project_budget).await
+    approve_with_budget(id, password, review, project_budget, trust_seller == Some(true)).await
 }
 
 type ReviewArgs = (Option<String>, Option<bool>, Option<String>, Option<String>);
@@ -66,6 +68,7 @@ pub(crate) async fn approve_with_budget(
     password: String,
     (review_id, address_confirmed, max_fee_wei, preview_review_id): ReviewArgs,
     project_budget: Option<String>,
+    trust: bool,
 ) -> Result<PaymentResult, String> {
     let password = Zeroizing::new(password);
     let permit = FINANCE_GATE
@@ -103,6 +106,10 @@ pub(crate) async fn approve_with_budget(
             } else {
                 None
             };
+            // 허용 목록에 넣을 수 없는 요청이면 결제 전에 알려 선택을 바꿀 수 있게 한다.
+            if trust {
+                crate::trusted::can_trust_request(&req, &report)?;
+            }
             let _guard = begin_approval(&permit, &req)?;
             let verified = crate::wallet::unlock_verified(&password).and_then(|keys| {
                 let policy = VerifiedPolicy::for_payment(&keys)?;
@@ -119,7 +126,8 @@ pub(crate) async fn approve_with_budget(
             };
             let tag = agent.tag(&req);
             let outcome =
-                execute_payment(&permit, &req, &keys, &policy, bound_fee, tag.as_ref()).await;
+                execute_payment(&permit, &req, &keys, &policy, bound_fee, tag.as_ref(), None)
+                    .await;
             let link = agent_gate::link_of(&outcome);
             let finished = finish_approval(&permit, &req, outcome);
             agent_gate::settle(hold, link).await;
@@ -127,8 +135,8 @@ pub(crate) async fn approve_with_budget(
             if let Some(token_id) = preview_review_id.as_deref() {
                 super::review::consume_preview_token(token_id);
             }
-            if result.status == "approved" {
-                crate::trusted::after_payment(&permit, &policy, &keys, &req.to);
+            if trust && result.status == "approved" {
+                crate::trusted::after_payment_explicit(&permit, &policy, &keys, &req);
             }
             result.x402 = None;
             Ok(result)
@@ -154,6 +162,7 @@ pub(super) fn validate_kind(req: &PaymentRequest) -> Result<(), String> {
     }
 }
 
+/// `auto_daily`는 세션 자율 승인에서만 넘긴다(자율 하루 한도를 장부 잠금 안에서 함께 예약).
 pub(crate) async fn execute_payment(
     permit: &FinancePermit<'_>,
     req: &PaymentRequest,
@@ -161,12 +170,14 @@ pub(crate) async fn execute_payment(
     policy: &VerifiedPolicy,
     max_fee_wei: Option<alloy::primitives::U256>,
     tag: Option<&crate::history::AgentTag>,
+    auto_daily: Option<alloy::primitives::U256>,
 ) -> Result<PaymentResult, String> {
     validate_kind(req)?;
     policy.validate_payment(permit, Some(req))?;
     if req.kind == crate::policy::KIND_X402 {
         let payment =
-            crate::x402::do_sign_x402_tagged(permit, policy, &keys.payment, req, tag).await?;
+            crate::x402::do_sign_x402_tagged(permit, policy, &keys.payment, req, tag, auto_daily)
+                .await?;
         return Ok(PaymentResult {
             id: req.id.clone(),
             status: "approved".into(),
@@ -185,6 +196,7 @@ pub(crate) async fn execute_payment(
         Some(req),
         max_fee_wei,
         tag,
+        auto_daily,
     )
     .await;
     result_from_send(&req.id, sent)

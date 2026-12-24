@@ -38,6 +38,92 @@ fn normalize_origin_and_target_parts_match_canonical_rules() {
 }
 
 #[test]
+fn normalize_origin_parts_rejects_wildcards_and_malformed_hosts() {
+    for host in [
+        "*.example.com",
+        "pay*.example",
+        "a\\b.example",
+        "a,b.example",
+        "a..example",
+        ".example",
+        "pаy.example", // 키릴 а
+        "例え.jp",
+        "a_b.example",
+        "[::1",
+        "[g::1]",
+        "fe80::1%en0",
+    ] {
+        assert!(
+            normalize_origin_parts("https", host, None, false).is_err(),
+            "{host} must be rejected"
+        );
+    }
+    assert_eq!(
+        normalize_origin_parts("https", "xn--80ak6aa92e.com", None, false).unwrap(),
+        "https://xn--80ak6aa92e.com"
+    );
+    assert_eq!(
+        normalize_origin_parts("http", "[::1]", Some(8080), false).unwrap(),
+        "http://[::1]:8080"
+    );
+    assert_eq!(
+        normalize_origin_parts("https", "127.0.0.1", None, false).unwrap(),
+        "https://127.0.0.1"
+    );
+    assert!(normalize_seller("https://*.example.com").is_err());
+}
+
+#[test]
+fn idn_detection_and_trusted_seller_normalization() {
+    assert!(host_is_idn_or_punycode("xn--80ak6aa92e.com"));
+    assert!(host_is_idn_or_punycode("pay.XN--p1ai:8443"));
+    assert!(host_is_idn_or_punycode("例え.jp"));
+    assert!(!host_is_idn_or_punycode("pay.example:443"));
+    assert!(!host_is_idn_or_punycode("[::1]:80"));
+    assert!(origin_is_idn("https://xn--80ak6aa92e.com"));
+    assert!(!origin_is_idn("https://api.example"));
+
+    let pay = "0xAbCdEF0123456789aBcDeF0123456789AbCdEf01";
+    let s = TrustedSeller::normalize("HTTPS://API.Example:443/", pay).unwrap();
+    assert_eq!(s.origin, "https://api.example");
+    assert_eq!(s.pay_to, pay.to_ascii_lowercase());
+    assert!(TrustedSeller::normalize("https://xn--80ak6aa92e.com", pay).is_err());
+    assert!(TrustedSeller::normalize(pay, pay).is_err());
+    assert!(TrustedSeller::normalize("https://api.example/path", pay).is_err());
+    assert!(TrustedSeller::normalize("https://api.example", "0x1234").is_err());
+    assert!(TrustedSeller::normalize("https://*.example", pay).is_err());
+
+    let json = serde_json::to_string(&s).unwrap();
+    assert_eq!(
+        json,
+        format!(
+            "{{\"origin\":\"https://api.example\",\"pay_to\":\"{}\"}}",
+            pay.to_ascii_lowercase()
+        )
+    );
+    assert!(serde_json::from_str::<TrustedSeller>(
+        "{\"origin\":\"https://a.example\",\"pay_to\":\"0x1\",\"x\":1}"
+    )
+    .is_err());
+}
+
+#[test]
+fn history_auto_flag_is_backward_compatible() {
+    let legacy: HistoryEntry =
+        serde_json::from_str(r#"{"ts":1,"token":"USDC","to":"0x","amount":"1","status":"signed","detail":"n"}"#)
+            .unwrap();
+    assert!(!legacy.auto);
+    assert!(!serde_json::to_string(&legacy).unwrap().contains("\"auto\""));
+    let auto = HistoryEntry {
+        auto: true,
+        ..legacy
+    };
+    let json = serde_json::to_string(&auto).unwrap();
+    assert!(json.ends_with(",\"auto\":true}"));
+    assert!(serde_json::from_str::<HistoryEntry>(&json).unwrap().auto);
+}
+
+#[test]
 fn taint_evidence_distinguishes_clean_missing_and_invalid() {
     let clean = TaintEvidence::clean();
     assert!(clean.is_clear());
