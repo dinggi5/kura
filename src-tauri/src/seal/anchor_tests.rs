@@ -219,4 +219,20 @@ fn missing_anchor_quarantines_seal_with_trusted_sellers_even_when_autopay_is_zer
     let check = seal_check();
     assert_eq!(check.state, SealState::Unanchored);
     assert!(check.blocked && check.can_accept);
+
+    // 송금 신뢰 주소만 있는 봉인도 앵커가 사라지면 Unanchored로 격리된다.
+    let addr_payload = serde_json::json!({
+        "v": 2,
+        "by_owner": { owner.as_str(): ["0x1111111111111111111111111111111111111111"] }
+    });
+    fs::write(&trusted_path, serde_json::to_vec(&addr_payload).unwrap()).unwrap();
+    assert_eq!(
+        seal_accept("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+    anchor::erase(&owner);
+    restart();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Unanchored);
+    assert!(check.blocked && check.can_accept);
 }

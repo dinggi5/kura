@@ -89,7 +89,12 @@ export function normalizeOriginParts(schemeRaw, hostRaw, port, hasUserinfo) {
   if (lower.startsWith("[") || lower.includes(":")) {
     const inner = lower.startsWith("[") ? (lower.endsWith("]") ? lower.slice(1, -1) : "") : lower;
     if (!inner || !inner.includes(":") || !/^[0-9a-f:.]+$/.test(inner)) return null;
-    try { hostRepr = new URL(`http://[${inner}]`).hostname; } catch { return null; }
+    try {
+      hostRepr = new URL(`http://[${inner}]`).hostname.replace(
+        /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/,
+        (_, h, l) => `[::ffff:${parseInt(h, 16) >> 8}.${parseInt(h, 16) & 255}.${parseInt(l, 16) >> 8}.${parseInt(l, 16) & 255}]`,
+      );
+    } catch { return null; }
   } else {
     const bare = lower.endsWith(".") ? lower.slice(0, -1) : lower;
     if (!bare || !bare.split(".").every((l) => l.length > 0 && /^[a-z0-9-]+$/.test(l))) return null;
@@ -134,7 +139,8 @@ export function normalizeSeller(raw) {
 export function originOfUrl(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
   const sep = rawUrl.indexOf("://");
-  if (sep < 1 || rawUrl.slice(sep + 3).split(/[/?#\\]/, 1)[0].includes("@")) return null;
+  const auth = sep < 1 ? "" : rawUrl.slice(sep + 3).replace(/^[/\\]+/, "").split(/[/?#\\]/, 1)[0];
+  if (!auth || auth.includes("@")) return null;
   try {
     const u = new URL(rawUrl);
     return normalizeOriginParts(u.protocol.replace(/:$/, ""), u.hostname, u.port ? Number(u.port) : null, Boolean(u.username || u.password));

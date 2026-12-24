@@ -44,6 +44,11 @@ pub(crate) fn set_settings(settings: Settings, password: Option<String>) -> Resu
     let settings = validate_for_save(settings, &BTreeMap::new(), &legacy_auto)?;
     let change =
         crate::seal::change::SealChange::begin(&permit).map_err(|_| crate::seal::gate::BLOCKED)?;
+    if !legacy_auto.is_empty()
+        && preserved_legacy_auto_unchanged(change.source(), &settings) != legacy_auto
+    {
+        return Err(crate::seal::STALE.into());
+    }
     save_change(&permit, change, settings, password)
 }
 

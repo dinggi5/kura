@@ -75,6 +75,9 @@ pub(crate) fn checked_settings() -> Result<crate::settings::Settings, String> {
 
 fn unverified_active_auto_limits() -> Option<(bool, bool)> {
     let _guard = storage::guard();
+    if crate::finance::FINANCE_GATE.seal_blocked() {
+        return None;
+    }
     let view = Review::read().ok()?;
     if view.check.state != SealState::Unverified {
         return None;

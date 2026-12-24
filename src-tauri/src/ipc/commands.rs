@@ -82,7 +82,7 @@ pub(crate) async fn approve_with_budget(
         settings.chain_id,
         crate::wallet::with_pinned_account(account, async {
             super::ensure_request_chain(&req)?;
-            // 프로젝트 예산 열기는 봉인 순번을 올리므로 결제 후 허용 목록 갱신과 함께 선택할 수 없다.
+            // 결제 후 허용 목록 추가는 자율 세션을 잠그므로 방금 연 프로젝트 예산이 즉시 닫힌다. 둘은 함께 선택할 수 없다.
             if project_budget.as_deref().is_some_and(|s| !s.trim().is_empty()) && trust {
                 return Err(ts!(
                     "프로젝트 예산 열기와 허용 판매자 추가는 함께 선택할 수 없습니다.",

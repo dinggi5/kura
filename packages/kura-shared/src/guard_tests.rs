@@ -86,6 +86,10 @@ fn normalize_origin_parts_rejects_wildcards_and_malformed_hosts() {
         normalize_seller("https://[2001:0db8::1]:443/").unwrap(),
         "https://[2001:db8::1]"
     );
+    assert_eq!(
+        normalize_seller("https://[::ffff:7f00:1]/").unwrap(),
+        "https://[::ffff:127.0.0.1]"
+    );
 }
 
 #[test]
