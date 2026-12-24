@@ -146,8 +146,11 @@ pub(crate) fn remember(
     }
     slot.entry(to).or_insert_with(|| id.into());
     let json = serde_json::to_string_pretty(&file).map_err(|_| ())?;
-    let write = || {
-        crate::store::write_atomic(&path, json.as_bytes()).map_err(|_| WriteErr::NotWritten(()))
+    // 기준점을 좁히기 전에 디스크까지 내려 전원 장애 뒤 거짓 «변조» 를 막는다.
+    let write = || match crate::store::write_atomic_durable(&path, json.as_bytes()) {
+        Ok(()) => Ok(()),
+        Err(crate::store::DurableError::NotWritten(_)) => Err(WriteErr::NotWritten(())),
+        Err(crate::store::DurableError::NotDurable(_)) => Err(WriteErr::Uncertain(())),
     };
     if reset {
         // 비신뢰·위조 파일의 해시는 넓힌 기준점에 끼우지 않는다.
