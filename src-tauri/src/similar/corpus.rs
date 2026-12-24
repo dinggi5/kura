@@ -25,7 +25,8 @@ impl Corpus {
             }
             corpus.insert(&account.address, AddressSource::Account, &account.label);
         }
-        match crate::trusted::checked_addrs(scope.chain_id, &scope.root_owner) {
+        // 허용 판매자의 수취 주소도 사용자가 고른 주소라 신뢰 주소와 같은 비교 기준에 넣는다.
+        match crate::trusted::checked_known_addrs(scope.chain_id, &scope.root_owner) {
             Ok(addresses) => {
                 for addr in addresses {
                     corpus.insert(&addr, AddressSource::Trusted, "");

@@ -20,6 +20,7 @@ async fn reserve_as(op: FinanceOp, units: u64) -> Result<Reservation, String> {
         U256::MAX,
         U256::MAX,
         6,
+        None,
     )
     .await
 }
@@ -179,10 +180,12 @@ fn recount_keeps_open_reservations_and_marks_returned_ones() {
         // 보관 파일과 본 파일에 같은 예약이 함께 있으면 한 번만 센다.
         row("a", "USDC", "1", "settled", true),
     ];
-    let (usdc, eth, refunded, counted) = recover::totals(&rows, 6).unwrap();
-    assert_eq!(usdc, units(7));
-    assert_eq!(eth, U256::from(500_000_000_000_000_000u64));
-    assert_eq!(refunded, vec!["d".to_string()]);
+    let t = recover::totals(&rows, 6).unwrap();
+    assert_eq!(t.usdc, units(7));
+    assert_eq!(t.eth, U256::from(500_000_000_000_000_000u64));
+    assert_eq!(t.auto_usdc, U256::ZERO);
+    assert_eq!(t.refunded, vec!["d".to_string()]);
+    let counted = &t.counted;
     assert!(counted.contains("a") && counted.contains("b") && counted.contains("c") && counted.contains("e"));
     assert!(!counted.contains("d"));
     assert!(recover::totals(&[row("x", "USDC", "abc", "signed", false)], 6).is_err());
@@ -191,4 +194,102 @@ fn recount_keeps_open_reservations_and_marks_returned_ones() {
         row("y", "USDC", "9", "signed", false),
     ];
     assert!(recover::totals(&clash, 6).is_err());
+}
+
+#[test]
+fn recount_restores_autopay_share_only_from_open_auto_reservations() {
+    let auto = |id: &str, amount: &str, status: &str| HistoryEntry {
+        auto: true,
+        ..row(id, "USDC", amount, status, false)
+    };
+    let rows = [
+        auto("a", "1", "signed"),
+        auto("b", "2", "failed"),
+        auto("c", "4", "refund_pending"),
+        row("d", "USDC", "8", "signed", false),
+    ];
+    let t = recover::totals(&rows, 6).unwrap();
+    assert_eq!(t.usdc, units(13));
+    assert_eq!(t.auto_usdc, units(5));
+    // 같은 예약의 사본끼리 자율 표지가 다르면 신뢰하지 않는다.
+    let clash = [auto("x", "1", "signed"), row("x", "USDC", "1", "signed", false)];
+    assert!(recover::totals(&clash, 6).is_err());
+}
+
+async fn reserve_auto(token: &str, n: u64, auto_daily: Option<U256>) -> Result<Reservation, String> {
+    let owner = current_root_owner().unwrap();
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
+    reserve_spend(
+        &permit,
+        &owner,
+        token,
+        units(n),
+        U256::MAX,
+        units(100),
+        6,
+        auto_daily,
+    )
+    .await
+}
+
+fn auto_today() -> U256 {
+    auto_spent_today(active_chain().chain_id, &current_root_owner().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn autopay_daily_cap_stops_slow_drip_and_only_autopay_refunds_restore_it() {
+    let _serial = TEST_GATE.lock().await;
+    let _dir = test_dir::use_temp("ledger-auto-drip");
+    crate::wallet::fixture_wallet();
+    let cap = Some(units(3));
+    let first = reserve_auto("USDC", 1, cap).await.unwrap();
+    assert!(first.auto);
+    for _ in 0..2 {
+        assert!(reserve_auto("USDC", 1, cap).await.unwrap().auto);
+    }
+    // 전역 하루 한도(100)가 남아도 자율 하루 한도(3)에서 먼저 사람 승인으로 넘긴다.
+    let before = fs::read(storage::spend_path(active_chain().chain_id).unwrap()).unwrap();
+    assert_eq!(
+        reserve_auto("USDC", 1, cap).await.unwrap_err(),
+        crate::session::NEEDS_PASSWORD
+    );
+    assert_eq!(
+        fs::read(storage::spend_path(active_chain().chain_id).unwrap()).unwrap(),
+        before
+    );
+    assert_eq!(
+        reserve_auto("ETH", 1, cap).await.unwrap_err(),
+        crate::session::NEEDS_PASSWORD
+    );
+    let manual = reserve_auto("USDC", 5, None).await.unwrap();
+    assert!(!manual.auto);
+    assert_eq!((today_usdc(), auto_today()), (units(8), units(3)));
+    let view = serde_json::to_value(get_today_spend().unwrap()).unwrap();
+    assert_eq!(view["auto_usdc"], "3.000000");
+
+    // 수동 결제 환불은 자율 사용액을 그대로 두고, 자율 결제 환불만 자율 한도를 돌려준다.
+    assert!(refund_reservation(&manual).await.unwrap());
+    assert_eq!((today_usdc(), auto_today()), (units(3), units(3)));
+    assert!(refund_reservation(&first).await.unwrap());
+    assert_eq!((today_usdc(), auto_today()), (units(2), units(2)));
+    assert!(reserve_auto("USDC", 1, cap).await.is_ok());
+    assert_eq!(auto_today(), units(3));
+}
+
+#[tokio::test]
+async fn recount_after_tampering_restores_the_autopay_share_from_history() {
+    let _serial = TEST_GATE.lock().await;
+    let _dir = test_dir::use_temp("ledger-auto-recount");
+    crate::wallet::fixture_wallet();
+    let from = current_root_owner().unwrap().to_string();
+    let auto = reserve_auto("USDC", 2, Some(units(5))).await.unwrap();
+    crate::history::log_signed(&from, "USDC", PAYEE, "2", "0x01", &auto).unwrap();
+    let manual = reserve_auto("USDC", 3, None).await.unwrap();
+    crate::history::log_signed(&from, "USDC", PAYEE, "3", "0x02", &manual).unwrap();
+    let rows = crate::history::get_history(None).unwrap();
+    assert!(rows.iter().any(|e| e.id == auto.id && e.auto));
+    assert!(rows.iter().any(|e| e.id == manual.id && !e.auto));
+    let path = storage::spend_path(active_chain().chain_id).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!((today_usdc(), auto_today()), (units(5), units(2)));
 }

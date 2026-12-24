@@ -28,14 +28,9 @@ fn eip191_golden() {
         settings: SealedSettings::parse(&defaults(), &owner).unwrap(),
         trusted: Chains::default(),
         agents: None,
+        trusted_sellers: None,
     };
-    let w: wallet::EncryptedWallet = serde_json::from_value(serde_json::json!({
-        "version":3,"address":OWNER,"salt":"","nonce":"","ciphertext":""
-    }))
-    .unwrap();
-    let root = wallet::identity::verify_encrypted_and_derive(PHRASE, &w, 0)
-        .unwrap()
-        .1;
+    let root = root_signer();
     let id = std::array::from_fn(|i| i as u8);
     let mut r = SealV1::sign(snapshot, id, 1, &root).unwrap();
     assert_eq!(
@@ -59,6 +54,180 @@ fn eip191_golden() {
     r.verify(&owner, id).unwrap();
     r.sig[64] = 1;
     assert!(r.verify(&owner, id).is_err());
+}
+
+fn root_signer() -> alloy::signers::local::PrivateKeySigner {
+    let w: wallet::EncryptedWallet = serde_json::from_value(serde_json::json!({
+        "version":3,"address":OWNER,"salt":"","nonce":"","ciphertext":""
+    }))
+    .unwrap();
+    wallet::identity::verify_encrypted_and_derive(PHRASE, &w, 0)
+        .unwrap()
+        .1
+}
+
+#[test]
+fn v09_fields_keep_v08_hashes_until_used_and_reject_noncanonical_forms() {
+    use crate::policy::TrustedSeller;
+    let owner = WalletOwner::parse(OWNER).unwrap();
+    let base = SealSnapshot {
+        settings: SealedSettings::parse(&defaults(), &owner).unwrap(),
+        trusted: Chains::default(),
+        agents: None,
+        trusted_sellers: None,
+    };
+    // 새 필드가 비어 있으면 직렬화와 해시가 v0.8과 같다.
+    let json = serde_json::to_value(&base).unwrap();
+    assert!(json.get("trusted_sellers").is_none());
+    assert!(json["settings"]["limits_by_chain"]["8453"]
+        .get("auto_daily_usdc")
+        .is_none());
+    let v08: SealSnapshot = serde_json::from_value(json).unwrap();
+    assert_eq!(v08, base);
+    let (s0, t0, a0) = base.hashes();
+
+    let mut s = defaults();
+    s.auto_daily_usdc = "5".into();
+    s.limits_by_chain.get_mut("8453").unwrap().auto_daily_usdc = "5".into();
+    let mut ext = base.clone();
+    ext.settings = SealedSettings::parse(&s, &owner).unwrap();
+    let units = &ext.settings.limits_by_chain;
+    assert_eq!(units.main.auto_daily_usdc.as_deref(), Some("5000000"));
+    assert_eq!(units.test.auto_daily_usdc, None);
+    assert_eq!(units.main.display().unwrap().auto_daily_usdc, "5");
+    ext.validate().unwrap();
+    let (s1, t1, a1) = ext.hashes();
+    assert_ne!(s0, s1);
+    assert_eq!((t0, a0), (t1, a1));
+
+    let pair = |o: &str| TrustedSeller::normalize(o, OTHER).unwrap();
+    ext.trusted_sellers = Some(Chains {
+        main: vec![pair("https://a.example"), pair("https://b.example")],
+        test: vec![],
+    });
+    ext.validate().unwrap();
+    let (s2, t2, _) = ext.hashes();
+    assert_eq!(s1, s2);
+    assert_ne!(t1, t2);
+    let mut swapped = ext.clone();
+    let list = swapped.trusted_sellers.as_mut().unwrap();
+    std::mem::swap(&mut list.main, &mut list.test);
+    assert_ne!(swapped.hashes().1, t2);
+
+    let invalid = |f: &dyn Fn(&mut SealSnapshot)| {
+        let mut bad = ext.clone();
+        f(&mut bad);
+        bad.validate().is_err()
+    };
+    assert!(invalid(&|b| b.settings.limits_by_chain.test.auto_daily_usdc = Some("0".into())));
+    assert!(invalid(&|b| b.settings.limits_by_chain.main.auto_daily_usdc = Some("05".into())));
+    assert!(invalid(&|b| b.trusted_sellers = Some(Chains::default())));
+    assert!(invalid(&|b| b.trusted_sellers.as_mut().unwrap().main.reverse()));
+    assert!(invalid(&|b| {
+        let main = &mut b.trusted_sellers.as_mut().unwrap().main;
+        main.push(main[1].clone());
+    }));
+    assert!(invalid(&|b| {
+        b.trusted_sellers.as_mut().unwrap().test = vec![TrustedSeller {
+            origin: "https://xn--80ak6aa92e.com".into(),
+            pay_to: OTHER.into(),
+        }];
+    }));
+    assert!(invalid(&|b| {
+        b.trusted_sellers.as_mut().unwrap().test = vec![TrustedSeller {
+            origin: "https://A.example".into(),
+            pay_to: OTHER.into(),
+        }];
+    }));
+    assert!(invalid(&|b| {
+        b.trusted_sellers.as_mut().unwrap().test = (0..=crate::policy::MAX_TRUSTED_SELLERS)
+            .map(|i| pair(&format!("https://s{i:04}.example")))
+            .collect();
+    }));
+
+    // 서명·디코딩 왕복, 배열 모양 위장은 거부한다.
+    let id = [3u8; 16];
+    let record = SealV1::sign(ext, id, 2, &root_signer()).unwrap();
+    let bytes = record.encode().unwrap();
+    SealV1::decode(&bytes).unwrap().verify(&owner, id).unwrap();
+    let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    for shape in [
+        serde_json::json!(null),
+        serde_json::json!([[], []]),
+        serde_json::json!({"8453": [["https://a.example", OTHER]], "84532": []}),
+    ] {
+        let mut bad = raw.clone();
+        bad["snapshot"]["trusted_sellers"] = shape;
+        assert!(SealV1::decode(&serde_json::to_vec(&bad).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn v08_files_without_new_fields_still_verify_after_upgrade() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("seal-v08-upgrade");
+    wallet::fixture_wallet();
+    let chain = crate::settings::read_settings().chain_id;
+    let trusted = dir.0.join(crate::policy::chain_file_name(chain, "trusted"));
+    for file in ["seal.json".into(), trusted.clone()] {
+        let text = fs::read_to_string(dir.0.join(file)).unwrap();
+        assert!(!text.contains("auto_daily_usdc") && !text.contains("sellers"));
+    }
+    // 이전 판 앱이 쓴 설정 파일에는 자율 하루 한도 키가 없다.
+    let path = dir.0.join("settings.json");
+    let mut s: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    s.as_object_mut().unwrap().remove("auto_daily_usdc");
+    for l in s["limits_by_chain"].as_object_mut().unwrap().values_mut() {
+        l.as_object_mut().unwrap().remove("auto_daily_usdc");
+    }
+    fs::write(&path, serde_json::to_vec_pretty(&s).unwrap()).unwrap();
+    crate::seal::restart_for_test();
+    let check = seal_check();
+    assert!(matches!(check.state, SealState::Ok | SealState::Unverified));
+    assert!(check.items.is_empty());
+    let keys = wallet::storage::unlock_verified("pw").unwrap();
+    let policy = gate::VerifiedPolicy::verify(&keys).unwrap();
+    assert_eq!(policy.limits.auto_daily_usdc, "0");
+    assert!(policy.trusted_sellers.is_empty());
+    assert_eq!(seal_check().state, SealState::Ok);
+    assert!(!gate::verification_required());
+}
+
+#[test]
+fn trust_additions_and_autopay_daily_raises_relax_the_policy() {
+    use crate::policy::TrustedSeller;
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let _dir = test_dir::use_temp("seal-trust-relax");
+    wallet::fixture_wallet();
+    let permit = finance::wallet_mutation().unwrap();
+    let owner = WalletOwner::parse(OWNER).unwrap();
+    let chain = crate::settings::read_settings().chain_id;
+    let pair = TrustedSeller::normalize("https://api.example", OTHER).unwrap();
+    let mut c = change::SealChange::begin(&permit).unwrap();
+    assert!(!c.relaxes_policy());
+    c.trusted(chain, &owner, &[OTHER.into()]).unwrap();
+    assert!(c.relaxes_policy());
+    let mut c = change::SealChange::begin(&permit).unwrap();
+    c.trusted_sellers(chain, &owner, std::slice::from_ref(&pair))
+        .unwrap();
+    assert!(c.relaxes_policy());
+    // 다시 비우면 기존 봉인 형식으로 돌아가고 넓힘도 아니다.
+    c.trusted_sellers(chain, &owner, &[]).unwrap();
+    assert!(!c.relaxes_policy());
+    let other = if chain == CHAINS[0] { CHAINS[1] } else { CHAINS[0] };
+    assert_eq!(
+        c.trusted_sellers(other, &owner, &[pair]).unwrap_err(),
+        STALE
+    );
+    let mut c = change::SealChange::begin(&permit).unwrap();
+    let mut s = c.source().clone();
+    s.auto_daily_usdc = "5".into();
+    s.limits_by_chain
+        .get_mut(&chain.to_string())
+        .unwrap()
+        .auto_daily_usdc = "5".into();
+    c.settings(&s).unwrap();
+    assert!(c.relaxes_policy());
 }
 
 fn read_record() -> SealV1 {
@@ -553,19 +722,22 @@ fn open_session_cannot_sign_relaxations_on_either_chain() {
         assert_eq!(set_settings(s, None).unwrap_err(), NEEDS_UNLOCK);
         assert!(crate::session::is_live(epoch));
     };
-    for field in [
-        "daily_eth",
-        "single_eth",
-        "daily_usdc",
-        "single_usdc",
-        "auto_approve_usdc",
+    for fields in [
+        &["daily_eth"][..],
+        &["single_eth"],
+        &["daily_usdc"],
+        &["single_usdc"],
+        &["auto_approve_usdc", "auto_daily_usdc"],
+        &["auto_daily_usdc"],
     ] {
         for id in CHAINS {
             let mut data = serde_json::to_value(&base).unwrap();
-            if id == base.chain_id {
-                data[field] = "100".into();
+            for &field in fields {
+                if id == base.chain_id {
+                    data[field] = "100".into();
+                }
+                data["limits_by_chain"][id.to_string()][field] = "100".into();
             }
-            data["limits_by_chain"][id.to_string()][field] = "100".into();
             check(serde_json::from_value(data).unwrap());
         }
     }

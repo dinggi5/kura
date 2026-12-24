@@ -14,6 +14,8 @@ pub(crate) struct Reservation {
     pub(crate) day: u64,
     pub(crate) is_usdc: bool,
     pub(crate) amount: U256,
+    /// 세션 자율 승인 예약이면 환불할 때 자율 사용액도 함께 돌려준다.
+    pub(crate) auto: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +26,17 @@ pub(crate) struct OwnerSpend {
     pub(crate) eth: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) refunded: Vec<String>,
+    /// 당일 USDC 사용액 중 세션 자율 승인분(`usdc`에 이미 포함된 값).
+    #[serde(default = "zero_decimal", skip_serializing_if = "is_zero_decimal")]
+    pub(crate) auto_usdc: String,
+}
+
+fn zero_decimal() -> String {
+    "0".into()
+}
+
+fn is_zero_decimal(v: &str) -> bool {
+    v == "0"
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,7 +97,10 @@ pub(crate) fn parse_spend_file(raw: &str, today: u64) -> Result<SpendFileV2, Str
         // 원문에서 다시 읽어 JSON 객체 변환 시 사라지는 중복 키도 검사한다.
         let mut file: SpendFileV2 = serde_json::from_str(raw).map_err(|_| invalid())?;
         for entry in file.by_owner.values() {
-            amounts(entry.day, &entry.usdc, &entry.eth, today)?;
+            let (usdc, _) = amounts(entry.day, &entry.usdc, &entry.eth, today)?;
+            if decimal(&entry.auto_usdc)? > usdc {
+                return Err(invalid());
+            }
         }
         if let Some(floor) = &file.legacy_floor {
             amounts(floor.day, &floor.usdc, &floor.eth, today)?;
@@ -140,6 +156,36 @@ pub(crate) fn effective_today_totals(
     Ok((usdc, eth))
 }
 
+/// 당일 세션 자율 승인 USDC 사용액(소유자 기준, 구버전 공용 하한은 포함하지 않는다).
+pub(crate) fn auto_today(file: &SpendFileV2, owner: &WalletOwner, today: u64) -> Result<U256, String> {
+    file.by_owner
+        .get(owner.as_str())
+        .filter(|s| s.day == today)
+        .map_or(Ok(U256::ZERO), |entry| decimal(&entry.auto_usdc))
+}
+
+/// 자율 하루 한도 안이면 자율 사용액을 늘린다. `apply_reserve`로 USDC 예약을 먼저 잡은 뒤 호출한다.
+pub(crate) fn apply_auto_reserve(
+    file: &mut SpendFileV2,
+    owner: &WalletOwner,
+    today: u64,
+    amount: U256,
+    auto_daily: U256,
+) -> Result<bool, String> {
+    let used = auto_today(file, owner, today)?;
+    let next = used.checked_add(amount).ok_or_else(invalid)?;
+    if auto_daily.is_zero() || next > auto_daily {
+        return Ok(false);
+    }
+    let entry = file
+        .by_owner
+        .get_mut(owner.as_str())
+        .filter(|s| s.day == today)
+        .ok_or_else(invalid)?;
+    entry.auto_usdc = next.to_string();
+    Ok(true)
+}
+
 fn balance(entry: &mut OwnerSpend, is_usdc: bool) -> &mut String {
     if is_usdc {
         &mut entry.usdc
@@ -164,6 +210,7 @@ pub(crate) fn apply_reserve(
         usdc: "0".into(),
         eth: "0".into(),
         refunded: Vec::new(),
+        auto_usdc: zero_decimal(),
     };
     let entry = file.by_owner.entry(owner.to_string()).or_insert_with(fresh);
     if entry.day < today {
@@ -187,6 +234,7 @@ pub(crate) fn apply_refund_once(
     refund_key: &str,
     is_usdc: bool,
     amount: U256,
+    auto: bool,
 ) -> Result<bool, String> {
     let Some(entry) = file
         .by_owner
@@ -198,6 +246,15 @@ pub(crate) fn apply_refund_once(
     if refund_key.is_empty() || entry.refunded.iter().any(|k| k == refund_key) {
         return Ok(false);
     }
+    // 수동 승인 환불은 자율 사용액을 건드리지 않는다.
+    let auto_after = if auto && is_usdc {
+        let Some(v) = decimal(&entry.auto_usdc)?.checked_sub(amount) else {
+            return Ok(false);
+        };
+        Some(v)
+    } else {
+        None
+    };
     let balance = balance(entry, is_usdc);
     let Some(after) = decimal(balance)?.checked_sub(amount) else {
         return Ok(false);
@@ -206,6 +263,9 @@ pub(crate) fn apply_refund_once(
         return Ok(false);
     }
     *balance = after.to_string();
+    if let Some(v) = auto_after {
+        entry.auto_usdc = v.to_string();
+    }
     entry.refunded.push(refund_key.into());
     Ok(true)
 }

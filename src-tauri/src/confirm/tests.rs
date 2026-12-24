@@ -196,7 +196,7 @@ async fn refund_pass_uses_scan_owner_even_after_seed_change() {
     let today = now / 86_400;
     let amount = U256::from(1_000_000);
     let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
-    let _a = reserve_spend(&permit, &a, "USDC", amount, amount, amount, 6)
+    let _a = reserve_spend(&permit, &a, "USDC", amount, amount, amount, 6, None)
         .await
         .unwrap();
     let mut entry = rec(now, "reverted", HASH);
@@ -217,7 +217,7 @@ async fn refund_pass_uses_scan_owner_even_after_seed_change() {
     wallet.address = "0x1111111111111111111111111111111111111111".into();
     crate::store::write_json(dir.0.join("wallet.enc"), &wallet).unwrap();
     let b = current_root_owner().unwrap();
-    let _b = reserve_spend(&permit, &b, "USDC", amount, amount, amount, 6)
+    let _b = reserve_spend(&permit, &b, "USDC", amount, amount, amount, 6, None)
         .await
         .unwrap();
     drop(permit);
@@ -301,6 +301,7 @@ async fn only_verified_reservations_refund_after_legacy_ledger_conversion() {
             U256::MAX,
             U256::MAX,
             6,
+            None,
         )
     };
     let retained = reserve(3).await.unwrap();
@@ -651,7 +652,7 @@ async fn canceled_refunds_only_the_same_seed_and_day_once() {
     let day = now / 86_400;
     let amount = U256::from(3_000_000);
     let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
-    let _reservation = reserve_spend(&permit, &owner, "USDC", amount, amount, amount, 6)
+    let _reservation = reserve_spend(&permit, &owner, "USDC", amount, amount, amount, 6, None)
         .await
         .unwrap();
     drop(permit);
@@ -944,6 +945,7 @@ async fn quarantine_stops_confirmation_and_refunds_in_either_completion_order() 
             U256::MAX,
             U256::MAX,
             6,
+            None,
         )
         .await
     };
@@ -1007,6 +1009,7 @@ async fn refund_pending_retries_until_saved_and_never_settles_while_blocked() {
         U256::MAX,
         U256::MAX,
         6,
+        None,
     )
     .await
     .unwrap();
@@ -1070,4 +1073,56 @@ async fn blocked_scan_does_not_poll_another_rpc() {
     FINANCE_GATE.set_seal_blocked(false);
     assert!(matches!(result, Err(scan::RpcFailure::Paused)));
     assert!(!called.get());
+}
+
+#[tokio::test]
+async fn unspent_refunds_return_the_autopay_share_only_for_autopay_rows() {
+    use crate::finance::{FinanceOp, TEST_GATE};
+    use crate::limits::{auto_spent_today, reserve_spend};
+    use alloy::primitives::U256;
+    let _serial = TEST_GATE.lock().await;
+    let dir = crate::store::test_dir::use_temp("confirm-auto-refund");
+    let wallet = crate::wallet::fixture_wallet();
+    let accounts = wallet.accounts();
+    let owner = crate::wallet::identity::current_root_owner().unwrap();
+    let chain = crate::chain::active_chain().chain_id;
+    let now = now_secs();
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
+    let units = |n: u64| U256::from(n * 1_000_000);
+    for (n, auto) in [(2, Some(units(5))), (3, None)] {
+        let _ = reserve_spend(&permit, &owner, "USDC", units(n), U256::MAX, U256::MAX, 6, auto)
+            .await
+            .unwrap();
+    }
+    drop(permit);
+    assert_eq!(auto_spent_today(chain, &owner).unwrap(), units(2));
+    let row = |id: &str, amount: &str, auto: bool| {
+        let mut e = rec(now, "expired", "0x01");
+        e.id = id.into();
+        e.token = "USDC".into();
+        e.amount = amount.into();
+        e.checked = true;
+        e.from = accounts[0].address.clone();
+        e.reserved_day = now / 86_400;
+        e.spend_owner = Some(owner.to_string());
+        e.auto = auto;
+        e
+    };
+    // 수동 환불만 먼저 돌면 자율 사용액은 그대로다.
+    let history = dir.0.join(crate::chain::chain_file("history"));
+    crate::store::write_json(history.clone(), &[row("manual", "3", false)]).unwrap();
+    assert_eq!(refund_pass(&owner, &accounts, now).await, 1);
+    assert_eq!(auto_spent_today(chain, &owner).unwrap(), units(2));
+    crate::store::write_json(
+        history,
+        &[row("manual", "3", false), row("auto", "2", true)],
+    )
+    .unwrap();
+    assert_eq!(refund_pass(&owner, &accounts, now).await, 1);
+    assert_eq!(auto_spent_today(chain, &owner).unwrap(), U256::ZERO);
+    let view = serde_json::to_value(crate::limits::get_today_spend().unwrap()).unwrap();
+    assert_eq!(
+        crate::limits::parse_usdc_nonneg(view["usdc"].as_str().unwrap(), 6).unwrap(),
+        U256::ZERO
+    );
 }

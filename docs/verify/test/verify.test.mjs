@@ -13,6 +13,7 @@ import {
   b64urlEncode,
   formatUnits,
   mandateSigningBytes,
+  normalizeOriginParts,
   normalizeSeller,
   parseDecimalUnits,
   parseInput,
@@ -20,6 +21,7 @@ import {
   verifyMandateNote,
   verifyReceiptNote,
 } from "../codec.js";
+import { COPY } from "../i18n.js";
 import { isValidRpcUrl, verifyOnChain } from "../rpc.js";
 import { AUTH_USED_TOPIC, CHAINS, TRANSFER_TOPIC, evaluate, readTx } from "../verify.js";
 
@@ -516,4 +518,93 @@ test("verifyMandateNote accepts official 5 + custom-<slug> and rejects unknown o
   assert.equal(agentLabel("toString"), "toString");
   assert.equal(agentLabel("constructor"), "constructor");
   assert.equal(agentLabel("__proto__"), "__proto__");
+});
+
+test("verifyMandateNote supports optional auto_per_tx and rejects invalid values, key order, or unknown keys", () => {
+  const base = JSON.parse(VEC.mandate.message);
+  const sign = (obj) => {
+    const message = JSON.stringify(obj);
+    return { message, signer: VEC.owner, sig: signTestEip191(mandateSigningBytes(message)) };
+  };
+
+  // auto_per_tx 포함 신규 판: verifyMandateNote 통과 + evaluate verdict "ok" + i18n 문구 표시
+  const withAuto = sign({ ...base, auto_per_tx: "1000000" });
+  const verified = verifyMandateNote(withAuto);
+  assert.ok(verified);
+  assert.equal(verified.signer, VEC.owner);
+  assert.equal(verified.body.auto_per_tx, "1000000");
+
+  const txFact = readTx(x402Fixture(), CHAINS.mainnet, { nonce: VEC.nonce });
+  const res = evaluate({
+    chain: CHAINS.mainnet,
+    txFact,
+    mandateNote: withAuto,
+    receiptNote: VEC.receipt,
+  });
+  assert.equal(res.verdict, "ok");
+  assert.equal(res.mandate?.auto_per_tx, "1000000");
+  assert.equal(res.rows.every((row) => row.status === "ok"), true);
+
+  const mandateRow = res.rows.find((row) => row.id === "mandate");
+  assert.ok(COPY.ko.why["mandate:"](mandateRow.data).includes(" · 자율 건당 1 USDC · "));
+  assert.ok(COPY.en.why["mandate:"](mandateRow.data).includes(" · autopay 1 USDC/tx · "));
+  assert.equal(COPY.ko.d.autoPerTx, "자율 건당 한도");
+  assert.equal(COPY.en.d.autoPerTx, "Autopay per tx");
+
+  // 기존 v1 판(auto_per_tx 없음)은 자율 건당 문구 미포함
+  const v1Row = evaluate({ chain: CHAINS.mainnet, txFact, mandateNote: VEC.mandate, receiptNote: VEC.receipt })
+    .rows.find((row) => row.id === "mandate");
+  assert.equal(COPY.ko.why["mandate:"](v1Row.data).includes("자율 건당"), false);
+  assert.equal(COPY.en.why["mandate:"](v1Row.data).includes("autopay"), false);
+
+  // 잘못된 auto_per_tx 값 거부 ("0", null, "", "01", 음수, 숫자, u64 초과)
+  for (const bad of ["0", null, "", "01", "-1", 1000000, "18446744073709551616"]) {
+    assert.equal(verifyMandateNote(sign({ ...base, auto_per_tx: bad })), null, `bad=${String(bad)}`);
+  }
+
+  // 키 순서 뒤바뀜 (auto_per_tx가 revoked 앞) 거부
+  const { revoked, ...beforeRevoked } = base;
+  const wrongOrder = sign({ ...beforeRevoked, auto_per_tx: "1000000", revoked });
+  assert.equal(verifyMandateNote(wrongOrder), null);
+
+  // 알 수 없는 키 포함 거부 (auto_per_tx 유무 모두)
+  assert.equal(verifyMandateNote(sign({ ...base, extra: "1" })), null);
+  assert.equal(verifyMandateNote(sign({ ...base, auto_per_tx: "1000000", extra: "1" })), null);
+});
+
+test("normalizeSeller and normalizeOriginParts enforce strict ASCII/IPv6 host rules", () => {
+  // 와일드카드·비-ASCII·빈 레이블·역슬래시·쉼표·공백/제어문자·잘못된 IPv6 거부
+  for (const bad of [
+    "https://*.example.com",
+    "https://api.*.example.com",
+    "https://한글.kr",
+    "https://\u212a.example.com",
+    "https://a..b.com",
+    "https://.example.com",
+    "https://a.com\\b",
+    "https://a.com,b.com",
+    "http://[::1*]:8080",
+    "http://[]/",
+    "https://[cafe]",
+    "https://[::1",
+    "https://[::1]extra",
+  ]) {
+    assert.equal(normalizeSeller(bad), null, bad);
+  }
+  assert.equal(normalizeOriginParts("https", "a b.com", null, false), null);
+  assert.equal(normalizeOriginParts("https", "a\x00.com", null, false), null);
+  assert.equal(normalizeOriginParts("https", "a\\b.com", null, false), null);
+  assert.equal(normalizeOriginParts("https", "한글.kr", null, false), null);
+  assert.equal(normalizeOriginParts("https", "*.example.com", null, false), null);
+  assert.equal(normalizeOriginParts("https", "a..b.com", null, false), null);
+  assert.equal(normalizeOriginParts("https", ".example.com", null, false), null);
+
+  // Punycode ASCII 및 IPv6 리터럴 정상 통과
+  assert.equal(normalizeSeller("https://xn--80ak6aa92e.com"), "https://xn--80ak6aa92e.com");
+  assert.equal(normalizeSeller("https://XN--80AK6AA92E.COM:443/"), "https://xn--80ak6aa92e.com");
+  assert.equal(normalizeSeller("http://[::1]:8080"), "http://[::1]:8080");
+  assert.equal(normalizeSeller("http://[::1]:80/"), "http://[::1]");
+  assert.equal(normalizeSeller("https://[2001:db8::1]:443/"), "https://[2001:db8::1]");
+  assert.equal(normalizeSeller("https://api.example.com."), "https://api.example.com");
+  assert.equal(normalizeOriginParts("http", "::1", 8080, false), "http://[::1]:8080");
 });

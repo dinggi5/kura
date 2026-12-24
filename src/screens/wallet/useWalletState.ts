@@ -15,7 +15,13 @@ import { notifySync, useSync } from "@/lib/sync";
 import { useLockToggle } from "./useLockToggle";
 
 export const HISTORY_PAGE = 200;
-const lockedSession: SessionStatus = { unlocked: false, remaining_secs: 0, auto_limit: "0" };
+const lockedSession: SessionStatus = {
+  unlocked: false,
+  remaining_secs: 0,
+  auto_limit: "0",
+  auto_daily_limit: "0",
+  auto_spent_today: "0",
+};
 
 export function useWalletState({
   address,
@@ -312,7 +318,9 @@ export function useWalletState({
           prev.unlocked === s.unlocked &&
           prev.verification_required === s.verification_required &&
           prev.remaining_secs === s.remaining_secs &&
-          prev.auto_limit === s.auto_limit ? prev : s,
+          prev.auto_limit === s.auto_limit &&
+          prev.auto_daily_limit === s.auto_daily_limit &&
+          prev.auto_spent_today === s.auto_spent_today ? prev : s,
         );
       } catch {
         // 다음 주기에 다시 확인한다.

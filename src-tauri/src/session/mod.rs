@@ -225,6 +225,31 @@ pub(crate) struct SessionStatus {
     remaining_secs: u64,
     /// 자율 결제 한도(USDC, "0"이면 비활성).
     auto_limit: String,
+    /// 자율 결제 하루 한도(USDC, "0"이면 비활성).
+    auto_daily_limit: String,
+    /// 오늘 자율 결제로 쓴 USDC.
+    auto_spent_today: String,
+}
+
+impl SessionStatus {
+    fn locked(verification_required: bool) -> Self {
+        Self {
+            verification_required,
+            unlocked: false,
+            remaining_secs: 0,
+            auto_limit: "0".into(),
+            auto_daily_limit: "0".into(),
+            auto_spent_today: "0".into(),
+        }
+    }
+}
+
+fn auto_spent_display(chain_id: u64, owner: &WalletOwner) -> String {
+    let decimals = crate::chain::chain_by_id(chain_id).map_or(6, |c| c.usdc_decimals);
+    crate::limits::auto_spent_today(chain_id, owner)
+        .ok()
+        .and_then(|v| alloy::primitives::utils::format_units(v, decimals).ok())
+        .map_or_else(|| "0".into(), |s| s.trim_end_matches('0').trim_end_matches('.').into())
 }
 
 /// 현재 세션 상태를 반환한다. 호출 시점에 유휴 타임아웃이 지났으면 세션을 제거하며, 단순 조회이므로 `last_active`는 갱신하지 않는다.
@@ -232,12 +257,7 @@ pub(crate) struct SessionStatus {
 pub(crate) fn session_status() -> SessionStatus {
     let owner = current_root_owner().ok();
     let Ok(settings) = session_settings() else {
-        return SessionStatus {
-            verification_required: crate::seal::gate::verification_required(),
-            unlocked: false,
-            remaining_secs: 0,
-            auto_limit: "0".into(),
-        };
+        return SessionStatus::locked(crate::seal::gate::verification_required());
     };
     let owner_matches = owner
         .as_ref()
@@ -264,16 +284,21 @@ pub(crate) fn session_status() -> SessionStatus {
         },
         Err(_) => (false, 0),
     };
+    let Some(owner) = owner.filter(|_| owner_matches) else {
+        return SessionStatus {
+            unlocked,
+            remaining_secs: remaining,
+            ..SessionStatus::locked(false)
+        };
+    };
     let limits = settings.limits_for(settings.chain_id);
     SessionStatus {
         verification_required: false,
         unlocked,
         remaining_secs: remaining,
-        auto_limit: if owner_matches {
-            limits.auto_approve_usdc
-        } else {
-            "0".into()
-        },
+        auto_limit: limits.auto_approve_usdc,
+        auto_daily_limit: limits.auto_daily_usdc,
+        auto_spent_today: auto_spent_display(settings.chain_id, &owner),
     }
 }
 

@@ -132,6 +132,7 @@ impl ManualSend {
                     None,
                     Some(bound_fee),
                     None,
+                    None,
                 )
                 .await;
                 if matches!(sent, Ok(_) | Err(SendError::Unknown { .. })) {
@@ -139,9 +140,8 @@ impl ManualSend {
                         review::consume_preview_token(id);
                     }
                 }
-                let hash = sent?;
-                crate::trusted::after_payment(&permit, &policy, &keys, &self.to);
-                Ok(hash)
+                // 신뢰 목록은 승인 창에서 사용자가 고른 경우에만 늘린다.
+                Ok(sent?)
             }),
         )
         .await
@@ -159,6 +159,7 @@ pub(crate) async fn do_send(
     req: Option<&PaymentRequest>,
     max_fee_wei: Option<U256>,
     tag: Option<&crate::history::AgentTag>,
+    auto_daily: Option<U256>,
 ) -> Result<String, SendError> {
     let chain = active_chain();
     let to = to.trim();
@@ -196,9 +197,10 @@ pub(crate) async fn do_send(
         single,
         daily,
         decimals,
+        auto_daily,
     )
     .await
-    .inspect_err(|e| log_attempt(token, to, amt, "blocked", e))?;
+    .inspect_err(|e| crate::x402::log_blocked(token, to, amt, e))?;
     let journal = Journal::new(
         &signer.address().to_string(),
         token,

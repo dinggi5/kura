@@ -4,14 +4,17 @@ import { motion } from "framer-motion";
 import { Bot, FileSignature, Loader2, Lock } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useChain } from "@/lib/chain";
+import { inspectResourceOrigin } from "@/lib/domain";
 import { fmtCountdown, fmtExact, parseBaseUnits, secsLeft } from "@/lib/format";
 import type { Account, Balances, PaymentRequest, PaymentResult } from "@/lib/types";
 import { isSealBlocked } from "@/lib/seal";
 import { holdLangReload, t } from "@/lib/i18n";
+import { useReviewQuery } from "@/lib/useReviewQuery";
 import { modalCard, modalOverlay, primaryBtn, secondaryBtn, useDialogFocus, PwInput } from "./ui";
 import { ApprovalFacts } from "./approval/ApprovalFacts";
 import { ProjectBudgetPicker, useProjectBudget } from "./approval/ProjectBudgetPicker";
 import { RiskWarnings } from "./approval/RiskWarnings";
+import { TrustSellerOption } from "./approval/TrustSellerOption";
 import { useApprovalData } from "./approval/useApprovalData";
 import { useRequestAgent } from "./approval/useRequestAgent";
 import { SimilarAddressAlert } from "./SimilarAddressAlert";
@@ -62,6 +65,31 @@ export function PaymentApprovalModal({
   const valid = tokenOk && !chainMismatch && remaining > 0;
   const data = useApprovalData(request, valid && !unknownTx);
   const { password, setPassword, report, riskReady, needsAddrConfirm, addrConfirmed, preview } = data;
+  const [trustSeller, setTrustSeller] = useState(false);
+  const originInfo = isX402 ? inspectResourceOrigin(request.resource) : null;
+  const showTrust = riskReady && !data.unreadable && !data.risks.some((r) => r.kind === "pay_to_changed");
+  const trustedQuery = useReviewQuery<boolean>(
+    isX402 ? "is_trusted_seller" : "is_trusted_addr",
+    showTrust && !chainMismatch
+      ? (isX402 ? { resource: request.resource ?? "", to: request.to } : { to: request.to })
+      : null,
+    String(chain.id),
+  );
+  const trustBlockedByRisk = data.risks.some((r) =>
+    r.kind === "tainted" ||
+    r.kind === "pay_to_changed" ||
+    (r.kind === "unverified" && (
+      isX402
+        ? ["resource", "owner", "history", "trusted", "taint"].includes(r.what)
+        : ["owner", "trusted", "taint"].includes(r.what)
+    )),
+  );
+  const canShowTrustOption = riskReady && valid && !chainMismatch && !data.unreadable &&
+    trustedQuery.data === false && !trustBlockedByRisk && (!isX402 || originInfo !== null);
+  const canTrustSubmit = canShowTrustOption && !(isX402 && originInfo?.isIdn);
+  useEffect(() => {
+    setTrustSeller(false);
+  }, [report?.review_id, data.changed]);
   const { who, withProject, open } = useRequestAgent(request, valid && !unknownTx);
   const budget = useProjectBudget(request.amount, open, () => setPassword(""));
   const previewReviewId = preview.simulation?.reviewId ?? undefined;
@@ -101,6 +129,7 @@ export function PaymentApprovalModal({
           maxFeeWei: isTransfer ? maxFeeWei : undefined,
           previewReviewId: isTransfer ? previewReviewId : undefined,
           projectBudget: withProject ? budget.value : undefined,
+          trustSeller: canTrustSubmit && trustSeller ? true : undefined,
         });
         if (result?.status === "unknown") {
           setUnknownTx({
@@ -175,7 +204,7 @@ export function PaymentApprovalModal({
           <span className="text-md font-medium text-ink-700">{request.token}</span>
         </div>
         <ApprovalFacts request={request} who={who} accounts={accounts} chainMismatch={chainMismatch}
-          showTrust={riskReady && !data.unreadable && !data.risks.some((r) => r.kind === "pay_to_changed")} />
+          showTrust={showTrust} trusted={trustedQuery.data ?? null} originInfo={originInfo} />
         {locked && <p className="text-sm text-danger">{t("긴급 잠금을 먼저 해제하십시오.", "Turn off emergency lock first.")}</p>}
         {!tokenOk && <p className="text-sm text-danger">{t("지원하지 않는 결제 방식 또는 토큰입니다.", "Unsupported payment type or token.")}</p>}
         {insufficient && <p className="text-sm text-danger">{t(`${request.token} 잔액이 부족합니다.`, `Insufficient ${request.token} balance.`)}</p>}
@@ -207,6 +236,17 @@ export function PaymentApprovalModal({
             disabled={busy}
           />
           {withProject && who && <ProjectBudgetPicker project={who.project} open={open} state={budget} busy={busy} />}
+          {canShowTrustOption && (
+            <TrustSellerOption
+              isX402={isX402}
+              origin={originInfo?.origin ?? null}
+              to={request.to.trim()}
+              isIdn={Boolean(originInfo?.isIdn)}
+              checked={trustSeller}
+              disabled={busy || locked}
+              onChange={setTrustSeller}
+            />
+          )}
         </>}
         <fieldset disabled={busy || locked || !valid || !riskReady || !previewReady}>
           <PwInput value={password} onChange={setPassword}

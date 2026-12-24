@@ -22,6 +22,8 @@ export type MandateView = {
   budget: string;
   /** "0"이면 하루 한도 없음. */
   daily: string;
+  /** 에이전트별 자율 결제 건당 한도(USDC). "0"이면 자율 결제 비활성. */
+  auto_per_tx: string;
   /** 정규화 origin 또는 소문자 주소. 비면 판매자 제한 없음. */
   sellers: string[];
   /** 0이면 기한 없음. */

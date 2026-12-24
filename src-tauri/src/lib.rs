@@ -233,6 +233,8 @@ pub fn run() {
             trusted::is_trusted_addr,
             trusted::get_trusted_addrs,
             trusted::remove_trusted_addr,
+            trusted::is_trusted_seller,
+            trusted::remove_trusted_seller,
             address_book::get_address_book,
             address_book::set_address_name,
             raise_main_window,

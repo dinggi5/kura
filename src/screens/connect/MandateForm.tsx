@@ -8,6 +8,7 @@ import type { AgentId, AgentView, MandateView } from "@/lib/agentTypes";
 import { friendlyError } from "@/lib/agents";
 import { splitSellerLines } from "@/lib/catalog";
 import { useChain } from "@/lib/chain";
+import { hasWildcardSeller } from "@/lib/domain";
 import { parseBaseUnits } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { inputBase } from "@/components/ui";
@@ -18,13 +19,14 @@ import { CatalogChips } from "./CatalogChips";
 const MAX_SELLERS = 16;
 const MAX_DAYS = 3650;
 
-type Fields = { budget: string; daily: string; sellers: string; days: string };
+type Fields = { budget: string; daily: string; autoPerTx: string; sellers: string; days: string };
 
 function fieldsOf(m: MandateView | null): Fields {
   const live = m && !(m.expires_at > 0 && m.expires_at * 1000 <= Date.now());
   return {
     budget: m?.budget ?? "",
     daily: m && m.daily !== "0" ? m.daily : "",
+    autoPerTx: m && m.auto_per_tx !== "0" ? m.auto_per_tx : "",
     sellers: m?.sellers.join("\n") ?? "",
     days: !live ? "30" : m.expires_at === 0 ? "0" : String(Math.max(1, Math.ceil((m.expires_at * 1000 - Date.now()) / 86_400_000))),
   };
@@ -33,8 +35,17 @@ function fieldsOf(m: MandateView | null): Fields {
 function check(f: Fields): string | null {
   const budget = parseBaseUnits(f.budget, 6);
   if (budget == null || budget <= 0n) return t("예산은 0보다 큰 USDC 금액이어야 합니다.", "Budget must be a USDC amount above 0.");
-  if (f.daily.trim() && parseBaseUnits(f.daily, 6) == null) return t("하루 한도를 확인해 주십시오.", "Check the daily limit.");
-  if (splitSellerLines(f.sellers).length > MAX_SELLERS) return t(`판매자는 ${MAX_SELLERS}곳까지입니다.`, `Up to ${MAX_SELLERS} sellers.`);
+  const daily = f.daily.trim() ? parseBaseUnits(f.daily, 6) : 0n;
+  if (daily == null) return t("하루 한도를 확인해 주십시오.", "Check the daily limit.");
+  if (f.autoPerTx.trim()) {
+    const autoPerTx = parseBaseUnits(f.autoPerTx, 6);
+    if (autoPerTx == null) return t("자율 건당 한도를 확인해 주십시오.", "Check the autopay per-payment limit.");
+    if (autoPerTx > budget) return t("자율 건당 한도는 예산 총액보다 클 수 없습니다.", "Autopay per-payment limit cannot exceed the total budget.");
+    if (daily > 0n && autoPerTx > daily) return t("자율 건당 한도는 하루 한도보다 클 수 없습니다.", "Autopay per-payment limit cannot exceed the daily limit.");
+  }
+  const sellers = splitSellerLines(f.sellers);
+  if (sellers.length > MAX_SELLERS) return t(`판매자는 ${MAX_SELLERS}곳까지입니다.`, `Up to ${MAX_SELLERS} sellers.`);
+  if (hasWildcardSeller(sellers)) return t("허용 판매자에 와일드카드(*)는 사용할 수 없습니다.", "Wildcards (*) are not allowed in sellers.");
   if (!/^\d+$/.test(f.days.trim()) || Number(f.days) > MAX_DAYS) {
     return t(`기간은 0에서 ${MAX_DAYS} 사이 정수(일)로 입력하십시오. 0 = 끝 없음.`, `Enter days as a whole number from 0 to ${MAX_DAYS} (0 = no end).`);
   }
@@ -88,6 +99,7 @@ export function MandateForm({
           sellers: splitSellerLines(f.sellers),
           expiresDays: Number(f.days.trim()),
           preserveExpiresAt: live && !daysEdited,
+          autoPerTx: f.autoPerTx.trim() || "0",
         });
       }
     } catch (e) {
@@ -117,6 +129,9 @@ export function MandateForm({
           </Field>
           <Field label={t("하루 한도 (USDC, 비우면 없음)", "Daily limit (USDC, blank = none)")}>
             <input value={f.daily} onChange={(e) => set("daily")(e.target.value)} inputMode="decimal" placeholder="0.20" className={cn(inputBase, "text-md num")} />
+          </Field>
+          <Field label={t("자율 결제 건당 한도 (USDC, 비우면 자율 결제 안 함)", "Autopay per-payment limit (USDC, blank = off)")}>
+            <input value={f.autoPerTx} onChange={(e) => set("autoPerTx")(e.target.value)} inputMode="decimal" placeholder="0.10" className={cn(inputBase, "text-md num")} />
           </Field>
           <Field
             label={t(

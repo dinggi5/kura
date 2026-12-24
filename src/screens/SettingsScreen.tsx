@@ -71,10 +71,13 @@ export function SettingsScreen({
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closed = useRef(false);
-  const { trusted, error: trustedError, setError: setTrustedError, revoke: revokeTrusted } = useTrustedAddrs(
-    current?.chain_id,
-    closed,
-  );
+  const {
+    trusted,
+    error: trustedError,
+    setError: setTrustedError,
+    revoke: revokeTrusted,
+    revokeSeller: revokeTrustedSeller,
+  } = useTrustedAddrs(current?.chain_id, closed);
   const [navId, setNavId] = useState<GroupId>("app");
 
   useEffect(() => {
@@ -370,9 +373,11 @@ export function SettingsScreen({
           <AddressBookModal
             chainName={chainFromId(trusted.chain_id).name}
             trustedAddrs={trusted.addrs}
+            trustedSellers={trusted.sellers}
             error={trustedError}
             setError={setTrustedError}
             onRevoke={revokeTrusted}
+            onRevokeSeller={revokeTrustedSeller}
             onClose={() => {
               setTrustedError(null);
               setShowTrusted(false);

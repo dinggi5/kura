@@ -108,6 +108,7 @@ mod tests {
             issued_at: 1_700_000_000,
             prev: String::new(),
             revoked: false,
+            auto_per_tx: None,
         };
         let message = serde_json::to_string(&body).unwrap();
         let sig = owner_signer

@@ -14,13 +14,20 @@ export function SessionBar({
   session,
   onUnlock,
   onLock,
+  onOpenSettings,
 }: {
   session: SessionStatus;
   onUnlock: () => void;
   onLock: () => void;
+  onOpenSettings?: () => void;
 }) {
   // 소액 한도가 반올림으로 왜곡되지 않도록 그대로 표시한다.
   const limit = fmtExact(session.auto_limit);
+  const daily = fmtExact(session.auto_daily_limit);
+  const spent = fmtExact(session.auto_spent_today);
+  const hasPerTx = Number(session.auto_limit) > 0;
+  const hasDaily = Number(session.auto_daily_limit) > 0;
+  const needsDaily = hasPerTx && !hasDaily && !session.verification_required;
 
   if (session.unlocked) {
     return (
@@ -31,7 +38,14 @@ export function SessionBar({
         <Zap size={16} className="shrink-0 text-ok" />
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium leading-snug tracking-tight text-ink-900">
-            {t(
+            {hasPerTx && hasDaily ? t(
+              <>
+                자율 결제 켜짐 · 건당 <span className="num">{limit}</span> · 하루 <span className="num">{spent}/{daily}</span> USDC
+              </>,
+              <>
+                Autopay on · <span className="num">{limit}</span>/tx · <span className="num">{spent}/{daily}</span> USDC today
+              </>,
+            ) : t(
               <>
                 자율 결제 켜짐 · 한도 <span className="num">{limit}</span> USDC
               </>,
@@ -79,29 +93,46 @@ export function SessionBar({
         {session.verification_required ? t(
           "지갑을 확인하면 설정한 한도 내에서 자율 결제를 시작합니다.",
           "Verify your wallet to start autopay within your saved limit.",
+        ) : needsDaily ? t(
+          "자율 결제 하루 한도가 설정되지 않아 멈춰 있습니다. 설정에서 하루 한도를 정해 주십시오.",
+          "Autopay is paused because no daily autopay limit is set. Set one in Settings.",
         ) : t(
           <>
-            자율 결제 잠김 — 해제하면 <span className="num">{limit}</span> USDC까지 AI가 비밀번호 없이
-            결제합니다.
+            자율 결제 잠김 — 해제하면 건당 <span className="num">{limit}</span> · 하루{" "}
+            <span className="num">{daily}</span> USDC까지 AI가 비밀번호 없이 결제합니다.
           </>,
           <>
-            Autopay is locked — unlock it and AI can pay up to <span className="num">{limit}</span>{" "}
-            USDC without your password.
+            Autopay is locked — unlock it and AI can pay up to <span className="num">{limit}</span>/tx (
+            <span className="num">{daily}</span> USDC/day) without your password.
           </>,
         )}
       </p>
-      <button
-        type="button"
-        onClick={onUnlock}
-        className={cn(
-          "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-sm font-medium tracking-tight inline-flex items-center gap-1.5",
-          "bg-ok text-ok-fg hover:bg-ok-hover",
-          "transition-colors duration-[var(--duration-base)]",
-        )}
-      >
-        <Unlock size={12} />
-        {session.verification_required ? t("지갑 확인", "Verify wallet") : t("잠금 해제", "Unlock")}
-      </button>
+      {needsDaily ? onOpenSettings && (
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className={cn(
+            "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-sm font-medium tracking-tight",
+            "bg-bg text-ink-700 hover:bg-surface-hover",
+            "transition-colors duration-[var(--duration-base)]",
+          )}
+        >
+          {t("설정", "Settings")}
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={onUnlock}
+          className={cn(
+            "shrink-0 h-8 px-3.5 rounded-[var(--radius-pill)] text-sm font-medium tracking-tight inline-flex items-center gap-1.5",
+            "bg-ok text-ok-fg hover:bg-ok-hover",
+            "transition-colors duration-[var(--duration-base)]",
+          )}
+        >
+          <Unlock size={12} />
+          {session.verification_required ? t("지갑 확인", "Verify wallet") : t("잠금 해제", "Unlock")}
+        </button>
+      )}
     </motion.div>
   );
 }
@@ -115,7 +146,7 @@ export function UnlockSessionModal({
   onUnlock: (password: string) => Promise<void>;
   onClose: () => void;
 }) {
-  const { auto_limit: autoLimit, verification_required: verify } = session;
+  const { auto_limit: autoLimit, auto_daily_limit: autoDaily, verification_required: verify } = session;
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -167,12 +198,14 @@ export function UnlockSessionModal({
             "Your password verifies your wallet and saved settings, then starts autopay. AI can then pay up to your limit without your password.",
           ) : t(
             <>
-              비밀번호를 한 번 입력하면, <span className="num font-medium text-ink-900">{fmtExact(autoLimit)}</span>{" "}
-              USDC 이하의 AI 결제를 비밀번호 없이 자동 승인합니다.
+              비밀번호를 한 번 입력하면, 건당 <span className="num font-medium text-ink-900">{fmtExact(autoLimit)}</span>{" "}
+              USDC · 하루 <span className="num font-medium text-ink-900">{fmtExact(autoDaily)}</span> USDC 이하의
+              허용된 AI 결제를 비밀번호 없이 자동 승인합니다.
             </>,
             <>
-              Enter your password once, and AI payments of{" "}
-              <span className="num font-medium text-ink-900">{fmtExact(autoLimit)}</span> USDC or less go through
+              Enter your password once, and allowed AI payments up to{" "}
+              <span className="num font-medium text-ink-900">{fmtExact(autoLimit)}</span> USDC/tx and{" "}
+              <span className="num font-medium text-ink-900">{fmtExact(autoDaily)}</span> USDC/day go through
               without asking again.
             </>,
           )}

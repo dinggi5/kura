@@ -74,7 +74,8 @@ export const COPY = {
         const name = agentLabel(d.body.agent);
         const budget = `${formatUnits(BigInt(d.body.budget), 6)} USDC`;
         const daily = d.body.daily !== "0" ? ` · 하루 ${formatUnits(BigInt(d.body.daily), 6)} USDC` : "";
-        return `${name} · 총액 ${budget}${daily} · 지갑 ${short(d.signer)} 서명 일치`;
+        const auto = d.body.auto_per_tx ? ` · 자율 건당 ${formatUnits(BigInt(d.body.auto_per_tx), 6)} USDC` : "";
+        return `${name} · 총액 ${budget}${daily}${auto} · 지갑 ${short(d.signer)} 서명 일치`;
       },
       "mandate:signature": () => "AI 예산 서명이 맞지 않거나 문서 형식이 손상되었습니다.",
       "mandate:signer": (d) =>
@@ -132,6 +133,7 @@ export const COPY = {
       agent: "AI",
       project: "프로젝트",
       mandate: "AI 예산 ID",
+      autoPerTx: "자율 건당 한도",
       url: "리소스 URL",
       sha256: "응답 SHA-256",
       bytes: "응답 크기",
@@ -194,7 +196,8 @@ export const COPY = {
         const name = agentLabel(d.body.agent);
         const budget = `${formatUnits(BigInt(d.body.budget), 6)} USDC`;
         const daily = d.body.daily !== "0" ? ` · daily ${formatUnits(BigInt(d.body.daily), 6)} USDC` : "";
-        return `${name} · total ${budget}${daily} · signed by ${short(d.signer)}`;
+        const auto = d.body.auto_per_tx ? ` · autopay ${formatUnits(BigInt(d.body.auto_per_tx), 6)} USDC/tx` : "";
+        return `${name} · total ${budget}${daily}${auto} · signed by ${short(d.signer)}`;
       },
       "mandate:signature": () => "The AI budget signature is invalid or the document is malformed.",
       "mandate:signer": (d) =>
@@ -252,6 +255,7 @@ export const COPY = {
       agent: "AI",
       project: "Project",
       mandate: "AI budget ID",
+      autoPerTx: "Autopay per tx",
       url: "Resource URL",
       sha256: "Response SHA-256",
       bytes: "Response size",
