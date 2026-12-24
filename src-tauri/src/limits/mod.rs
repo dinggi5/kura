@@ -176,7 +176,7 @@ fn update_refund(
     storage::write_anchored(
         &path,
         json.as_bytes(),
-        || crate::store::write_atomic(&path, json.as_bytes()).map_err(WriteErr::NotWritten),
+        || storage::durable_write(&path, json.as_bytes()),
         |e| e,
     )?;
     Ok(true)

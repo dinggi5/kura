@@ -60,6 +60,28 @@ async fn deleting_the_ledger_recounts_from_history_and_pauses_auto_approval() {
 }
 
 #[tokio::test]
+async fn a_recount_is_saved_with_its_checkpoint_so_the_pause_ends_with_the_day() {
+    let _serial = TEST_GATE.lock().await;
+    let _dir = test_dir::use_temp("ledger-recount-saved");
+    crate::wallet::fixture_wallet();
+    let _ = pay(2).await;
+    let path = storage::spend_path(active_chain().chain_id).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(is_autopay_recovered(active_chain().chain_id).unwrap());
+    let saved = fs::read(&path).unwrap();
+    assert_eq!(
+        crate::integrity::check(&path, Some(&saved)).unwrap(),
+        crate::integrity::Check::Verified
+    );
+    let file = storage::read_ledger(active_chain().chain_id, current_day()).unwrap();
+    assert_eq!(file.recovered_day, Some(current_day()));
+    // 다음 날에는 저장된 표지가 지난 날짜라 자동 승인이 다시 열린다.
+    let tomorrow = storage::read_ledger(active_chain().chain_id, current_day() + 1).unwrap();
+    assert_eq!(tomorrow.recovered_day, None);
+    assert_eq!(today_usdc(), units(2));
+}
+
+#[tokio::test]
 async fn restoring_an_earlier_copy_or_editing_it_is_caught() {
     let _serial = TEST_GATE.lock().await;
     let _dir = test_dir::use_temp("ledger-rollback");

@@ -848,7 +848,7 @@ async fn rejected_send_with_refund_write_failure_recovers_via_refund_pending() {
     wallet::fixture_wallet();
     let _rpc = payment_rpc(|r| {
         if r["method"] == "eth_sendRawTransaction" {
-            crate::store::fault::fail_next_atomic();
+            crate::store::fault::next(crate::store::fault::Fail::NotWritten);
             return Some(Reply::Error("execution reverted: bad"));
         }
         None

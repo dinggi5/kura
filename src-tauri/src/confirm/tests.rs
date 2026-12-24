@@ -1036,7 +1036,7 @@ async fn refund_pending_retries_until_saved_and_never_settles_while_blocked() {
     assert_eq!(total(), U256::from(2_000_000));
 
     // 환불 저장이 다시 실패하면 refund_pending 상태를 유지한다.
-    crate::store::fault::fail_next_atomic();
+    crate::store::fault::next(crate::store::fault::Fail::NotWritten);
     assert_eq!(tick(&mut ScanCache::default()).await.unwrap(), 0);
     assert_eq!(
         crate::history::read_account_history(0)[0].status,
