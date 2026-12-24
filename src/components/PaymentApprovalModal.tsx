@@ -84,14 +84,18 @@ export function PaymentApprovalModal({
         : ["owner", "trusted", "taint"].includes(r.what)
     )),
   );
+  const { who, withProject, open } = useRequestAgent(request, valid && !unknownTx);
+  const budget = useProjectBudget(request.amount, open, () => setPassword(""));
+  const projectOpening = withProject && budget.mode === "project";
   const canShowTrustOption = riskReady && valid && !chainMismatch && !data.unreadable &&
     trustedQuery.data === false && !trustBlockedByRisk && (!isX402 || originInfo !== null);
-  const canTrustSubmit = canShowTrustOption && !(isX402 && originInfo?.isIdn);
+  const canTrustSubmit = canShowTrustOption && !(isX402 && originInfo?.isIdn) && !projectOpening;
   useEffect(() => {
     setTrustSeller(false);
   }, [report?.review_id, data.changed]);
-  const { who, withProject, open } = useRequestAgent(request, valid && !unknownTx);
-  const budget = useProjectBudget(request.amount, open, () => setPassword(""));
+  useEffect(() => {
+    if (projectOpening) setTrustSeller(false);
+  }, [projectOpening]);
   const previewReviewId = preview.simulation?.reviewId ?? undefined;
   const maxFeeWei = preview.simulation?.feeCeilingWei ?? undefined;
   const previewReady = preview.canSubmit() && (!isTransfer || (Boolean(previewReviewId) && Boolean(maxFeeWei)));
@@ -242,6 +246,7 @@ export function PaymentApprovalModal({
               origin={originInfo?.origin ?? null}
               to={request.to.trim()}
               isIdn={Boolean(originInfo?.isIdn)}
+              blockedByProject={projectOpening}
               checked={trustSeller}
               disabled={busy || locked}
               onChange={setTrustSeller}

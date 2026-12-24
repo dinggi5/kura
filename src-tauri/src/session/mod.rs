@@ -220,7 +220,10 @@ pub(crate) fn lock_session() {
 pub(crate) struct SessionStatus {
     #[serde(default)]
     pub(crate) verification_required: bool,
-    unlocked: bool,
+    /// 재시작 직후 미확인 봉인에서 자율 건당 한도만 있고 하루 한도가 비어 안내가 필요한 상태.
+    #[serde(default)]
+    pub(crate) daily_limit_required: bool,
+    pub(crate) unlocked: bool,
     /// 자동 잠금까지 남은 초(유휴 잠금 비활성 또는 잠금 상태면 0).
     remaining_secs: u64,
     /// 자율 결제 한도(USDC, "0"이면 비활성).
@@ -232,9 +235,10 @@ pub(crate) struct SessionStatus {
 }
 
 impl SessionStatus {
-    fn locked(verification_required: bool) -> Self {
+    fn locked(verification_required: bool, daily_limit_required: bool) -> Self {
         Self {
             verification_required,
+            daily_limit_required,
             unlocked: false,
             remaining_secs: 0,
             auto_limit: "0".into(),
@@ -257,7 +261,8 @@ fn auto_spent_display(chain_id: u64, owner: &WalletOwner) -> String {
 pub(crate) fn session_status() -> SessionStatus {
     let owner = current_root_owner().ok();
     let Ok(settings) = session_settings() else {
-        return SessionStatus::locked(crate::seal::gate::verification_required());
+        let (verify, daily) = crate::seal::gate::unverified_autopay_notice();
+        return SessionStatus::locked(verify, daily);
     };
     let owner_matches = owner
         .as_ref()
@@ -288,12 +293,13 @@ pub(crate) fn session_status() -> SessionStatus {
         return SessionStatus {
             unlocked,
             remaining_secs: remaining,
-            ..SessionStatus::locked(false)
+            ..SessionStatus::locked(false, false)
         };
     };
     let limits = settings.limits_for(settings.chain_id);
     SessionStatus {
         verification_required: false,
+        daily_limit_required: false,
         unlocked,
         remaining_secs: remaining,
         auto_limit: limits.auto_approve_usdc,

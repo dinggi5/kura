@@ -246,9 +246,10 @@ pub(crate) fn apply_refund_once(
     if refund_key.is_empty() || entry.refunded.iter().any(|k| k == refund_key) {
         return Ok(false);
     }
+    let auto_usdc = decimal(&entry.auto_usdc)?;
     // 수동 승인 환불은 자율 사용액을 건드리지 않는다.
     let auto_after = if auto && is_usdc {
-        let Some(v) = decimal(&entry.auto_usdc)?.checked_sub(amount) else {
+        let Some(v) = auto_usdc.checked_sub(amount) else {
             return Ok(false);
         };
         Some(v)
@@ -259,7 +260,8 @@ pub(crate) fn apply_refund_once(
     let Some(after) = decimal(balance)?.checked_sub(amount) else {
         return Ok(false);
     };
-    if amount.is_zero() {
+    // 수동 환불 뒤 총 사용액이 자율 사용액보다 작아지면 장부 불변식(`auto_usdc <= usdc`)이 깨진다.
+    if amount.is_zero() || (!auto && is_usdc && after < auto_usdc) {
         return Ok(false);
     }
     *balance = after.to_string();

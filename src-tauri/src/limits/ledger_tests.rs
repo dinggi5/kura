@@ -304,3 +304,25 @@ fn ledger_without_autopay_share_stays_byte_compatible() {
         assert!(parse_spend_file(&raw.to_string(), TODAY).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn manual_refund_never_breaks_auto_usdc_invariant() {
+    let (a, _) = owners();
+    let mut file = empty();
+    // 자율 9 + 수동 1 = 총 10
+    apply_reserve(&mut file, &a, TODAY, true, U256::from(9)).unwrap();
+    assert!(apply_auto_reserve(&mut file, &a, TODAY, U256::from(9), U256::from(10)).unwrap());
+    apply_reserve(&mut file, &a, TODAY, true, U256::from(1)).unwrap();
+
+    // 수동 환불 2를 적용하면 usdc(8) < auto_usdc(9)가 되므로 거부하고 상태를 유지해야 한다.
+    let before = file.clone();
+    assert!(!apply_refund_once(&mut file, &a, TODAY, "m-over", true, U256::from(2), false).unwrap());
+    assert_eq!(file, before);
+
+    // 수동 환불 1은 usdc(9) == auto_usdc(9)로 불변식을 지키므로 허용되고 재파싱도 통과한다.
+    assert!(apply_refund_once(&mut file, &a, TODAY, "m-exact", true, U256::from(1), false).unwrap());
+    totals(&file, &a, TODAY, 9, 0);
+    assert_eq!(auto_today(&file, &a, TODAY).unwrap(), U256::from(9));
+    let saved = serde_json::to_string(&file).unwrap();
+    assert_eq!(parse_spend_file(&saved, TODAY).unwrap(), file);
+}
