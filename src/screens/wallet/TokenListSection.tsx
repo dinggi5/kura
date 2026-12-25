@@ -74,7 +74,7 @@ export function TokenListSection({
   }
 
   return (
-    <div className="mt-7 pt-1">
+    <div className="mt-6">
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"

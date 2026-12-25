@@ -16,8 +16,8 @@ pub(crate) fn should_open_on_start(background_launch: bool, needs_setup: bool) -
     !background_launch || needs_setup
 }
 
-const OPEN_W: f64 = 960.0;
-const OPEN_H: f64 = 720.0;
+const OPEN_W: f64 = 1040.0;
+const OPEN_H: f64 = 760.0;
 const MIN_W: f64 = 480.0;
 const MIN_H: f64 = 560.0;
 // 최소 폭은 팝오버(420px)보다 넓어야 한다.
