@@ -131,24 +131,11 @@ fn put_if_current(owner: &WalletOwner, started: u64, value: Option<CachedKey>) {
     }
 }
 
-/// 키체인의 K_cp를 읽어 봉인 기준의 커밋먼트와 대조한다. 키체인 오류만 `Err`.
-pub(crate) fn load_verified(
+fn read_and_verify(
     owner: &WalletOwner,
     expected_commit: &[u8; 32],
+    started: u64,
 ) -> Result<KeyState, String> {
-    let started = {
-        let all = cache();
-        match all.get(&cache_key(owner)) {
-            Some((_, CachedKey::Valid(key))) if ct_eq(&key_commit(key), expected_commit) => {
-                return Ok(KeyState::Valid(key.clone()));
-            }
-            Some((_, CachedKey::Failed(at))) if at.elapsed() < RETRY => {
-                return Err(crate::integrity::unavailable());
-            }
-            _ => {}
-        }
-        GEN.load(Ordering::SeqCst)
-    };
     // 키체인 호출은 사용자 확인을 기다릴 수 있으므로 캐시 잠금 밖에서 한다.
     let stored = match secure_store::get(&account(owner)) {
         Err(e) => {
@@ -180,6 +167,44 @@ pub(crate) fn load_verified(
     }
     put_if_current(owner, started, Some(CachedKey::Valid(key.clone())));
     Ok(KeyState::Valid(key))
+}
+
+/// 키체인의 K_cp를 읽어 봉인 기준의 커밋먼트와 대조한다. 키체인 오류만 `Err`.
+pub(crate) fn load_verified(
+    owner: &WalletOwner,
+    expected_commit: &[u8; 32],
+) -> Result<KeyState, String> {
+    let started = {
+        let all = cache();
+        match all.get(&cache_key(owner)) {
+            Some((_, CachedKey::Valid(key))) if ct_eq(&key_commit(key), expected_commit) => {
+                return Ok(KeyState::Valid(key.clone()));
+            }
+            Some((_, CachedKey::Failed(at))) if at.elapsed() < RETRY => {
+                return Err(crate::integrity::unavailable());
+            }
+            _ => {}
+        }
+        GEN.load(Ordering::SeqCst)
+    };
+    read_and_verify(owner, expected_commit, started)
+}
+
+/// 쓰기 직전 전용 조회. 실패 백오프를 무시하고 키체인을 직접 다시 읽어 일시 오류 뒤 K_cp 파괴 회전을 막는다.
+pub(crate) fn load_verified_fresh(
+    owner: &WalletOwner,
+    expected_commit: &[u8; 32],
+) -> Result<KeyState, String> {
+    let started = {
+        let all = cache();
+        if let Some((_, CachedKey::Valid(key))) = all.get(&cache_key(owner)) {
+            if ct_eq(&key_commit(key), expected_commit) {
+                return Ok(KeyState::Valid(key.clone()));
+            }
+        }
+        GEN.load(Ordering::SeqCst)
+    };
+    read_and_verify(owner, expected_commit, started)
 }
 
 /// 봉인 기준을 새로 쓸 때 쓸 K_cp. 같은 지갑의 검증된 키는 그대로 쓰고, 없거나 어긋나면 새로 만든다.

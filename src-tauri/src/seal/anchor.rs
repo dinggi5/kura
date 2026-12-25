@@ -29,7 +29,8 @@ enum Loaded {
     SignedV2(AnchorV2),
     /// 항목은 있지만 형식·서명이 맞지 않는다.
     Tampered,
-    Failed(Instant),
+    /// `from_write == true`는 쓰기 실패로 세대를 올린 표지라 진행 중이던 오래된 읽기가 덮지 못한다.
+    Failed { at: Instant, from_write: bool },
 }
 
 // 키체인을 읽지 못하면 잠시 뒤 다시 읽는다. 매 확인마다 묻지 않아 반복 확인 창을 막는다.
@@ -87,19 +88,25 @@ fn read_store(owner: &WalletOwner) -> Loaded {
             }
             loaded
         }
-        Err(_) => Loaded::Failed(Instant::now()),
+        Err(_) => Loaded::Failed {
+            at: Instant::now(),
+            from_write: false,
+        },
     }
 }
 
 fn load(owner: &WalletOwner) -> Loaded {
     let Ok(dir) = data_dir() else {
-        return Loaded::Failed(Instant::now());
+        return Loaded::Failed {
+            at: Instant::now(),
+            from_write: false,
+        };
     };
     let key = (dir, owner.clone());
     let started = {
         let all = cache();
         match all.get(&key) {
-            Some((_, Loaded::Failed(at))) if at.elapsed() >= RETRY => {}
+            Some((_, Loaded::Failed { at, .. })) if at.elapsed() >= RETRY => {}
             Some((_, hit)) => return hit.clone(),
             None => {}
         }
@@ -107,10 +114,15 @@ fn load(owner: &WalletOwner) -> Loaded {
     };
     // 키체인 호출은 사용자 확인을 기다릴 수 있으므로 캐시 잠금 밖에서 한다.
     let loaded = read_store(owner);
-    // 읽는 사이 record가 넣은 새 기준을 오래된 읽기 결과로 덮지 않는다.
+    // 읽는 사이 record가 넣은 새 기준(또는 쓰기 실패 표지)을 오래된 읽기 결과로 덮지 않는다.
     let mut all = cache();
     match all.get(&key) {
-        Some((g, hit)) if *g > started && !matches!(hit, Loaded::Failed(_)) => hit.clone(),
+        Some((g, hit))
+            if *g > started
+                && !matches!(hit, Loaded::Failed { from_write: false, .. }) =>
+        {
+            hit.clone()
+        }
         _ => {
             let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
             all.insert(key, (g, loaded.clone()));
@@ -122,7 +134,7 @@ fn load(owner: &WalletOwner) -> Loaded {
 /// 쓰기 직전 전용 조회. 실패 백오프를 무시하고 키체인을 직접 다시 읽어 일시 오류 뒤 K_cp 파괴 회전을 막는다.
 fn load_fresh(owner: &WalletOwner) -> Result<Loaded, String> {
     let loaded = read_store(owner);
-    if matches!(loaded, Loaded::Failed(_)) {
+    if matches!(loaded, Loaded::Failed { .. }) {
         return Err(crate::integrity::unavailable());
     }
     Ok(loaded)
@@ -155,7 +167,7 @@ pub(super) fn verdict(
             Loaded::Absent => Verdict::Fresh,
             Loaded::SignedV2(_) | Loaded::LegacyV1(_) => Verdict::Rollback,
             // 구형 지갑은 업그레이드 때 검토를 거치게만 한다.
-            Loaded::Tampered | Loaded::Failed(_) => Verdict::Unanchored,
+            Loaded::Tampered | Loaded::Failed { .. } => Verdict::Unanchored,
         };
     };
     let Some(record) = record else {
@@ -180,8 +192,8 @@ pub(super) fn verdict(
         Loaded::LegacyV1(_) => Verdict::Unanchored,
         // 위조된 기준은 자율 권한과 무관하게 조용히 넘기지 않는다.
         Loaded::Tampered => Verdict::Unanchored,
-        Loaded::Absent | Loaded::Failed(_) if !autonomous(&record.snapshot) => Verdict::Fresh,
-        Loaded::Absent | Loaded::Failed(_) => Verdict::Unanchored,
+        Loaded::Absent | Loaded::Failed { .. } if !autonomous(&record.snapshot) => Verdict::Fresh,
+        Loaded::Absent | Loaded::Failed { .. } => Verdict::Unanchored,
     }
 }
 
@@ -196,9 +208,11 @@ pub(super) fn record(
     let prev = load_fresh(&record.owner)?;
     let prev_v2_key = match &prev {
         Loaded::SignedV2(old) => {
-            match checkpoint_key::load_verified(&record.owner, &old.checkpoint_key_commit.0) {
-                Ok(KeyState::Valid(k)) => Some((old.wallet_id, old.checkpoint_key_commit.0, k)),
-                _ => None,
+            // 키체인 접근 오류는 키 부재로 오인해 기존 K_cp를 덮어쓰지 않고 즉시 실패한다.
+            match checkpoint_key::load_verified_fresh(&record.owner, &old.checkpoint_key_commit.0)?
+            {
+                KeyState::Valid(k) => Some((old.wallet_id, old.checkpoint_key_commit.0, k)),
+                KeyState::Missing | KeyState::Mismatch => None,
             }
         }
         _ => None,
@@ -240,7 +254,16 @@ pub(super) fn record(
             // 세대를 올려 진행 중이던 오래된 읽기가 이전 기준을 다시 캐시하지 못하게 한다.
             let mut all = cache();
             let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
-            all.insert(slot, (g, Loaded::Failed(Instant::now())));
+            all.insert(
+                slot,
+                (
+                    g,
+                    Loaded::Failed {
+                        at: Instant::now(),
+                        from_write: true,
+                    },
+                ),
+            );
         }
     }
     stored
@@ -252,7 +275,7 @@ pub(super) fn advance(record: &SealV1, root: &PrivateKeySigner) {
     let behind = match load(&record.owner) {
         Loaded::Absent | Loaded::LegacyV1(_) => true,
         Loaded::SignedV2(a) => a.wallet_id == record.wallet_id && a.seq < record.seq,
-        Loaded::Tampered | Loaded::Failed(_) => false,
+        Loaded::Tampered | Loaded::Failed { .. } => false,
     };
     if behind {
         let _ = self::record(record, root, false);
@@ -300,7 +323,7 @@ pub(crate) fn checkpoint_auth() -> AnchorAuth {
         Loaded::SignedV2(_) | Loaded::LegacyV1(_) | Loaded::Absent | Loaded::Tampered => {
             AnchorAuth::MissingOrInvalid
         }
-        Loaded::Failed(_) => AnchorAuth::KeychainErr,
+        Loaded::Failed { .. } => AnchorAuth::KeychainErr,
     }
 }
 
@@ -309,7 +332,7 @@ pub(crate) fn invalidate_failed_all() {
     let Ok(dir) = data_dir() else {
         return;
     };
-    cache().retain(|(path, _), (_, v)| *path != dir || !matches!(v, Loaded::Failed(_)));
+    cache().retain(|(path, _), (_, v)| *path != dir || !matches!(v, Loaded::Failed { .. }));
 }
 
 /// 테스트에서 앱 재시작을 흉내 낸다: 현재 폴더의 키체인 캐시를 비운다.

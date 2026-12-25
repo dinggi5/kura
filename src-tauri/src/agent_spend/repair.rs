@@ -87,6 +87,7 @@ pub(crate) fn pull_locked(path: &PathBuf, clock: Clock) -> Result<(), String> {
 }
 
 /// 잠금 안에서 다시 확인해 손상일 때만 옆에 보관하고 기준점을 지운다. 키체인 삭제에 실패하면 원본을 되돌린다.
+#[cfg(test)]
 pub(crate) fn quarantine_locked(path: &Path, clock: Clock) -> Result<bool, String> {
     if health_at(path, clock.today) != Health::Damaged {
         return Ok(false);
@@ -278,7 +279,8 @@ pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<Optio
                     Ok(None)
                 }
                 Ok(_) => {
-                    if quarantine_locked(&path, clock)? {
+                    // 빈 장부도 보호 키체인 기준점과 함께 고정해 로그인 키체인 폴백 노출을 닫는다.
+                    if replace_rebuilt_locked(&path, &owner, BTreeMap::new(), clock)? {
                         crate::session::clear();
                     }
                     Ok(None)
