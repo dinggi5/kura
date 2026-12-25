@@ -24,6 +24,7 @@ pub struct ServiceItem {
     pub chain_id: u64,
     pub network: String,
     pub origin: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub method: String,
     pub url: String,
     pub approx_usdc: String,

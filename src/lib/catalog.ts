@@ -163,11 +163,11 @@ function commonOriginLabel(names: string[]): string {
   return shared.length > 0 ? shared.join(" ") : names[0];
 }
 
-/** 현재 체인에 속한 카탈로그 항목에서 고유 origin 목록을 순서대로 추출한다. */
+/** 현재 체인에 속한 내장 검증 카탈로그 항목에서 고유 origin 목록을 순서대로 추출한다. */
 export function uniqueCatalogOrigins(entries: ServiceEntry[], chainId: number): CatalogOrigin[] {
   const groups = new Map<string, { origin: string; names: string[] }>();
   for (const entry of entries) {
-    if (entry.chain_id !== chainId) continue;
+    if (entry.custom || entry.chain_id !== chainId) continue;
     const key = normalizeSellerOrigin(entry.origin);
     const existing = groups.get(key);
     if (existing) {
