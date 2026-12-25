@@ -133,6 +133,14 @@ body {
   overflow: hidden;
 }
 
+/* 트랙패드·휠 스크롤은 유지하고 창 경계를 자르는 회색 스크롤바 막대만 감춘다. */
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}
+
 /* 큰 창은 리사이즈·오버스크롤 시 기본 배경이 비치지 않도록 셸 바탕색을 맞춘다. */
 [data-win="window"] body {
   background: var(--color-bg);
@@ -148,4 +156,23 @@ body {
   font-weight: 600;
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes spin-smooth {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-smooth {
+  animation: spin-smooth 650ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin-smooth {
+    animation: none;
+  }
 }

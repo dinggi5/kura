@@ -6,7 +6,6 @@ import { CHAINS, isLegacyArcChain, type ChainConfig } from "@/lib/chain";
 import type { Settings } from "@/lib/types";
 import { inputBase } from "@/components/ui";
 import { t } from "@/lib/i18n";
-import { isWindow } from "@/lib/win";
 import { FiatRow } from "./FiatRow";
 import { LanguageRow, LockRow } from "./Rows";
 import { RowGroup, Section, ToggleRow } from "./Section";
@@ -25,13 +24,7 @@ export function AppSection({
 }) {
   return (
     <Section icon={<Power size={15} className="text-ok" />} title={t("앱", "App")}>
-      <p className="text-sm leading-relaxed text-ink-500">
-        {t(
-          "창을 닫아도 앱은 종료되지 않고 백그라운드에서 결제 요청을 받습니다. 완전히 끄려면 ⌘Q를 누르십시오.",
-          "Closing the window doesn't quit Kura — it keeps taking payment requests in the background. Press ⌘Q to quit for real.",
-        )}
-      </p>
-      <RowGroup>
+      <RowGroup first>
         <ToggleRow
           title={t("로그인 시 자동 시작", "Start at login")}
           checked={autostart ?? false}
@@ -72,6 +65,7 @@ export function NetworkSection({
       <div className="grid grid-cols-2 gap-2.5">
         {CHAINS.map((c) => {
           const active = c.id === s.chain_id;
+          const isMainnet = !c.testnet;
           return (
             <button
               key={c.id}
@@ -79,16 +73,30 @@ export function NetworkSection({
               aria-pressed={active}
               onClick={() => onSelectChain(c.id)}
               className={cn(
-                "rounded-[var(--radius-control)] px-3 py-3.5 text-md tracking-tight transition-colors",
+                "rounded-[var(--radius-control)] border px-3 py-3 text-sm transition-colors",
                 active
-                  ? "bg-ok-tint text-ink-900 font-semibold ring-1 ring-inset ring-ok"
-                  : isWindow
-                    ? "bg-surface text-ink-700 hover:bg-surface-hover"
-                    : "bg-bg text-ink-700 hover:bg-surface-hover",
+                  ? isMainnet
+                    ? "border-ok bg-ok-tint text-ok font-semibold"
+                    : "border-ink-500 bg-surface text-ink-900 font-semibold"
+                  : "border-line bg-bg text-ink-500 hover:border-ink-300 hover:text-ink-900",
               )}
             >
-              {c.name}
-              <span className={cn("block mt-0.5 text-sm font-normal", active ? "text-ink-700" : "text-ink-500")}>
+              <span className="inline-flex items-center justify-center gap-1.5">
+                <span
+                  aria-hidden
+                  className={cn(
+                    "w-1.5 h-1.5 shrink-0 rounded-full",
+                    isMainnet ? "bg-ok" : "bg-ink-300",
+                  )}
+                />
+                <span>{c.name}</span>
+              </span>
+              <span
+                className={cn(
+                  "block mt-0.5 text-sm font-normal",
+                  active && isMainnet ? "text-ok/80" : "text-ink-500",
+                )}
+              >
                 {c.testnet ? t("테스트용", "Testnet") : t("실제 자금", "Real funds")}
               </span>
             </button>
@@ -104,8 +112,8 @@ export function NetworkSection({
           <ToggleRow
             title={t("에이전트 신원 조회 (ERC-8004)", "Agent identity lookup (ERC-8004)")}
             desc={t(
-              "AI가 상대의 에이전트 번호를 알려 주면, 받는 주소·도메인이 온체인 기록과 같은지 대조해 승인 창에 알려 줍니다. 쓰던 RPC로 읽기만 하고 상대 웹사이트에는 접속하지 않습니다.",
-              "When the AI knows the other side's agent number, Kura checks whether the address and domain match the on-chain record and says so in the approval window. It only reads over your existing RPC — it never visits their website.",
+              "상대의 에이전트 번호가 있으면 받는 주소·도메인을 온체인 기록과 대조해 승인 창에 표시합니다.",
+              "When an agent ID is provided, compares recipient address and domain against on-chain records in the approval window.",
             )}
             checked={s.agent_lookup}
             onToggle={() => onToggle("agent_lookup")}
@@ -167,8 +175,8 @@ export function SecuritySection({
           <ToggleRow
             title={t("자리 비우면 자동 잠금", "Lock when you step away")}
             desc={t(
-              "다른 앱이나 다른 화면으로 넘어가면 자율 결제를 바로 잠급니다.",
-              "Switching to another app or another screen locks autopay right away.",
+              "다른 앱이나 화면으로 전환하면 자율 결제 세션을 즉시 잠급니다.",
+              "Switching to another app or screen locks autopay right away.",
             )}
             checked={s.lock_on_blur}
             onToggle={() => onToggle("lock_on_blur")}
@@ -177,13 +185,13 @@ export function SecuritySection({
       </div>
 
       <p className="mt-7 text-md font-medium tracking-tight text-ink-900">{t("RPC 서버", "RPC server")}</p>
-      <p className="mt-1.5 text-sm leading-relaxed text-ink-500">
+      <p className="mt-1.5 text-md win:text-md leading-relaxed text-ink-500">
         {t(
-          "메인넷을 쓰거나 프라이버시가 중요하면 개인 전용(프라이빗) RPC 주소(Alchemy 등)를 입력해 주십시오.",
+          "메인넷을 쓰거나 프라이버시가 중요하면 개인 전용 RPC 주소(Alchemy 등)를 입력해 주십시오.",
           "On mainnet or if privacy matters, enter a private RPC URL (such as Alchemy).",
         )}
       </p>
-      <span className="relative mt-3 block">
+      <span className="relative mt-3.5 block">
         <select
           value={rpcCustom ? RPC_CUSTOM : presetUrl(s.rpc_url, chain)}
           aria-label={t("RPC 엔드포인트", "RPC endpoint")}
