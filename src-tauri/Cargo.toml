@@ -1,6 +1,6 @@
 [package]
 name = "kura"
-version = "0.8.0"
+version = "0.9.0"
 description = "Non-custodial local Base wallet for AI agents over x402"
 authors = ["dinggi5"]
 license = "MIT"
