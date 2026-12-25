@@ -195,6 +195,18 @@ pub fn catalog_services() -> &'static [ServiceEntry] {
     SERVICES
 }
 
+/// 기본 카테고리 목록 뒤에 항목에 등장하는 고유 커스텀 카테고리를 순서대로 덧붙인다(대소문자 무시 중복 제거).
+pub fn collect_service_categories(entries: &[ServiceEntry]) -> Vec<String> {
+    let mut out: Vec<String> = CATALOG_CATEGORIES.iter().map(|s| (*s).to_string()).collect();
+    for entry in entries {
+        let lower = entry.category.to_lowercase();
+        if !out.iter().any(|c| c.to_lowercase() == lower) {
+            out.push(entry.category.to_string());
+        }
+    }
+    out
+}
+
 /// 카테고리와 체인 ID로 임의의 `ServiceEntry` 목록을 필터링한다.
 /// 기본 카테고리 외에 사용자가 등록한 커스텀 카테고리도 대소문자를 무시해 매칭하며,
 /// 기본 목록에도 현재 항목에도 없는 카테고리이면 오류를 반환한다.
@@ -206,14 +218,11 @@ pub fn filter_service_entries(
     let normalized_cat = match category.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => {
             let lower = raw.to_lowercase();
-            let known_builtin = CATALOG_CATEGORIES.contains(&lower.as_str());
-            let known_custom = entries
-                .iter()
-                .any(|entry| entry.category.to_lowercase() == lower);
-            if !known_builtin && !known_custom {
+            let supported = collect_service_categories(entries);
+            if !supported.iter().any(|c| c.to_lowercase() == lower) {
                 return Err(format!(
                     "Unknown category {raw:?}. Supported categories: {}",
-                    CATALOG_CATEGORIES.join(", ")
+                    supported.join(", ")
                 ));
             }
             Some(lower)

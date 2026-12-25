@@ -55,7 +55,7 @@ export function ServiceLibrary({
             const isAllowed =
               item.chain_id === chainId && isCatalogOriginAllowed(item.origin, trusted, chainId);
             const metaParts = [categoryLabel(item.category)];
-            if (targetChain.testnet && item.category !== "test") {
+            if (targetChain.testnet) {
               metaParts.push(t("테스트넷", "Testnet"));
             }
             if (item.approx_usdc) {
