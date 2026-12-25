@@ -19,7 +19,7 @@ use common::{
     bundle_short_version, classify_installed_mismatch, entry_has_agent, heal_target,
     registerable_mcp_path,
 };
-use desktop::{desktop_ext_active, desktop_ext_status, desktop_installed};
+use desktop::{desktop_ext_status, desktop_installed};
 use serde::Serialize;
 use std::path::Path;
 
@@ -245,7 +245,7 @@ pub(crate) async fn connect_claude_desktop(
         .unwrap_or_else(|e| Err(common::bare(e.to_string())))
 }
 
-/// 현재 앱으로 연결되는 등록이 하나 이상 준비됐는지 반환한다(폴링용 경량 파일 검사).
+/// 현재 앱으로 연결되는 기본 AI(Antigravity · Claude Code · Codex) 등록이 하나 이상 준비됐는지 반환한다(폴링용 경량 파일 검사).
 #[tauri::command]
 pub(crate) fn get_connect_ready() -> bool {
     let ours = registerable_mcp_path()
@@ -254,8 +254,7 @@ pub(crate) fn get_connect_ready() -> bool {
     let ag = json_cmd(antigravity::read_entry().entry.as_ref());
     let cli = claude_code::registered_cli_command();
     let codex = codex::registered_entry().and_then(|e| e.command);
-    let cursor = json_cmd(cursor::read_entry().as_ref());
-    [ag, cli, codex, cursor].iter().any(|c| same_cmd(c, &ours)) || desktop_ext_active()
+    [ag, cli, codex].iter().any(|c| same_cmd(c, &ours))
 }
 
 /// 시작 시 백그라운드에서 Codex 설정 폴더를 확정하고, 네 AI의 기존 kura 등록 경로가 어긋났으면 현재 번들로 고친다.

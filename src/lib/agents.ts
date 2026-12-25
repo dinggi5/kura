@@ -3,9 +3,11 @@
 import {
   CUSTOM_AGENT_PREFIX,
   OFFICIAL_AGENT_IDS,
+  PRIMARY_AGENT_IDS,
   type AgentId,
   type AgentView,
   type OfficialAgentId,
+  type PrimaryAgentId,
 } from "./agentTypes";
 import type { ConnectError, ConnectStatus } from "./types";
 import { isSealBlocked, isSealNeedsUnlock } from "./seal";
@@ -26,6 +28,10 @@ export const CONNECT_COMMAND: Record<OfficialAgentId, string> = {
   "claude-desktop": "connect_claude_desktop",
   cursor: "connect_cursor",
 };
+
+export function isPrimaryAgent(id: string): id is PrimaryAgentId {
+  return (PRIMARY_AGENT_IDS as readonly string[]).includes(id);
+}
 
 export function isOfficialAgent(id: string): id is OfficialAgentId {
   return (OFFICIAL_AGENT_IDS as readonly string[]).includes(id);
