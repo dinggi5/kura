@@ -1,4 +1,4 @@
-// 토큰 추가 시트 — 기본 토큰(ETH·USDC) · Base 메인넷 검증 스테이블코인(USDT·EURC·DAI) · 추가 토큰 관리 + ERC-20 계약 주소 직접 입력.
+// 토큰 추가 시트 — 기본 토큰(ETH·USDC) · Base 메인넷 검증 스테이블코인(USDT) · 추가 토큰 관리 + ERC-20 계약 주소 직접 입력.
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -167,7 +167,7 @@ export function AddTokenSheet({
           <CloseButton onClose={() => !busyRef.current && onClose()} />
         </div>
 
-        {/* 기본 토큰(ETH·USDC) + Base 메인넷 공식 프리셋(USDT·EURC·DAI) + 직접 추가한 ERC-20 */}
+        {/* 기본 토큰(ETH·USDC) + Base 메인넷 공식 프리셋(USDT) + 직접 추가한 ERC-20 */}
         <div className="mt-5 flex flex-col gap-1">
           {DEFAULT_TOKENS.map((tok) => (
             <div key={tok.symbol} className="flex items-center justify-between gap-3 py-2">
