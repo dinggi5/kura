@@ -96,3 +96,18 @@ fn broken_file_blocks_save_but_reads_empty() {
     assert!(remove(BASE_MAINNET, TOKEN_A).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{broken");
 }
+
+#[test]
+fn mainnet_presets_pass_meta_and_expected_chain_guards_mismatches() {
+    for (addr, sym, dec) in [
+        ("0xfde4c96c8593536e31f229ea8f37b2ada2699bb2", "USDT", 6),
+        ("0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42", "EURC", 6),
+        ("0x50c5725949a6f0c72e6c4a641f24049a917db0cb", "DAI", 18),
+    ] {
+        let tok = check_meta(addr, sym, dec).unwrap();
+        assert_eq!((tok.address.as_str(), tok.symbol.as_str(), tok.decimals), (addr, sym, dec));
+    }
+    assert!(check_expected_chain(BASE_MAINNET, Some(BASE_MAINNET.chain_id)).is_ok());
+    assert!(check_expected_chain(BASE_MAINNET, None).is_ok());
+    assert!(check_expected_chain(BASE_MAINNET, Some(BASE_SEPOLIA.chain_id)).is_err());
+}

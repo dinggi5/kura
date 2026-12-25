@@ -84,6 +84,14 @@
   --color-night-700: #23211D;
   --color-night-600: #2E2B25;
 
+  /* 검증된 공식 토큰 브랜드 아이콘 원색(브랜드 심볼 고유색 보존) */
+  --token-eth: #627EEA;
+  --token-usdc: #2775CA;
+  --token-usdt: #26A17B;
+  --token-eurc: #2775CA;
+  --token-dai: #F5AC37;
+  --token-fg: #FFFFFF;
+
   font-family: var(--font-sans);
   font-feature-settings: "ss10", "tnum";
   font-synthesis: none;

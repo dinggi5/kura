@@ -20,11 +20,11 @@ import type {
   WalletStatus,
 } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
-import { TokenList } from "@/components/TokenList";
 import { prettyClient } from "@/components/ui";
 import { Addr, Eyebrow, Gauge, GhostButton, IconButton, Skel, useDelayed } from "@/components/win";
 import type { SettingsGroupId } from "@/screens/SettingsScreen";
 import { HomeNotices } from "@/screens/wallet/HomeNotices";
+import { TokenListSection } from "@/screens/wallet/TokenListSection";
 
 const HOME_W = "w-full max-w-[600px]";
 
@@ -63,6 +63,7 @@ export function WindowHome({
   onLockSession,
   onReceive,
   onSend,
+  onAddToken,
   sidePanel,
 }: {
   account: Account;
@@ -99,6 +100,7 @@ export function WindowHome({
   onLockSession: () => void;
   onReceive: () => void;
   onSend: () => void;
+  onAddToken: () => void;
   sidePanel?: React.ReactNode;
 }) {
   const chain = useChain();
@@ -366,8 +368,17 @@ export function WindowHome({
             </div>
           )}
 
-          {address && balances && !balanceError && (
-            <TokenList tokens={balances.tokens} disabled={refreshing} onChanged={onRefresh} />
+          {address && (
+            <TokenListSection
+              eth={balanceError ? undefined : balances?.eth}
+              usdc={balanceError ? undefined : balances?.usdc}
+              usdcFiat={fiat}
+              tokens={balances?.tokens ?? []}
+              disabled={refreshing || sending}
+              addDisabled={!balances || Boolean(balanceError) || blocked || sending}
+              onAdd={onAddToken}
+              onChanged={onRefresh}
+            />
           )}
         </div>
       </section>
