@@ -2,8 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, Copy, ExternalLink, Loader2 } from "lucide-react";
+import { Check, Copy, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { AgentId, AgentUsage, AgentView } from "@/lib/agentTypes";
 import type { HistoryEntry } from "@/lib/types";
@@ -74,10 +73,9 @@ export function AgentDetail({
   const rekeyRunning = useRef(false);
   const late = useDelayed(state === null, 150);
 
-  const isDesktop = id === "claude-desktop";
   const isCustom = !isOfficialAgent(id);
   const restore = runner.error?.restore_command ?? null;
-  const registered = reg.on || reg.other || !!reg.disabled;
+  const registered = reg.on || reg.other;
   const customSnippet = isCustom ? manualEntry(id, mcpPath) : "";
   const connected = state === "live" || state === "set";
 
@@ -113,16 +111,12 @@ export function AgentDetail({
   }
 
   const tagTone =
-    isDesktop && reg.disabled
-      ? "idle"
-      : state === "live" || state === "set"
-        ? "ok"
-        : state === "stale" || state === "keyless"
-          ? "bad"
-          : "idle";
-  const tagText = isDesktop && reg.disabled
-    ? t("확장 꺼져 있음", "Extension turned off")
-    : state ? stateLabel(state) : "";
+    state === "live" || state === "set"
+      ? "ok"
+      : state === "stale" || state === "keyless"
+        ? "bad"
+        : "idle";
+  const tagText = state ? stateLabel(state) : "";
 
   return (
     <div className={cn("min-w-0", isWindow ? "space-y-10" : "space-y-8")}>
@@ -160,11 +154,7 @@ export function AgentDetail({
           <>
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-lg font-semibold tracking-tight text-ink-900 break-all">{agentName(id)}</h2>
-              {isDesktop && reg.disabled ? (
-                <StateTag label={t("확장 꺼져 있음", "Extension turned off")} />
-              ) : (
-                state && <StateTag ok={connected} label={stateLabel(state)} />
-              )}
+              {state && <StateTag ok={connected} label={stateLabel(state)} />}
             </div>
             <p className="text-sm leading-relaxed text-ink-500">
               {state ? agentSummary(id, state, reg, view) : "\u00a0"}
@@ -172,52 +162,7 @@ export function AgentDetail({
           </>
         )}
 
-        {isDesktop ? (
-          state && (
-            !reg.tool ? (
-              isWindow ? (
-                <GhostButton onClick={() => void openUrl("https://claude.ai/download").catch(() => {})}>
-                  <ExternalLink size={13} /> {t("claude.ai/download 열기", "Open claude.ai/download")}
-                </GhostButton>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => openUrl("https://claude.ai/download").catch(() => {})}
-                  className={quietBtn}
-                >
-                  <ExternalLink size={14} /> {t("claude.ai/download 열기", "Open claude.ai/download")}
-                </button>
-              )
-            ) : isWindow ? (
-              connected || reg.disabled ? (
-                <GhostButton onClick={runner.connect} disabled={runner.busy}>
-                  {runner.busy && <Loader2 size={13} className="animate-spin" />}
-                  {t("확장 다시 설치", "Reinstall the extension")}
-                </GhostButton>
-              ) : (
-                <button type="button" onClick={runner.connect} disabled={runner.busy} className={winPrimaryPill}>
-                  {runner.busy && <Loader2 size={14} className="animate-spin" />}
-                  {registered ? t("확장 다시 설치", "Reinstall the extension") : t("Claude 데스크톱에 연결", "Connect Claude Desktop")}
-                </button>
-              )
-            ) : (
-              <button
-                type="button"
-                onClick={runner.connect}
-                disabled={runner.busy}
-                className={connected || reg.disabled ? quietBtn : cn(primaryBtn, "w-full")}
-              >
-                {runner.busy ? (
-                  <Loader2 size={15} className="animate-spin" />
-                ) : registered ? (
-                  t("확장 다시 설치", "Reinstall the extension")
-                ) : (
-                  t("Claude 데스크톱에 연결", "Connect Claude Desktop")
-                )}
-              </button>
-            )
-          )
-        ) : isCustom ? (
+        {isCustom ? (
           <div className="space-y-3">
             {view?.registered && !view.key_file && (
               <button
@@ -279,10 +224,6 @@ export function AgentDetail({
           )
         )}
 
-        {runner.notice && (
-          <p role="status" className="text-sm leading-relaxed text-ok">{runner.notice}</p>
-        )}
-
         {runner.error && (
           <div role="alert" className="space-y-2.5">
             <p className="text-sm leading-relaxed text-danger break-words">{runner.error.message}</p>
@@ -303,7 +244,7 @@ export function AgentDetail({
           </div>
         )}
 
-        {!isDesktop && !isCustom && !tempNoPath && state && (!reg.tool || runner.error) && (
+        {!isCustom && !tempNoPath && state && (!reg.tool || runner.error) && (
           <ManualRegister id={id} mcpPath={mcpPath} onPrepared={onChanged} />
         )}
       </section>
