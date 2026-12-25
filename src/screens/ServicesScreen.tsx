@@ -5,9 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence } from "framer-motion";
-import { PanelLeft, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useAddressBook } from "@/lib/addressBook";
-import { cn } from "@/lib/cn";
 import {
   loadServiceCatalogView,
   removeCustomService,
@@ -19,17 +18,14 @@ import { t } from "@/lib/i18n";
 import {
   allowedPayTosFor,
   isCatalogOriginAllowed,
-  matchesServiceGroup,
   sellersOf,
-  SERVICE_GROUPS,
-  type ServiceGroupId,
 } from "@/lib/services";
 import { useSync } from "@/lib/sync";
 import type { HistoryEntry, TrustedAddrs } from "@/lib/types";
 import { useSealContext } from "@/screens/wallet/useSeal";
 import { AddServiceSheet } from "@/components/AddServiceSheet";
 import { RemoveServiceDialog } from "@/components/RemoveServiceDialog";
-import { Empty, IconButton, Loading, usePref, useWidth } from "@/components/win";
+import { Empty, Loading, useWidth } from "@/components/win";
 import { SellerDetail } from "./services/SellerDetail";
 import { ServiceDetail } from "./services/ServiceDetail";
 import { ServiceLibrary } from "./services/ServiceLibrary";
@@ -54,13 +50,10 @@ export function ServicesScreen({
   const { nameOf } = useAddressBook();
   const [pageRef, pageW] = useWidth<HTMLDivElement>();
   const wide = pageW >= 690;
-  const [lib, setLib] = usePref<"open" | "closed">("services.lib", "open");
-  const showLib = wide && lib === "open";
 
   const [catalog, setCatalog] = useState<ServiceEntry[] | null>(null);
   const [customError, setCustomError] = useState<string | null>(null);
   const [trusted, setTrusted] = useState<TrustedAddrs | null>(null);
-  const [group, setGroup] = useState<ServiceGroupId>("all");
   const [picked, setPicked] = useState<Selection | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<ServiceEntry | null>(null);
@@ -125,25 +118,19 @@ export function ServicesScreen({
     });
   }, [catalog, chain.id]);
 
-  const filteredCatalog = useMemo(
-    () => sortedCatalog.filter((entry) => matchesServiceGroup(entry, group)),
-    [sortedCatalog, group],
-  );
-
   const sellers = useMemo(() => (entries ? sellersOf(entries) : []), [entries]);
 
   const activeSelection: Selection | null = useMemo(() => {
-    if (picked?.kind === "catalog" && filteredCatalog.some((s) => s.id === picked.id)) return picked;
+    if (picked?.kind === "catalog" && sortedCatalog.some((s) => s.id === picked.id)) return picked;
     if (picked?.kind === "seller" && sellers.some((s) => s.key === picked.key)) return picked;
-    if (filteredCatalog[0]) return { kind: "catalog", id: filteredCatalog[0].id };
-    if (group !== "all") return null;
+    if (sortedCatalog[0]) return { kind: "catalog", id: sortedCatalog[0].id };
     if (sellers[0]) return { kind: "seller", key: sellers[0].key };
     return null;
-  }, [picked, filteredCatalog, group, sellers]);
+  }, [picked, sortedCatalog, sellers]);
 
   const activeService =
     activeSelection?.kind === "catalog"
-      ? filteredCatalog.find((s) => s.id === activeSelection.id) ?? null
+      ? sortedCatalog.find((s) => s.id === activeSelection.id) ?? null
       : null;
   const activeSeller =
     activeSelection?.kind === "seller"
@@ -169,108 +156,74 @@ export function ServicesScreen({
   const sellerLabel = (s: (typeof sellers)[number]) =>
     s.host || (s.payTos[0] ? nameOf(s.payTos[0]) : null) || shortenAddress(s.key);
 
-  const filterChips = (
-    <div className="flex flex-wrap gap-1" role="group" aria-label={t("서비스 카테고리", "Service category")}>
-      {SERVICE_GROUPS.map((g) => {
-        const active = group === g.id;
-        return (
-          <button
-            key={g.id}
-            type="button"
-            aria-pressed={active}
-            onClick={() => setGroup(g.id)}
-            className={cn(
-              "px-2.5 py-0.5 rounded-[var(--radius-pill)] text-sm transition-colors duration-[var(--duration-fast)]",
-              active
-                ? "bg-ok text-ok-fg font-semibold"
-                : "bg-surface-hover text-ink-500 hover:text-ink-900",
-            )}
-          >
-            {g.label()}
-          </button>
-        );
-      })}
+  const compactBar = !wide && (
+    <div className="mb-6 flex flex-wrap items-center gap-2">
+      <select
+        value={
+          activeSelection
+            ? `${activeSelection.kind}:${activeSelection.kind === "catalog" ? activeSelection.id : activeSelection.key}`
+            : ""
+        }
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v.startsWith("catalog:")) {
+            setPicked({ kind: "catalog", id: v.slice(8) });
+          } else if (v.startsWith("seller:")) {
+            setPicked({ kind: "seller", key: v.slice(7) });
+          }
+        }}
+        aria-label={t("x402 서비스 및 판매자 선택", "Select x402 service or seller")}
+        className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
+      >
+        {activeSelection === null && (
+          <option value="" disabled>
+            {t("선택할 항목 없음", "No matching items")}
+          </option>
+        )}
+        <optgroup label={t("x402 서비스", "x402 services")}>
+          {sortedCatalog.map((item) => (
+            <option key={item.id} value={`catalog:${item.id}`}>
+              {chainFromId(item.chain_id).testnet
+                ? `${item.name} (${t("테스트넷", "Testnet")})`
+                : item.name}
+            </option>
+          ))}
+        </optgroup>
+        {sellers.length > 0 && (
+          <optgroup label={t("거래한 판매자", "Past sellers")}>
+            {sellers.map((s) => (
+              <option key={s.key} value={`seller:${s.key}`}>
+                {sellerLabel(s)}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+      <button
+        type="button"
+        onClick={() => setAddOpen(true)}
+        className="inline-flex items-center gap-1 h-9 px-3.5 rounded-[var(--radius-pill)] text-sm font-semibold text-ok bg-ok-tint hover:bg-ok/15 transition-colors duration-[var(--duration-fast)]"
+      >
+        <Plus size={14} aria-hidden />
+        {t("추가", "Add")}
+      </button>
     </div>
   );
-
-  const compactBar =
-    wide && lib === "closed" ? (
-      <div className="mb-6 flex items-center">
-        <IconButton label={t("목록 펼치기", "Show list")} onClick={() => setLib("open")}>
-          <PanelLeft size={15} />
-        </IconButton>
-      </div>
-    ) : !wide ? (
-      <div className="mb-6 flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={
-              activeSelection
-                ? `${activeSelection.kind}:${activeSelection.kind === "catalog" ? activeSelection.id : activeSelection.key}`
-                : ""
-            }
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v.startsWith("catalog:")) {
-                const id = v.slice(8);
-                if (!filteredCatalog.some((s) => s.id === id)) setGroup("all");
-                setPicked({ kind: "catalog", id });
-              } else if (v.startsWith("seller:")) {
-                setPicked({ kind: "seller", key: v.slice(7) });
-              }
-            }}
-            aria-label={t("x402 서비스 및 판매자 선택", "Select x402 service or seller")}
-            className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
-          >
-            {activeSelection === null && (
-              <option value="" disabled>
-                {t("선택할 항목 없음", "No matching items")}
-              </option>
-            )}
-            <optgroup label={t("검증된 x402 서비스", "Verified x402 services")}>
-              {sortedCatalog.map((item) => (
-                <option key={item.id} value={`catalog:${item.id}`}>
-                  {chainFromId(item.chain_id).testnet
-                    ? `${item.name} (${t("테스트넷", "Testnet")})`
-                    : item.name}
-                </option>
-              ))}
-            </optgroup>
-            {sellers.length > 0 && (
-              <optgroup label={t("거래한 판매자", "Past sellers")}>
-                {sellers.map((s) => (
-                  <option key={s.key} value={`seller:${s.key}`}>
-                    {sellerLabel(s)}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-          <IconButton label={t("서비스 추가", "Add service")} onClick={() => setAddOpen(true)}>
-            <Plus size={15} />
-          </IconButton>
-        </div>
-        {filterChips}
-      </div>
-    ) : null;
 
   return (
     <>
       <div ref={pageRef} className="flex h-full min-h-0 min-w-0 flex-1 bg-bg">
-        {showLib && (
+        {wide && (
           <ServiceLibrary
             chainId={chain.id}
-            catalog={catalog}
-            filteredCatalog={filteredCatalog}
+            catalog={catalog == null ? null : sortedCatalog}
             sellers={sellers}
             entriesLoaded={entries != null}
             historyError={historyError}
             trusted={trusted}
             activeServiceId={activeService?.id ?? null}
             activeSellerKey={activeSeller?.key ?? null}
-            filterChips={filterChips}
             sellerLabel={sellerLabel}
-            onCollapse={() => setLib("closed")}
             onAdd={() => setAddOpen(true)}
             onPickService={(id) => {
               setRemoveError(null);
@@ -328,7 +281,6 @@ export function ServicesScreen({
         {addOpen && (
           <AddServiceSheet
             onAdded={(created) => {
-              setGroup("all");
               setPicked({ kind: "catalog", id: created.id });
               setRemoveError(null);
               loadCatalog(true);
