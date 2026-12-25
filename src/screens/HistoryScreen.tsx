@@ -138,6 +138,12 @@ function WindowHistory({
     if (scopeLost) setScope("all");
   }, [scopeLost]);
 
+  useEffect(() => {
+    if (scope === "nojob") setExporting(false);
+  }, [scope]);
+
+  const plus = partial ? "+" : "";
+
   const visibleEntries = useMemo(() => {
     if (entries === null) return null;
     if (scope === "all") return [...entries].sort((a, b) => b.ts - a.ts);
@@ -186,7 +192,10 @@ function WindowHistory({
               name={t("전체 거래 내역", "All transactions")}
               meta={
                 entries
-                  ? t(`${entries.length}건 · ${fmtUsdcSum(grouped.paidAllUsdc)} USDC`, `${entries.length} · ${fmtUsdcSum(grouped.paidAllUsdc)} USDC`)
+                  ? t(
+                      `${entries.length}${plus}건 · ${fmtUsdcSum(grouped.paidAllUsdc)}${plus} USDC`,
+                      `${entries.length}${plus} · ${fmtUsdcSum(grouped.paidAllUsdc)}${plus} USDC`,
+                    )
                   : "…"
               }
             />
@@ -209,7 +218,10 @@ function WindowHistory({
                 on={scope === `project:${g.project}`}
                 onPick={() => setScope(`project:${g.project}`)}
                 name={g.project}
-                meta={t(`${g.rows.length}건 · ${fmtUsdcSum(g.paidUsdc)} USDC`, `${g.rows.length} · ${fmtUsdcSum(g.paidUsdc)} USDC`)}
+                meta={t(
+                  `${g.rows.length}${plus}건 · ${fmtUsdcSum(g.paidUsdc)}${plus} USDC`,
+                  `${g.rows.length}${plus} · ${fmtUsdcSum(g.paidUsdc)}${plus} USDC`,
+                )}
               />
             ))}
             {grouped.noProject.length > 0 && (
@@ -218,8 +230,8 @@ function WindowHistory({
                 onPick={() => setScope("nojob")}
                 name={t("미분류", "Uncategorized")}
                 meta={t(
-                  `${grouped.noProject.length}건 · ${fmtUsdcSum(grouped.paidNoProjectUsdc)} USDC`,
-                  `${grouped.noProject.length} · ${fmtUsdcSum(grouped.paidNoProjectUsdc)} USDC`,
+                  `${grouped.noProject.length}${plus}건 · ${fmtUsdcSum(grouped.paidNoProjectUsdc)}${plus} USDC`,
+                  `${grouped.noProject.length}${plus} · ${fmtUsdcSum(grouped.paidNoProjectUsdc)}${plus} USDC`,
                 )}
               />
             )}
@@ -252,12 +264,6 @@ function WindowHistory({
             <PageTitle
               title={t("미분류", "Uncategorized")}
               sub={t("프로젝트가 지정되지 않은 거래입니다.", "Transactions not assigned to a project.")}
-              aside={
-                <GhostButton active={exporting} onClick={() => setExporting((v) => !v)}>
-                  <Download size={13} />
-                  {t("내보내기", "Export")}
-                </GhostButton>
-              }
             />
           ) : (
             <div>
@@ -270,8 +276,8 @@ function WindowHistory({
                   activeGroup ? (
                     <span className="num">
                       {t(
-                        `${activeGroup.rows.length}건 · 정산 ${fmtUsdcSum(activeGroup.paidUsdc)} USDC`,
-                        `${activeGroup.rows.length} transactions · ${fmtUsdcSum(activeGroup.paidUsdc)} USDC settled`,
+                        `${activeGroup.rows.length}${plus}건 · 정산 ${fmtUsdcSum(activeGroup.paidUsdc)}${plus} USDC`,
+                        `${activeGroup.rows.length}${plus} transactions · ${fmtUsdcSum(activeGroup.paidUsdc)}${plus} USDC settled`,
                       )}
                     </span>
                   ) : (
@@ -315,7 +321,9 @@ function WindowHistory({
           )}
 
           <div className="mt-5">
-            <AnimatePresence initial={false}>{exporting && <ExportPanel key="export" />}</AnimatePresence>
+            <AnimatePresence initial={false}>
+              {exporting && scope !== "nojob" && <ExportPanel key="export" initialProject={scopeProject ?? ""} />}
+            </AnimatePresence>
             <SavingsLine />
           </div>
 

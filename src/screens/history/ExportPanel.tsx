@@ -24,17 +24,24 @@ export function periodRange(p: Period, now = new Date()): { from: number; to: nu
   return { from: 0, to: 0 };
 }
 
-export function ExportPanel() {
+export function ExportPanel({ initialProject = "" }: { initialProject?: string }) {
   const [period, setPeriod] = useState<Period>("month");
-  const [project, setProject] = useState("");
+  const [project, setProject] = useState(initialProject);
   const [projects, setProjects] = useState<string[]>([]);
   const [busy, setBusy] = useState<Kind | null>(null);
   const [done, setDone] = useState<{ kind: Kind; path: string; rows: number; pending: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setProject(initialProject);
+    setDone(null);
+  }, [initialProject]);
+
+  useEffect(() => {
     invoke<string[]>("get_export_projects").then(setProjects).catch(() => setProjects([]));
   }, []);
+
+  const projectOptions = project && !projects.includes(project) ? [project, ...projects] : projects;
 
   async function run(kind: Kind) {
     setBusy(kind);
@@ -70,7 +77,7 @@ export function ExportPanel() {
             { value: "all", label: t("전체", "All") },
           ]}
         />
-        {projects.length > 0 && (
+        {projectOptions.length > 0 && (
           <span className="relative inline-flex items-center">
             <select
               value={project}
@@ -85,7 +92,7 @@ export function ExportPanel() {
               )}
             >
               <option value="">{t("모든 프로젝트", "All projects")}</option>
-              {projects.map((p) => (
+              {projectOptions.map((p) => (
                 <option key={p} value={p}>
                   {p}
                 </option>
