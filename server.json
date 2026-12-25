@@ -3,7 +3,7 @@
   "name": "io.github.dinggi5/kura",
   "title": "Kura",
   "description": "A wallet on your Mac that lets AI agents pay over x402 on Base, with your approval",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "websiteUrl": "https://dinggi5.github.io/kura/",
   "repository": {
     "url": "https://github.com/dinggi5/kura",
@@ -21,9 +21,9 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/dinggi5/kura/releases/download/v0.9.1/kura-0.9.1.mcpb",
-      "version": "0.9.1",
-      "fileSha256": "1358478b9dbc8b4a774deb90ce05cd9990773526c119efc13e4a5695f9067e6e",
+      "identifier": "https://github.com/dinggi5/kura/releases/download/v0.9.2/kura-0.9.2.mcpb",
+      "version": "0.9.2",
+      "fileSha256": "36ee81f03539777e22cacc1229b01ea8663b98e28d6a431125a6d646f2ef8525",
       "transport": {
         "type": "stdio"
       }
