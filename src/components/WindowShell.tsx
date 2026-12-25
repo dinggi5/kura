@@ -1,15 +1,16 @@
-// 큰 창(window) 전용 64px 아이콘 레일 셸 및 확장 가능한 그리드·하위 화면 래퍼.
+// 큰 창(window) 전용 64px 아이콘 레일 셸(흰 → 회색 → 흰 3단 위계) 및 하위 화면 래퍼.
 
 import { useEffect, useRef } from "react";
+import { motion, useReducedMotion } from "framer-motion";
 import {
   HelpCircle,
   History,
+  Home,
   KeyRound,
   Plug,
   Settings as SettingsIcon,
   ShieldAlert,
   ShieldCheck,
-  Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -43,16 +44,15 @@ function RailButton({
       disabled={disabled}
       aria-label={label}
       aria-current={active ? "page" : undefined}
-      title={label}
       className={cn(
-        "relative inline-flex items-center justify-center w-10 h-10 rounded-[var(--radius-control)]",
-        "transition-colors duration-[var(--duration-base)]",
+        "group relative w-10 h-10 rounded-[10px] grid place-items-center",
+        "transition-colors duration-[var(--duration-fast)]",
         "disabled:opacity-40 disabled:cursor-not-allowed",
         tone === "danger"
-          ? "bg-danger-tint text-danger"
+          ? "bg-danger-tint text-danger hover:text-danger-hover"
           : active
-            ? "bg-ok-tint text-ok"
-            : "text-ink-500 hover:text-ink-900 hover:bg-surface-hover",
+            ? "bg-surface text-ink-900"
+            : "text-ink-500 hover:text-ink-900 hover:bg-surface/60",
       )}
     >
       {icon}
@@ -65,11 +65,24 @@ function RailButton({
           )}
         />
       )}
+      {/* WebKit 기본 title 툴팁은 지연되거나 누락될 수 있어 커스텀 지연 툴팁으로 대체한다. */}
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-50 whitespace-nowrap",
+          "rounded-[8px] px-2.5 py-1.5 text-sm font-semibold shadow-[var(--shadow-lift)]",
+          "bg-ink-900 text-bg",
+          "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
+          "transition-opacity duration-[var(--duration-fast)] group-hover:delay-300",
+        )}
+      >
+        {label}
+      </span>
     </button>
   );
 }
 
-/** 큰 창 왼쪽 64px 아이콘 레일 + 우측 스크롤 콘텐츠 영역. */
+/** 큰 창 왼쪽 64px 흰 바탕 아이콘 레일(우측 top-14 헤어라인) + 우측 콘텐츠 영역. */
 export function WindowShell({
   activeTab,
   locked,
@@ -93,83 +106,93 @@ export function WindowShell({
   onToggleLock: () => void;
   children: React.ReactNode;
 }) {
-  const mainRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const reducedMotion = useReducedMotion();
+
   useEffect(() => {
-    mainRef.current?.scrollTo({ top: 0 });
+    scrollRef.current?.scrollTo({ top: 0 });
   }, [activeTab]);
 
   return (
     <div className="h-screen w-full flex bg-bg text-ink-900 overflow-hidden">
-      {/* macOS 오버레이 신호등과 겹치지 않도록 상단 여백(pt-12)을 확보한다. */}
+      {/* macOS 신호등(상단 56px)과 겹치지 않도록 아이콘은 pt-[60px], 우측 헤어라인은 top-14부터 시작한다. */}
       <nav
         aria-label={t("주요 탐색", "Main navigation")}
         inert={railInert ? true : undefined}
-        className="w-16 shrink-0 h-screen bg-surface border-r border-line flex flex-col items-center justify-between pt-12 pb-5"
+        className="relative z-20 h-screen w-16 shrink-0 bg-bg flex flex-col items-center gap-1.5 pt-[60px] pb-4"
       >
-        <div className="flex flex-col items-center gap-2">
-          <RailButton
-            icon={<Wallet size={18} />}
-            label={t("홈", "Home")}
-            active={activeTab === "home"}
-            disabled={sending}
-            onClick={() => onSelectTab("home")}
-          />
-          <RailButton
-            icon={<History size={18} />}
-            label={t("거래 내역", "History")}
-            active={activeTab === "history"}
-            disabled={sending}
-            onClick={() => onSelectTab("history")}
-          />
-          <RailButton
-            icon={<Plug size={18} />}
-            label={t("AI 연결", "Connect an AI")}
-            active={activeTab === "connect"}
-            disabled={sending}
-            dot={agentConnected ? "ok" : undefined}
-            onClick={() => onSelectTab("connect")}
-          />
-        </div>
+        <span aria-hidden className="absolute right-0 top-14 bottom-0 w-px bg-line" />
+        <RailButton
+          icon={<Home size={18} />}
+          label={t("홈", "Home")}
+          active={activeTab === "home"}
+          disabled={sending}
+          onClick={() => onSelectTab("home")}
+        />
+        <RailButton
+          icon={<History size={18} />}
+          label={t("거래 내역", "History")}
+          active={activeTab === "history"}
+          disabled={sending}
+          onClick={() => onSelectTab("history")}
+        />
+        <RailButton
+          icon={<Plug size={18} />}
+          label={t("AI 연결", "Connect an AI")}
+          active={activeTab === "connect"}
+          disabled={sending}
+          dot={agentConnected ? "ok" : undefined}
+          onClick={() => onSelectTab("connect")}
+        />
 
-        <div className="flex flex-col items-center gap-2">
-          <RailButton
-            icon={locked ? <ShieldAlert size={18} /> : <ShieldCheck size={18} />}
-            label={
-              locked
-                ? t("긴급 잠금 해제", "Turn off emergency lock")
-                : t("긴급 잠금 (모든 결제·송금 차단)", "Emergency lock (blocks all payments and transfers)")
-            }
-            tone={locked ? "danger" : "default"}
-            onClick={onToggleLock}
-          />
-          <RailButton
-            icon={<KeyRound size={18} />}
-            label={t("복구 문구 백업", "Back up recovery phrase")}
-            active={activeTab === "backup"}
-            disabled={sending}
-            dot={!backedUp ? "danger" : undefined}
-            onClick={() => onSelectTab("backup")}
-          />
-          <RailButton
-            icon={<HelpCircle size={18} />}
-            label={t("도움말", "Help")}
-            active={activeTab === "help"}
-            disabled={sending}
-            onClick={() => onSelectTab("help")}
-          />
-          <RailButton
-            icon={<SettingsIcon size={18} />}
-            label={t("설정", "Settings")}
-            active={activeTab === "settings"}
-            disabled={sending}
-            dot={hasUpdate ? "ok" : undefined}
-            onClick={() => onSelectTab("settings")}
-          />
-        </div>
+        <div className="flex-1" />
+
+        <RailButton
+          icon={locked ? <ShieldAlert size={18} /> : <ShieldCheck size={18} />}
+          label={
+            locked
+              ? t("긴급 잠금 해제", "Turn off emergency lock")
+              : t("긴급 잠금 (모든 결제·송금 차단)", "Emergency lock (blocks all payments and transfers)")
+          }
+          tone={locked ? "danger" : "default"}
+          onClick={onToggleLock}
+        />
+        <RailButton
+          icon={<KeyRound size={18} />}
+          label={t("복구 문구 백업", "Back up recovery phrase")}
+          active={activeTab === "backup"}
+          disabled={sending}
+          dot={!backedUp ? "danger" : undefined}
+          onClick={() => onSelectTab("backup")}
+        />
+        <RailButton
+          icon={<HelpCircle size={18} />}
+          label={t("도움말", "Help")}
+          active={activeTab === "help"}
+          disabled={sending}
+          onClick={() => onSelectTab("help")}
+        />
+        <RailButton
+          icon={<SettingsIcon size={18} />}
+          label={t("설정", "Settings")}
+          active={activeTab === "settings"}
+          disabled={sending}
+          dot={hasUpdate ? "ok" : undefined}
+          onClick={() => onSelectTab("settings")}
+        />
       </nav>
 
-      <main ref={mainRef} className="flex-1 min-w-0 h-screen overflow-y-auto bg-bg">
-        {children}
+      <main className="flex-1 min-w-0 h-screen flex flex-col overflow-hidden bg-bg">
+        <motion.div
+          ref={scrollRef}
+          key={activeTab}
+          className="flex-1 min-w-0 min-h-0 flex flex-col overflow-y-auto"
+          initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reducedMotion ? { duration: 0 } : { duration: 0.14, ease: [0.4, 0, 0.2, 1] }}
+        >
+          {children}
+        </motion.div>
       </main>
     </div>
   );
@@ -177,7 +200,7 @@ export function WindowShell({
 
 /**
  * 큰 창 홈 레이아웃 — 현재 중앙 단일 컬럼(max-w-[600px])으로 구성하며,
- * 추후 우측 보조 패널(320px) 확장을 위해 외부 그리드와 선택적 sidePanel 슬롯을 유지한다.
+ * 우측 보조 패널(320px) 확장을 위해 외부 그리드와 선택적 sidePanel 슬롯을 유지한다.
  */
 export function WindowHomeLayout({
   children,
@@ -190,7 +213,7 @@ export function WindowHomeLayout({
   return (
     <div
       className={cn(
-        "mx-auto w-full px-5 min-[640px]:px-10 pt-12 pb-12",
+        "mx-auto w-full px-5 min-[640px]:px-10 pt-14 pb-12",
         hasSide
           ? "max-w-[1000px] grid grid-cols-1 min-[960px]:grid-cols-[minmax(0,600px)_320px] gap-10 items-start justify-center"
           : "max-w-[680px] grid grid-cols-1 justify-items-center",
@@ -204,7 +227,7 @@ export function WindowHomeLayout({
 
 /**
  * 하위 화면 공용 컨테이너.
- * 팝오버에서는 기존 상단 닫기 헤더 + 세로 셸을 쓰고, 큰 창에서는 레일 우측 평평한 여백 위계를 적용한다.
+ * 팝오버에서는 상단 닫기 헤더 + 세로 셸을 쓰고, 큰 창에서는 레일 우측 평평한 여백 위계를 적용한다.
  */
 export function SubPageShell({
   icon,
@@ -218,12 +241,10 @@ export function SubPageShell({
 }: {
   icon: React.ReactNode;
   title: string;
-  /** 제목 오른쪽에 두는 보조 동작(예: 내보내기). */
   action?: React.ReactNode;
   onClose?: () => void;
   closeLabel?: string;
   closeDisabled?: boolean;
-  /** 거래 내역 표 등 넓은 콘텐츠가 필요한 큰 창 하위 화면에 적용한다. */
   wide?: boolean;
   children: React.ReactNode;
 }) {
@@ -231,7 +252,7 @@ export function SubPageShell({
     return (
       <div
         className={cn(
-          "mx-auto w-full px-5 min-[640px]:px-10 pt-12 pb-14",
+          "mx-auto w-full px-5 min-[640px]:px-10 pt-14 pb-14",
           wide ? "max-w-[860px]" : "max-w-[680px]",
         )}
       >
@@ -242,17 +263,17 @@ export function SubPageShell({
               {title}
             </h1>
             <span className="flex items-center gap-4">
-            {action}
-            {onClose && closeLabel && (
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={closeDisabled}
-                className="text-sm text-ink-500 hover:text-ink-900 transition-colors disabled:opacity-40 disabled:pointer-events-none"
-              >
-                {closeLabel}
-              </button>
-            )}
+              {action}
+              {onClose && closeLabel && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={closeDisabled}
+                  className="text-sm text-ink-500 hover:text-ink-900 transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  {closeLabel}
+                </button>
+              )}
             </span>
           </header>
           {children}
@@ -269,17 +290,17 @@ export function SubPageShell({
           {title}
         </span>
         <span className="flex items-center gap-4">
-        {action}
-        {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={closeDisabled}
-            className="text-sm text-ink-500 hover:text-ink-900 transition-colors disabled:opacity-40 disabled:pointer-events-none"
-          >
-            {closeLabel ?? t("닫기", "Close")}
-          </button>
-        )}
+          {action}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={closeDisabled}
+              className="text-sm text-ink-500 hover:text-ink-900 transition-colors disabled:opacity-40 disabled:pointer-events-none"
+            >
+              {closeLabel ?? t("닫기", "Close")}
+            </button>
+          )}
         </span>
       </header>
       <SealBanner />

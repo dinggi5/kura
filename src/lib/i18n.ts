@@ -6,6 +6,18 @@ export type Lang = "ko" | "en";
 
 /** 첫 프레임 언어 동기화용 로컬 캐시(정본은 settings.json). */
 const CACHE_KEY = "kura.lang";
+const RETURN_KEY = "kura.returnPage";
+
+/** 언어 전환 리로드 직전 기록한 복귀 화면을 1회만 꺼낸다. */
+export function takeReturnPage(): string | null {
+  try {
+    const v = sessionStorage.getItem(RETURN_KEY);
+    sessionStorage.removeItem(RETURN_KEY);
+    return v;
+  } catch {
+    return null;
+  }
+}
 
 function cached(): Lang | null {
   try {
@@ -99,9 +111,22 @@ export async function initLang(): Promise<void> {
 }
 
 /** 백엔드 저장이 성공한 뒤에만 리로드한다. */
-export async function chooseLang(next: Lang): Promise<void> {
+export async function chooseLang(next: Lang, returnTo?: string): Promise<void> {
   if (next === current) return;
-  await invoke("set_lang", { lang: next });
+  const release = holdLangReload();
+  try {
+    await invoke("set_lang", { lang: next });
+  } catch (e) {
+    release();
+    throw e;
+  }
+  if (returnTo) {
+    try {
+      sessionStorage.setItem(RETURN_KEY, returnTo);
+    } catch {
+      /* 복귀 위치 저장이 막혀도 언어 전환은 정상 진행한다 */
+    }
+  }
   if (remember(next)) {
     window.location.reload();
   } else {

@@ -241,6 +241,7 @@ pub fn run() {
             raise_main_window,
             release_main_window,
             hide_main_window,
+            app_menu::quit_app,
             appwin::open_app_window,
             appwin::show_approval,
             autostart::get_autostart,

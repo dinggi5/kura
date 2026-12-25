@@ -1,14 +1,29 @@
 use crate::finance::{FinanceGate, FINANCE_GATE};
 use tauri::{AppHandle, Runtime};
 
+pub(crate) fn try_begin_quit(gate: &FinanceGate) -> Result<(), String> {
+    if gate.is_restarting() {
+        return Ok(());
+    }
+    gate.try_begin_exit().map_err(|e| e.user_message())
+}
+
 pub(crate) fn decide_terminate(gate: &FinanceGate) -> bool {
-    gate.is_restarting() || gate.try_begin_exit().is_ok()
+    try_begin_quit(gate).is_ok()
 }
 
 pub(crate) fn handle_quit<R: Runtime>(app: &AppHandle<R>) {
     if decide_terminate(&FINANCE_GATE) {
         app.exit(0);
     }
+}
+
+/// 설정 화면의 «Kura 종료» 버튼에서 호출한다. 진행 중인 금융·설치 작업이 있으면 사유를 돌려주고 종료를 막는다.
+#[tauri::command]
+pub(crate) fn quit_app(app: AppHandle) -> Result<(), String> {
+    try_begin_quit(&FINANCE_GATE)?;
+    app.exit(0);
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -161,5 +176,15 @@ mod tests {
         gate.commit_restart(permit).unwrap();
         assert!(decide_terminate(&gate));
         assert_eq!(gate.phase(), Ok(GatePhase::Restarting));
+    }
+
+    #[test]
+    fn try_begin_quit_reports_user_error_when_busy() {
+        let gate = FinanceGate::new();
+        let permit = gate.try_enter(ManualSend).unwrap();
+        let err = try_begin_quit(&gate).expect_err("진행 중 작업이 있으면 종료를 막아야 한다");
+        assert!(!err.trim().is_empty());
+        drop(permit);
+        assert!(try_begin_quit(&gate).is_ok());
     }
 }

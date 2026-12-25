@@ -1,13 +1,15 @@
 // 도움말 — AI 예산·자율 결제·프로젝트 예산·내역. 두 언어를 나란히 둔다.
 
-import { Briefcase, Gauge, History, Zap } from "lucide-react";
+import { Briefcase, Gauge, History, KeyRound, Zap } from "lucide-react";
 import type { HelpSection } from "./helpContent";
 import { t } from "./i18n";
+import { isWindow } from "./win";
 
 const em = "font-semibold text-ink-900";
 
 export const MANDATE_HELP: HelpSection = {
   id: "mandate",
+  group: "safety",
   icon: <Gauge size={22} />,
   title: t("AI 예산", "AI budget"),
   body: t(
@@ -47,6 +49,7 @@ export const MANDATE_HELP: HelpSection = {
 export const AUTOPAY_HELP: HelpSection[] = [
   {
     id: "autopay",
+    group: "safety",
     icon: <Zap size={22} />,
     title: t("자율 결제", "Autopay"),
     body: t(
@@ -92,6 +95,7 @@ export const AUTOPAY_HELP: HelpSection[] = [
   },
   {
     id: "project",
+    group: "safety",
     icon: <Briefcase size={22} />,
     title: t("프로젝트 예산", "Project budget"),
     body: t(
@@ -121,6 +125,7 @@ export const AUTOPAY_HELP: HelpSection[] = [
 
 export const HISTORY_HELP: HelpSection = {
   id: "history",
+  group: "pay",
   icon: <History size={22} />,
   title: t("거래 내역", "History"),
   body: t(
@@ -159,6 +164,53 @@ export const HISTORY_HELP: HelpSection = {
       <p className="text-ink-500">
         If the AI asks again for something it just bought, Kura returns the saved result while the
         seller allows it, and no money moves. What you saved shows at the top of History.
+      </p>
+    </div>,
+  ),
+};
+
+export const BACKUP_HELP: HelpSection = {
+  id: "backup",
+  group: "safety",
+  icon: <KeyRound size={22} />,
+  title: t("복구 문구 백업 (가장 중요)", "Back up your recovery phrase (most important)"),
+  body: t(
+    <div className="space-y-2.5">
+      <p>
+        복구 문구(보통 12단어)가 자산의 <b className={em}>진짜 소유 증명</b>입니다. 비밀번호를 잊으면 이
+        복구 문구로만 자산을 되찾을 수 있습니다.
+      </p>
+      <p>
+        <b className={em}>비밀번호는 복구 수단이 아닙니다.</b> 잊으면 이 지갑 파일은 다시 열 수 없습니다.
+        복구 문구가 있다면 지갑 파일을 지워 처음 상태로 되돌린 뒤 첫 화면의{" "}
+        <b className={em}>가져오기</b>를 쓰거나(방법은 GitHub 문서), 다른 BIP-39 표준 지갑에 넣으면
+        됩니다.
+      </p>
+      <p>
+        <b className={em}>복구 문구 없이 지갑 파일을 지우면 자산을 영영 잃습니다.</b> 종이에 적어 안전한
+        곳에 보관하십시오.
+      </p>
+      <p className="text-ink-500">
+        {isWindow ? "왼쪽 메뉴" : "헤더"}의 열쇠 버튼에서 언제든 다시 볼 수 있습니다.
+      </p>
+    </div>,
+    <div className="space-y-2.5">
+      <p>
+        Your recovery phrase (usually 12 words) is <b className={em}>the real proof that the funds are yours</b>.
+        If you forget your password, it's the only way back to them.
+      </p>
+      <p>
+        <b className={em}>A password is not a recovery method.</b> Forget it and this wallet file stays
+        closed for good. With the recovery phrase, delete the wallet file to start fresh and use{" "}
+        <b className={em}>Import</b> on the first screen (the GitHub docs show how), or restore it in
+        any standard BIP-39 wallet.
+      </p>
+      <p>
+        <b className={em}>Delete the wallet file without the recovery phrase and the funds are gone for
+        good.</b> Write it on paper and keep it somewhere safe.
+      </p>
+      <p className="text-ink-500">
+        The key button in the {isWindow ? "left rail" : "header"} shows it again any time.
       </p>
     </div>,
   ),
