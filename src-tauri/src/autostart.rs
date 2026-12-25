@@ -50,14 +50,41 @@ pub(crate) fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String>
     result
 }
 
+/// LaunchAgent plist XML에 `--background` 인자가 들어 있는지 확인한다.
+fn plist_has_background_arg(xml: &str) -> bool {
+    xml.contains(&format!("<string>{}</string>", crate::appwin::BACKGROUND_ARG))
+}
+
+#[cfg(target_os = "macos")]
+fn os_has_background_arg(app: &AppHandle) -> bool {
+    let Some(home) = dirs::home_dir() else {
+        return true;
+    };
+    let path = home
+        .join("Library")
+        .join("LaunchAgents")
+        .join(format!("{}.plist", app.package_info().name));
+    std::fs::read_to_string(path).is_ok_and(|xml| plist_has_background_arg(&xml))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn os_has_background_arg(_app: &AppHandle) -> bool {
+    true
+}
+
 /// LaunchAgent 복구 여부를 판정한다.
 /// 희망값이 명시적 `Some(true)`인데 OS plist가 사라진 경우에만 true를 반환한다.
 fn should_restore(want: Option<bool>, os_on: bool) -> bool {
     want == Some(true) && !os_on
 }
 
+/// 기존에 켜져 있던 LaunchAgent plist를 `--background` 포함 최신 형식으로 1회 갱신할지 판정한다.
+fn should_refresh_args(os_on: bool, has_bg_arg: bool) -> bool {
+    os_on && !has_bg_arg
+}
+
 /// 시작 시 OS 상태와 희망값을 동기화한다.
-/// 희망값이 true이고 OS가 꺼져 있으면 복구하고, 그 외에는 현재 OS 상태를 희망값으로 채택한다.
+/// 희망값이 true이고 OS가 꺼져 있으면 복구하고, 기존 plist에 `--background` 인자가 빠져 있으면 1회 갱신한다.
 /// 실패는 모두 무시해 자동 시작 오류가 앱 기동을 막지 않도록 한다.
 pub(crate) fn reconcile(app: &AppHandle) {
     let Ok(cur) = os_enabled(app) else {
@@ -81,6 +108,9 @@ pub(crate) fn reconcile(app: &AppHandle) {
         }
         s.autostart = Some(true);
     } else {
+        if should_refresh_args(cur, os_has_background_arg(app)) {
+            let _ = os_set(app, true);
+        }
         s.autostart = Some(cur);
     }
 
@@ -89,7 +119,7 @@ pub(crate) fn reconcile(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::should_restore;
+    use super::{plist_has_background_arg, should_refresh_args, should_restore};
 
     // 희망값이 true인데 OS LaunchAgent가 없으면 복구한다.
     #[test]
@@ -110,10 +140,27 @@ mod tests {
         assert!(!should_restore(None, true));
     }
 
-    // 이미 켜져 있으면 복구하지 않는다.
+    // 이미 켜져 있으면 복구 분기는 실행하지 않는다.
     #[test]
     fn no_op_when_already_on() {
         assert!(!should_restore(Some(true), true));
         assert!(!should_restore(Some(false), true));
+    }
+
+    // 기존 plist에 --background 인자가 없으면 1회 갱신하고, 이미 있으면 다시 쓰지 않는다.
+    #[test]
+    fn refreshes_only_when_enabled_and_missing_background_arg() {
+        assert!(should_refresh_args(true, false));
+        assert!(!should_refresh_args(true, true));
+        assert!(!should_refresh_args(false, false));
+        assert!(!should_refresh_args(false, true));
+    }
+
+    #[test]
+    fn detects_background_arg_in_plist_xml() {
+        let old = "<array><string>/Applications/Kura.app/Contents/MacOS/kura</string></array>";
+        let updated = "<array><string>/Applications/Kura.app/Contents/MacOS/kura</string><string>--background</string></array>";
+        assert!(!plist_has_background_arg(old));
+        assert!(plist_has_background_arg(updated));
     }
 }
