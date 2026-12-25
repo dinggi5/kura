@@ -111,6 +111,7 @@ export function WindowHome({
 
   const daily = settings?.daily_usdc?.trim() ?? "";
   const dailyKind = limitKind(settings?.daily_usdc);
+  const mainnetUnlimitedBlocked = !chain.testnet && dailyKind === "unlimited";
   const spent = spend?.usdc;
   const hasAuto = Number(session.auto_limit) > 0 && Number(session.auto_daily_limit) > 0;
 
@@ -230,25 +231,29 @@ export function WindowHome({
           <Gauge
             title={t("오늘 한도", "Today's limit")}
             total={
-              dailyKind === "set"
-                ? `${fmtExact(daily)} USDC`
-                : dailyKind === "unlimited"
-                  ? t("없음", "none")
-                  : ""
+              mainnetUnlimitedBlocked
+                ? ""
+                : dailyKind === "set"
+                  ? `${fmtExact(daily)} USDC`
+                  : dailyKind === "unlimited"
+                    ? t("없음", "none")
+                    : ""
             }
             value={
               dailyKind === "loading"
                 ? "—"
                 : dailyKind === "unknown"
                   ? t("한도 못 읽음 · 결제 막힘", "Limit unreadable · blocked")
-                  : dailyKind === "unlimited"
-                    ? t("한도 없음", "No daily limit")
-                    : spent == null
-                      ? "—"
-                      : t(`${remainingUsdc(daily, spent)} USDC 남음`, `${remainingUsdc(daily, spent)} USDC left`)
+                  : mainnetUnlimitedBlocked
+                    ? t("메인넷 무제한 불가 · 결제 막힘", "Unlimited not allowed on mainnet · blocked")
+                    : dailyKind === "unlimited"
+                      ? t("한도 없음", "No daily limit")
+                      : spent == null
+                        ? "—"
+                        : t(`${remainingUsdc(daily, spent)} USDC 남음`, `${remainingUsdc(daily, spent)} USDC left`)
             }
             fill={dailyKind === "set" && spent != null ? remainingRatio(daily, spent) : 0}
-            warn={dailyKind === "unknown"}
+            warn={dailyKind === "unknown" || mainnetUnlimitedBlocked}
             track={dailyKind === "set" && spent != null}
           />
 
