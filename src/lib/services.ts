@@ -78,8 +78,8 @@ export function servicePrompt(entry: ServiceEntry): string {
       );
     default:
       return t(
-        `Kura로 ${entry.name}(${entry.method} ${entry.url})를 호출해 결과를 요약해 줘.`,
-        `Use Kura to call ${entry.name} (${entry.method} ${entry.url}) and summarize the result.`,
+        `Kura로 ${entry.name}(${entry.url})를 호출해 결과를 요약해 줘.`,
+        `Use Kura to call ${entry.name} (${entry.url}) and summarize the result.`,
       );
   }
 }
