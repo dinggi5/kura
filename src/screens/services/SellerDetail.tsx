@@ -5,68 +5,12 @@ import { AlertTriangle, ExternalLink } from "lucide-react";
 import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
 import { explorerAddrUrl, useChain } from "@/lib/chain";
-import { fmtAmount, fmtExact, shortenAddress } from "@/lib/format";
-import { locale, t } from "@/lib/i18n";
+import { shortenAddress } from "@/lib/format";
+import { fmtHistoryWhen, historyAmountText, historyStatusInfo, historyTxHash } from "@/lib/historyFormat";
+import { t } from "@/lib/i18n";
 import { fmtSellerPaid, type SellerSummary } from "@/lib/services";
-import type { HistoryEntry } from "@/lib/types";
 import { Addr, Eyebrow, PageTitle, Tag } from "@/components/win";
 import { EntryMeta } from "@/screens/history/HistoryExtras";
-
-function fmtWhen(ts: number): string {
-  const d = new Date(ts * 1000);
-  const thisYear = d.getFullYear() === new Date().getFullYear();
-  return d.toLocaleString(locale(), {
-    ...(thisYear ? {} : { year: "numeric" }),
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function entryAmount(entry: HistoryEntry): string {
-  if (entry.token !== "ETH") return fmtExact(entry.amount);
-  const short = fmtAmount(entry.amount, 5);
-  return short === "0" && Number(entry.amount) > 0 ? entry.amount : short;
-}
-
-function statusInfo(status: HistoryEntry["status"]): { label: string; tone: "ok" | "bad" | "idle" } {
-  switch (status) {
-    case "settled":
-      return { label: t("정산됨", "Settled"), tone: "ok" };
-    case "sent":
-      return { label: t("보냄", "Sent"), tone: "ok" };
-    case "signed":
-      return { label: t("정산 대기", "Awaiting settlement"), tone: "idle" };
-    case "blocked":
-      return { label: t("차단됨", "Blocked"), tone: "bad" };
-    case "failed":
-      return { label: t("실패", "Failed"), tone: "bad" };
-    case "settle_failed":
-      return { label: t("정산 미확인", "Unconfirmed"), tone: "bad" };
-    case "unknown":
-      return { label: t("확인 필요", "Unconfirmed"), tone: "bad" };
-    case "reverted":
-      return { label: t("되돌려짐", "Reverted"), tone: "idle" };
-    case "canceled":
-      return { label: t("취소됨", "Canceled"), tone: "idle" };
-    case "expired":
-      return { label: t("만료됨", "Expired"), tone: "idle" };
-    default:
-      return { label: status, tone: "idle" };
-  }
-}
-
-function txHashOf(entry: HistoryEntry): string {
-  const raw =
-    entry.status === "sent" || entry.status === "unknown" || entry.status === "reverted"
-      ? entry.detail
-      : entry.status === "settled"
-        ? entry.settle_tx ?? ""
-        : "";
-  const trimmed = raw.trim();
-  return /^0x[0-9a-fA-F]{64}$/.test(trimmed) ? trimmed : "";
-}
 
 export function SellerDetail({
   seller,
@@ -143,23 +87,17 @@ export function SellerDetail({
       </div>
       <ul className="flex flex-col gap-1 -mx-3">
         {seller.entries.map((entry, idx) => {
-          const st = statusInfo(entry.status);
-          const tx = txHashOf(entry);
-          const struck =
-            entry.status === "blocked" ||
-            entry.status === "failed" ||
-            entry.status === "expired" ||
-            entry.status === "canceled" ||
-            entry.status === "reverted";
+          const st = historyStatusInfo(entry.status);
+          const tx = historyTxHash(entry);
           return (
             <li
               key={entry.id ?? `${entry.ts}-${idx}`}
               className="rounded-[10px] px-3 py-3 hover:bg-surface transition-colors duration-[var(--duration-fast)]"
             >
               <div className="grid grid-cols-[minmax(8.5rem,auto)_minmax(0,1fr)_auto] gap-x-4 items-baseline">
-                <span className="num text-sm text-ink-500 whitespace-nowrap">{fmtWhen(entry.ts)}</span>
-                <span className={cn("num text-md font-medium truncate", struck ? "line-through text-ink-300" : "text-ink-900")}>
-                  {entryAmount(entry)}{" "}
+                <span className="num text-sm text-ink-500 whitespace-nowrap">{fmtHistoryWhen(entry.ts)}</span>
+                <span className={cn("num text-md font-medium truncate", st.struck ? "line-through text-ink-300" : "text-ink-900")}>
+                  {historyAmountText(entry)}{" "}
                   <span className="text-sm font-normal text-ink-500">{entry.token}</span>
                 </span>
                 <span className="shrink-0">

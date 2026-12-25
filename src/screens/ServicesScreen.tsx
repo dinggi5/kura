@@ -1,8 +1,9 @@
 // 큰 창 «x402 서비스» 2단 탐색 화면 — 오프라인 정적 카탈로그 + 로컬 거래 판매자 집계.
 // 화면을 열 때 외부 판매자 서버로 자동 요청을 보내지 않는다.
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { PanelLeft } from "lucide-react";
 import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
@@ -19,6 +20,7 @@ import {
   SERVICE_GROUPS,
   type ServiceGroupId,
 } from "@/lib/services";
+import { useSync } from "@/lib/sync";
 import type { HistoryEntry, TrustedAddrs } from "@/lib/types";
 import { useSealContext } from "@/screens/wallet/useSeal";
 import { Empty, Eyebrow, IconButton, Library, LibraryItem, Loading, usePref, useWidth } from "@/components/win";
@@ -29,10 +31,14 @@ type Selection = { kind: "catalog"; id: string } | { kind: "seller"; key: string
 
 export function ServicesScreen({
   entries,
+  historyError,
+  onRetryHistory,
   partial,
   onMore,
 }: {
   entries: HistoryEntry[] | null;
+  historyError?: string | null;
+  onRetryHistory?: () => void;
   partial?: number;
   onMore?: () => void;
 }) {
@@ -48,6 +54,7 @@ export function ServicesScreen({
   const [trusted, setTrusted] = useState<TrustedAddrs | null>(null);
   const [group, setGroup] = useState<ServiceGroupId>("all");
   const [picked, setPicked] = useState<Selection | null>(null);
+  const trustedSeq = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -59,19 +66,32 @@ export function ServicesScreen({
     };
   }, []);
 
-  useEffect(() => {
-    let alive = true;
+  const loadTrusted = useCallback(() => {
+    const seq = ++trustedSeq.current;
     invoke<TrustedAddrs>("get_trusted_addrs")
       .then((res) => {
-        if (alive) setTrusted(res);
+        if (trustedSeq.current === seq) setTrusted(res);
       })
       .catch(() => {
-        if (alive) setTrusted({ chain_id: chain.id, addrs: [], sellers: [] });
+        if (trustedSeq.current === seq) setTrusted({ chain_id: chain.id, addrs: [], sellers: [] });
       });
+  }, [chain.id]);
+
+  useEffect(() => {
+    loadTrusted();
     return () => {
-      alive = false;
+      trustedSeq.current += 1;
     };
-  }, [chain.id, seal.check?.digest]);
+  }, [loadTrusted, seal.check?.digest]);
+
+  // 승인 창에서 판매자를 신뢰하거나 다른 창에서 변경한 경우 허용 상태를 즉시 동기화한다.
+  useSync(loadTrusted);
+  useEffect(() => {
+    const off = listen<number>("history-changed", loadTrusted);
+    return () => {
+      void off.then((stop) => stop());
+    };
+  }, [loadTrusted]);
 
   // 활성 체인 서비스를 먼저 보여 주되, 다른 체인 예시도 탐색할 수 있게 유지한다.
   const sortedCatalog = useMemo(() => {
@@ -162,6 +182,11 @@ export function ServicesScreen({
           aria-label={t("x402 서비스 및 판매자 선택", "Select x402 service or seller")}
           className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
         >
+          {activeSelection === null && (
+            <option value="" disabled>
+              {t("선택할 항목 없음", "No matching items")}
+            </option>
+          )}
           <optgroup label={t("검증된 x402 서비스", "Verified x402 services")}>
             {sortedCatalog.map((item) => (
               <option key={item.id} value={`catalog:${item.id}`}>
@@ -201,16 +226,16 @@ export function ServicesScreen({
           ) : (
             <ul className="flex flex-col gap-0.5">
               {filteredCatalog.map((item) => {
+                const targetChain = chainFromId(item.chain_id);
                 const isAllowed =
                   item.chain_id === chain.id && isCatalogOriginAllowed(item.origin, trusted, chain.id);
-                const netShort = item.chain_id === 8453 ? "Base" : "Sepolia";
                 return (
                   <LibraryItem
                     key={item.id}
                     on={activeService?.id === item.id}
                     onPick={() => setPicked({ kind: "catalog", id: item.id })}
                     name={item.name}
-                    meta={`~${item.approx_usdc} USDC · ${netShort}`}
+                    meta={`~${item.approx_usdc} USDC · ${targetChain.testnet ? "Base Sepolia" : "Base"}`}
                     accent={isAllowed}
                   />
                 );
@@ -219,7 +244,22 @@ export function ServicesScreen({
           )}
 
           <Eyebrow className="px-3 mt-6 mb-1.5">{t("거래한 판매자", "Past sellers")}</Eyebrow>
-          {entries == null ? (
+          {entries == null && historyError ? (
+            <div className="px-3 py-1.5 space-y-1">
+              <p className="text-sm text-danger break-words">
+                {t("내역을 불러오지 못했습니다.", "Couldn't load history.")}
+              </p>
+              {onRetryHistory && (
+                <button
+                  type="button"
+                  onClick={onRetryHistory}
+                  className="text-sm font-medium text-ink-700 underline underline-offset-2 hover:text-ink-900"
+                >
+                  {t("다시 시도", "Retry")}
+                </button>
+              )}
+            </div>
+          ) : entries == null ? (
             <div className="px-3 py-2">
               <Loading />
             </div>

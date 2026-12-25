@@ -230,6 +230,8 @@ export function WalletScreen({
       return (
         <ServicesScreen
           entries={state.history}
+          historyError={state.historyError}
+          onRetryHistory={state.retryHistory}
           partial={partial}
           onMore={partial ? () => state.setHistoryPage(state.historyLimit + HISTORY_PAGE) : undefined}
         />

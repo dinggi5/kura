@@ -20,11 +20,12 @@ import {
 import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
 import { useChain } from "@/lib/chain";
-import { fmtAmount, fmtExact, fmtRelTime, shortenAddress } from "@/lib/format";
+import { fmtRelTime, shortenAddress } from "@/lib/format";
+import { fmtHistoryWhen, historyAmountText, historyStatusInfo, historyTxHash } from "@/lib/historyFormat";
 import type { HistoryEntry } from "@/lib/types";
 import { cardBase, enter } from "@/components/ui";
 import { SubPageShell } from "@/components/WindowShell";
-import { locale, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { isWindow, useWide } from "@/lib/win";
 import { EntryMeta, SavingsLine } from "@/screens/history/HistoryExtras";
 import { ExportPanel } from "@/screens/history/ExportPanel";
@@ -153,113 +154,35 @@ export function HistoryScreen({
   );
 }
 
-const HISTORY_META: Record<
-  string,
-  { icon: React.ReactNode; ring: string; label: string; labelColor: string }
-> = {
-  received: {
-    icon: <ArrowDownLeft size={15} />,
-    ring: "bg-ok-tint text-ok",
-    label: t("받음", "Received"),
-    labelColor: "",
-  },
-  sent: {
-    icon: <ArrowUpRight size={15} />,
-    ring: "bg-ok-tint text-ok",
-    label: t("보냄", "Sent"),
-    labelColor: "",
-  },
-  settled: {
-    icon: <Check size={15} />,
-    ring: "bg-ok-tint text-ok",
-    label: t("정산됨", "Settled"),
-    labelColor: "",
-  },
-  signed: {
-    icon: <FileSignature size={15} />,
-    ring: "bg-surface-hover text-ink-500",
-    label: t("정산 대기", "Awaiting settlement"),
-    labelColor: "text-ink-500",
-  },
-  blocked: {
-    icon: <Ban size={15} />,
-    ring: "bg-danger-tint text-danger",
-    label: t("차단됨", "Blocked"),
-    labelColor: "text-danger",
-  },
-  failed: {
-    icon: <AlertTriangle size={15} />,
-    ring: "bg-danger-tint text-danger",
-    label: t("실패", "Failed"),
-    labelColor: "text-danger",
-  },
-  settle_failed: {
-    icon: <AlertTriangle size={15} />,
-    ring: "bg-danger-tint text-danger",
-    label: t("정산 미확인(실패 보고)", "Unconfirmed (reported failed)"),
-    labelColor: "text-danger",
-  },
-  unknown: {
-    icon: <AlertTriangle size={15} />,
-    ring: "bg-danger-tint text-danger",
-    label: t("확인 필요", "Unconfirmed"),
-    labelColor: "text-danger",
-  },
-  reverted: {
-    icon: <Undo2 size={15} />,
-    ring: "bg-surface-hover text-ink-500",
-    label: t("되돌려짐", "Reverted"),
-    labelColor: "text-ink-500",
-  },
-  canceled: {
-    icon: <Ban size={15} />,
-    ring: "bg-surface-hover text-ink-500",
-    label: t("결제 취소 · 나가지 않음", "Canceled · not paid"),
-    labelColor: "text-ink-500",
-  },
-  expired: {
-    icon: <Clock size={15} />,
-    ring: "bg-surface-hover text-ink-500",
-    label: t("만료 · 나가지 않음", "Expired · not paid"),
-    labelColor: "text-ink-500",
-  },
+const HISTORY_ICON: Record<string, { icon: React.ReactNode; ring: string }> = {
+  received: { icon: <ArrowDownLeft size={15} />, ring: "bg-ok-tint text-ok" },
+  sent: { icon: <ArrowUpRight size={15} />, ring: "bg-ok-tint text-ok" },
+  settled: { icon: <Check size={15} />, ring: "bg-ok-tint text-ok" },
+  signed: { icon: <FileSignature size={15} />, ring: "bg-surface-hover text-ink-500" },
+  blocked: { icon: <Ban size={15} />, ring: "bg-danger-tint text-danger" },
+  failed: { icon: <AlertTriangle size={15} />, ring: "bg-danger-tint text-danger" },
+  settle_failed: { icon: <AlertTriangle size={15} />, ring: "bg-danger-tint text-danger" },
+  unknown: { icon: <AlertTriangle size={15} />, ring: "bg-danger-tint text-danger" },
+  reverted: { icon: <Undo2 size={15} />, ring: "bg-surface-hover text-ink-500" },
+  canceled: { icon: <Ban size={15} />, ring: "bg-surface-hover text-ink-500" },
+  expired: { icon: <Clock size={15} />, ring: "bg-surface-hover text-ink-500" },
 };
-
-/** USDC는 소액 x402 금액이 반올림으로 왜곡되지 않게 그대로 표시한다. */
-function amountText(entry: HistoryEntry): string {
-  if (entry.token !== "ETH") return fmtExact(entry.amount);
-  const short = fmtAmount(entry.amount, 5);
-  return short === "0" && Number(entry.amount) > 0 ? entry.amount : short;
-}
 
 /** 목록과 표가 동일한 링크·사유 표시 규칙을 공유한다. */
 function rowFacts(entry: HistoryEntry) {
-  const meta = HISTORY_META[entry.status] ?? HISTORY_META.failed;
-
-  // 탐색기 링크용 tx 해시 추출(컨트랙트 내부 ETH 입금은 해시가 없어 빈 문자열).
+  const visual = HISTORY_ICON[entry.status] ?? HISTORY_ICON.failed;
+  const info = historyStatusInfo(entry.status);
+  const meta = {
+    ...visual,
+    label: info.label,
+    labelColor: info.tone === "bad" ? "text-danger" : info.tone === "idle" ? "text-ink-500" : "",
+  };
   const received = entry.status === "received";
-  const linkTx =
-    entry.status === "sent" || entry.status === "unknown" || entry.status === "reverted" || received
-      ? entry.detail
-      : entry.status === "settled"
-        ? entry.settle_tx ?? ""
-        : "";
-  const hasLink = /^0x[0-9a-fA-F]{64}$/.test(linkTx.trim());
+  const linkTx = historyTxHash(entry);
+  const hasLink = Boolean(linkTx);
   // signed/settled의 detail은 nonce이므로 차단·실패 사유만 표시한다.
   const showReason = (entry.status === "blocked" || entry.status === "failed") && !!entry.detail;
   return { meta, received, linkTx, hasLink, showReason };
-}
-
-function fmtWhen(ts: number): string {
-  const d = new Date(ts * 1000);
-  const thisYear = d.getFullYear() === new Date().getFullYear();
-  return d.toLocaleString(locale(), {
-    ...(thisYear ? {} : { year: "numeric" }),
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 function StatusLabel({ entry }: { entry: HistoryEntry }) {
@@ -315,7 +238,7 @@ function HistoryTableRow({ entry }: { entry: HistoryEntry }) {
   return (
     <tr className="align-top hover:bg-surface transition-colors">
       <td className="py-3.5 pl-3 rounded-l-[var(--radius-control)] text-sm text-ink-500 num whitespace-nowrap">
-        {fmtWhen(entry.ts)}
+        {fmtHistoryWhen(entry.ts)}
       </td>
       <td className="py-3.5 pr-4 min-w-0">
         <p className={cn("flex items-center gap-1.5 text-sm text-ink-700 truncate", !name && "font-mono")}>
@@ -332,7 +255,7 @@ function HistoryTableRow({ entry }: { entry: HistoryEntry }) {
       <td className="py-3.5 pr-6 text-right whitespace-nowrap">
         <span className="num text-md font-medium tracking-tight text-ink-900">
           {received ? "+" : ""}
-          {amountText(entry)}
+          {historyAmountText(entry)}
         </span>
         <span className="ml-1 text-sm text-ink-500">{entry.token}</span>
       </td>
@@ -356,7 +279,7 @@ function HistoryRow({ entry }: { entry: HistoryEntry }) {
       <div className="flex-1 min-w-0">
         <div className="flex items-baseline gap-1.5">
           <span className="num text-md font-medium tracking-tight text-ink-900">
-            {amountText(entry)}
+            {historyAmountText(entry)}
           </span>
           <span className="text-sm text-ink-500">{entry.token}</span>
         </div>
