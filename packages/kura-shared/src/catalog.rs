@@ -33,6 +33,8 @@ pub struct ServiceEntry {
     pub summary_en: Cow<'static, str>,
     pub note_ko: Cow<'static, str>,
     pub note_en: Cow<'static, str>,
+    #[serde(default)]
+    pub custom: bool,
 }
 
 impl ServiceEntry {
@@ -68,6 +70,7 @@ const SERVICES: &[ServiceEntry] = &[
         note_en: Cow::Borrowed(
             "Price varies by result count; confirm the current amount in the 402 response.",
         ),
+        custom: false,
     },
     ServiceEntry {
         id: Cow::Borrowed("exa-contents"),
@@ -89,6 +92,7 @@ const SERVICES: &[ServiceEntry] = &[
         note_en: Cow::Borrowed(
             "Price scales with URL count and options; confirm the current amount in the 402 response.",
         ),
+        custom: false,
     },
     ServiceEntry {
         id: Cow::Borrowed("blockrun-chat"),
@@ -114,6 +118,7 @@ const SERVICES: &[ServiceEntry] = &[
         note_en: Cow::Borrowed(
             "Price depends on model and token length; confirm the current amount in the 402 response.",
         ),
+        custom: false,
     },
     ServiceEntry {
         id: Cow::Borrowed("aispace-image"),
@@ -137,6 +142,7 @@ const SERVICES: &[ServiceEntry] = &[
         note_en: Cow::Borrowed(
             "Images are saved to a Kura folder in Downloads; small ones are also attached for the AI.",
         ),
+        custom: false,
     },
     ServiceEntry {
         id: Cow::Borrowed("pinata-ipfs"),
@@ -160,6 +166,7 @@ const SERVICES: &[ServiceEntry] = &[
         note_en: Cow::Borrowed(
             "Price scales with file size; step one returns a presigned upload URL.",
         ),
+        custom: false,
     },
     ServiceEntry {
         id: Cow::Borrowed("weatherxm-current"),
@@ -179,6 +186,7 @@ const SERVICES: &[ServiceEntry] = &[
         ),
         note_ko: Cow::Borrowed("lat·lon 쿼리를 원하는 좌표로 바꿔 GET 요청으로 호출합니다."),
         note_en: Cow::Borrowed("Change the lat and lon query parameters for any location (GET request)."),
+        custom: false,
     },
     ServiceEntry {
         id: Cow::Borrowed("weatherxm-testnet"),
@@ -206,12 +214,49 @@ const SERVICES: &[ServiceEntry] = &[
         note_en: Cow::Borrowed(
             "Testnet-only example using no real funds. Grab test USDC from a faucet first.",
         ),
+        custom: false,
     },
 ];
 
 /// 오프라인 정적 x402 카탈로그 전체를 반환한다.
 pub fn catalog_services() -> &'static [ServiceEntry] {
     SERVICES
+}
+
+/// 카테고리와 체인 ID로 임의의 `ServiceEntry` 목록을 필터링한다.
+/// 카테고리는 앞뒤 공백을 제거하고 대소문자를 무시해 비교하며, 알 수 없는 값이면 오류를 반환한다.
+pub fn filter_service_entries(
+    entries: &[ServiceEntry],
+    category: Option<&str>,
+    chain_id: Option<u64>,
+) -> Result<Vec<ServiceEntry>, String> {
+    let normalized_cat = match category.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let lower = raw.to_ascii_lowercase();
+            if !CATALOG_CATEGORIES.contains(&lower.as_str()) {
+                return Err(format!(
+                    "Unknown category {raw:?}. Supported categories: {}",
+                    CATALOG_CATEGORIES.join(", ")
+                ));
+            }
+            Some(lower)
+        }
+        None => None,
+    };
+
+    Ok(entries
+        .iter()
+        .filter(|entry| {
+            normalized_cat.as_deref().is_none_or(|c| {
+                if c == "test" {
+                    entry.category == "test" || entry.chain_id == BASE_SEPOLIA_ID
+                } else {
+                    entry.category == c
+                }
+            }) && chain_id.is_none_or(|id| entry.chain_id == id)
+        })
+        .cloned()
+        .collect())
 }
 
 /// 카테고리와 체인 ID로 정적 x402 카탈로그를 필터링한다.
