@@ -1,12 +1,7 @@
-<!-- 메뉴바 아이콘(평상시) — 앱 아이콘(icon.svg)과 같은 열쇠구멍 모티프.
+<!-- 메뉴바 아이콘(평상시) — 앱 아이콘(icon.svg)과 같은 열쇠구멍 단독 실루엣.
      macOS 템플릿 이미지이므로 검정과 알파만 사용한다(시스템이 메뉴바 밝기에 맞춰 자동 반전).
-     축소 크기에서도 형태가 유지되도록 채운 원에 마스크로 열쇠구멍을 뚫는다.
-     44x44(22pt @2x). 수정 시 rsvg-convert -w 44 -h 44 로 PNG를 재생성한다. -->
+     44x44(22pt @2x). 수정 시 rsvg-convert -w 44 -h 44 src-tauri/icons/tray-normal.svg -o src-tauri/icons/tray-normal.png -->
 <svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">
-  <mask id="keyhole">
-    <rect width="44" height="44" fill="#fff"/>
-    <circle cx="22" cy="19.2" r="3.3" fill="#000"/>
-    <path d="M22 19.2 L18.4 28.6 H25.6 Z" fill="#000"/>
-  </mask>
-  <circle cx="22" cy="22" r="13.6" fill="#000" mask="url(#keyhole)"/>
+  <circle cx="22" cy="15.2" r="7" fill="#000"/>
+  <path d="M22 15.2 L14.2 35.8 H29.8 Z" fill="#000"/>
 </svg>
