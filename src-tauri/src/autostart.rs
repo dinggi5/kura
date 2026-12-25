@@ -50,26 +50,33 @@ pub(crate) fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String>
     result
 }
 
-/// LaunchAgent plist XML에 `--background` 인자가 들어 있는지 확인한다.
-fn plist_has_background_arg(xml: &str) -> bool {
-    xml.contains(&format!("<string>{}</string>", crate::appwin::BACKGROUND_ARG))
+/// 기존 LaunchAgent plist가 현재 실행 파일과 같은 경로를 가리키면서 `--background` 인자만 빠져 있는지 확인한다.
+/// 개발 빌드·DMG 임시 실행이 정식 앱의 자동 시작 경로를 덮어쓰지 않도록 경로 일치 시에만 갱신한다.
+fn plist_needs_background_refresh(xml: &str, current_exe: &str) -> bool {
+    !current_exe.is_empty()
+        && xml.contains(&format!("<string>{current_exe}</string>"))
+        && !xml.contains(&format!("<string>{}</string>", crate::appwin::BACKGROUND_ARG))
 }
 
 #[cfg(target_os = "macos")]
-fn os_has_background_arg(app: &AppHandle) -> bool {
-    let Some(home) = dirs::home_dir() else {
-        return true;
+fn os_needs_background_refresh(app: &AppHandle) -> bool {
+    if cfg!(debug_assertions) {
+        return false;
+    }
+    let (Some(home), Ok(exe)) = (dirs::home_dir(), std::env::current_exe().and_then(|p| p.canonicalize())) else {
+        return false;
     };
     let path = home
         .join("Library")
         .join("LaunchAgents")
         .join(format!("{}.plist", app.package_info().name));
-    std::fs::read_to_string(path).is_ok_and(|xml| plist_has_background_arg(&xml))
+    let exe_str = exe.display().to_string();
+    std::fs::read_to_string(path).is_ok_and(|xml| plist_needs_background_refresh(&xml, &exe_str))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn os_has_background_arg(_app: &AppHandle) -> bool {
-    true
+fn os_needs_background_refresh(_app: &AppHandle) -> bool {
+    false
 }
 
 /// LaunchAgent 복구 여부를 판정한다.
@@ -79,12 +86,12 @@ fn should_restore(want: Option<bool>, os_on: bool) -> bool {
 }
 
 /// 기존에 켜져 있던 LaunchAgent plist를 `--background` 포함 최신 형식으로 1회 갱신할지 판정한다.
-fn should_refresh_args(os_on: bool, has_bg_arg: bool) -> bool {
-    os_on && !has_bg_arg
+fn should_refresh_args(os_on: bool, needs_refresh: bool) -> bool {
+    os_on && needs_refresh
 }
 
 /// 시작 시 OS 상태와 희망값을 동기화한다.
-/// 희망값이 true이고 OS가 꺼져 있으면 복구하고, 기존 plist에 `--background` 인자가 빠져 있으면 1회 갱신한다.
+/// 희망값이 true이고 OS가 꺼져 있으면 복구하고, 같은 앱 경로의 기존 plist에 `--background` 인자가 빠져 있으면 1회 갱신한다.
 /// 실패는 모두 무시해 자동 시작 오류가 앱 기동을 막지 않도록 한다.
 pub(crate) fn reconcile(app: &AppHandle) {
     let Ok(cur) = os_enabled(app) else {
@@ -108,7 +115,7 @@ pub(crate) fn reconcile(app: &AppHandle) {
         }
         s.autostart = Some(true);
     } else {
-        if should_refresh_args(cur, os_has_background_arg(app)) {
+        if should_refresh_args(cur, os_needs_background_refresh(app)) {
             let _ = os_set(app, true);
         }
         s.autostart = Some(cur);
@@ -119,7 +126,7 @@ pub(crate) fn reconcile(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{plist_has_background_arg, should_refresh_args, should_restore};
+    use super::{plist_needs_background_refresh, should_refresh_args, should_restore};
 
     // 희망값이 true인데 OS LaunchAgent가 없으면 복구한다.
     #[test]
@@ -147,20 +154,22 @@ mod tests {
         assert!(!should_restore(Some(false), true));
     }
 
-    // 기존 plist에 --background 인자가 없으면 1회 갱신하고, 이미 있으면 다시 쓰지 않는다.
+    // 기존 plist가 켜져 있고 갱신 대상일 때만 1회 갱신한다.
     #[test]
     fn refreshes_only_when_enabled_and_missing_background_arg() {
-        assert!(should_refresh_args(true, false));
-        assert!(!should_refresh_args(true, true));
-        assert!(!should_refresh_args(false, false));
+        assert!(should_refresh_args(true, true));
+        assert!(!should_refresh_args(true, false));
         assert!(!should_refresh_args(false, true));
+        assert!(!should_refresh_args(false, false));
     }
 
     #[test]
-    fn detects_background_arg_in_plist_xml() {
+    fn refreshes_only_matching_exe_without_background_arg() {
+        let exe = "/Applications/Kura.app/Contents/MacOS/kura";
         let old = "<array><string>/Applications/Kura.app/Contents/MacOS/kura</string></array>";
         let updated = "<array><string>/Applications/Kura.app/Contents/MacOS/kura</string><string>--background</string></array>";
-        assert!(!plist_has_background_arg(old));
-        assert!(plist_has_background_arg(updated));
+        assert!(plist_needs_background_refresh(old, exe));
+        assert!(!plist_needs_background_refresh(updated, exe));
+        assert!(!plist_needs_background_refresh(old, "/tmp/target/debug/kura"));
     }
 }
