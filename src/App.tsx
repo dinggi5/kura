@@ -9,7 +9,7 @@ import { shell } from "@/components/ui";
 import { SetupScreen } from "@/screens/SetupScreen";
 import { WalletScreen } from "@/screens/WalletScreen";
 import { isWindow, markWindowKind } from "@/lib/win";
-import { useSealChanged, useSync } from "@/lib/sync";
+import { notifySync, useSealChanged, useSync } from "@/lib/sync";
 import { SealContext, useSeal } from "@/screens/wallet/useSeal";
 import { SealDialogs } from "@/components/SealDialogs";
 import "./App.css";
@@ -123,6 +123,7 @@ function AppView() {
             accounts_verified: false,
           });
           loadStatus(false);
+          notifySync();
         }}
       />
     );

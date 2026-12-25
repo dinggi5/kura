@@ -27,7 +27,7 @@ import { useProjectStatus } from "@/screens/wallet/useProjectStatus";
 import { useWalletNav } from "@/screens/wallet/useWalletNav";
 import { HISTORY_PAGE, useWalletState } from "@/screens/wallet/useWalletState";
 import { isWindow } from "@/lib/win";
-import { notifySync } from "@/lib/sync";
+import { notifySync, useSync } from "@/lib/sync";
 import { useSealContext } from "./wallet/useSeal";
 
 type Mode = "balance" | "receive" | "send";
@@ -57,6 +57,9 @@ export function WalletScreen({
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   // 환영 투어를 메인 화면 위 오버레이로 띄워 투어 중에도 결제 폴링·하트비트·승인 모달을 유지한다.
   const [showTour, setShowTour] = useState(() => isWelcomePending(address));
+  useSync(() => {
+    if (!isWelcomePending(address)) setShowTour(false);
+  });
   const [copied, copy] = useCopy();
 
   // 송금 진행·결과 표시 중 화면 이탈로 송금 해시·확인 안내가 사라지는 것을 막는다.
@@ -177,6 +180,7 @@ export function WalletScreen({
                 clearWelcomePending(address);
                 setShowTour(false);
                 state.loadReady();
+                notifySync();
               }}
             />
           )}

@@ -114,7 +114,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            Some(vec![appwin::BACKGROUND_ARG]),
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(tray::PopoverState::default())
@@ -145,9 +145,10 @@ pub fn run() {
             deposits::spawn(app.handle().clone());
             // 미확정 거래 내역의 온체인 결말 확인 작업을 시작한다.
             confirm::spawn(app.handle().clone());
-            // 평소에는 트레이에만 상주하되, 초기 지갑 설정 전에는 팝오버를 표시한다.
-            if wallet::needs_setup() {
-                tray::show(app.handle());
+            // 앱 아이콘 실행 시 기본 큰 창을 바로 열고, 로그인 자동 시작(--background)은 지갑 설정 완료 시 백그라운드 상주한다.
+            let background_launch = std::env::args().skip(1).any(|a| a == appwin::BACKGROUND_ARG);
+            if appwin::should_open_on_start(background_launch, wallet::needs_setup()) {
+                appwin::open(app.handle());
             }
             Ok(())
         })
@@ -287,10 +288,12 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 session::clear();
             }
-            // Dock 아이콘 클릭 시 창을 복원한다(승인 대기 중이거나 별도 창이 없으면 팝오버 표시).
+            // Dock · 앱 아이콘 클릭 시 큰 창을 열고 앞으로 가져온다(승인 대기 중이면 승인 팝오버 표시).
             if let tauri::RunEvent::Reopen { .. } = event {
-                if ipc::live_request().is_some() || !appwin::focus_if_open(app) {
+                if ipc::live_request().is_some() {
                     tray::show(app);
+                } else {
+                    appwin::open(app);
                 }
             }
         });

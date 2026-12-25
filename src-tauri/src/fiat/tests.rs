@@ -8,6 +8,7 @@ fn normalize_accepts_only_supported_codes() {
     assert_eq!(normalize(Some("")), None);
     assert_eq!(normalize(Some("krw")), Some("KRW"));
     assert_eq!(normalize(Some(" USD ")), Some("USD"));
+    assert_eq!(normalize(Some("EUR")), None);
     assert_eq!(normalize(Some("BTC")), None);
 }
 
@@ -26,6 +27,7 @@ fn parse_rates_keeps_supported_positive_values() {
     let r = parse_rates(body).unwrap();
     assert_eq!(r.get("KRW"), Some(&1338.92));
     assert_eq!(r.get("USD"), Some(&1.0));
+    assert!(!r.contains_key("EUR"));
     assert!(!r.contains_key("JPY"));
     assert!(!r.contains_key("GBP"));
     assert!(!r.contains_key("ETH"));

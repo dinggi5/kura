@@ -299,13 +299,14 @@ function WindowConnectBoard({
 
       <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-14 pb-12">
         <div className="max-w-[760px]">
-          {!showLib && (
+          {wide && lib === "closed" ? (
+            <div className="mb-6 flex items-center">
+              <IconButton label={t("목록 펼치기", "Show list")} onClick={() => setLib("open")}>
+                <PanelLeft size={15} />
+              </IconButton>
+            </div>
+          ) : !wide ? (
             <div className="mb-6 flex items-center gap-2">
-              {wide && lib === "closed" && (
-                <IconButton label={t("목록 펼치기", "Show list")} onClick={() => setLib("open")}>
-                  <PanelLeft size={15} />
-                </IconButton>
-              )}
               <select
                 value={chosen}
                 onChange={(e) => onPick(e.target.value as Pick)}
@@ -318,7 +319,7 @@ function WindowConnectBoard({
                 <option value="other">{t("기타 AI (직접 추가)", "Other AIs (manual)")}</option>
               </select>
             </div>
-          )}
+          ) : null}
 
           <div className="flex flex-col gap-5 mb-6 empty:hidden">{alerts}</div>
 

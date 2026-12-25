@@ -55,15 +55,15 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         None::<&str>,
     )?;
-    let window_i = MenuItem::with_id(
+    let popover_i = MenuItem::with_id(
         app,
-        "window",
-        ts!("창으로 열기", "Open in Window"),
+        "popover",
+        ts!("상태표시줄로 열기", "Open in Menu Bar"),
         true,
         None::<&str>,
     )?;
     let quit_i = MenuItem::with_id(app, "quit", ts!("종료", "Quit"), true, None::<&str>)?;
-    Menu::with_items(app, &[&open_i, &window_i, &quit_i])
+    Menu::with_items(app, &[&open_i, &popover_i, &quit_i])
 }
 
 /// 언어 변경 후 트레이 메뉴와 툴팁을 갱신한다.
@@ -87,8 +87,8 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show(app),
-            "window" => crate::appwin::open(app),
+            "open" => crate::appwin::open(app),
+            "popover" => show(app),
             "quit" if crate::finance::FINANCE_GATE.try_begin_exit().is_ok() => app.exit(0),
             _ => {}
         })

@@ -26,23 +26,26 @@ export function ServiceDetail({
   const promptCopied = copied && copiedText === prompt;
   const urlCopied = copied && copiedText === service.url;
 
+  const showChainTag = targetChain.testnet || !sameChain;
+  const eyebrow =
+    targetChain.testnet && service.category !== "test"
+      ? `${categoryLabel(service.category)} · ${targetChain.name}`
+      : categoryLabel(service.category);
+
   return (
     <div>
-      <Eyebrow className="mb-1">
-        {categoryLabel(service.category)} · {targetChain.name}
-      </Eyebrow>
+      <Eyebrow className="mb-1">{eyebrow}</Eyebrow>
       <PageTitle
         title={service.name}
         sub={t(service.summary_ko, service.summary_en)}
       />
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        <Tag tone={sameChain ? "ok" : "idle"}>{targetChain.name}</Tag>
-        <Tag tone="idle">
-          <span className="num">~{service.approx_usdc} USDC</span>
-        </Tag>
-        {allowed && <Tag tone="ok">{t("자율 결제 허용됨", "Autopay allowed")}</Tag>}
-      </div>
+      {(showChainTag || allowed) && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {showChainTag && <Tag tone={sameChain ? "ok" : "idle"}>{targetChain.name}</Tag>}
+          {allowed && <Tag tone="ok">{t("자율 결제 허용됨", "Autopay allowed")}</Tag>}
+        </div>
+      )}
 
       {!sameChain && (
         <p className="mt-4 text-sm leading-relaxed text-ink-500">

@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { locale } from "./i18n";
 import { notifySync, useSync } from "./sync";
 
-export const FIATS = ["USD", "EUR", "JPY", "KRW", "GBP"] as const;
+export const FIATS = ["KRW", "USD"] as const;
 export type Fiat = (typeof FIATS)[number];
 
 type FiatRate = { currency: Fiat; rate: number };
@@ -42,7 +42,7 @@ export function fmtFiat(usdc: string | undefined, r: FiatRate | null): string | 
   if (!r || usdc == null) return null;
   const n = Number(usdc) * r.rate;
   if (!Number.isFinite(n)) return null;
-  const digits = r.currency === "JPY" || r.currency === "KRW" ? 0 : 2;
+  const digits = r.currency === "KRW" ? 0 : 2;
   return new Intl.NumberFormat(locale(), {
     style: "currency",
     currency: r.currency,
