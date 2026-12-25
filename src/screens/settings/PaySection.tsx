@@ -130,13 +130,17 @@ export function PaySection({
 
         {/* 스위스 3열 한도 표 — 열 헤더 1회 + 무테두리 연회색 색면 입력 */}
         <div className="mt-7">
-          <div className="hidden min-[520px]:grid min-[520px]:grid-cols-[minmax(0,1fr)_128px_128px] items-baseline gap-x-3 pb-2.5">
+          <div className="pb-2.5 min-[520px]:grid min-[520px]:grid-cols-[minmax(0,1fr)_128px_128px] min-[520px]:items-baseline min-[520px]:gap-x-3">
             <span className="text-sm font-semibold text-ink-500">{t("결제 한도", "Limits")}</span>
-            <span className="pr-3 text-right text-sm text-ink-500">{t("1회 한도", "Per payment")}</span>
-            <span className="pr-3 text-right text-sm text-ink-500">{t("하루 한도", "Per day")}</span>
+            <span className="hidden min-[520px]:block pr-3.5 text-right text-sm text-ink-500">
+              {t("1회 한도", "Per payment")}
+            </span>
+            <span className="hidden min-[520px]:block pr-3.5 text-right text-sm text-ink-500">
+              {t("하루 한도", "Per day")}
+            </span>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-5 min-[520px]:space-y-3">
             <SwissLimitRow
               lead={
                 <span className="inline-flex items-center gap-2.5 text-md font-semibold tracking-tight text-ink-900">

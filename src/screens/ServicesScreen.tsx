@@ -166,6 +166,7 @@ export function ServicesScreen({
         }
         onChange={(e) => {
           const v = e.target.value;
+          setRemoveError(null);
           if (v.startsWith("catalog:")) {
             setPicked({ kind: "catalog", id: v.slice(8) });
           } else if (v.startsWith("seller:")) {
@@ -177,7 +178,7 @@ export function ServicesScreen({
       >
         {activeSelection === null && (
           <option value="" disabled>
-            {t("선택할 항목 없음", "No matching items")}
+            {t("선택할 항목 없음", "No items available")}
           </option>
         )}
         <optgroup label={t("x402 서비스", "x402 services")}>
@@ -202,7 +203,8 @@ export function ServicesScreen({
       <button
         type="button"
         onClick={() => setAddOpen(true)}
-        className="inline-flex items-center gap-1 h-9 px-3.5 rounded-[var(--radius-pill)] text-sm font-semibold text-ok bg-ok-tint hover:bg-ok/15 transition-colors duration-[var(--duration-fast)]"
+        aria-label={t("x402 서비스 추가", "Add x402 service")}
+        className="inline-flex items-center gap-1 h-9 px-3.5 rounded-[var(--radius-pill)] text-sm font-semibold text-ok bg-ok-tint hover:bg-ok/25 transition-colors duration-[var(--duration-fast)]"
       >
         <Plus size={14} aria-hidden />
         {t("추가", "Add")}
@@ -218,7 +220,6 @@ export function ServicesScreen({
             chainId={chain.id}
             catalog={catalog == null ? null : sortedCatalog}
             sellers={sellers}
-            entriesLoaded={entries != null}
             historyError={historyError}
             trusted={trusted}
             activeServiceId={activeService?.id ?? null}
