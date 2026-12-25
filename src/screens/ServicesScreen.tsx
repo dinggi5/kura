@@ -2,8 +2,6 @@
 // 화면을 열 때 외부 판매자 서버로 자동 요청을 보내지 않는다.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence } from "framer-motion";
 import { Plus } from "lucide-react";
 import {
@@ -15,7 +13,7 @@ import { chainFromId, useChain } from "@/lib/chain";
 import { t } from "@/lib/i18n";
 import { isCatalogOriginAllowed } from "@/lib/services";
 import { useSync } from "@/lib/sync";
-import type { TrustedAddrs } from "@/lib/types";
+import { useTrusted } from "@/lib/useTrusted";
 import { useSealContext } from "@/screens/wallet/useSeal";
 import { AddServiceSheet } from "@/components/AddServiceSheet";
 import { RemoveServiceDialog } from "@/components/RemoveServiceDialog";
@@ -31,14 +29,13 @@ export function ServicesScreen() {
 
   const [catalog, setCatalog] = useState<ServiceEntry[] | null>(null);
   const [customError, setCustomError] = useState<string | null>(null);
-  const [trusted, setTrusted] = useState<TrustedAddrs | null>(null);
+  const trusted = useTrusted(chain.id, seal.check?.digest);
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<ServiceEntry | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const catalogSeq = useRef(0);
-  const trustedSeq = useRef(0);
 
   const loadCatalog = useCallback((force = false) => {
     const seq = ++catalogSeq.current;
@@ -56,35 +53,8 @@ export function ServicesScreen() {
     };
   }, [loadCatalog]);
 
-  const loadTrusted = useCallback(() => {
-    const seq = ++trustedSeq.current;
-    invoke<TrustedAddrs>("get_trusted_addrs")
-      .then((res) => {
-        if (trustedSeq.current === seq) setTrusted(res);
-      })
-      .catch(() => {
-        if (trustedSeq.current === seq) setTrusted({ chain_id: chain.id, addrs: [], sellers: [] });
-      });
-  }, [chain.id]);
-
-  useEffect(() => {
-    loadTrusted();
-    return () => {
-      trustedSeq.current += 1;
-    };
-  }, [loadTrusted, seal.check?.digest]);
-
-  // 승인 창에서 판매자를 신뢰하거나 다른 창에서 서비스를 변경한 경우 즉시 동기화한다.
-  useSync(() => {
-    loadTrusted();
-    loadCatalog(true);
-  });
-  useEffect(() => {
-    const off = listen<number>("history-changed", loadTrusted);
-    return () => {
-      void off.then((stop) => stop());
-    };
-  }, [loadTrusted]);
+  // 다른 창에서 서비스를 추가·삭제한 경우 목록을 즉시 동기화한다.
+  useSync(() => loadCatalog(true));
 
   // 활성 체인 서비스를 먼저 보여 주되, 다른 체인 예시도 탐색할 수 있게 유지한다.
   const sortedCatalog = useMemo(() => {
