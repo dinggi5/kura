@@ -1,11 +1,88 @@
-// 큰 창 홈의 받기·보내기 모달 호스트 — 기존 ReceiveCard·SendCard 안전 가드를 그대로 유지한다.
+// 큰 창 홈의 모달 호스트(받기 · 보내기 · 토큰 추가) — 기존 ReceiveCard·SendCard·AddTokenSheet 안전 가드를 유지한다.
 
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { AddTokenSheet } from "@/components/AddTokenSheet";
 import { ReceiveCard } from "@/components/ReceiveCard";
 import { SendCard } from "@/components/SendCard";
 import { modalOverlay, useDialogFocus } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import type { Balances, Settings, SpendView, WalletStatus } from "@/lib/types";
+
+export function HomeModals({
+  actionMode,
+  addTokenOpen,
+  sending,
+  receivingAddress,
+  address,
+  activeAccount,
+  accountsVerified,
+  balances,
+  settings,
+  spend,
+  locked,
+  onSealBlocked,
+  onVerified,
+  onSendBusy,
+  onCloseAction,
+  onCloseAddToken,
+  onSent,
+  onTokensChanged,
+}: {
+  actionMode: "receive" | "send" | null;
+  addTokenOpen: boolean;
+  sending: boolean;
+  receivingAddress: string | null;
+  address: string;
+  activeAccount: number;
+  accountsVerified: boolean;
+  balances: Balances | null;
+  settings: Settings | null;
+  spend: SpendView | null;
+  locked: boolean;
+  onSealBlocked: () => void;
+  onVerified: (status: WalletStatus) => void;
+  onSendBusy: (busy: boolean) => void;
+  onCloseAction: () => void;
+  onCloseAddToken: () => void;
+  onSent: () => void;
+  onTokensChanged: () => Promise<void>;
+}) {
+  return (
+    <>
+      <AnimatePresence>
+        {actionMode && (
+          <HomeActionModal
+            mode={actionMode}
+            sending={sending}
+            receivingAddress={receivingAddress}
+            address={address}
+            activeAccount={activeAccount}
+            accountsVerified={accountsVerified}
+            balances={balances}
+            settings={settings}
+            spend={spend}
+            locked={locked}
+            onSealBlocked={onSealBlocked}
+            onVerified={onVerified}
+            onSendBusy={onSendBusy}
+            onClose={onCloseAction}
+            onSent={onSent}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {addTokenOpen && (
+          <AddTokenSheet
+            tokens={balances?.tokens ?? []}
+            onChanged={onTokensChanged}
+            onSealBlocked={onSealBlocked}
+            onClose={onCloseAddToken}
+          />
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
 
 export function HomeActionModal({
   mode,

@@ -19,7 +19,7 @@ import { ServicesScreen } from "@/screens/ServicesScreen";
 import { SettingsScreen, type SettingsGroupId } from "@/screens/SettingsScreen";
 import { WelcomeTour } from "@/screens/WelcomeTour";
 import { WindowHome } from "@/screens/WindowHome";
-import { HomeActionModal } from "@/screens/wallet/HomeActionModal";
+import { HomeModals } from "@/screens/wallet/HomeActionModal";
 import { LockErrorAlert } from "@/screens/wallet/HomeNotices";
 import { PopoverHome } from "@/screens/wallet/PopoverHome";
 import { UnsavedLeaveDialog } from "@/screens/wallet/UnsavedLeaveDialog";
@@ -52,6 +52,7 @@ export function WalletScreen({
   }
   const [mode, setMode] = useState<Mode>("balance");
   const [showAccounts, setShowAccounts] = useState(false);
+  const [showAddToken, setShowAddToken] = useState(false);
   const [showUnlock, setShowUnlock] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   // 환영 투어를 메인 화면 위 오버레이로 띄워 투어 중에도 결제 폴링·하트비트·승인 모달을 유지한다.
@@ -94,6 +95,7 @@ export function WalletScreen({
 
   const closeOverlays = useCallback(() => {
     setShowAccounts(false);
+    setShowAddToken(false);
     setShowUnlock(false);
   }, []);
 
@@ -114,40 +116,39 @@ export function WalletScreen({
   const autopayReady = Number(state.session.auto_limit) > 0 && Number(state.session.auto_daily_limit) > 0;
   const canUnlock = !state.locked && !state.session.unlocked && (!blocked || seal.check?.state === "unverified")
     && (state.session.verification_required === true || autopayReady);
-  useEffect(() => {
-    if (!canUnlock) setShowUnlock(false);
-  }, [canUnlock]);
+  useEffect(() => { if (!canUnlock) setShowUnlock(false); }, [canUnlock]);
   const approvalOpen = Boolean(state.pending && !isWindow && (state.holding || !blocked) && !seal.dialogOpen);
   const homeActionOpen = isWindow && nav.tab === "home" && mode !== "balance";
+  const addTokenOpen = isWindow && nav.tab === "home" && showAddToken && Boolean(receivingAddress) && !blocked;
   const anyModalOpen =
-    showTour || showAccounts || (showUnlock && canUnlock) || approvalOpen || Boolean(nav.leaveTo) || homeActionOpen;
+    showTour || showAccounts || (showUnlock && canUnlock) || approvalOpen || Boolean(nav.leaveTo) || homeActionOpen || addTokenOpen;
+  useEffect(() => { if (!receivingAddress || blocked) setShowAddToken(false); }, [receivingAddress, blocked]);
 
   // 모든 하위 화면 위로 모달·투어 오버레이를 공통 배치하고, 열려 있는 동안 배경·하위 모달 포커스를 차단한다.
   const withModal = (node: React.ReactNode) => (
     <ChainProvider value={state.chain}>
       <div inert={anyModalOpen ? true : undefined}>{node}</div>
       <div inert={approvalOpen ? true : undefined}>
-        <AnimatePresence>
-          {homeActionOpen && (mode === "receive" || mode === "send") && (
-            <HomeActionModal
-              mode={mode}
-              sending={sending}
-              receivingAddress={receivingAddress}
-              address={address}
-              activeAccount={active}
-              accountsVerified={accountsVerified}
-              balances={state.balances}
-              settings={state.settings}
-              spend={state.spend}
-              locked={state.locked || blocked}
-              onSealBlocked={seal.block}
-              onVerified={updateWallet}
-              onSendBusy={onSendBusy}
-              onClose={closeSend}
-              onSent={handleSent}
-            />
-          )}
-        </AnimatePresence>
+        <HomeModals
+          actionMode={homeActionOpen && (mode === "receive" || mode === "send") ? mode : null}
+          addTokenOpen={addTokenOpen}
+          sending={sending}
+          receivingAddress={receivingAddress}
+          address={address}
+          activeAccount={active}
+          accountsVerified={accountsVerified}
+          balances={state.balances}
+          settings={state.settings}
+          spend={state.spend}
+          locked={state.locked || blocked}
+          onSealBlocked={seal.block}
+          onVerified={updateWallet}
+          onSendBusy={onSendBusy}
+          onCloseAction={closeSend}
+          onCloseAddToken={() => setShowAddToken(false)}
+          onSent={handleSent}
+          onTokensChanged={state.refreshBalances}
+        />
         <AnimatePresence>
           {showUnlock && canUnlock && (
             <UnlockSessionModal
@@ -295,11 +296,7 @@ export function WalletScreen({
         onToggleLock={state.toggleLock}
       >
         {seal.blocked && <div className="px-8 pt-6"><SealBanner /></div>}
-        {state.lockError && (
-          <div className="sticky top-0 z-10 bg-bg px-8 pt-6 min-[880px]:px-14">
-            {lockAlert}
-          </div>
-        )}
+        {state.lockError && <div className="sticky top-0 z-10 bg-bg px-8 pt-6 min-[880px]:px-14">{lockAlert}</div>}
         {subContent ?? (
           <WindowHome
             account={account}
@@ -336,6 +333,7 @@ export function WalletScreen({
             onLockSession={state.lockSession}
             onReceive={() => setMode("receive")}
             onSend={() => setMode("send")}
+            onAddToken={unlessSending(() => setShowAddToken(true))}
             sidePanel={sidePanel}
           />
         )}

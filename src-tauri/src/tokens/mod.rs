@@ -249,13 +249,30 @@ fn rpc_error(e: impl std::fmt::Display) -> String {
     )
 }
 
+fn check_expected_chain(chain: ChainConfig, expected_chain_id: Option<u64>) -> Result<(), String> {
+    if let Some(expected) = expected_chain_id {
+        if expected != chain.chain_id {
+            return Err(ts!(
+                "네트워크가 바뀌어 토큰 목록을 변경하지 않았습니다. 다시 시도하십시오.",
+                "The network changed, so the token list wasn't updated. Try again."
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
 /// 계약에서 `decimals` · `symbol` 을 읽어 실제 ERC-20 인지 확인한 뒤 활성 체인 목록에 더한다.
 #[tauri::command]
-pub(crate) async fn add_token(address: String) -> Result<Vec<Token>, String> {
+pub(crate) async fn add_token(
+    address: String,
+    expected_chain_id: Option<u64>,
+) -> Result<Vec<Token>, String> {
     if crate::finance::FINANCE_GATE.seal_blocked() {
         return Err(crate::seal::gate::BLOCKED.into());
     }
     let chain = active_chain();
+    check_expected_chain(chain, expected_chain_id)?;
     let addr = normalize_new(chain, &address)?;
     let contract: Address = addr.parse().map_err(|e| format!("{e}"))?;
     let provider = ProviderBuilder::new()
@@ -293,8 +310,13 @@ pub(crate) async fn add_token(address: String) -> Result<Vec<Token>, String> {
 }
 
 #[tauri::command]
-pub(crate) fn remove_token(address: String) -> Result<Vec<Token>, String> {
-    remove(active_chain(), &address)
+pub(crate) fn remove_token(
+    address: String,
+    expected_chain_id: Option<u64>,
+) -> Result<Vec<Token>, String> {
+    let chain = active_chain();
+    check_expected_chain(chain, expected_chain_id)?;
+    remove(chain, &address)
 }
 
 /// 저장한 토큰 잔액을 Multicall3 호출 하나로 읽는다. 한 토큰이 실패하거나 시간이 지나면 그 칸만 비운다.

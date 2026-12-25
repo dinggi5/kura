@@ -4,25 +4,13 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Plus, X } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { fmtAmount, shortenAddress } from "@/lib/format";
+import { shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { isSealBlocked } from "@/lib/seal";
 import { notifySync } from "@/lib/sync";
+import { fmtTokenAmount, MAX_TOKENS } from "@/lib/tokens";
 import type { TokenBalance } from "@/lib/types";
 import { inputBase } from "@/components/ui";
-
-// src-tauri tokens::MAX_TOKENS 와 같게 둔다.
-const MAX_TOKENS = 20;
-
-// 흔한 사기 토큰은 아주 큰 수량을 뿌리므로, 자릿수가 잘려 단위를 잘못 읽지 않게 줄여 쓴다.
-function fmtTokenAmount(s: string | null): string {
-  if (s == null) return "—";
-  const n = Number(s);
-  if (!Number.isFinite(n)) return "—";
-  if (n < 1e9) return fmtAmount(s, 4);
-  if (n >= 1e15) return n.toExponential(2);
-  return n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 2 });
-}
 
 export function TokenList({
   tokens,
