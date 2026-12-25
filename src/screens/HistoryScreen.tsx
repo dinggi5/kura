@@ -2,9 +2,7 @@
 // 팝오버(420px)는 기존 컴팩트 카드 목록을 유지한다.
 
 import { AnimatePresence } from "framer-motion";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { useEffect, useMemo, useState } from "react";
 import { Download, Loader2, PanelLeft } from "lucide-react";
 import { useAddressBook } from "@/lib/addressBook";
 import type { ProjectView } from "@/lib/agentTypes";
@@ -19,8 +17,8 @@ import {
   type HistoryScope,
 } from "@/lib/historyGroups";
 import { allowedPayTosFor, sellersOf } from "@/lib/services";
-import { useSync } from "@/lib/sync";
-import type { HistoryEntry, TrustedAddrs } from "@/lib/types";
+import { useTrusted } from "@/lib/useTrusted";
+import type { HistoryEntry } from "@/lib/types";
 import {
   Empty,
   Eyebrow,
@@ -128,34 +126,7 @@ function WindowHistory({
   const [lib, setLib] = usePref<"open" | "closed">("history.panel", "closed");
   const [scope, setScope] = useState<ViewScope>("all");
   const [exporting, setExporting] = useState(false);
-  const [trusted, setTrusted] = useState<TrustedAddrs | null>(null);
-  const trustedSeq = useRef(0);
-
-  const loadTrusted = useCallback(() => {
-    const seq = ++trustedSeq.current;
-    invoke<TrustedAddrs>("get_trusted_addrs")
-      .then((res) => {
-        if (trustedSeq.current === seq) setTrusted(res);
-      })
-      .catch(() => {
-        if (trustedSeq.current === seq) setTrusted({ chain_id: chain.id, addrs: [], sellers: [] });
-      });
-  }, [chain.id]);
-
-  useEffect(() => {
-    loadTrusted();
-    return () => {
-      trustedSeq.current += 1;
-    };
-  }, [loadTrusted, seal.check?.digest]);
-
-  useSync(loadTrusted);
-  useEffect(() => {
-    const off = listen<number>("history-changed", loadTrusted);
-    return () => {
-      void off.then((stop) => stop());
-    };
-  }, [loadTrusted]);
+  const trusted = useTrusted(chain.id, seal.check?.digest);
 
   const grouped = useMemo(
     () => (entries ? groupByProject(entries) : { projects: [], noProject: [], paidAllUsdc: 0n, paidNoProjectUsdc: 0n }),
