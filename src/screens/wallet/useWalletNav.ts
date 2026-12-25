@@ -99,6 +99,20 @@ export function useWalletNav({
     [applyTab],
   );
 
+  const openSettings = useCallback(
+    (group?: SettingsGroupId, onBeforeNavigate?: () => void) => {
+      if (sendBusy.current) return;
+      if (tab === "settings") {
+        if (group) setSettingsGroup(group);
+        return;
+      }
+      setSettingsGroup(group);
+      onBeforeNavigate?.();
+      applyTab("settings");
+    },
+    [tab, sendBusy, applyTab],
+  );
+
   return {
     tab,
     setTab,
@@ -109,6 +123,7 @@ export function useWalletNav({
     leaveTo,
     setLeaveTo,
     navigate,
+    openSettings,
     discardAndLeave,
   };
 }
