@@ -101,13 +101,27 @@ export function WindowHome(props: WindowHomeProps) {
   return (
     <div
       className={cn(
-        "h-full min-h-0 min-w-0 flex-1 grid grid-cols-1 overflow-y-auto bg-bg",
-        sidePanel && "min-[960px]:grid-cols-[1fr_320px]",
+        "h-full min-h-0 min-w-0 flex-1 overflow-y-auto bg-bg",
+        sidePanel
+          ? "grid grid-cols-1 min-[960px]:grid-cols-[1fr_320px] min-[960px]:grid-rows-[minmax(100%,auto)]"
+          : "flex flex-col",
       )}
     >
-      {/* 좌·우 여백을 황금비(1 : 1.618)로 배분해 창 폭이 달라져도 본문 600px 축이 안정적으로 놓이게 한다. */}
-      <div className={cn("min-w-0", sidePanel ? "px-8 min-[880px]:px-14" : HOME_GOLDEN_GRID)}>
-        <section className={cn("min-w-0 flex flex-col pt-[60px] pb-8", !sidePanel && "col-start-2")}>
+      {/* 좌·우 여백은 황금비(1 : 1.618)로, 상·하 기준선은 레일(pt-[60px] · pb-4)에 맞춰 본문 축을 고정한다. */}
+      <div
+        className={cn(
+          "min-w-0",
+          sidePanel
+            ? "flex flex-col px-8 min-[880px]:px-14"
+            : `${HOME_GOLDEN_GRID} grid-rows-[1fr] grow shrink-0`,
+        )}
+      >
+        <section
+          className={cn(
+            "min-w-0 flex flex-col pt-[60px] pb-4",
+            sidePanel ? "grow" : "col-start-2",
+          )}
+        >
         {/* 상단 눈썹 — 계정 · 네트워크 · AI 연결 상태 */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-md text-ink-500 min-w-0">
           <button
@@ -187,7 +201,7 @@ export function WindowHome(props: WindowHomeProps) {
 
         {fiat && <p className="mt-2 text-lg text-ink-500 num">≈ {fiat}</p>}
 
-        <p className="mt-3.5 text-md text-ink-500 num">
+        <p className="mt-4 text-md text-ink-500 num">
           {balanceError ? (
             <span className="text-danger break-words">
               {t("잔액을 읽지 못했습니다 — ", "Couldn't read balance — ")}
@@ -206,7 +220,7 @@ export function WindowHome(props: WindowHomeProps) {
         </p>
 
         {/* 활성 알림 띠 + 받기·보내기 핵심 동작(잔액 바로 아래 배치) */}
-        <div className={cn("mt-6", HOME_W)}>
+        <div className={cn("mt-7", HOME_W)}>
           <HomeNotices
             migrationPending={migrationPending}
             onWalletUpdated={onWalletUpdated}
@@ -237,7 +251,7 @@ export function WindowHome(props: WindowHomeProps) {
         </div>
 
         {/* 한도 · 자율 결제 · 프로젝트 예산 게이지 */}
-        <div className={cn("mt-9 grid grid-cols-1 gap-6", HOME_W)}>
+        <div className={cn("mt-12 grid grid-cols-1 gap-7", HOME_W)}>
           <Gauge
             title={t("오늘 한도", "Today's limit")}
             total={
@@ -327,8 +341,8 @@ export function WindowHome(props: WindowHomeProps) {
           </div>
         </div>
 
-        {/* 받는 주소 + 추가 ERC-20 토큰 */}
-        <div className={cn("mt-9", HOME_W)}>
+        {/* 받는 주소 + 추가 ERC-20 토큰 — 하단 기준선(pb-4)을 레일 설정 아이콘에 맞추고 위쪽 여백은 황금비로 비운다. */}
+        <div className={cn("mt-auto pt-10", HOME_W)}>
           {address ? (
             <div>
               <Eyebrow className="mb-2">{t("받는 주소", "Receiving address")}</Eyebrow>
