@@ -235,7 +235,7 @@ export function FaucetButton({
 }
 
 /** 클라이언트 이름을 보기 좋게. 모르면 "AI". */
-function prettyClient(c: string): string {
+export function prettyClient(c: string): string {
   if (!c) return "AI";
   if (c.startsWith("custom-")) return c;
   const l = c.toLowerCase();

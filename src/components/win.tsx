@@ -14,4 +14,4 @@ export {
   usePref,
   type TagTone,
 } from "./winBase";
-export { Addr, Empty, Library, LibraryItem, Loading } from "./winWidgets";
+export { Addr, Empty, Gauge, GhostButton, Library, LibraryItem, Loading } from "./winWidgets";

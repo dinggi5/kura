@@ -207,33 +207,6 @@ export function WindowShell({
 }
 
 /**
- * 큰 창 홈 레이아웃 — 현재 중앙 단일 컬럼(max-w-[600px])으로 구성하며,
- * 우측 보조 패널(320px) 확장을 위해 외부 그리드와 선택적 sidePanel 슬롯을 유지한다.
- */
-export function WindowHomeLayout({
-  children,
-  sidePanel,
-}: {
-  children: React.ReactNode;
-  sidePanel?: React.ReactNode;
-}) {
-  const hasSide = sidePanel != null;
-  return (
-    <div
-      className={cn(
-        "mx-auto w-full px-5 min-[640px]:px-10 pt-14 pb-12",
-        hasSide
-          ? "max-w-[1000px] grid grid-cols-1 min-[960px]:grid-cols-[minmax(0,600px)_320px] gap-10 items-start justify-center"
-          : "max-w-[680px] grid grid-cols-1 justify-items-center",
-      )}
-    >
-      <div className="w-full max-w-[600px] min-w-0 flex flex-col gap-6">{children}</div>
-      {hasSide && <aside className="w-full min-w-0 min-[960px]:w-[320px]">{sidePanel}</aside>}
-    </div>
-  );
-}
-
-/**
  * 하위 화면 공용 컨테이너.
  * 팝오버에서는 상단 닫기 헤더 + 세로 셸을 쓰고, 큰 창에서는 레일 우측 평평한 여백 위계를 적용한다.
  */
