@@ -75,7 +75,7 @@ impl CustomServiceRecord {
             chain_id: self.chain_id,
             network: Cow::Borrowed(network),
             origin: Cow::Owned(self.origin.clone()),
-            method: Cow::Borrowed("POST"),
+            method: Cow::Borrowed(""),
             url: Cow::Owned(self.url.clone()),
             approx_usdc: Cow::Owned(self.approx_usdc.clone()),
             sample_body: None,
