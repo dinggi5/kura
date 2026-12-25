@@ -45,11 +45,11 @@ export function TokenListSection({
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // 제거 확인창이 열린 사이 체인이 바뀌면 즉시 닫아 다른 체인의 토큰이 지워지지 않게 한다.
   useEffect(() => {
     setError(null);
   }, [chain.id]);
 
+  // 제거 확인창이 열린 사이 체인이 바뀌면 즉시 닫아 다른 체인의 토큰이 지워지지 않게 한다.
   useEffect(() => {
     if (confirmRemove && confirmRemove.chainId !== chain.id) {
       setConfirmRemove(null);
@@ -177,7 +177,7 @@ function TokenRow({
               "w-6 h-6 grid place-items-center rounded-full text-ink-300",
               "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
               "hover:text-danger hover:bg-surface transition-colors",
-              "disabled:opacity-30 disabled:pointer-events-none",
+              "disabled:opacity-0 disabled:group-hover:opacity-0 disabled:pointer-events-none",
             )}
           >
             <X size={13} />
