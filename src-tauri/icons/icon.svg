@@ -1,24 +1,13 @@
-<!-- 앱 아이콘 정본 — 아이보리 스퀘어클 + 파란 원 + 마스크로 뚫은 열쇠구멍.
-     바탕 그라데이션과 자연스럽게 이어지도록 열쇠구멍은 덧칠하지 않고 마스크로 처리한다.
-     메뉴바 아이콘(tray-normal.svg)과 같은 모티프를 공유하므로 수정 시 함께 갱신한다.
-     재생성: rsvg-convert -w 1024 -h 1024 로 PNG 생성 → `npx tauri icon` → android/·ios/
-     산출물 삭제 → docs/icon.png 를 cmp 로 동기화(publish-registry.sh 가 검사한다). -->
+<!-- 앱 아이콘 정본 — 순백(#FFFFFF) macOS 스퀘어클 + 토스 블루(#3182F6) 열쇠구멍 단독 실루엣.
+     메뉴바 평상시 아이콘(tray-normal.svg)과 같은 열쇠구멍 비례를 공유하므로 수정 시 함께 갱신한다.
+     재생성: rsvg-convert -w 1024 -h 1024 src-tauri/icons/icon.svg -o /tmp/kura-icon-1024.png
+             npx tauri icon /tmp/kura-icon-1024.png → android/·ios/ 산출물 삭제 →
+             cp src-tauri/icons/icon.png docs/icon.png → npm run mcpb (publish-registry.sh 가 cmp 검사). -->
 <svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FCFBF6"/>
-      <stop offset="1" stop-color="#EFEDE4"/>
-    </linearGradient>
-    <!-- 열쇠구멍: 흰=남기고 검=뚫는다 -->
-    <mask id="keyhole">
-      <rect x="0" y="0" width="1024" height="1024" fill="#FFFFFF"/>
-      <circle cx="512" cy="456" r="64" fill="#000000"/>
-      <path d="M 512 456 L 440 646 L 584 646 Z" fill="#000000"/>
-    </mask>
-  </defs>
-  <!-- macOS Big Sur 규격: 1024 캔버스에 824 스퀘어클, 여백 100 -->
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
-  <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#1A1814" stroke-opacity="0.06" stroke-width="4"/>
-  <!-- 동전 (accent) -->
-  <circle cx="512" cy="512" r="242" fill="#3182F6" mask="url(#keyhole)"/>
+  <!-- macOS Big Sur–Sequoia 규격: 1024 캔버스에 824 스퀘어클, 여백 100 -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#FFFFFF"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#3182F6" stroke-opacity="0.10" stroke-width="4"/>
+  <!-- 열쇠구멍 (Toss Blue #3182F6) -->
+  <circle cx="512" cy="412" r="106" fill="#3182F6"/>
+  <path d="M 512 412 L 394 724 L 630 724 Z" fill="#3182F6"/>
 </svg>
