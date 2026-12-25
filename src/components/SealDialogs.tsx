@@ -69,7 +69,7 @@ export function SealBanner() {
   const seal = useSealContext();
   if (!seal.blocked) return null;
   return (
-    <div role="alert" className="mx-auto flex w-full max-w-md items-center gap-3 rounded-[var(--radius-card)] bg-danger-tint px-4 py-3 text-sm text-danger">
+    <div role="alert" className="mx-auto win:mx-0 flex w-full max-w-md win:max-w-[600px] items-center gap-3 rounded-[var(--radius-card)] bg-danger-tint px-4 py-3 text-sm text-danger">
       <p className="min-w-0 flex-1">{seal.openError
         ? t("복구 창을 열지 못했습니다.", "Couldn't open recovery.")
         : t("설정 보호를 확인할 때까지 결제를 중지했습니다.", "Payments are paused until you review settings.")}</p>

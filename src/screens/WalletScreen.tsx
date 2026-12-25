@@ -18,7 +18,7 @@ import { HistoryScreen } from "@/screens/HistoryScreen";
 import { ServicesScreen } from "@/screens/ServicesScreen";
 import { SettingsScreen, type SettingsGroupId } from "@/screens/SettingsScreen";
 import { WelcomeTour } from "@/screens/WelcomeTour";
-import { HOME_GOLDEN_GRID, WindowHome } from "@/screens/WindowHome";
+import { HOME_PAD_X, WindowHome } from "@/screens/WindowHome";
 import { HomeModals } from "@/screens/wallet/HomeActionModal";
 import { LockErrorAlert } from "@/screens/wallet/HomeNotices";
 import { PopoverHome } from "@/screens/wallet/PopoverHome";
@@ -272,15 +272,11 @@ export function WalletScreen({
 
   if (isWindow) {
     const subContent = renderTabContent();
-    const wrapHomeBand = (node: React.ReactNode, sticky = false) => {
-      const golden = !subContent && !sidePanel;
-      const cls = golden ? `${HOME_GOLDEN_GRID} pt-6` : sticky ? "px-8 pt-6 min-[880px]:px-14" : "px-8 pt-6";
-      return (
-        <div className={sticky ? `sticky top-0 z-10 bg-bg ${cls}` : cls}>
-          <div className={golden ? "col-start-2 min-w-0" : undefined}>{node}</div>
-        </div>
-      );
-    };
+    const wrapHomeBand = (node: React.ReactNode, sticky = false) => (
+      <div className={sticky ? `sticky top-0 z-10 bg-bg ${HOME_PAD_X} pt-6` : `${HOME_PAD_X} pt-6`}>
+        {node}
+      </div>
+    );
     return withModal(
       <WindowShell
         activeTab={nav.tab}

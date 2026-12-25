@@ -1,4 +1,4 @@
-// 큰 창 홈 — 스위스 단일 수직 축 + 황금비 여백.
+// 큰 창 홈 — 좌측 레일 정렬 600px 단일 수직 축 + 우측 황금비 여백.
 // 상단 눈썹(계정 · 네트워크 · AI 연결) → 56px 히어로 USDC 잔액 → 받기·보내기 → 한도·자율·프로젝트 게이지 → 주소·토큰.
 
 import { ChevronDown, Loader2, QrCode, RotateCw, Send } from "lucide-react";
@@ -27,8 +27,8 @@ import { HomeNotices } from "@/screens/wallet/HomeNotices";
 import { TokenListSection } from "@/screens/wallet/TokenListSection";
 
 const HOME_W = "w-full max-w-[600px]";
-/** 큰 창 홈 좌·우 황금비 여백(1 : 1.618)과 본문 600px 수직 축(배너·알림 띠 공용). */
-export const HOME_GOLDEN_GRID = "grid grid-cols-[minmax(2rem,1fr)_minmax(0,600px)_minmax(2rem,1.618fr)]";
+/** 큰 창 홈 및 상단 배너 공용 좌·우 여백(다른 큰 창 화면의 40px 좌측 축과 일치). */
+export const HOME_PAD_X = "px-6 min-[760px]:px-10";
 
 interface WindowHomeProps {
   account: Account;
@@ -107,21 +107,15 @@ export function WindowHome(props: WindowHomeProps) {
           : "flex flex-col",
       )}
     >
-      {/* 좌·우 여백은 황금비(1 : 1.618)로, 상·하 기준선은 레일(pt-[60px] · pb-4)에 맞춰 본문 축을 고정한다. */}
-      <div
+      {/* 다른 큰 창 화면과 같은 좌측 여백(40px)에 600px 본문 축을 붙이고, 상·하 기준선은 레일(pt-[60px] · pb-4)에 맞춘다. */}
+      <section
         className={cn(
-          "min-w-0",
-          sidePanel
-            ? "flex flex-col px-8 min-[880px]:px-14"
-            : `${HOME_GOLDEN_GRID} grid-rows-[1fr] grow shrink-0`,
+          "min-w-0 flex flex-col pt-[60px] pb-4",
+          HOME_PAD_X,
+          sidePanel ? "grow" : "grow shrink-0",
         )}
       >
-        <section
-          className={cn(
-            "min-w-0 flex flex-col pt-[60px] pb-4",
-            sidePanel ? "grow" : "col-start-2",
-          )}
-        >
+        <div className={cn("min-w-0 flex flex-col grow", HOME_W)}>
         {/* 상단 눈썹 — 계정 · 네트워크 · AI 연결 상태 */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-md text-ink-500 min-w-0">
           <button
@@ -376,8 +370,8 @@ export function WindowHome(props: WindowHomeProps) {
             />
           )}
         </div>
-        </section>
-      </div>
+        </div>
+      </section>
 
       {sidePanel && (
         <aside className="min-w-0 min-[960px]:h-full min-[960px]:overflow-y-auto bg-surface px-6 py-8">
