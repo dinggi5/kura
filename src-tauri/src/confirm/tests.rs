@@ -189,16 +189,12 @@ async fn refund_pass_uses_scan_owner_even_after_seed_change() {
 
     let _serial = TEST_GATE.lock().await;
     let dir = crate::store::test_dir::use_temp("confirm-cross-seed");
-    let mut wallet = crate::wallet::fixture_wallet();
+    let wallet = crate::wallet::fixture_wallet();
     let accounts = wallet.accounts();
     let a = current_root_owner().unwrap();
     let now = now_secs();
     let today = now / 86_400;
     let amount = U256::from(1_000_000);
-    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
-    let _a = reserve_spend(&permit, &a, "USDC", amount, amount, amount, 6, None)
-        .await
-        .unwrap();
     let mut entry = rec(now, "reverted", HASH);
     entry.from = wallet.address.clone();
     entry.checked = true;
@@ -214,9 +210,22 @@ async fn refund_pass_uses_scan_owner_even_after_seed_change() {
     )
     .unwrap();
 
-    wallet.address = "0x1111111111111111111111111111111111111111".into();
-    crate::store::write_json(dir.0.join("wallet.enc"), &wallet).unwrap();
+    // 다른 시드는 실제 가져오기로 바꾼 뒤 같은 장부에 두 소유자의 사용액을 두고,
+    // 현재 지갑 소유자(b)가 아닌 스캔 소유자(a)로 환불되는지 확인한다.
+    std::fs::remove_file(dir.0.join("wallet.enc")).unwrap();
+    crate::wallet::import_wallet(
+        "pw".into(),
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+            .into(),
+    )
+    .unwrap();
+    let wallet = crate::wallet::read_encrypted().unwrap();
     let b = current_root_owner().unwrap();
+    assert_ne!(a, b);
+    let permit = FINANCE_GATE.try_enter(FinanceOp::ManualSend).unwrap();
+    let _a = reserve_spend(&permit, &a, "USDC", amount, amount, amount, 6, None)
+        .await
+        .unwrap();
     let _b = reserve_spend(&permit, &b, "USDC", amount, amount, amount, 6, None)
         .await
         .unwrap();

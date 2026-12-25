@@ -42,6 +42,33 @@ else
 fi
 info "신원 확인: 팀 $APP_TEAM · $APP_IDENT · $APP_VERSION · $APP_ARCHS"
 
+check_dp_entitlements() {
+  local target_app="$1" label="$2"
+  [[ -f "$target_app/Contents/embedded.provisionprofile" ]] || die \
+    "$label 안에 Contents/embedded.provisionprofile 이 없다"
+  cmp -s "$target_app/Contents/embedded.provisionprofile" "$CRED_PROVISIONING_PROFILE_PATH" || die \
+    "$label 의 embedded.provisionprofile 이 지정한 원본과 다르다"
+  local ent_xml
+  ent_xml="$(codesign -d --entitlements :- "$target_app" 2>/dev/null)" || die \
+    "$label 의 엔타이틀먼트를 읽지 못했다"
+  local ent_err
+  ent_err="$(python3 - <<'PY' <<<"$ent_xml" 2>&1
+import plistlib, sys
+ent = plistlib.loads(sys.stdin.buffer.read())
+if ent.get("com.apple.application-identifier") != "74ZAMXKVXN.com.dinggi5.kura":
+    sys.exit("com.apple.application-identifier 불일치")
+groups = ent.get("keychain-access-groups") or []
+if "74ZAMXKVXN.com.dinggi5.kura" not in groups:
+    sys.exit("keychain-access-groups 누락")
+PY
+  )" || die "$label 의 데이터 보호 키체인 엔타이틀먼트 검증 실패: $ent_err"
+}
+
+if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
+  check_dp_entitlements "$APP_PATH" "앱"
+  info "데이터 보호 키체인 프로파일·엔타이틀먼트 확인됨"
+fi
+
 # --- 4-a. 사이드카 검증 ---
 step "사이드카 검증"
 
@@ -68,6 +95,12 @@ for pair in "kura-mcp:MCP 서버" "kura-cli:CLI"; do
     "$SC_BIN 의 팀 ID 가 $SC_TEAM 다 (기대 $EXPECT_TEAM_ID)"
   grep -q 'flags=.*runtime' <<<"$SC_SIG" || die \
     "$SC_BIN 에 하드닝 런타임이 없다. 이대로는 공증이 거부된다"
+  if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
+    SC_ENT="$(codesign -d --entitlements :- "$SC_PATH" 2>/dev/null || true)"
+    if grep -q 'keychain-access-groups' <<<"$SC_ENT"; then
+      die "$SC_BIN 에 keychain-access-groups 엔타이틀먼트가 들어갔다 — 사이드카는 키체인 그룹을 가지면 안 된다"
+    fi
+  fi
   info "$SC_BIN · 팀 $SC_TEAM · $SC_ARCHS"
 done
 
@@ -166,6 +199,9 @@ if [[ $NOTARIZE -eq 1 ]]; then
      오프라인에서 Gatekeeper 에 막힌다."
   spctl -a -t exec -vvv "$UPDATER_APP" 2>&1 | sed 's/^/  /' \
     || die "Gatekeeper 가 업데이트 tar 안의 앱을 거부했다 — 위 사유 참고"
+fi
+if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
+  check_dp_entitlements "$UPDATER_APP" "업데이트 tar 안의 앱"
 fi
 info "신원 확인: 팀 $UPD_TEAM · $UPD_IDENT · $UPD_VERSION"
 rm -rf "$UPDATER_DIR"; UPDATER_DIR=""

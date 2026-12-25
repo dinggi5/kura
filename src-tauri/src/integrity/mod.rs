@@ -1,9 +1,16 @@
 // 파일 무결성 기준점 — 마지막으로 쓴 파일 다이제스트를 앱 폴더 밖 보안 저장소에 둔다.
 // 파일만 지우거나 예전 사본으로 되돌리거나 데이터 폴더(`.kura`/`.jigap`)를 바꿔치기해도
-// 기준점과 어긋나 최초 실행과 구분된다.
+// 기준점과 어긋나 최초 실행과 구분된다. 서명된 봉인 기준이 있는 지갑은 기준점을 K_cp로 인증한다.
+
+mod codec;
+mod keys;
+mod load;
+mod migrate;
 
 use crate::i18n::ts;
-use crate::policy::{DATA_DIR_NAME, LEGACY_DIR_NAME};
+use keys::{account, legacy_accounts};
+use load::{auth, Auth};
+pub(crate) use migrate::migrate_legacy_heads;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
@@ -11,7 +18,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-const HEAD_V1: u8 = 1;
 /// 키체인 접근에 실패하면 잠시 뒤 다시 묻는다. 상시 폴링이 확인 창을 반복 띄우지 않게 한다.
 const RETRY: Duration = Duration::from_secs(30);
 
@@ -51,10 +57,12 @@ enum CacheScope {
 #[cfg(not(test))]
 type CacheScope = ();
 
+// 같은 계정이라도 인증 기준(커밋먼트)이 바뀌면 다른 항목으로 본다.
 #[derive(Hash, PartialEq, Eq, Clone)]
 struct CacheKey {
     scope: CacheScope,
     account: String,
+    commit: Option<[u8; 32]>,
 }
 
 static GEN: AtomicU64 = AtomicU64::new(0);
@@ -68,41 +76,7 @@ pub(crate) fn unavailable() -> String {
     .into()
 }
 
-/// 데이터 폴더명(`.kura`/`.jigap`)과 무관한 논리 파일명 기반 키체인 계정(폴더 전환 우회 차단).
-fn account(path: &Path) -> String {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string_lossy().into_owned());
-    format!("file-head:v2:{name}")
-}
-
-/// 구버전(v0.8.0)이 기록한 전체 경로 해시 기반 키체인 계정.
-fn legacy_account_for_path(path: &Path) -> String {
-    let digest = Sha256::digest(path.to_string_lossy().as_bytes());
-    format!("file-head:{}", alloy::primitives::hex::encode(&digest[..16]))
-}
-
-/// 현재 경로와 형제 데이터 폴더(`.kura` ↔ `.jigap`)의 구버전 키체인 계정 목록.
-fn legacy_accounts(path: &Path) -> Vec<String> {
-    let mut keys = vec![legacy_account_for_path(path)];
-    if let (Some(name), Some(parent)) = (path.file_name(), path.parent()) {
-        let sibling_dir = match parent.file_name().and_then(|n| n.to_str()) {
-            Some(DATA_DIR_NAME) => Some(LEGACY_DIR_NAME),
-            Some(LEGACY_DIR_NAME) => Some(DATA_DIR_NAME),
-            _ => None,
-        };
-        if let (Some(sibling_name), Some(home)) = (sibling_dir, parent.parent()) {
-            let sibling_key = legacy_account_for_path(&home.join(sibling_name).join(name));
-            if !keys.contains(&sibling_key) {
-                keys.push(sibling_key);
-            }
-        }
-    }
-    keys
-}
-
-fn cache_key(path: &Path) -> CacheKey {
+fn cache_key(path: &Path, commit: Option<[u8; 32]>) -> CacheKey {
     #[cfg(test)]
     let scope = crate::store::test_dir::get()
         .map_or_else(|| CacheScope::Thread(std::thread::current().id()), CacheScope::Dir);
@@ -111,6 +85,7 @@ fn cache_key(path: &Path) -> CacheKey {
     CacheKey {
         scope,
         account: account(path),
+        commit,
     }
 }
 
@@ -118,73 +93,53 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-fn decode(raw: &[u8]) -> Option<Vec<[u8; 32]>> {
-    let (&[v, n], rest) = raw.split_first_chunk::<2>()?;
-    if v != HEAD_V1 || n == 0 || rest.len() != n as usize * 32 {
-        return None;
-    }
-    Some(
-        rest.chunks_exact(32)
-            .map(|c| c.try_into().expect("32바이트 조각"))
-            .collect(),
-    )
+fn cache() -> std::sync::MutexGuard<'static, HashMap<CacheKey, (u64, Cached)>> {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn encode(digests: &[[u8; 32]]) -> Vec<u8> {
-    let mut out = vec![HEAD_V1, digests.len() as u8];
-    for d in digests {
-        out.extend_from_slice(d);
-    }
-    out
-}
-
-fn put_cache(path: &Path, value: Cached) {
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+fn put_cache(path: &Path, commit: Option<[u8; 32]>, value: Cached) {
+    let mut all = cache();
     let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    cache.insert(cache_key(path), (g, value));
+    all.insert(cache_key(path, commit), (g, value));
+}
+
+fn same_scope(a: &CacheScope, b: &CacheScope) -> bool {
+    #[cfg(test)]
+    {
+        a == b
+    }
+    #[cfg(not(test))]
+    {
+        let _ = (a, b);
+        true
+    }
+}
+
+/// 기준 형식과 무관하게 이 파일의 캐시 항목을 지운다.
+fn drop_cache(path: &Path, only_failed: bool) {
+    let probe = cache_key(path, None);
+    cache().retain(|k, (_, v)| {
+        !(same_scope(&k.scope, &probe.scope)
+            && k.account == probe.account
+            && (!only_failed || matches!(v, Cached::Failed(_))))
+    });
 }
 
 /// 사용자가 직접 «다시 확인»을 누를 때 실패 백오프 캐시만 지워 즉시 키체인을 다시 조회한다.
+/// 봉인 기준과 K_cp의 백오프도 함께 지워 세 단계가 모두 바로 다시 시도된다.
 pub(crate) fn invalidate_failed(path: &Path) {
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let key = cache_key(path);
-    if matches!(cache.get(&key), Some((_, Cached::Failed(_)))) {
-        cache.remove(&key);
+    drop_cache(path, true);
+    crate::seal::anchor::invalidate_failed_all();
+    if let Ok(owner) = crate::wallet::identity::current_root_owner() {
+        crate::checkpoint_key::invalidate_failed(&owner);
     }
 }
 
-fn load_from_store(path: &Path) -> Cached {
-    match crate::secure_store::get(&account(path)) {
-        // 형식이 깨진 기준점은 어떤 파일도 받아들이지 않는다.
-        Ok(Some(raw)) => return Cached::Present(decode(&raw).unwrap_or_default()),
-        Err(_) => return Cached::Failed(Instant::now()),
-        Ok(None) => {}
-    }
-    // 신규 v2 기준점이 없으면 구버전 경로 해시 기준점(`.jigap`/`.kura` 양쪽)을 확인해 전환 우회를 막는다.
-    let mut legacy_found: Vec<Vec<[u8; 32]>> = Vec::new();
-    for key in legacy_accounts(path) {
-        match crate::secure_store::get(&key) {
-            Ok(None) => {}
-            Ok(Some(raw)) => legacy_found.push(decode(&raw).unwrap_or_default()),
-            Err(_) => return Cached::Failed(Instant::now()),
-        }
-    }
-    match legacy_found.as_slice() {
-        [] => Cached::Absent,
-        [only] => Cached::Present(only.clone()),
-        [first, rest @ ..] if rest.iter().all(|other| other == first) => {
-            Cached::Present(first.clone())
-        }
-        // 서로 다른 구버전 기준점이 공존하면 어떤 파일도 신뢰하지 않는다.
-        _ => Cached::Present(Vec::new()),
-    }
-}
-
-fn head(path: &Path) -> Result<Option<Vec<[u8; 32]>>, String> {
-    let ckey = cache_key(path);
+fn head(path: &Path, auth: &Auth) -> Result<Option<Vec<[u8; 32]>>, String> {
+    let ckey = cache_key(path, auth.commit());
     let started = {
-        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, hit)) = cache.get(&ckey) {
+        let all = cache();
+        if let Some((_, hit)) = all.get(&ckey) {
             match hit {
                 Cached::Absent => return Ok(None),
                 Cached::Present(list) => return Ok(Some(list.clone())),
@@ -195,13 +150,13 @@ fn head(path: &Path) -> Result<Option<Vec<[u8; 32]>>, String> {
         GEN.load(Ordering::SeqCst)
     };
     // 키체인 호출은 사용자 확인을 기다릴 수 있으므로 캐시 잠금 밖에서 한다.
-    let loaded = load_from_store(path);
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let chosen = match cache.get(&ckey) {
+    let loaded = auth.load(path);
+    let mut all = cache();
+    let chosen = match all.get(&ckey) {
         Some((g, hit)) if *g > started && !matches!(hit, Cached::Failed(_)) => hit.clone(),
         _ => {
             let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
-            cache.insert(ckey, (g, loaded.clone()));
+            all.insert(ckey, (g, loaded.clone()));
             loaded
         }
     };
@@ -214,7 +169,12 @@ fn head(path: &Path) -> Result<Option<Vec<[u8; 32]>>, String> {
 
 /// 디스크에서 읽은 원문(`None` = 파일 없음)을 기준점과 대조한다. 보안 저장소 오류는 `Err`.
 pub(crate) fn check(path: &Path, bytes: Option<&[u8]>) -> Result<Check, String> {
-    Ok(match (head(path)?, bytes) {
+    let auth = auth()?;
+    // 서명된 기준이 있어야 할 지갑에서 기준이나 K_cp가 사라지면 최초 실행으로 보지 않는다.
+    if matches!(auth, Auth::Broken) {
+        return Ok(Check::Broken);
+    }
+    Ok(match (head(path, &auth)?, bytes) {
         (None, None) => Check::Fresh,
         (None, Some(_)) => Check::Unanchored,
         (Some(list), Some(b)) if list.contains(&digest(b)) => Check::Verified,
@@ -250,9 +210,14 @@ fn commit_inner<E>(
     write: impl FnOnce() -> Result<(), WriteErr<E>>,
     store_err: impl Fn(String) -> E,
 ) -> Result<(), E> {
+    let auth = auth().map_err(&store_err)?;
+    if matches!(auth, Auth::Broken) {
+        return Err(store_err(unavailable()));
+    }
+    let commit = auth.commit();
     let next = digest(bytes);
     let mut pending = vec![next];
-    let current = head(path).map_err(&store_err)?;
+    let current = head(path, &auth).map_err(&store_err)?;
     // 정상 파일 갱신일 때만 기존 허용 사본을 넓힌 기준점에 함께 남긴다.
     if keep_old {
         if let Ok(old) = std::fs::read(path) {
@@ -263,16 +228,16 @@ fn commit_inner<E>(
         }
     }
     let key = account(path);
-    if crate::secure_store::set(&key, &encode(&pending)).is_err() {
-        put_cache(path, Cached::Failed(Instant::now()));
+    if crate::secure_store::set(&key, &auth.encode(path, &pending)).is_err() {
+        put_cache(path, commit, Cached::Failed(Instant::now()));
         return Err(store_err(unavailable()));
     }
-    put_cache(path, Cached::Present(pending));
+    put_cache(path, commit, Cached::Present(pending));
     match write() {
         Ok(()) => {
             if keep_old {
-                if crate::secure_store::set(&key, &encode(&[next])).is_ok() {
-                    put_cache(path, Cached::Present(vec![next]));
+                if crate::secure_store::set(&key, &auth.encode(path, &[next])).is_ok() {
+                    put_cache(path, commit, Cached::Present(vec![next]));
                 } else {
                     eprintln!(
                         "[integrity] 기준점 좁히기 실패(넓힌 기준점 유지): {}",
@@ -283,27 +248,27 @@ fn commit_inner<E>(
             Ok(())
         }
         Err(WriteErr::NotWritten(e)) => {
-            restore_previous(path, &key, current);
+            restore_previous(path, &auth, current);
             Err(e)
         }
         Err(WriteErr::Uncertain(e)) => {
             // 교체 전용 경로에서 불확실 실패 시에도 이전 기준점이 있었으면 복원해 손상 차단이 풀리지 않게 한다.
             if !keep_old {
-                restore_previous(path, &key, current);
+                restore_previous(path, &auth, current);
             }
             Err(e)
         }
     }
 }
 
-fn restore_previous(path: &Path, key: &str, previous: Option<Vec<[u8; 32]>>) {
+fn restore_previous(path: &Path, auth: &Auth, previous: Option<Vec<[u8; 32]>>) {
     match previous {
         None => {
             let _ = forget(path);
         }
         Some(list) => {
-            if crate::secure_store::set(key, &encode(&list)).is_ok() {
-                put_cache(path, Cached::Present(list));
+            if crate::secure_store::set(&account(path), &auth.encode(path, &list)).is_ok() {
+                put_cache(path, auth.commit(), Cached::Present(list));
             }
         }
     }
@@ -315,16 +280,15 @@ pub(crate) fn forget(path: &Path) -> Result<(), String> {
         crate::secure_store::delete(&legacy).map_err(|_| unavailable())?;
     }
     crate::secure_store::delete(&account(path)).map_err(|_| unavailable())?;
-    put_cache(path, Cached::Absent);
+    drop_cache(path, false);
     Ok(())
 }
 
 /// 테스트에서 메모리 기준점 캐시를 비운다.
 #[cfg(test)]
 pub(crate) fn clear_cache() {
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    cache().clear();
 }
 
 #[cfg(test)]
-#[path = "integrity_tests.rs"]
 mod tests;

@@ -31,6 +31,12 @@ async fn reserve(owner: &WalletOwner, units: u64) -> Reservation {
         None,
     )
     .await
+    .inspect(|res| {
+        // 실제 결제처럼 내역에도 남겨 다른 시드가 장부를 다시 쓴 뒤에도 다시 셀 수 있게 한다.
+        let from = wallet::read_encrypted().unwrap().active_account().address;
+        crate::history::log_signed(&from, "USDC", PAYEE, &units.to_string(), "0x01", res)
+            .unwrap();
+    })
     .unwrap()
 }
 
@@ -114,6 +120,9 @@ async fn accounts_share_policy_but_seeds_keep_separate_ledgers_and_trust() {
     fs::remove_file(&path).unwrap();
     assert_eq!(import(A), a);
     assert_reset(&a);
+    // 다른 시드가 장부 기준점을 다시 썼으므로 돌아온 시드는 모든 계정의 내역으로 다시 센다.
+    wallet::add_account("pw".into()).unwrap();
+    wallet::switch_account(0).unwrap();
     assert_eq!(today(), first.amount + second.amount);
     assert!(trusted::is_trusted(PAYEE));
     assert_ne!(chain, BASE_MAINNET.chain_id);

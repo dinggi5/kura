@@ -85,7 +85,33 @@ fi
 BUNDLE_ENV+=("TAURI_SIGNING_PRIVATE_KEY=$UPDATER_KEY_VALUE")
 BUNDLE_ENV+=("TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$CRED_UPDATER_PASS")
 
+if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
+  PROVISION_CFG="$(mktemp -t kura-provision-XXXXXX.json)"
+  PROFILE_ABS="$(cd "$(dirname "$CRED_PROVISIONING_PROFILE_PATH")" && pwd)/$(basename "$CRED_PROVISIONING_PROFILE_PATH")"
+  ENT_ABS="$REPO_ROOT/src-tauri/Entitlements.release.plist"
+  PROFILE_ABS="$PROFILE_ABS" ENT_ABS="$ENT_ABS" PROVISION_CFG="$PROVISION_CFG" python3 - <<'PY' \
+    || die "프로비저닝 번들 설정 파일을 만들지 못했다"
+import json, os, pathlib
+doc = {
+    "bundle": {
+        "macOS": {
+            "entitlements": os.environ["ENT_ABS"],
+            "files": {
+                "embedded.provisionprofile": os.environ["PROFILE_ABS"],
+            },
+        }
+    }
+}
+pathlib.Path(os.environ["PROVISION_CFG"]).write_text(json.dumps(doc))
+PY
+  BUNDLE_ARGS+=(--config "$PROVISION_CFG")
+fi
+
 env "${BUNDLE_ENV[@]}" npm run tauri bundle -- "${BUNDLE_ARGS[@]}"
+if [[ -n "$PROVISION_CFG" ]]; then
+  rm -f "$PROVISION_CFG"
+  PROVISION_CFG=""
+fi
 
 # 빌드 도중 작업 트리나 HEAD 가 변경되면 태그·소스 일치를 보증할 수 없으므로 다시 검증한다.
 STATUS_AFTER="$(git status --porcelain)" || die "빌드 후 git status 가 실패했다. 트리 상태를 확인하지 못했으므로 이 산출물은 보증할 수 없다"

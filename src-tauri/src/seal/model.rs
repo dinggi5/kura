@@ -13,7 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub(super) const MAX_SEAL_BYTES: usize = 256 * 1024;
 
-fn fixed<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<FixedBytes<N>, D::Error> {
+pub(super) fn fixed<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<FixedBytes<N>, D::Error> {
     let raw = String::deserialize(d)?;
     let bytes = hex::decode_to_array::<_, N>(&raw).map_err(serde::de::Error::custom)?;
     if raw != hex::encode_prefixed(bytes) {

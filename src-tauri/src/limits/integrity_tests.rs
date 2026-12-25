@@ -315,3 +315,48 @@ async fn recount_after_tampering_restores_the_autopay_share_from_history() {
     fs::remove_file(&path).unwrap();
     assert_eq!((today_usdc(), auto_today()), (units(5), units(2)));
 }
+
+#[tokio::test]
+async fn deleting_both_ledger_and_checkpoint_still_recounts_and_pauses_autopay() {
+    let _serial = TEST_GATE.lock().await;
+    let _dir = test_dir::use_temp("ledger-wipe-both");
+    crate::wallet::fixture_wallet();
+    let _ = pay(2).await;
+    let _ = pay(3).await;
+    let chain_id = active_chain().chain_id;
+    let path = storage::spend_path(chain_id).unwrap();
+    let acct = format!("file-head:v2:{}", crate::policy::chain_file_name(chain_id, "spend"));
+    fs::remove_file(&path).unwrap();
+    crate::secure_store::delete_legacy(&acct);
+    crate::integrity::clear_cache();
+
+    assert_eq!(today_usdc(), units(5));
+    assert!(is_autopay_recovered(chain_id).unwrap());
+    let err = reserve_as(FinanceOp::AutoApproval, 1).await.unwrap_err();
+    assert_eq!(err, recovered_message());
+}
+
+#[tokio::test]
+async fn forging_spend_file_and_v1_checkpoint_is_caught_by_hmac() {
+    use sha2::{Digest, Sha256};
+    let _serial = TEST_GATE.lock().await;
+    let _dir = test_dir::use_temp("ledger-forge-hmac");
+    crate::wallet::fixture_wallet();
+    let _ = pay(4).await;
+    let chain_id = active_chain().chain_id;
+    let path = storage::spend_path(chain_id).unwrap();
+    let acct = format!("file-head:v2:{}", crate::policy::chain_file_name(chain_id, "spend"));
+    let forged = serde_json::json!({
+        "v": 2,
+        "by_owner": {}
+    })
+    .to_string();
+    fs::write(&path, &forged).unwrap();
+    let mut fake_v1 = vec![1u8, 1u8];
+    fake_v1.extend_from_slice(&Sha256::digest(forged.as_bytes()));
+    crate::secure_store::plant_legacy(&acct, &fake_v1);
+    crate::integrity::clear_cache();
+
+    assert_eq!(today_usdc(), units(4));
+    assert!(is_autopay_recovered(chain_id).unwrap());
+}
