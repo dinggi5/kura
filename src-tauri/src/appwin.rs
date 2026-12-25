@@ -7,6 +7,15 @@ use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 /// 창 라벨(capabilities/default.json의 windows 목록과 일치해야 한다).
 pub(crate) const LABEL: &str = "window";
 
+/// 로그인 시 자동 시작(LaunchAgent)으로 실행됐음을 알리는 인자.
+pub(crate) const BACKGROUND_ARG: &str = "--background";
+
+/// 앱 기동 직후 기본 큰 창을 자동으로 열지 판정한다.
+/// 사용자가 앱 아이콘을 직접 열었거나 초기 지갑 설정이 필요하면 큰 창을 바로 연다.
+pub(crate) fn should_open_on_start(background_launch: bool, needs_setup: bool) -> bool {
+    !background_launch || needs_setup
+}
+
 const OPEN_W: f64 = 960.0;
 const OPEN_H: f64 = 720.0;
 const MIN_W: f64 = 480.0;
@@ -40,17 +49,6 @@ pub(crate) fn open<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// 창이 열려 있으면 앞으로 가져오고 true를 반환한다.
-pub(crate) fn focus_if_open<R: Runtime>(app: &AppHandle<R>) -> bool {
-    let Some(w) = app.get_webview_window(LABEL) else {
-        return false;
-    };
-    let _ = w.unminimize();
-    let _ = w.show();
-    let _ = w.set_focus();
-    true
-}
-
 /// 앱 창 중 하나라도 포커스를 갖고 있는지 확인한다(창 간 이동을 자리비움으로 오판하지 않기 위함).
 pub(crate) fn any_focused<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.webview_windows()
@@ -82,6 +80,14 @@ pub(crate) fn show_approval(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_open_on_start_rules() {
+        assert!(should_open_on_start(false, false));
+        assert!(should_open_on_start(false, true));
+        assert!(should_open_on_start(true, true));
+        assert!(!should_open_on_start(true, false));
+    }
 
     // 창 라벨과 끌기 권한이 capabilities/default.json에 등록돼 있는지 검증한다.
     #[test]

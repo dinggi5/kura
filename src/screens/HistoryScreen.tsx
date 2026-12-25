@@ -155,30 +155,32 @@ function WindowHistory({
   const activeGroup = scopeProject ? grouped.projects.find((g) => g.project === scopeProject) ?? null : null;
   const isOpenScope = Boolean(scopeProject && scopeProject === openProjectName && project);
 
-  const scopeSwitcher = hasProjects && !showLib && (
-    <div className="mb-6 flex items-center gap-2">
-      {wide && lib === "closed" && (
+  const scopeSwitcher =
+    hasProjects && wide && lib === "closed" ? (
+      <div className="mb-6 flex items-center">
         <IconButton label={t("목록 펼치기", "Show list")} onClick={() => setLib("open")}>
           <PanelLeft size={15} />
         </IconButton>
-      )}
-      <select
-        value={scope}
-        onChange={(e) => setScope(e.target.value as HistoryScope)}
-        aria-label={t("프로젝트 범위", "Project scope")}
-        className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
-      >
-        <option value="all">{t("전체 거래 내역", "All transactions")}</option>
-        {openProjectName && <option value={`project:${openProjectName}`}>{openProjectName}</option>}
-        {pastProjects.map((g) => (
-          <option key={g.project} value={`project:${g.project}`}>
-            {g.project}
-          </option>
-        ))}
-        {grouped.noProject.length > 0 && <option value="nojob">{t("미분류", "Uncategorized")}</option>}
-      </select>
-    </div>
-  );
+      </div>
+    ) : hasProjects && !wide ? (
+      <div className="mb-6 flex items-center gap-2">
+        <select
+          value={scope}
+          onChange={(e) => setScope(e.target.value as HistoryScope)}
+          aria-label={t("프로젝트 범위", "Project scope")}
+          className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
+        >
+          <option value="all">{t("전체 거래 내역", "All transactions")}</option>
+          {openProjectName && <option value={`project:${openProjectName}`}>{openProjectName}</option>}
+          {pastProjects.map((g) => (
+            <option key={g.project} value={`project:${g.project}`}>
+              {g.project}
+            </option>
+          ))}
+          {grouped.noProject.length > 0 && <option value="nojob">{t("미분류", "Uncategorized")}</option>}
+        </select>
+      </div>
+    ) : null;
 
   return (
     <div ref={pageRef} className="flex h-full min-h-0 min-w-0 flex-1 bg-bg">

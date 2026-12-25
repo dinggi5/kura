@@ -14,7 +14,7 @@ use tokio::sync::Mutex;
 pub(crate) const PRICE_URL: &str = "https://api.coinbase.com/v2/exchange-rates?currency=USDC";
 
 /// 고를 수 있는 보조 통화(ISO 4217).
-pub(crate) const FIATS: [&str; 5] = ["USD", "EUR", "JPY", "KRW", "GBP"];
+pub(crate) const FIATS: [&str; 2] = ["KRW", "USD"];
 
 /// 성공한 시세를 다시 쓰는 시간. 대략 보기용이라 길게 둬 요청 횟수를 줄인다.
 const FRESH_FOR: Duration = Duration::from_secs(10 * 60);

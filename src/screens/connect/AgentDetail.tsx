@@ -20,7 +20,6 @@ import {
 import { useCopy } from "@/lib/useCopy";
 import { primaryBtn, secondaryBtn } from "@/components/ui";
 import { Empty, Eyebrow, GhostButton, Loading, PageTitle, Skel, Tag, useDelayed } from "@/components/win";
-import { FirstPaymentHint } from "@/components/FirstPaymentHint";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 import { useSealContext } from "@/screens/wallet/useSeal";
@@ -124,7 +123,7 @@ export function AgentDetail({
         {isWindow ? (
           <div>
             <Eyebrow className="mb-1">{t("AI 연결", "Connect AI")}</Eyebrow>
-            <PageTitle title={agentName(id)} sub={id === "antigravity" ? "Google · Gemini" : undefined} />
+            <PageTitle title={agentName(id)} />
             {state === null ? (
               <div className="mt-3 flex flex-col gap-2.5" aria-hidden>
                 {late && (
@@ -249,9 +248,6 @@ export function AgentDetail({
         )}
       </section>
 
-      {connected && (!isWindow || recent === null || recent.length === 0) && (
-        <FirstPaymentHint showRestartNotice={state !== "live"} />
-      )}
       {view?.registered && <MandatePanel id={id} view={view} usage={usage} onChanged={onChanged} />}
 
       {isWindow && (

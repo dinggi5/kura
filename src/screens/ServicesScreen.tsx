@@ -13,6 +13,7 @@ import { shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import {
   allowedPayTosFor,
+  categoryLabel,
   fmtSellerPaid,
   isCatalogOriginAllowed,
   matchesServiceGroup,
@@ -155,59 +156,63 @@ export function ServicesScreen({
     </div>
   );
 
-  const compactBar = !showLib && (
-    <div className="mb-6 flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {wide && lib === "closed" && (
-          <IconButton label={t("목록 펼치기", "Show list")} onClick={() => setLib("open")}>
-            <PanelLeft size={15} />
-          </IconButton>
-        )}
-        <select
-          value={
-            activeSelection
-              ? `${activeSelection.kind}:${activeSelection.kind === "catalog" ? activeSelection.id : activeSelection.key}`
-              : ""
-          }
-          onChange={(e) => {
-            const v = e.target.value;
-            if (v.startsWith("catalog:")) {
-              const id = v.slice(8);
-              if (!filteredCatalog.some((s) => s.id === id)) setGroup("all");
-              setPicked({ kind: "catalog", id });
-            } else if (v.startsWith("seller:")) {
-              setPicked({ kind: "seller", key: v.slice(7) });
+  const compactBar =
+    wide && lib === "closed" ? (
+      <div className="mb-6 flex items-center">
+        <IconButton label={t("목록 펼치기", "Show list")} onClick={() => setLib("open")}>
+          <PanelLeft size={15} />
+        </IconButton>
+      </div>
+    ) : !wide ? (
+      <div className="mb-6 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={
+              activeSelection
+                ? `${activeSelection.kind}:${activeSelection.kind === "catalog" ? activeSelection.id : activeSelection.key}`
+                : ""
             }
-          }}
-          aria-label={t("x402 서비스 및 판매자 선택", "Select x402 service or seller")}
-          className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
-        >
-          {activeSelection === null && (
-            <option value="" disabled>
-              {t("선택할 항목 없음", "No matching items")}
-            </option>
-          )}
-          <optgroup label={t("검증된 x402 서비스", "Verified x402 services")}>
-            {sortedCatalog.map((item) => (
-              <option key={item.id} value={`catalog:${item.id}`}>
-                {item.name} ({chainFromId(item.chain_id).name})
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.startsWith("catalog:")) {
+                const id = v.slice(8);
+                if (!filteredCatalog.some((s) => s.id === id)) setGroup("all");
+                setPicked({ kind: "catalog", id });
+              } else if (v.startsWith("seller:")) {
+                setPicked({ kind: "seller", key: v.slice(7) });
+              }
+            }}
+            aria-label={t("x402 서비스 및 판매자 선택", "Select x402 service or seller")}
+            className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
+          >
+            {activeSelection === null && (
+              <option value="" disabled>
+                {t("선택할 항목 없음", "No matching items")}
               </option>
-            ))}
-          </optgroup>
-          {sellers.length > 0 && (
-            <optgroup label={t("거래한 판매자", "Past sellers")}>
-              {sellers.map((s) => (
-                <option key={s.key} value={`seller:${s.key}`}>
-                  {sellerLabel(s)}
+            )}
+            <optgroup label={t("검증된 x402 서비스", "Verified x402 services")}>
+              {sortedCatalog.map((item) => (
+                <option key={item.id} value={`catalog:${item.id}`}>
+                  {chainFromId(item.chain_id).testnet
+                    ? `${item.name} (${t("테스트넷", "Testnet")})`
+                    : item.name}
                 </option>
               ))}
             </optgroup>
-          )}
-        </select>
+            {sellers.length > 0 && (
+              <optgroup label={t("거래한 판매자", "Past sellers")}>
+                {sellers.map((s) => (
+                  <option key={s.key} value={`seller:${s.key}`}>
+                    {sellerLabel(s)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </div>
+        {filterChips}
       </div>
-      {filterChips}
-    </div>
-  );
+    ) : null;
 
   return (
     <div ref={pageRef} className="flex h-full min-h-0 min-w-0 flex-1 bg-bg">
@@ -229,13 +234,18 @@ export function ServicesScreen({
                 const targetChain = chainFromId(item.chain_id);
                 const isAllowed =
                   item.chain_id === chain.id && isCatalogOriginAllowed(item.origin, trusted, chain.id);
+                const cat = categoryLabel(item.category);
+                const meta =
+                  targetChain.testnet && item.category !== "test"
+                    ? `${cat} · ${t("테스트넷", "Testnet")} · ~${item.approx_usdc} USDC`
+                    : `${cat} · ~${item.approx_usdc} USDC`;
                 return (
                   <LibraryItem
                     key={item.id}
                     on={activeService?.id === item.id}
                     onPick={() => setPicked({ kind: "catalog", id: item.id })}
                     name={item.name}
-                    meta={`~${item.approx_usdc} USDC · ${targetChain.testnet ? "Base Sepolia" : "Base"}`}
+                    meta={meta}
                     accent={isAllowed}
                   />
                 );
