@@ -60,11 +60,11 @@ pub(crate) fn bootstrap(w: &EncryptedWallet, phrase: &str) -> Result<(), String>
             || prior.trusted_sellers.is_some()
             || prior.agents.is_some()
         {
-            persist(w, &record, &prior)?;
+            persist(w, &record, &prior, &root)?;
             storage::block(&owner, id, SealState::Changed);
             return Ok(());
         }
-        finish(w, &record, true).map(|_| ())
+        finish(w, &record, true, &root).map(|_| ())
     })();
     if result.is_err() {
         storage::block(&owner, id, SealState::WriteFailed);
@@ -117,7 +117,7 @@ pub(crate) fn upgrade_legacy(
             return Err(gate::BLOCKED.into());
         }
         let record = SealV1::sign(snapshot, id, 1, &root)?;
-        finish(&upgraded, &record, true)?;
+        finish(&upgraded, &record, true, &root)?;
         Ok(upgraded)
     })();
     if result.as_ref().is_err_and(|e| e != gate::BLOCKED) {
@@ -126,7 +126,12 @@ pub(crate) fn upgrade_legacy(
     result
 }
 
-fn persist(w: &EncryptedWallet, record: &SealV1, expected: &SealSnapshot) -> Result<(), String> {
+fn persist(
+    w: &EncryptedWallet,
+    record: &SealV1,
+    expected: &SealSnapshot,
+    root: &PrivateKeySigner,
+) -> Result<(), String> {
     let verify_current = || {
         let disk = Disk::read()?;
         if wallet::read_encrypted()?.fingerprint() != w.fingerprint()
@@ -144,16 +149,17 @@ fn persist(w: &EncryptedWallet, record: &SealV1, expected: &SealSnapshot) -> Res
     if super::model::json_hash(&saved) != super::model::json_hash(record) {
         return Err(STALE.into());
     }
-    anchor::record(record)
+    anchor::record(record, root)
 }
 
 pub(super) fn finish(
     w: &EncryptedWallet,
     record: &SealV1,
     recover: bool,
+    root: &PrivateKeySigner,
 ) -> Result<SealCheck, String> {
-    persist(w, record, &record.snapshot)?;
-    storage::authenticate(record, w.fingerprint(), recover)?;
+    persist(w, record, &record.snapshot, root)?;
+    storage::authenticate(record, w.fingerprint(), recover, root)?;
     let check = Review::read()?.check;
     if check.state != SealState::Ok {
         return Err(invalid());
@@ -294,7 +300,7 @@ pub(super) fn run(action: Action, password: &str, expected: &str) -> Result<Seal
             )?;
         }
         registry::write(record.snapshot.agents.as_ref())?;
-        finish(&target, &record, true)
+        finish(&target, &record, true, &root)
     })();
     if result.is_err() {
         storage::block(&reviewed.owner, id, SealState::WriteFailed);

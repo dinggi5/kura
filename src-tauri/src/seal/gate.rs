@@ -187,7 +187,7 @@ impl VerifiedPolicy {
                 return Err(invalid());
             }
             let first = view.check.state == SealState::Unverified;
-            storage::authenticate(record, keys.fingerprint, false)?;
+            storage::authenticate(record, keys.fingerprint, false, &keys.seal)?;
             let policy = Self::from_view(view, keys.account, keys.payment.address().into_array())?;
             if first {
                 dispatch(Change::Authenticated);

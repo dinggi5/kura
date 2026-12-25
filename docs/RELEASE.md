@@ -103,8 +103,8 @@ cp scripts/release.env.example scripts/release.env && chmod 600 scripts/release.
 
 ### ④ 업데이트 서명 키 만들기 (1회, 그리고 다시 못 만든다)
 
-인앱 업데이트는 minisign 서명이 맞아야만 설치된다. 키는 **한 번 만들고 영원히 같은 걸
-쓴다** — 바꾸면 그 전 버전을 쓰는 사람들은 새 업데이트를 설치할 수 없다(그들 앱에는 옛
+인앱 업데이트는 minisign 서명이 맞아야만 설치된다. 키는 **한 번 만들고 영원히 같은 걸 쓴다** —
+바꾸면 그 전 버전을 쓰는 사람들은 새 업데이트를 설치할 수 없다(그들 앱에는 옛
 공개키가 박혀 있으니까). 잃어버려도 마찬가지다.
 
 ```bash
@@ -128,13 +128,27 @@ TAURI_SIGNING_PRIVATE_KEY_PASSWORD="위에서 정한 암호"
 ```
 
 > 🔴 **이 키는 Developer ID 인증서만큼, 어떤 면에선 그보다 중요하다.** 인증서가 새면
-> "내 이름으로 서명된 새 악성 앱"이 만들어지지만, 이 키가 새면 **이미 사람들이 믿고
-> 설치해 둔 지갑들**에 임의 코드를 밀어넣을 수 있다. `SECURITY.md` 의 "업데이트" 절에
+> "내 이름으로 서명된 새 악성 앱"이 만들어지지만, 이 키가 새면 **이미 사람들이 믿고 설치해 둔 지갑들**에
+> 임의 코드를 밀어넣을 수 있다. `SECURITY.md` 의 "업데이트" 절에
 > 사용자에게 약속한 내용이 있으니, 키 취급을 바꾸면 그 문서도 같이 고칠 것.
 
 `release.sh` 가 사전 점검에서 공개키가 자리표시자인지 보고, 빌드 뒤에는 나온 서명이
 **앱에 박은 그 공개키로 만들어졌는지** 키 ID 로 대조한다. 어긋나면 배포가 멈춘다 —
 이 실패는 안 막으면 배포가 다 끝난 뒤 "다음 버전을 아무도 설치 못 한다"로만 드러난다.
+
+### ⑤ 데이터 보호 키체인 프로비저닝 프로파일 (선택 · 권장)
+
+정식 배포본이 macOS 로그인 키체인 대신 **데이터 보호 키체인**을 쓰려면 `com.dinggi5.kura` 용 Developer ID Direct Distribution 프로파일이 필요하다.
+
+1. [developer.apple.com/account](https://developer.apple.com/account) → **Certificates, Identifiers & Profiles** → **Identifiers** 에 App ID `com.dinggi5.kura` 가 없으면 등록한다.
+2. **Profiles** → **+** → **Distribution — Developer ID** → 플랫폼 macOS → App ID `com.dinggi5.kura` → ①의 Developer ID Application 인증서를 선택해 생성·다운로드한다.
+3. 받은 파일을 로컬에 보관(`chmod 600 ~/.tauri/Kura_Direct.provisionprofile`)하고 `scripts/release.env` 에 경로를 추가한다.
+
+```bash
+APPLE_PROVISIONING_PROFILE_PATH="$HOME/.tauri/Kura_Direct.provisionprofile"
+```
+
+경로가 설정되면 `release.sh` 가 프로파일의 팀·번들 ID·만료일과 `ProvisionsAllDevices` 를 사전 검증하고, 번들 단계에서만 `src-tauri/Entitlements.release.plist` 와 `embedded.provisionprofile` 을 주입한다. 경로를 비워 두면 엔타이틀먼트 없이 서명하며(계정 0 서명·HMAC 보호는 그대로 적용), 오픈소스 로컬 빌드와 CI 는 프로파일 없이도 그대로 동작한다.
 
 ---
 
@@ -316,8 +330,8 @@ tap 에 안 밀린 커밋, `tauri.conf.json` 의 업데이트 엔드포인트가
 
 릴리스 **전에** 끊긴 경우(태그까지만 됐다든지)는 그냥 다시 돌리면 된다.
 
-🔴 **이걸 GitHub Actions 로 옮기지 않는다.** Developer ID 인증서와 **업데이트 서명
-개인키**를 CI 시크릿에 올려야 하는데, 그 키가 새면 이미 깔린 지갑에 임의 코드를
+🔴 **이걸 GitHub Actions 로 옮기지 않는다.** Developer ID 인증서와 **업데이트 서명 개인키**를
+CI 시크릿에 올려야 하는데, 그 키가 새면 이미 깔린 지갑에 임의 코드를
 밀어넣을 수 있다. 키는 이 맥을 안 떠난다.
 
 배포까지 안 하고 산출물만 만들려면 `--publish` 없이 돌린다. 그러면 예전처럼 태그·릴리스
@@ -350,8 +364,8 @@ Release 노트에는 **sha256 을 반드시 적는다.** 받는 사람이 전송
 | `Kura.app.tar.gz.sig` | (참고용. 실제 검증에 쓰는 서명은 `latest.json` 안에 들어간다) |
 | `latest.json` | **기존 사용자가 새 버전이 나온 걸 영영 모른다** |
 
-앱이 물어보는 주소는 `releases/latest/download/latest.json` 하나다. 이건 **가장 최신
-정식 릴리스**(프리릴리스 제외)를 가리키므로, 프리릴리스로 올리면 아무한테도 안 간다.
+앱이 물어보는 주소는 `releases/latest/download/latest.json` 하나다. 이건 **가장 최신 정식 릴리스**(프리릴리스 제외)를
+가리키므로, 프리릴리스로 올리면 아무한테도 안 간다.
 
 ### 릴리스 노트 파일
 
@@ -372,8 +386,7 @@ Release 노트에는 **sha256 을 반드시 적는다.** 받는 사람이 전송
 ### 🔴 캐스크에 `auto_updates true` 를 넣는 시점
 
 앱이 스스로 업데이트하게 됐으니 캐스크에도 그 사실을 적어야 한다. 그러면 `brew upgrade`
-가 Kura 를 건드리지 않고, **캐스크의 `uninstall launchctl:` 이 안 돌아서 자동 시작이 안
-지워진다**.
+가 Kura 를 건드리지 않고, **캐스크의 `uninstall launchctl:` 이 안 돌아서 자동 시작이 안 지워진다**.
 
 **다만 0.1.1 캐스크에 같이 넣으면 안 된다.** `auto_updates true` 가 있으면 brew 는
 0.1.0 → 0.1.1 업그레이드 자체를 건너뛰는데, 0.1.0 에는 업데이트 기능이 없어서
@@ -438,8 +451,8 @@ hdiutil detach "$MP" -quiet
 `stapler validate` 도 **티켓이 박혀 있는지**를 볼 뿐, 오프라인 맥에서 실제로 열리는지를
 시험하지는 않는다(그건 아래 "아직 안 한 것"에 남아 있다).
 
-`release.sh` 가 빌드 직후 같은 검증을 하지만, **Cask 에 올리는 파일은 Release 에서 다시
-받은 파일**이라 한 번 더 본다. 업로드가 깨졌는지도 여기서 걸린다.
+`release.sh` 가 빌드 직후 같은 검증을 하지만, **Cask 에 올리는 파일은 Release 에서 다시 받은 파일**이라
+한 번 더 본다. 업로드가 깨졌는지도 여기서 걸린다.
 `--publish` 는 이 중 **해시 대조를 자동으로 한다** — 릴리스에서 DMG 를 다시 받아
 로컬 빌드본과 대조하고, 다르면 캐스크를 건드리지 않고 멈춘다. 서명·공증 쪽 확인까지
 직접 보고 싶으면 위 명령들을 그대로 돌리면 된다(빌드 직후 스크립트가 같은 검사를 했다).

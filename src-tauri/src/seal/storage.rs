@@ -174,6 +174,7 @@ pub(super) fn authenticate(
     record: &SealV1,
     fingerprint: [u8; 32],
     recover: bool,
+    root: &alloy::signers::local::PrivateKeySigner,
 ) -> Result<(), String> {
     if !observe(record)? {
         return Err(invalid());
@@ -188,7 +189,7 @@ pub(super) fn authenticate(
         s.authenticated = Some(fingerprint);
         Ok(())
     })??;
-    super::anchor::advance(record);
+    super::anchor::advance(record, root);
     Ok(())
 }
 

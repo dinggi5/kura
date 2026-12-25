@@ -68,6 +68,31 @@ pub(crate) fn parse_format(raw: &str) -> Result<AgentSpendFile, String> {
     Ok(file)
 }
 
+fn chain_id_for_ledger(path: &Path) -> Option<u64> {
+    let name = path.file_name()?.to_str()?;
+    crate::policy::SUPPORTED_CHAIN_IDS
+        .into_iter()
+        .find(|&id| crate::policy::chain_file_name(id, "agent_spend") == name)
+}
+
+/// 장부와 기준점이 함께 지워졌더라도 활성 위임장 사용 내역이 남아 있으면 최초 실행으로 보지 않는다.
+fn has_active_mandate_history(path: &Path) -> bool {
+    let Some(chain_id) = chain_id_for_ledger(path) else {
+        return false;
+    };
+    let Ok(owner) = crate::wallet::identity::current_root_owner() else {
+        return false;
+    };
+    let Ok(members) = crate::agents::stem_members(chain_id, &owner) else {
+        return false;
+    };
+    if members.is_empty() {
+        return false;
+    }
+    rebuild::from_history_with_members(chain_id, &owner, &members, Clock::now())
+        .is_ok_and(|usage| !usage.is_empty())
+}
+
 /// 키체인 기준점과 어긋난 장부(삭제·되돌림·수정)는 손상으로, 키체인 접근 오류는 별도 오류로 구분한다.
 pub(crate) fn read_raw_checked(path: &Path) -> Result<Option<String>, RawError> {
     // 심볼릭 링크(깨진 링크 포함)를 파일 없음으로 오인하지 않도록 symlink_metadata로 일반 파일만 허용한다.
@@ -81,6 +106,9 @@ pub(crate) fn read_raw_checked(path: &Path) -> Result<Option<String>, RawError> 
     match crate::integrity::check(path, bytes) {
         Err(e) => Err(RawError::Keychain(e)),
         Ok(Check::Broken) => Err(RawError::Damaged),
+        Ok(Check::Fresh) if matches!(read, Ok(None)) && has_active_mandate_history(path) => {
+            Err(RawError::Damaged)
+        }
         Ok(_) => read.map_err(|()| RawError::Damaged),
     }
 }

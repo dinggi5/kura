@@ -137,3 +137,48 @@ fn unreadable_pins_file_blocks_known_and_recovers_on_remember() {
     assert_eq!(confirmed.known.get(B).map(String::as_str), Some("r2"));
     assert!(known(chain(), &owner(), ORIGIN).unwrap().incomplete);
 }
+
+#[tokio::test]
+async fn deleting_both_pins_and_checkpoint_is_caught_when_signed_history_exists() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let _dir = test_dir::use_temp("pins-wipe-both");
+    crate::wallet::fixture_wallet();
+    let owner = crate::wallet::identity::current_root_owner().unwrap();
+    let chain_id = chain();
+    let res = crate::limits::ledger::Reservation {
+        id: "r-pin-1".into(),
+        owner: owner.clone(),
+        chain_id,
+        day: crate::store::current_day(),
+        is_usdc: true,
+        amount: alloy::primitives::U256::from(1_000_000u64),
+        auto: false,
+    };
+    let hash = "a".repeat(64);
+    crate::history::log_signed_with_target(
+        owner.as_str(),
+        "USDC",
+        A,
+        "1",
+        "0x01",
+        &res,
+        Some((ORIGIN, &hash)),
+    )
+    .unwrap();
+    assert_eq!(
+        known(chain_id, &owner, ORIGIN).unwrap().known.keys().collect::<Vec<_>>(),
+        vec![A]
+    );
+
+    let file = path(chain_id).unwrap();
+    let acct = format!("file-head:v2:{}", crate::policy::chain_file_name(chain_id, "pins"));
+    std::fs::remove_file(&file).unwrap();
+    crate::secure_store::delete_legacy(&acct);
+    crate::integrity::clear_cache();
+
+    assert!(known(chain_id, &owner, ORIGIN).is_err());
+    remember(chain_id, &owner, OTHER_ORIGIN, B, "r-pin-2").unwrap();
+    let restored = known(chain_id, &owner, ORIGIN).unwrap();
+    assert_eq!(restored.known.keys().collect::<Vec<_>>(), vec![A]);
+    assert!(!restored.incomplete);
+}
