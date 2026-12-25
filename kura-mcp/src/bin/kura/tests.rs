@@ -595,31 +595,34 @@ fn parse_services_options_category_all_and_json() {
 #[test]
 fn services_query_json_and_bilingual_format_work() {
     use crate::format::format_services;
-    use crate::services::{query_services, services_json};
+    use crate::services::{query_services_in, services_json};
     use kura_mcp::chain::{BASE_MAINNET, BASE_SEPOLIA};
+    use kura_mcp::policy::{
+        append_custom_service, custom_services_path, CustomServiceInput, BASE_MAINNET_ID,
+    };
 
-    let mainnet = query_services(None, false, BASE_MAINNET, Lang::Ko).unwrap();
+    let mainnet = query_services_in(None, None, false, BASE_MAINNET, Lang::Ko).unwrap();
     assert_eq!(mainnet.len(), 6);
 
-    let sepolia = query_services(None, false, BASE_SEPOLIA, Lang::En).unwrap();
+    let sepolia = query_services_in(None, None, false, BASE_SEPOLIA, Lang::En).unwrap();
     assert_eq!(sepolia.len(), 1);
     assert_eq!(sepolia[0].id, "weatherxm-testnet");
 
-    let all = query_services(None, true, BASE_SEPOLIA, Lang::Ko).unwrap();
+    let all = query_services_in(None, None, true, BASE_SEPOLIA, Lang::Ko).unwrap();
     assert_eq!(all.len(), 7);
 
-    let search = query_services(Some(" SEARCH "), false, BASE_MAINNET, Lang::En).unwrap();
+    let search = query_services_in(None, Some(" SEARCH "), false, BASE_MAINNET, Lang::En).unwrap();
     assert_eq!(search.len(), 1);
     assert_eq!(search[0].id, "exa-search");
 
-    let err_ko = query_services(Some("bogus"), false, BASE_MAINNET, Lang::Ko).unwrap_err();
+    let err_ko = query_services_in(None, Some("bogus"), false, BASE_MAINNET, Lang::Ko).unwrap_err();
     assert!(err_ko.contains("알 수 없는 카테고리") && err_ko.contains("search"));
-    let err_en = query_services(Some("bogus"), false, BASE_MAINNET, Lang::En).unwrap_err();
+    let err_en = query_services_in(None, Some("bogus"), false, BASE_MAINNET, Lang::En).unwrap_err();
     assert!(err_en.contains("Unknown category") && err_en.contains("search"));
 
     let json = serde_json::to_value(services_json(&all, BASE_SEPOLIA, true)).unwrap();
     let mcp_json = serde_json::to_value(
-        kura_mcp::catalog::list_services_response(None, true, BASE_SEPOLIA).unwrap(),
+        kura_mcp::catalog::list_services_response_in(None, None, true, BASE_SEPOLIA).unwrap(),
     )
     .unwrap();
     assert_eq!(json, mcp_json, "CLI --json 과 MCP list_services 스키마가 일치해야 한다");
@@ -634,11 +637,42 @@ fn services_query_json_and_bilingual_format_work() {
     assert!(items[0]["summary"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(items[0]["note"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(items[0].get("summary_ko").is_none());
+    assert!(items[0].get("custom").is_none());
     let testnet_item = items
         .iter()
         .find(|s| s["id"] == "weatherxm-testnet")
         .unwrap();
     assert!(testnet_item.get("sample_body").is_none());
+
+    // 사용자 추가 서비스 파일이 있으면 CLI·JSON 응답에 함께 포함된다.
+    let tmp = std::env::temp_dir().join(format!("kura-cli-custom-svc-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp);
+    let mut records = Vec::new();
+    append_custom_service(
+        &mut records,
+        CustomServiceInput {
+            name: "My Oracle".into(),
+            url: "https://oracle.example.com/v1/price".into(),
+            category: "data".into(),
+            chain_id: BASE_MAINNET_ID,
+            approx_usdc: "0.002".into(),
+            summary: "Price feed".into(),
+            docs_url: "".into(),
+        },
+    )
+    .unwrap();
+    std::fs::write(
+        custom_services_path(&tmp),
+        serde_json::to_vec_pretty(&records).unwrap(),
+    )
+    .unwrap();
+    let with_custom = query_services_in(Some(&tmp), Some("data"), false, BASE_MAINNET, Lang::Ko).unwrap();
+    assert_eq!(with_custom.len(), 2);
+    let custom_json = serde_json::to_value(services_json(&with_custom, BASE_MAINNET, false)).unwrap();
+    assert_eq!(custom_json["services"][1]["custom"], true);
+    let custom_ko = format_services(&with_custom, BASE_MAINNET.chain_id, false, Lang::Ko);
+    assert!(custom_ko.contains("My Oracle") && custom_ko.contains("내 서비스"));
+    let _ = std::fs::remove_dir_all(&tmp);
 
     let ko = format_services(&search, BASE_MAINNET.chain_id, false, Lang::Ko);
     assert!(ko.contains("Base 메인넷"));

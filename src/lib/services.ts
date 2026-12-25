@@ -1,6 +1,7 @@
 // x402 서비스 카탈로그 분류·예시 프롬프트 및 로컬 거래 판매자 집계 순수 유틸리티.
 
 import { normalizeSellerOrigin, type ServiceEntry } from "./catalog";
+import { BASE_SEPOLIA } from "./chain";
 import { fmtExact, formatBaseUnits, parseBaseUnits } from "./format";
 import { t } from "./i18n";
 import type { HistoryEntry, TrustedAddrs } from "./types";
@@ -15,8 +16,12 @@ export const SERVICE_GROUPS: { id: ServiceGroupId; label: () => string; categori
   { id: "test", label: () => t("테스트넷", "Testnet"), categories: ["test"] },
 ];
 
+export const USER_SERVICE_CATEGORIES = ["search", "crawl", "llm", "image", "storage", "data"] as const;
+export type UserServiceCategory = (typeof USER_SERVICE_CATEGORIES)[number];
+
 export function matchesServiceGroup(entry: ServiceEntry, group: ServiceGroupId): boolean {
   if (group === "all") return true;
+  if (group === "test") return entry.category === "test" || entry.chain_id === BASE_SEPOLIA.id;
   const g = SERVICE_GROUPS.find((x) => x.id === group);
   return Boolean(g?.categories.includes(entry.category));
 }

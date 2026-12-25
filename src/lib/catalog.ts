@@ -1,8 +1,9 @@
-// 검증된 x402 예시 서비스 정적 카탈로그 클라이언트 유틸(Tauri 오프라인 커맨드 캐시 · origin 정규화 · 첫 결제 예시).
+// x402 서비스 카탈로그(내장 검증 예시 + 사용자 로컬 추가) 클라이언트 유틸(오프라인 · 캐시 · origin 정규화 · 첫 결제 예시).
 
 import { invoke } from "@tauri-apps/api/core";
 import { BASE_MAINNET, BASE_SEPOLIA } from "./chain";
 import { t } from "./i18n";
+import { notifySync } from "./sync";
 
 export interface ServiceEntry {
   id: string;
@@ -20,6 +21,22 @@ export interface ServiceEntry {
   summary_en: string;
   note_ko: string;
   note_en: string;
+  custom?: boolean;
+}
+
+export interface ServiceCatalogView {
+  services: ServiceEntry[];
+  custom_error: string | null;
+}
+
+export interface CustomServiceInput {
+  name: string;
+  url: string;
+  category: string;
+  chain_id: number;
+  approx_usdc: string;
+  summary: string;
+  docs_url: string;
 }
 
 export interface CatalogOrigin {
@@ -49,17 +66,43 @@ const FALLBACK_TESTNET = {
   url: "https://agent-testnet.weatherxm.com/api/current?lat=37.5665&lon=126.9780",
 } as const;
 
-let cachedCatalog: Promise<ServiceEntry[]> | null = null;
+let cachedCatalogView: Promise<ServiceCatalogView> | null = null;
 
-/** 백엔드 정적 카탈로그를 1회 조회해 캐시한다(오프라인 데이터, 외부 네트워크 요청 없음). */
-export function loadServiceCatalog(): Promise<ServiceEntry[]> {
-  if (!cachedCatalog) {
-    cachedCatalog = invoke<ServiceEntry[]>("get_service_catalog").catch(() => {
-      cachedCatalog = null;
-      return [];
+/** 카탈로그 메모리 캐시를 비워 다음 조회에서 최신 사용자 추가 서비스를 다시 읽게 한다. */
+export function invalidateCatalogCache(): void {
+  cachedCatalogView = null;
+}
+
+/** 백엔드 내장·사용자 추가 x402 서비스 전체와 사용자 파일 오류 상태를 조회한다(오프라인 전용). */
+export function loadServiceCatalogView(force = false): Promise<ServiceCatalogView> {
+  if (force || !cachedCatalogView) {
+    cachedCatalogView = invoke<ServiceCatalogView>("get_service_catalog").catch(() => {
+      cachedCatalogView = null;
+      return { services: [], custom_error: null };
     });
   }
-  return cachedCatalog;
+  return cachedCatalogView;
+}
+
+/** 백엔드 카탈로그 항목 목록만 조회한다(오프라인 데이터, 외부 네트워크 요청 없음). */
+export function loadServiceCatalog(force = false): Promise<ServiceEntry[]> {
+  return loadServiceCatalogView(force).then((v) => v.services);
+}
+
+/** 로컬 사용자 x402 서비스를 추가하고 캐시 무효화 및 다중 창 동기화를 알린다. */
+export async function addCustomService(input: CustomServiceInput): Promise<ServiceEntry> {
+  const created = await invoke<ServiceEntry>("add_custom_service", { input });
+  invalidateCatalogCache();
+  notifySync();
+  return created;
+}
+
+/** 로컬 사용자 x402 서비스를 제거하고 캐시 무효화 및 다중 창 동기화를 알린다. */
+export async function removeCustomService(id: string): Promise<boolean> {
+  const removed = await invoke<boolean>("remove_custom_service", { id });
+  invalidateCatalogCache();
+  notifySync();
+  return removed;
 }
 
 /** 판매자 입력(origin 또는 주소) 비교용 정규화 — 대소문자·끝 `/`·기본 포트(`:443`/`:80`)를 맞춘다. */

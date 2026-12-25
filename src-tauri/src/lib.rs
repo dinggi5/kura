@@ -276,6 +276,8 @@ pub fn run() {
             project::end_project,
             history::savings::get_savings,
             catalog::get_service_catalog,
+            catalog::add_custom_service,
+            catalog::remove_custom_service,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

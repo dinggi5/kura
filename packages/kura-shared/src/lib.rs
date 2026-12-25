@@ -5,6 +5,8 @@
 pub mod agent;
 pub mod approval;
 pub mod catalog;
+pub mod custom_services;
+mod custom_services_url;
 pub mod export;
 pub mod guard;
 mod history;
@@ -34,8 +36,14 @@ pub use approval::{
     REQUEST_LEASE_SECS,
 };
 pub use catalog::{
-    catalog_services, filter_catalog_services, ServiceEntry, CATALOG_CATEGORIES,
-    CATALOG_VERIFIED_AT,
+    catalog_services, filter_catalog_services, filter_service_entries, ServiceEntry,
+    CATALOG_CATEGORIES, CATALOG_VERIFIED_AT,
+};
+pub use custom_services::{
+    all_services_in, append_custom_service, custom_service_id_ok, custom_services_path,
+    read_custom_services_in, validate_public_https_url, validate_stored_custom_services,
+    CustomServiceInput, CustomServiceRecord, CUSTOM_SERVICES_FILE, CUSTOM_SERVICES_MAX_BYTES,
+    CUSTOM_SERVICE_PREFIX, MAX_CUSTOM_SERVICES,
 };
 pub use guard::{
     has_unsafe_control_chars, host_is_idn_or_punycode, is_valid_evm_address,
@@ -76,6 +84,8 @@ pub use verify_link::{base64url_encode, build_verify_link, VERIFY_PAGE_URL};
 mod agent_tests;
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod custom_services_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]

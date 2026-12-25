@@ -378,12 +378,15 @@ fn project_and_fresh_args_are_parsed_and_checked() {
 /// `list_services`가 활성 네트워크 필터·`all_networks`·카테고리 정규화·JSON 객체 `sample_body`·오류를 올바르게 처리한다.
 #[tokio::test]
 async fn list_services_filters_formats_and_rejects_unknown_category() {
-    use kura_mcp::catalog::list_services_response;
+    use kura_mcp::catalog::list_services_response_in;
     use kura_mcp::chain::{BASE_MAINNET, BASE_SEPOLIA};
+    use kura_mcp::policy::{
+        append_custom_service, custom_services_path, CustomServiceInput, BASE_MAINNET_ID,
+    };
     use rmcp::handler::server::wrapper::Parameters;
     use rmcp::model::ErrorCode;
 
-    let mainnet = list_services_response(None, false, BASE_MAINNET).unwrap();
+    let mainnet = list_services_response_in(None, None, false, BASE_MAINNET).unwrap();
     let mainnet_json = serde_json::to_value(&mainnet).unwrap();
     assert_eq!(mainnet_json["chain_id"], 8453);
     assert_eq!(mainnet_json["network"], "base");
@@ -393,26 +396,56 @@ async fn list_services_filters_formats_and_rejects_unknown_category() {
     let notice = mainnet_json["notice"].as_str().unwrap();
     assert!(notice.contains("auto-trusted") && notice.contains("auto-approved") && notice.contains("402"));
 
-    let search = list_services_response(Some("  SEARCH "), false, BASE_MAINNET).unwrap();
+    let search = list_services_response_in(None, Some("  SEARCH "), false, BASE_MAINNET).unwrap();
     let search_json = serde_json::to_value(&search).unwrap();
     let items = search_json["services"].as_array().unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["id"], "exa-search");
     assert!(items[0]["sample_body"].is_object());
 
-    let data = list_services_response(Some("data"), false, BASE_MAINNET).unwrap();
+    let data = list_services_response_in(None, Some("data"), false, BASE_MAINNET).unwrap();
     let data_json = serde_json::to_value(&data).unwrap();
     let data_items = data_json["services"].as_array().unwrap();
     assert_eq!(data_items.len(), 1);
     assert_eq!(data_items[0]["id"], "weatherxm-current");
     assert!(data_items[0].get("sample_body").is_none());
 
-    let sepolia = list_services_response(None, false, BASE_SEPOLIA).unwrap();
+    let sepolia = list_services_response_in(None, None, false, BASE_SEPOLIA).unwrap();
     assert_eq!(sepolia.services.len(), 1);
     assert_eq!(sepolia.services[0].id, "weatherxm-testnet");
 
-    let all = list_services_response(None, true, BASE_SEPOLIA).unwrap();
+    let all = list_services_response_in(None, None, true, BASE_SEPOLIA).unwrap();
     assert_eq!(all.services.len(), 7);
+
+    // 사용자 추가 서비스 파일이 있으면 MCP 응답에도 custom: true 로 포함된다.
+    let tmp = std::env::temp_dir().join(format!("kura-mcp-custom-svc-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp);
+    let mut records = Vec::new();
+    append_custom_service(
+        &mut records,
+        CustomServiceInput {
+            name: "Custom Weather".into(),
+            url: "https://weather.example.org/v1/now".into(),
+            category: "data".into(),
+            chain_id: BASE_MAINNET_ID,
+            approx_usdc: "0.003".into(),
+            summary: "Custom local weather".into(),
+            docs_url: "https://weather.example.org/docs".into(),
+        },
+    )
+    .unwrap();
+    std::fs::write(
+        custom_services_path(&tmp),
+        serde_json::to_vec_pretty(&records).unwrap(),
+    )
+    .unwrap();
+    let with_custom = list_services_response_in(Some(&tmp), Some("data"), false, BASE_MAINNET).unwrap();
+    let with_custom_json = serde_json::to_value(&with_custom).unwrap();
+    let with_custom_items = with_custom_json["services"].as_array().unwrap();
+    assert_eq!(with_custom_items.len(), 2);
+    assert_eq!(with_custom_items[1]["id"], "custom-custom-weather");
+    assert_eq!(with_custom_items[1]["custom"], true);
+    let _ = std::fs::remove_dir_all(&tmp);
 
     let server = WalletServer::new();
     let ok = server
@@ -425,7 +458,7 @@ async fn list_services_filters_formats_and_rejects_unknown_category() {
     let ok_json = serde_json::json!(ok.content);
     let parsed: serde_json::Value =
         serde_json::from_str(ok_json[0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(parsed["services"].as_array().unwrap().len(), 7);
+    assert!(parsed["services"].as_array().unwrap().len() >= 7);
 
     let err = server
         .list_services(Parameters(ListServicesArgs {
