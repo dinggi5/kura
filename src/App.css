@@ -3,12 +3,14 @@
 /* 큰 창 전용 변형(<html data-win="window"> 하위에서만 활성). */
 @custom-variant win (&:where([data-win="window"], [data-win="window"] *));
 
-/* Pretendard Variable 로컬 번들(외부 CDN 요청 차단 · SIL OFL 1.1 원본 유지). */
+/* Pretendard Variable 로컬 번들(외부 CDN 차단 · SIL OFL 1.1 원본 유지).
+   한글 구간만 바인딩해 영문·숫자는 macOS 내장 Helvetica Neue(기본 Tabular 숫자)로 혼식 렌더링한다. */
 @font-face {
   font-family: "Pretendard Variable";
   font-style: normal;
   font-weight: 45 920;
   font-display: swap;
+  unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7A3, U+D7B0-D7FF;
   /* woff2-variations 미지원 엔진을 위한 포맷 폴백(브라우저는 지원하는 첫 후보만 로드). */
   src:
     url("/fonts/PretendardVariable.woff2") format("woff2-variations"),
@@ -55,7 +57,7 @@
   --text-hero: 56px;
   --text-hero--line-height: 1;
 
-  --font-sans: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont,
+  --font-sans: "Pretendard Variable", "Helvetica Neue", -apple-system, BlinkMacSystemFont,
     "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 

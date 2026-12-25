@@ -10,14 +10,6 @@ import { categoryLabel, servicePrompt } from "@/lib/services";
 import { useCopy } from "@/lib/useCopy";
 import { Eyebrow, FactRow, IconButton, PageTitle, Tag } from "@/components/win";
 
-function prettyJson(raw: string): string {
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
-  } catch {
-    return raw;
-  }
-}
-
 export function ServiceDetail({
   service,
   allowed,
@@ -33,9 +25,6 @@ export function ServiceDetail({
 
   const promptCopied = copied && copiedText === prompt;
   const urlCopied = copied && copiedText === service.url;
-  const originCopied = copied && copiedText === service.origin;
-  const bodyFormatted = service.sample_body ? prettyJson(service.sample_body) : null;
-  const bodyCopied = Boolean(bodyFormatted && copied && copiedText === bodyFormatted);
 
   return (
     <div>
@@ -49,7 +38,6 @@ export function ServiceDetail({
 
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <Tag tone={sameChain ? "ok" : "idle"}>{targetChain.name}</Tag>
-        <Tag tone="idle">{service.method}</Tag>
         <Tag tone="idle">
           <span className="num">~{service.approx_usdc} USDC</span>
         </Tag>
@@ -94,42 +82,21 @@ export function ServiceDetail({
 
       {/* 스위스 수직 축 사실 목록 */}
       <dl className="mt-7 grid grid-cols-1 gap-2">
-        <FactRow name={t("엔드포인트", "Endpoint")}>
+        <FactRow name={t("서비스 주소", "Service URL")}>
           <div className="flex items-center gap-2 min-w-0">
-            <span className="shrink-0 text-sm font-mono text-ink-500">{service.method}</span>
             <span className="font-mono text-sm text-ink-900 break-all select-text">{service.url}</span>
-            <IconButton label={t("엔드포인트 복사", "Copy endpoint")} onClick={() => copy(service.url)} className="w-7 h-7">
+            <IconButton label={t("서비스 주소 복사", "Copy service URL")} onClick={() => copy(service.url)} className="w-7 h-7">
               {urlCopied ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
             </IconButton>
           </div>
         </FactRow>
 
-        <FactRow name={t("판매자 도메인 (origin)", "Seller origin")}>
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-mono text-sm text-ink-900 break-all select-text">{service.origin}</span>
-            <IconButton label={t("도메인 복사", "Copy origin")} onClick={() => copy(service.origin)} className="w-7 h-7">
-              {originCopied ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
-            </IconButton>
-          </div>
-        </FactRow>
-
-        <FactRow name={t("예상 비용 및 참고", "Estimated cost & notes")}>
+        <FactRow name={t("예상 비용", "Estimated cost")}>
           <p className="num text-md font-semibold text-ink-900">~{service.approx_usdc} USDC</p>
-          <p className="mt-1 text-sm leading-relaxed text-ink-500">{t(service.note_ko, service.note_en)}</p>
+          {(service.note_ko || service.note_en) && (
+            <p className="mt-1 text-sm leading-relaxed text-ink-500">{t(service.note_ko, service.note_en)}</p>
+          )}
         </FactRow>
-
-        {bodyFormatted && (
-          <FactRow name={t("예시 요청 본문 (JSON)", "Sample request body (JSON)")}>
-            <div className="mt-1 rounded-[var(--radius-control)] bg-surface px-3.5 py-3 flex items-start justify-between gap-3">
-              <pre className="m-0 font-mono text-sm text-ink-700 whitespace-pre-wrap break-all select-text flex-1 min-w-0">
-                {bodyFormatted}
-              </pre>
-              <IconButton label={t("요청 본문 복사", "Copy request body")} onClick={() => copy(bodyFormatted)} className="w-7 h-7">
-                {bodyCopied ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
-              </IconButton>
-            </div>
-          </FactRow>
-        )}
 
         <FactRow name={t("공식 문서", "Documentation")}>
           <button

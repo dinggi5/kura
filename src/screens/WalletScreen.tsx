@@ -1,4 +1,4 @@
-// 지갑 메인 화면 — 큰 창(64px 아이콘 레일 + 스위스 홈/2단 하위 화면 + 받기·보내기 모달)과 팝오버(420px 카드) 전환.
+// 지갑 메인 화면 — 큰 창(80px 아이콘 레일 + 스위스 홈/2단 하위 화면 + 받기·보내기 모달)과 팝오버(420px 카드) 전환.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";

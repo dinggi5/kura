@@ -1,4 +1,4 @@
-// 도움말 화면 — 큰 창은 228px 접기/펼치기 카테고리 목록 + 선택 주제 1건 2단 구조, 팝오버는 섹션 스택.
+// 도움말 화면 — 큰 창은 228px 기본 전체 펼침 카테고리 목록 + 선택 주제 1건 2단 구조, 팝오버는 섹션 스택.
 // 콘텐츠는 helpContent.tsx 한 곳에서 환영 투어(WelcomeTour)와 공유한다.
 
 import { useEffect, useState } from "react";
@@ -69,7 +69,7 @@ function WindowHelp({ initialTopic }: { initialTopic?: string }) {
   const reducedMotion = useReducedMotion();
   const [id, setId] = useState(() => initialTopic || HELP_SECTIONS[0]?.id);
   const [openGroups, setOpenGroups] = useState<Set<HelpGroupId>>(
-    () => new Set([groupOf(initialTopic || HELP_SECTIONS[0]?.id)]),
+    () => new Set(HELP_GROUPS.map((g) => g.id)),
   );
 
   useEffect(() => {

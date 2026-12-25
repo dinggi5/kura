@@ -1,4 +1,4 @@
-// 큰 창(window) 전용 64px 아이콘 레일 셸(흰 → 회색 → 흰 3단 위계) 및 하위 화면 래퍼.
+// 큰 창(window) 전용 80px 아이콘 레일 셸(흰 → 회색 → 흰 3단 위계) 및 하위 화면 래퍼.
 
 import { useEffect, useRef } from "react";
 import { motion, useReducedMotion } from "framer-motion";
@@ -83,7 +83,7 @@ function RailButton({
   );
 }
 
-/** 큰 창 왼쪽 64px 흰 바탕 아이콘 레일(우측 top-14 헤어라인) + 우측 콘텐츠 영역. */
+/** 큰 창 왼쪽 80px 흰 바탕 아이콘 레일(우측 통관 헤어라인) + 우측 콘텐츠 영역. */
 export function WindowShell({
   activeTab,
   locked,
@@ -116,13 +116,13 @@ export function WindowShell({
 
   return (
     <div className="h-screen w-full flex bg-bg text-ink-900 overflow-hidden">
-      {/* macOS 신호등(상단 56px)과 겹치지 않도록 아이콘은 pt-[60px], 우측 헤어라인은 top-14부터 시작한다. */}
+      {/* macOS 신호등(빨강 ~9pt · 노랑 중심 ~39pt · 초록 끝 ~70pt)과 80px 레일 좌우 대칭·단일 수직 축을 맞춘다. */}
       <nav
         aria-label={t("주요 탐색", "Main navigation")}
         inert={railInert ? true : undefined}
-        className="relative z-20 h-screen w-16 shrink-0 bg-bg flex flex-col items-center gap-1.5 pt-[60px] pb-4"
+        className="relative z-20 h-screen w-20 shrink-0 bg-bg flex flex-col items-center gap-1.5 pt-[60px] pb-4"
       >
-        <span aria-hidden className="absolute right-0 top-14 bottom-0 w-px bg-line" />
+        <span aria-hidden className="absolute right-0 top-0 bottom-0 w-px bg-line" />
         <RailButton
           icon={<Home size={18} />}
           label={t("홈", "Home")}
