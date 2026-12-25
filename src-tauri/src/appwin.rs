@@ -16,7 +16,8 @@ pub(crate) fn should_open_on_start(background_launch: bool, needs_setup: bool) -
     !background_launch || needs_setup
 }
 
-const OPEN_W: f64 = 1040.0;
+// 80px 레일 + 좌측 40px 여백 + 600px 홈 본문 + 우측 380px 황금비 여백(≈ 600 / φ) · 전 화면 px-10 일치.
+const OPEN_W: f64 = 1100.0;
 const OPEN_H: f64 = 760.0;
 const MIN_W: f64 = 480.0;
 const MIN_H: f64 = 560.0;
