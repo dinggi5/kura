@@ -202,12 +202,23 @@ impl OwnerAgentSpend {
 }
 
 /// 비밀번호를 받아 지갑 주인인지 확인한다. 없으면 화면이 비밀번호를 묻도록 `SEAL_NEEDS_UNLOCK`.
+/// 봉인 지갑은 정책 검증까지 함께 통과시켜 누락된 비자율 봉인 기준을 승격한다.
 /// 키 유도가 무거워 실행 스레드를 붙잡지 않게 따로 돌린다.
 async fn require_password(password: Option<String>) -> Result<(), String> {
     let password = password.map(Zeroizing::new).ok_or(NEEDS_UNLOCK)?;
-    tokio::task::spawn_blocking(move || crate::wallet::unlock_verified(&password).map(|_| ()))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let keys = crate::wallet::unlock_verified(&password)?;
+        if matches!(
+            keys.protection,
+            crate::wallet::protection::WalletProtection::Sealed { .. }
+        ) {
+            crate::seal::gate::VerifiedPolicy::verify(&keys)
+                .map_err(|_| crate::seal::gate::BLOCKED.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn amount_changed() -> String {
@@ -274,7 +285,8 @@ pub(crate) async fn repair_agent_spend(password: Option<String>) -> Result<Optio
                 }
                 Err(e) => {
                     eprintln!("[agent_spend] 내역으로 사용액을 다시 세지 못했습니다: {e}");
-                    if quarantine_locked(&path, clock)? {
+                    // 내역을 못 읽더라도 빈 장부를 새 기준점과 함께 고정해 무한 손상 루프를 막는다.
+                    if replace_rebuilt_locked(&path, &owner, BTreeMap::new(), clock)? {
                         crate::session::clear();
                         return Ok(Some(refill_failed()));
                     }

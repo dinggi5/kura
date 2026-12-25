@@ -260,4 +260,18 @@ async fn deleting_both_budget_ledger_and_checkpoint_is_caught_by_active_mandate_
         read_ledger(&path, today).unwrap().by_owner[owner.as_str()].mandates[&active.stem].total,
         "2000000"
     );
+
+    // 장부·기준점을 지우고 내역 파일까지 깨뜨려도 활성 위임장이 있으면 fail-closed(Damaged)로 막는다.
+    std::fs::remove_file(&path).unwrap();
+    crate::secure_store::delete_legacy(&acct);
+    crate::integrity::clear_cache();
+    let history_path = crate::store::data_dir()
+        .unwrap()
+        .join(crate::policy::chain_file_name(chain_id, "history"));
+    std::fs::write(&history_path, "{broken-history").unwrap();
+    assert_eq!(health_at(&path, today), Health::Damaged);
+
+    // 내역 재집계 실패 경로에서도 빈 장부를 새 기준점과 함께 고정하면 무한 손상 루프에 빠지지 않는다.
+    assert!(repair::replace_rebuilt_locked(&path, &owner, BTreeMap::new(), now).unwrap());
+    assert_eq!(health_at(&path, today), Health::Ok);
 }

@@ -123,37 +123,42 @@ fn recovered_message() -> String {
 
 /// 예약한 장부를 디스크에 영속 기록한다. 기준점도 함께 옮긴다.
 fn commit_reservation(path: &PathBuf, before: Option<&str>, after: &str) -> Result<(), String> {
-    storage::write_anchored(
+    let mut not_durable = false;
+    let res = storage::write_anchored(
         path,
         after.as_bytes(),
         || match crate::store::write_atomic_durable(path, after.as_bytes()) {
             Ok(()) => Ok(()),
             Err(crate::store::DurableError::NotWritten(e)) => Err(WriteErr::NotWritten(e)),
-            // 파일은 교체됐으나 디렉터리 fsync에 실패하면 예약 전 상태로 되돌리고 결제를 거절한다.
             Err(crate::store::DurableError::NotDurable(e)) => {
-                match before {
-                    Some(b) => {
-                        let _ = storage::write_anchored(
-                            path,
-                            b.as_bytes(),
-                            || {
-                                crate::store::write_atomic(path, b.as_bytes())
-                                    .map_err(WriteErr::NotWritten)
-                            },
-                            |e| e,
-                        );
-                    }
-                    None => {
-                        if std::fs::remove_file(path).is_ok() {
-                            let _ = crate::integrity::forget(path);
-                        }
-                    }
-                }
+                not_durable = true;
                 Err(WriteErr::Uncertain(e))
             }
         },
         |e| e,
-    )
+    );
+    // 파일은 교체됐으나 디렉터리 fsync에 실패하면 잠금 재진입 없이 예약 전 상태로 되돌리고 결제를 거절한다.
+    if res.is_err() && not_durable {
+        match before {
+            Some(b) => {
+                let _ = storage::write_anchored(
+                    path,
+                    b.as_bytes(),
+                    || {
+                        crate::store::write_atomic(path, b.as_bytes())
+                            .map_err(WriteErr::NotWritten)
+                    },
+                    |e| e,
+                );
+            }
+            None => {
+                if std::fs::remove_file(path).is_ok() {
+                    let _ = crate::integrity::forget(path);
+                }
+            }
+        }
+    }
+    res
 }
 
 pub(crate) async fn refund_reservation(res: &Reservation) -> Result<bool, String> {

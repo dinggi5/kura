@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 /// 키체인 접근에 실패하면 잠시 뒤 다시 묻는다. 상시 폴링이 확인 창을 반복 띄우지 않게 한다.
@@ -67,6 +67,14 @@ struct CacheKey {
 
 static GEN: AtomicU64 = AtomicU64::new(0);
 static CACHE: LazyLock<Mutex<HashMap<CacheKey, (u64, Cached)>>> = LazyLock::new(Default::default);
+// v1 → v2 기준 전환(마이그레이션 + 봉인 기준 캐시 교체)과 장부 읽기·쓰기를 직렬화한다.
+// 락 순서: (SPEND_LOCK | LEDGER_LOCK | PINS_LOCK) → seal::WRITER → TRANSITION → CACHE.
+static TRANSITION: RwLock<()> = RwLock::new(());
+
+pub(crate) fn with_transition_lock<T>(f: impl FnOnce() -> T) -> T {
+    let _g = TRANSITION.write().unwrap_or_else(|e| e.into_inner());
+    f()
+}
 
 pub(crate) fn unavailable() -> String {
     ts!(
@@ -169,6 +177,7 @@ fn head(path: &Path, auth: &Auth) -> Result<Option<Vec<[u8; 32]>>, String> {
 
 /// 디스크에서 읽은 원문(`None` = 파일 없음)을 기준점과 대조한다. 보안 저장소 오류는 `Err`.
 pub(crate) fn check(path: &Path, bytes: Option<&[u8]>) -> Result<Check, String> {
+    let _t = TRANSITION.read().unwrap_or_else(|e| e.into_inner());
     let auth = auth()?;
     // 서명된 기준이 있어야 할 지갑에서 기준이나 K_cp가 사라지면 최초 실행으로 보지 않는다.
     if matches!(auth, Auth::Broken) {
@@ -210,6 +219,7 @@ fn commit_inner<E>(
     write: impl FnOnce() -> Result<(), WriteErr<E>>,
     store_err: impl Fn(String) -> E,
 ) -> Result<(), E> {
+    let _t = TRANSITION.read().unwrap_or_else(|e| e.into_inner());
     let auth = auth().map_err(&store_err)?;
     if matches!(auth, Auth::Broken) {
         return Err(store_err(unavailable()));
@@ -264,7 +274,7 @@ fn commit_inner<E>(
 fn restore_previous(path: &Path, auth: &Auth, previous: Option<Vec<[u8; 32]>>) {
     match previous {
         None => {
-            let _ = forget(path);
+            let _ = forget_locked(path);
         }
         Some(list) => {
             if crate::secure_store::set(&account(path), &auth.encode(path, &list)).is_ok() {
@@ -276,6 +286,11 @@ fn restore_previous(path: &Path, auth: &Auth, previous: Option<Vec<[u8; 32]>>) {
 
 /// 파일 기준점을 지운다(손상 장부를 새로 시작할 때만). 구버전 경로 해시 기준점도 함께 정리한다.
 pub(crate) fn forget(path: &Path) -> Result<(), String> {
+    let _t = TRANSITION.read().unwrap_or_else(|e| e.into_inner());
+    forget_locked(path)
+}
+
+fn forget_locked(path: &Path) -> Result<(), String> {
     for legacy in legacy_accounts(path) {
         crate::secure_store::delete(&legacy).map_err(|_| unavailable())?;
     }
