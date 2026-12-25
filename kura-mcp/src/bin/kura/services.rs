@@ -7,30 +7,32 @@ use kura_mcp::catalog::{load_all_services, services_response_from, ServicesRespo
 use kura_mcp::chain::ChainConfig;
 use kura_mcp::i18n::Lang;
 use kura_mcp::policy::{
-    filter_service_entries, ServiceEntry, BASE_MAINNET_ID, BASE_SEPOLIA_ID, CATALOG_CATEGORIES,
-    CATALOG_VERIFIED_AT,
+    collect_service_categories, filter_service_entries, ServiceEntry, BASE_MAINNET_ID,
+    BASE_SEPOLIA_ID, CATALOG_VERIFIED_AT,
 };
 
 const NOTICE_KO: &str = "안내: 예시 및 로컬 추가 목록이며 자동 신뢰·자동 승인 대상이 아닙니다. 최신 가격과 조건은 402 응답과 승인 창에서 확인하십시오.";
 
-/// 지정 데이터 폴더와 체인·옵션으로 x402 서비스 목록을 조회한다.
+/// 지정 데이터 폴더와 체인·옵션으로 x402 서비스 목록과 전체 지원 카테고리를 조회한다.
 pub(crate) fn query_services_in(
     dir: Option<&Path>,
     category: Option<&str>,
     all_networks: bool,
     chain: ChainConfig,
     lang: Lang,
-) -> Result<Vec<ServiceEntry>, String> {
+) -> Result<(Vec<ServiceEntry>, Vec<String>), String> {
     let filter_chain = (!all_networks).then_some(chain.chain_id);
     let all = load_all_services(dir);
-    filter_service_entries(&all, category, filter_chain).map_err(|_| {
+    let categories = collect_service_categories(&all);
+    let entries = filter_service_entries(&all, category, filter_chain).map_err(|_| {
         let raw = category.unwrap_or_default().trim();
-        let kinds = CATALOG_CATEGORIES.join(", ");
+        let kinds = categories.join(", ");
         match lang {
             Lang::Ko => format!("알 수 없는 카테고리입니다: {raw:?} (지원: {kinds})"),
             Lang::En => format!("Unknown category: {raw:?} (supported: {kinds})"),
         }
-    })
+    })?;
+    Ok((entries, categories))
 }
 
 /// 활성 데이터 폴더의 사용자 추가 서비스를 포함해 x402 서비스 목록을 조회한다.
@@ -39,7 +41,7 @@ pub(crate) fn query_services(
     all_networks: bool,
     chain: ChainConfig,
     lang: Lang,
-) -> Result<Vec<ServiceEntry>, String> {
+) -> Result<(Vec<ServiceEntry>, Vec<String>), String> {
     let dir = kura_mcp::wallet::data_dir().ok();
     query_services_in(dir.as_deref(), category, all_networks, chain, lang)
 }
@@ -47,10 +49,11 @@ pub(crate) fn query_services(
 /// `kura services --json` 출력 구조체를 MCP `list_services`와 동일한 스키마로 생성한다.
 pub(crate) fn services_json(
     entries: &[ServiceEntry],
+    categories: Vec<String>,
     chain: ChainConfig,
     all_networks: bool,
 ) -> ServicesResponse {
-    services_response_from(entries, chain, all_networks)
+    services_response_from(entries, categories, chain, all_networks)
 }
 
 fn network_label(chain_id: u64, lang: Lang) -> String {

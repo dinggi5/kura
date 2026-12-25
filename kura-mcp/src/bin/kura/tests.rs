@@ -601,16 +601,16 @@ fn services_query_json_and_bilingual_format_work() {
         append_custom_service, custom_services_path, CustomServiceInput, BASE_MAINNET_ID,
     };
 
-    let mainnet = query_services_in(None, None, false, BASE_MAINNET, Lang::Ko).unwrap();
+    let (mainnet, _) = query_services_in(None, None, false, BASE_MAINNET, Lang::Ko).unwrap();
     assert_eq!(mainnet.len(), 6);
 
-    let sepolia = query_services_in(None, None, false, BASE_SEPOLIA, Lang::En).unwrap();
+    let (sepolia, _) = query_services_in(None, None, false, BASE_SEPOLIA, Lang::En).unwrap();
     assert!(sepolia.is_empty());
 
-    let all = query_services_in(None, None, true, BASE_SEPOLIA, Lang::Ko).unwrap();
+    let (all, all_cats) = query_services_in(None, None, true, BASE_SEPOLIA, Lang::Ko).unwrap();
     assert_eq!(all.len(), 6);
 
-    let search = query_services_in(None, Some(" SEARCH "), false, BASE_MAINNET, Lang::En).unwrap();
+    let (search, _) = query_services_in(None, Some(" SEARCH "), false, BASE_MAINNET, Lang::En).unwrap();
     assert_eq!(search.len(), 1);
     assert_eq!(search[0].id, "exa-search");
 
@@ -619,7 +619,7 @@ fn services_query_json_and_bilingual_format_work() {
     let err_en = query_services_in(None, Some("bogus"), false, BASE_MAINNET, Lang::En).unwrap_err();
     assert!(err_en.contains("Unknown category") && err_en.contains("search"));
 
-    let json = serde_json::to_value(services_json(&all, BASE_SEPOLIA, true)).unwrap();
+    let json = serde_json::to_value(services_json(&all, all_cats, BASE_SEPOLIA, true)).unwrap();
     let mcp_json = serde_json::to_value(
         kura_mcp::catalog::list_services_response_in(None, None, true, BASE_SEPOLIA).unwrap(),
     )
@@ -665,9 +665,11 @@ fn services_query_json_and_bilingual_format_work() {
         serde_json::to_vec_pretty(&records).unwrap(),
     )
     .unwrap();
-    let with_custom = query_services_in(Some(&tmp), Some("data"), false, BASE_MAINNET, Lang::Ko).unwrap();
+    let (with_custom, custom_cats) =
+        query_services_in(Some(&tmp), Some("data"), false, BASE_MAINNET, Lang::Ko).unwrap();
     assert_eq!(with_custom.len(), 2);
-    let custom_json = serde_json::to_value(services_json(&with_custom, BASE_MAINNET, false)).unwrap();
+    let custom_json =
+        serde_json::to_value(services_json(&with_custom, custom_cats, BASE_MAINNET, false)).unwrap();
     assert_eq!(custom_json["services"][1]["custom"], true);
     let custom_ko = format_services(&with_custom, BASE_MAINNET.chain_id, false, Lang::Ko);
     assert!(custom_ko.contains("My Oracle") && custom_ko.contains("내 서비스"));

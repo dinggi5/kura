@@ -88,7 +88,7 @@ pub(crate) fn now_secs() -> u64 {
 /// 체인 ID에 대응하는 표시 라벨을 반환한다.
 pub(crate) fn network_label_for(chain_id: u64) -> String {
     match chain_id {
-        84_532 => ts!("Base Sepolia (테스트넷)", "Base Sepolia (testnet)").into(),
+        84_532 => ts!("Base 테스트넷", "Base Testnet").into(),
         8453 => ts!("Base 메인넷 · 실제 자금 ⚠️", "Base mainnet · real funds ⚠️").into(),
         id => tf!("체인 {id}", "chain {id}"),
     }
