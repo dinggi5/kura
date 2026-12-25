@@ -63,37 +63,6 @@ export function TokenIcon({
     );
   }
 
-  if (official && key === "EURC") {
-    return (
-      <svg viewBox="0 0 24 24" className={base} aria-hidden>
-        <circle cx="12" cy="12" r="12" fill="var(--token-eurc)" />
-        <path
-          d="M15.4 8.7a4.3 4.3 0 1 0 0 6.6M7.6 10.9h5.2M7.6 13.1h4.6"
-          fill="none"
-          stroke="var(--token-fg)"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-
-  if (official && key === "DAI") {
-    return (
-      <svg viewBox="0 0 24 24" className={base} aria-hidden>
-        <circle cx="12" cy="12" r="12" fill="var(--token-dai)" />
-        <path
-          d="M9 7.6h3.4a4.4 4.4 0 0 1 0 8.8H9V7.6ZM7.2 10.7h10.1M7.2 13.3h10.1"
-          fill="none"
-          stroke="var(--token-fg)"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-
   const label = key.slice(0, 2) || "?";
   return (
     <span

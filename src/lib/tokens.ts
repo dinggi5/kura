@@ -20,25 +20,13 @@ export const DEFAULT_TOKENS: readonly { symbol: string; name: string }[] = [
   { symbol: "USDC", name: "USD Coin" },
 ];
 
-/** Base 메인넷 온체인 검증 완료 공식 스테이블코인 프리셋 목록(대표 토큰 USDT 우선). */
+/** Base 메인넷 온체인 검증 완료 공식 스테이블코인 프리셋 목록(대표 토큰 USDT). */
 export const MAINNET_STABLE_PRESETS: readonly TokenPreset[] = [
   {
     symbol: "USDT",
     name: "Tether USD",
     address: "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2",
     decimals: 6,
-  },
-  {
-    symbol: "EURC",
-    name: "Euro Coin",
-    address: "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42",
-    decimals: 6,
-  },
-  {
-    symbol: "DAI",
-    name: "Dai Stablecoin",
-    address: "0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb",
-    decimals: 18,
   },
 ];
 
