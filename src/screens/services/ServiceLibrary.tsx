@@ -19,7 +19,6 @@ export function ServiceLibrary({
   chainId,
   catalog,
   sellers,
-  entriesLoaded,
   historyError,
   trusted,
   activeServiceId,
@@ -33,7 +32,6 @@ export function ServiceLibrary({
   chainId: number;
   catalog: ServiceEntry[] | null;
   sellers: SellerSummary[];
-  entriesLoaded: boolean;
   historyError?: string | null;
   trusted: TrustedAddrs | null;
   activeServiceId: string | null;
@@ -44,7 +42,7 @@ export function ServiceLibrary({
   onPickSeller: (key: string) => void;
   onRetryHistory?: () => void;
 }) {
-  const [sellersOpen, setSellersOpen] = useState(false);
+  const [sellersOpen, setSellersOpen] = useState(() => activeSellerKey !== null);
   useEffect(() => {
     if (activeSellerKey !== null) setSellersOpen(true);
   }, [activeSellerKey]);
@@ -59,7 +57,8 @@ export function ServiceLibrary({
         <button
           type="button"
           onClick={onAdd}
-          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-[var(--radius-pill)] text-sm font-semibold text-ok bg-ok-tint hover:bg-ok/15 transition-colors duration-[var(--duration-fast)]"
+          aria-label={t("x402 서비스 추가", "Add x402 service")}
+          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-[var(--radius-pill)] text-sm font-semibold text-ok bg-ok-tint hover:bg-ok/25 transition-colors duration-[var(--duration-fast)]"
         >
           <Plus size={13} aria-hidden />
           {t("추가", "Add")}
@@ -100,9 +99,9 @@ export function ServiceLibrary({
         </ul>
       )}
 
-      {!entriesLoaded && historyError ? (
+      {sellers.length === 0 && historyError ? (
         <div className="mt-6 px-3 py-1.5 space-y-1">
-          <p className="text-sm text-danger break-words">
+          <p role="alert" className="text-sm text-danger break-words">
             {t("거래 기록을 불러오지 못했습니다.", "Couldn't load past sellers.")}
           </p>
           {onRetryHistory && (
