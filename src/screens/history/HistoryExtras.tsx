@@ -5,6 +5,7 @@ import { Check, Copy, Link2 } from "lucide-react";
 import type { SavingsSummary } from "@/lib/agentTypes";
 import { agentName } from "@/lib/agents";
 import { fmtExact, parseBaseUnits } from "@/lib/format";
+import { historySettledTx } from "@/lib/historyFormat";
 import type { HistoryEntry } from "@/lib/types";
 import { useCopy } from "@/lib/useCopy";
 import { usePoll } from "@/lib/usePoll";
@@ -37,23 +38,12 @@ function receiptHash(entry: HistoryEntry): string | null {
   }
 }
 
-function settledTx(entry: HistoryEntry): string | null {
-  const raw =
-    entry.status === "settled"
-      ? entry.settle_tx ?? ""
-      : entry.status === "sent" || entry.status === "received"
-        ? entry.detail
-        : "";
-  const tx = raw.trim();
-  return /^0x[0-9a-fA-F]{64}$/.test(tx) ? tx : null;
-}
-
 /** 서명한 AI·프로젝트 꼬리표, 영수증 해시 및 검증 링크 복사. 표시할 내용이 없으면 그리지 않는다. */
 export function EntryMeta({ entry }: { entry: HistoryEntry }) {
   const [copiedSha, copySha] = useCopy();
   const [copiedLink, copyLink] = useCopy();
   const sha = receiptHash(entry);
-  const tx = settledTx(entry);
+  const tx = historySettledTx(entry);
   const showVerify = Boolean(tx && (entry.agent || entry.project || sha || entry.mandate));
   if (!entry.agent && !entry.project && !sha && !showVerify) return null;
 
