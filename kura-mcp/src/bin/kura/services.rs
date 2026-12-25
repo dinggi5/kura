@@ -115,7 +115,11 @@ pub(crate) fn format_services(
                 entry.name,
                 meta.join(" · ")
             ));
-            out.push(format!("  {} {}", entry.method, entry.url));
+            if entry.method.is_empty() {
+                out.push(format!("  {}", entry.url));
+            } else {
+                out.push(format!("  {} {}", entry.method, entry.url));
+            }
             let summary = match lang {
                 Lang::Ko => entry.summary_ko.as_ref(),
                 Lang::En => entry.summary_en.as_ref(),

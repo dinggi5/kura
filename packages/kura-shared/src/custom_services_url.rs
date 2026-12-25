@@ -50,8 +50,16 @@ fn is_disallowed_host(bare_host: &str) -> bool {
     if let Ok(v6) = unbracketed.parse::<Ipv6Addr>() {
         return is_disallowed_ipv6(v6);
     }
-    // 공개 도메인만 허용한다(단일 레이블·로컬 예약 도메인 차단).
+    // 공개 최상위 도메인(TLD)은 순수 숫자나 16진(0x...) 리터럴이 될 수 없다(127.1 · 0x7f.0.0.1 등 우회 차단).
+    let last_label = bare_host.rsplit('.').next().unwrap_or("");
+    let numeric_or_hex_tld = !last_label.is_empty()
+        && (last_label.bytes().all(|b| b.is_ascii_digit())
+            || (last_label.len() > 2
+                && last_label[..2].eq_ignore_ascii_case("0x")
+                && last_label[2..].bytes().all(|b| b.is_ascii_hexdigit())));
+    // 공개 도메인만 허용한다(단일 레이블·로컬 예약 도메인·비표준 IP 표기 차단).
     !bare_host.contains('.')
+        || numeric_or_hex_tld
         || bare_host == "localhost"
         || bare_host.ends_with(".localhost")
         || bare_host.ends_with(".local")
