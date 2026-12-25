@@ -1,20 +1,23 @@
-// 큰 창 «x402 서비스» 2단 탐색 화면 — 오프라인 정적 카탈로그 + 로컬 거래 판매자 집계.
+// 큰 창 «x402 서비스» 2단 탐색 화면 — 내장 검증 예시 + 사용자 로컬 추가 서비스 + 로컬 거래 판매자 집계.
 // 화면을 열 때 외부 판매자 서버로 자동 요청을 보내지 않는다.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { PanelLeft } from "lucide-react";
+import { AnimatePresence } from "framer-motion";
+import { PanelLeft, Plus } from "lucide-react";
 import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
-import { loadServiceCatalog, type ServiceEntry } from "@/lib/catalog";
+import {
+  loadServiceCatalogView,
+  removeCustomService,
+  type ServiceEntry,
+} from "@/lib/catalog";
 import { chainFromId, useChain } from "@/lib/chain";
 import { shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import {
   allowedPayTosFor,
-  categoryLabel,
-  fmtSellerPaid,
   isCatalogOriginAllowed,
   matchesServiceGroup,
   sellersOf,
@@ -24,9 +27,12 @@ import {
 import { useSync } from "@/lib/sync";
 import type { HistoryEntry, TrustedAddrs } from "@/lib/types";
 import { useSealContext } from "@/screens/wallet/useSeal";
-import { Empty, Eyebrow, IconButton, Library, LibraryItem, Loading, usePref, useWidth } from "@/components/win";
+import { AddServiceSheet } from "@/components/AddServiceSheet";
+import { RemoveServiceDialog } from "@/components/RemoveServiceDialog";
+import { Empty, IconButton, Loading, usePref, useWidth } from "@/components/win";
 import { SellerDetail } from "./services/SellerDetail";
 import { ServiceDetail } from "./services/ServiceDetail";
+import { ServiceLibrary } from "./services/ServiceLibrary";
 
 type Selection = { kind: "catalog"; id: string } | { kind: "seller"; key: string };
 
@@ -52,20 +58,32 @@ export function ServicesScreen({
   const showLib = wide && lib === "open";
 
   const [catalog, setCatalog] = useState<ServiceEntry[] | null>(null);
+  const [customError, setCustomError] = useState<string | null>(null);
   const [trusted, setTrusted] = useState<TrustedAddrs | null>(null);
   const [group, setGroup] = useState<ServiceGroupId>("all");
   const [picked, setPicked] = useState<Selection | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<ServiceEntry | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const catalogSeq = useRef(0);
   const trustedSeq = useRef(0);
 
-  useEffect(() => {
-    let alive = true;
-    loadServiceCatalog().then((list) => {
-      if (alive) setCatalog(list);
+  const loadCatalog = useCallback((force = false) => {
+    const seq = ++catalogSeq.current;
+    loadServiceCatalogView(force).then((view) => {
+      if (catalogSeq.current !== seq) return;
+      setCatalog(view.services);
+      setCustomError(view.custom_error);
     });
-    return () => {
-      alive = false;
-    };
   }, []);
+
+  useEffect(() => {
+    loadCatalog(false);
+    return () => {
+      catalogSeq.current += 1;
+    };
+  }, [loadCatalog]);
 
   const loadTrusted = useCallback(() => {
     const seq = ++trustedSeq.current;
@@ -85,8 +103,11 @@ export function ServicesScreen({
     };
   }, [loadTrusted, seal.check?.digest]);
 
-  // 승인 창에서 판매자를 신뢰하거나 다른 창에서 변경한 경우 허용 상태를 즉시 동기화한다.
-  useSync(loadTrusted);
+  // 승인 창에서 판매자를 신뢰하거나 다른 창에서 서비스를 변경한 경우 즉시 동기화한다.
+  useSync(() => {
+    loadTrusted();
+    loadCatalog(true);
+  });
   useEffect(() => {
     const off = listen<number>("history-changed", loadTrusted);
     return () => {
@@ -128,6 +149,22 @@ export function ServicesScreen({
     activeSelection?.kind === "seller"
       ? sellers.find((s) => s.key === activeSelection.key) ?? null
       : null;
+
+  const handleRemoveConfirm = useCallback(async () => {
+    if (!removeTarget || removeBusy) return;
+    setRemoveBusy(true);
+    setRemoveError(null);
+    try {
+      await removeCustomService(removeTarget.id);
+      setRemoveTarget(null);
+      loadCatalog(true);
+    } catch (e) {
+      setRemoveError(String(e));
+      setRemoveTarget(null);
+    } finally {
+      setRemoveBusy(false);
+    }
+  }, [removeTarget, removeBusy, loadCatalog]);
 
   const sellerLabel = (s: (typeof sellers)[number]) =>
     s.host || (s.payTos[0] ? nameOf(s.payTos[0]) : null) || shortenAddress(s.key);
@@ -209,117 +246,105 @@ export function ServicesScreen({
               </optgroup>
             )}
           </select>
+          <IconButton label={t("서비스 추가", "Add service")} onClick={() => setAddOpen(true)}>
+            <Plus size={15} />
+          </IconButton>
         </div>
         {filterChips}
       </div>
     ) : null;
 
   return (
-    <div ref={pageRef} className="flex h-full min-h-0 min-w-0 flex-1 bg-bg">
-      {showLib && (
-        <Library label={t("x402 서비스 목록", "x402 services list")} onCollapse={() => setLib("closed")}>
-          <Eyebrow className="px-3 mb-2">{t("x402 서비스", "x402 services")}</Eyebrow>
-          <div className="px-2 mb-3">{filterChips}</div>
-          {catalog == null ? (
-            <div className="px-3 py-2">
-              <Loading />
-            </div>
-          ) : filteredCatalog.length === 0 ? (
-            <p className="px-3 py-1.5 text-sm text-ink-500">
-              {t("해당 분류의 서비스가 없습니다.", "No services in this category.")}
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-0.5">
-              {filteredCatalog.map((item) => {
-                const targetChain = chainFromId(item.chain_id);
-                const isAllowed =
-                  item.chain_id === chain.id && isCatalogOriginAllowed(item.origin, trusted, chain.id);
-                const cat = categoryLabel(item.category);
-                const meta =
-                  targetChain.testnet && item.category !== "test"
-                    ? `${cat} · ${t("테스트넷", "Testnet")} · ~${item.approx_usdc} USDC`
-                    : `${cat} · ~${item.approx_usdc} USDC`;
-                return (
-                  <LibraryItem
-                    key={item.id}
-                    on={activeService?.id === item.id}
-                    onPick={() => setPicked({ kind: "catalog", id: item.id })}
-                    name={item.name}
-                    meta={meta}
-                    accent={isAllowed}
-                  />
-                );
-              })}
-            </ul>
-          )}
+    <>
+      <div ref={pageRef} className="flex h-full min-h-0 min-w-0 flex-1 bg-bg">
+        {showLib && (
+          <ServiceLibrary
+            chainId={chain.id}
+            catalog={catalog}
+            filteredCatalog={filteredCatalog}
+            sellers={sellers}
+            entriesLoaded={entries != null}
+            historyError={historyError}
+            trusted={trusted}
+            activeServiceId={activeService?.id ?? null}
+            activeSellerKey={activeSeller?.key ?? null}
+            filterChips={filterChips}
+            sellerLabel={sellerLabel}
+            onCollapse={() => setLib("closed")}
+            onAdd={() => setAddOpen(true)}
+            onPickService={(id) => {
+              setRemoveError(null);
+              setPicked({ kind: "catalog", id });
+            }}
+            onPickSeller={(key) => {
+              setRemoveError(null);
+              setPicked({ kind: "seller", key });
+            }}
+            onRetryHistory={onRetryHistory}
+          />
+        )}
 
-          <Eyebrow className="px-3 mt-6 mb-1.5">{t("거래한 판매자", "Past sellers")}</Eyebrow>
-          {entries == null && historyError ? (
-            <div className="px-3 py-1.5 space-y-1">
-              <p className="text-sm text-danger break-words">
-                {t("내역을 불러오지 못했습니다.", "Couldn't load history.")}
+        <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-14 pb-12">
+          <div className="max-w-[760px]">
+            {compactBar}
+            {(customError || removeError) && (
+              <p role="alert" className="mb-5 text-sm leading-relaxed text-danger break-words">
+                {removeError ?? customError}
               </p>
-              {onRetryHistory && (
-                <button
-                  type="button"
-                  onClick={onRetryHistory}
-                  className="text-sm font-medium text-ink-700 underline underline-offset-2 hover:text-ink-900"
-                >
-                  {t("다시 시도", "Retry")}
-                </button>
-              )}
-            </div>
-          ) : entries == null ? (
-            <div className="px-3 py-2">
+            )}
+            {activeService ? (
+              <ServiceDetail
+                service={activeService}
+                allowed={
+                  activeService.chain_id === chain.id &&
+                  isCatalogOriginAllowed(activeService.origin, trusted, chain.id)
+                }
+                onRequestRemove={
+                  activeService.custom
+                    ? () => {
+                        setRemoveError(null);
+                        setRemoveTarget(activeService);
+                      }
+                    : undefined
+                }
+              />
+            ) : activeSeller ? (
+              <SellerDetail
+                seller={activeSeller}
+                allowedPayTos={allowedPayTosFor(activeSeller, trusted, chain.id)}
+                partial={partial}
+                onMore={onMore}
+              />
+            ) : catalog == null ? (
               <Loading />
-            </div>
-          ) : sellers.length === 0 ? (
-            <p className="px-3 py-1.5 text-sm text-ink-500">{t("아직 결제 기록 없음", "No payments yet")}</p>
-          ) : (
-            <ul className="flex flex-col gap-0.5">
-              {sellers.map((s) => {
-                const allowed = allowedPayTosFor(s, trusted, chain.id).length > 0;
-                return (
-                  <LibraryItem
-                    key={s.key}
-                    on={activeSeller?.key === s.key}
-                    onPick={() => setPicked({ kind: "seller", key: s.key })}
-                    name={sellerLabel(s)}
-                    meta={t(`${s.count}건 · ${fmtSellerPaid(s)}`, `${s.count} · ${fmtSellerPaid(s)}`)}
-                    accent={allowed}
-                  />
-                );
-              })}
-            </ul>
-          )}
-        </Library>
-      )}
+            ) : (
+              <Empty title={t("표시할 x402 서비스가 없습니다.", "No x402 services to show.")} />
+            )}
+          </div>
+        </section>
+      </div>
 
-      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-14 pb-12">
-        <div className="max-w-[760px]">
-          {compactBar}
-          {activeService ? (
-            <ServiceDetail
-              service={activeService}
-              allowed={
-                activeService.chain_id === chain.id &&
-                isCatalogOriginAllowed(activeService.origin, trusted, chain.id)
-              }
-            />
-          ) : activeSeller ? (
-            <SellerDetail
-              seller={activeSeller}
-              allowedPayTos={allowedPayTosFor(activeSeller, trusted, chain.id)}
-              partial={partial}
-              onMore={onMore}
-            />
-          ) : catalog == null ? (
-            <Loading />
-          ) : (
-            <Empty title={t("표시할 x402 서비스가 없습니다.", "No x402 services to show.")} />
-          )}
-        </div>
-      </section>
-    </div>
+      <AnimatePresence>
+        {addOpen && (
+          <AddServiceSheet
+            onAdded={(created) => {
+              setGroup("all");
+              setPicked({ kind: "catalog", id: created.id });
+              setRemoveError(null);
+              loadCatalog(true);
+            }}
+            onClose={() => setAddOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+      {removeTarget && (
+        <RemoveServiceDialog
+          name={removeTarget.name}
+          busy={removeBusy}
+          onCancel={() => setRemoveTarget(null)}
+          onConfirm={() => void handleRemoveConfirm()}
+        />
+      )}
+    </>
   );
 }

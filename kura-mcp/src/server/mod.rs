@@ -147,8 +147,8 @@ impl WalletServer {
     }
 
     #[tool(
-        title = "List verified x402 services",
-        description = "Returns Kura's offline catalog of verified x402 example endpoints on Base, filtered to the active network by default (pass all_networks: true for both Base mainnet and Base Sepolia, or category for search, crawl, llm, image, storage, data, or test). Each entry gives method, url, approximate USDC cost, docs_url, and an optional sample_body JSON object ready for x402_fetch. Examples only — not endorsements, auto-trusted sellers, or auto-approved payments; confirm the live price in the 402 response. Read only, offline.",
+        title = "List x402 services",
+        description = "Returns Kura's offline catalog of verified x402 example endpoints plus any custom x402 services the user added locally in Kura, filtered to the active network by default (pass all_networks: true for both Base mainnet and Base Sepolia, or category for search, crawl, llm, image, storage, data, or test). Each entry gives method, url, approximate USDC cost, docs_url, and an optional sample_body JSON object ready for x402_fetch. Examples and local entries only — not endorsements, auto-trusted sellers, or auto-approved payments; confirm the live price in the 402 response. Read only, offline.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_services(

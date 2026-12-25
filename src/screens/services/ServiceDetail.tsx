@@ -1,7 +1,7 @@
-// 검증된 x402 예시 서비스 상세 화면 — 오프라인 정적 카탈로그 정보와 AI 실행 예시 프롬프트 복사.
+// x402 서비스 상세 화면 — 내장 검증 예시 및 사용자 추가 서비스 정보와 AI 실행 예시 프롬프트 복사.
 
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, Copy, ExternalLink } from "lucide-react";
+import { Check, Copy, ExternalLink, Trash2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { ServiceEntry } from "@/lib/catalog";
 import { chainFromId, useChain } from "@/lib/chain";
@@ -13,9 +13,11 @@ import { Eyebrow, FactRow, IconButton, PageTitle, Tag } from "@/components/win";
 export function ServiceDetail({
   service,
   allowed,
+  onRequestRemove,
 }: {
   service: ServiceEntry;
   allowed: boolean;
+  onRequestRemove?: () => void;
 }) {
   const activeChain = useChain();
   const targetChain = chainFromId(service.chain_id);
@@ -32,16 +34,19 @@ export function ServiceDetail({
       ? `${categoryLabel(service.category)} · ${targetChain.name}`
       : categoryLabel(service.category);
 
+  const summary = t(service.summary_ko, service.summary_en).trim();
+
   return (
     <div>
       <Eyebrow className="mb-1">{eyebrow}</Eyebrow>
       <PageTitle
         title={service.name}
-        sub={t(service.summary_ko, service.summary_en)}
+        sub={summary || undefined}
       />
 
-      {(showChainTag || allowed) && (
+      {(showChainTag || allowed || service.custom) && (
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {service.custom && <Tag tone="idle">{t("직접 추가", "Custom")}</Tag>}
           {showChainTag && <Tag tone={sameChain ? "ok" : "idle"}>{targetChain.name}</Tag>}
           {allowed && <Tag tone="ok">{t("자율 결제 허용됨", "Autopay allowed")}</Tag>}
         </div>
@@ -94,31 +99,52 @@ export function ServiceDetail({
           </div>
         </FactRow>
 
-        <FactRow name={t("예상 비용", "Estimated cost")}>
-          <p className="num text-md font-semibold text-ink-900">~{service.approx_usdc} USDC</p>
-          {(service.note_ko || service.note_en) && (
-            <p className="mt-1 text-sm leading-relaxed text-ink-500">{t(service.note_ko, service.note_en)}</p>
-          )}
-        </FactRow>
+        {service.approx_usdc && (
+          <FactRow name={t("예상 비용", "Estimated cost")}>
+            <p className="num text-md font-semibold text-ink-900">~{service.approx_usdc} USDC</p>
+            {(service.note_ko || service.note_en) && (
+              <p className="mt-1 text-sm leading-relaxed text-ink-500">{t(service.note_ko, service.note_en)}</p>
+            )}
+          </FactRow>
+        )}
 
-        <FactRow name={t("공식 문서", "Documentation")}>
-          <button
-            type="button"
-            onClick={() => openUrl(service.docs_url).catch(() => {})}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-ok hover:underline break-all text-left"
-          >
-            <ExternalLink size={13} className="shrink-0" />
-            <span>{service.docs_url}</span>
-          </button>
-        </FactRow>
+        {service.docs_url && (
+          <FactRow name={t("공식 문서", "Documentation")}>
+            <button
+              type="button"
+              onClick={() => openUrl(service.docs_url).catch(() => {})}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-ok hover:underline break-all text-left"
+            >
+              <ExternalLink size={13} className="shrink-0" />
+              <span>{service.docs_url}</span>
+            </button>
+          </FactRow>
+        )}
       </dl>
 
-      <p className="mt-7 text-sm leading-relaxed text-ink-500">
-        {t(
-          "이 목록은 앱에 내장된 오프라인 검증 예시입니다. 화면을 열 때 외부 서버로 자동 요청을 보내지 않으며, 자동 신뢰나 자동 승인을 부여하지 않습니다.",
-          "This catalog is bundled offline. Opening this screen sends no requests to external servers and grants no auto-trust or auto-approval.",
+      <div className="mt-7 flex flex-wrap items-center justify-between gap-4">
+        <p className="text-sm leading-relaxed text-ink-500 max-w-[540px]">
+          {service.custom
+            ? t(
+                "직접 추가한 로컬 서비스입니다. 화면을 열 때 외부 서버로 요청을 보내지 않으며, 자동 신뢰나 자동 승인을 부여하지 않습니다.",
+                "Locally added custom service. Opening this screen sends no requests and grants no auto-trust or auto-approval.",
+              )
+            : t(
+                "이 목록은 앱에 내장된 오프라인 검증 예시입니다. 화면을 열 때 외부 서버로 자동 요청을 보내지 않으며, 자동 신뢰나 자동 승인을 부여하지 않습니다.",
+                "This catalog is bundled offline. Opening this screen sends no requests to external servers and grants no auto-trust or auto-approval.",
+              )}
+        </p>
+        {service.custom && onRequestRemove && (
+          <button
+            type="button"
+            onClick={onRequestRemove}
+            className="shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-[var(--radius-pill)] text-sm font-medium text-danger hover:bg-danger-tint transition-colors duration-[var(--duration-fast)]"
+          >
+            <Trash2 size={13} aria-hidden />
+            {t("목록에서 삭제", "Remove")}
+          </button>
         )}
-      </p>
+      </div>
     </div>
   );
 }
