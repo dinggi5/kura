@@ -1,6 +1,6 @@
 [package]
 name = "kura-shared"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 description = "Kura 공유 정책 크레이트 — 로컬 데이터 파일 해석과 GUI·MCP·CLI 공용 규칙"
 
