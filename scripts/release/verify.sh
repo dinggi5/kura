@@ -64,6 +64,15 @@ PY
   )" || die "$label 의 데이터 보호 키체인 엔타이틀먼트 검증 실패: $ent_err"
 }
 
+check_sidecar_no_dp_entitlements() {
+  local sc_path="$1" label="$2"
+  local sc_ent
+  sc_ent="$(codesign -d --entitlements :- "$sc_path" 2>/dev/null || true)"
+  if grep -Eq 'keychain-access-groups|com\.apple\.application-identifier' <<<"$sc_ent"; then
+    die "$label 에 키체인·앱 식별자 엔타이틀먼트가 들어갔다 — 사이드카는 메인 앱 키체인 그룹을 가지면 안 된다"
+  fi
+}
+
 if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
   check_dp_entitlements "$APP_PATH" "앱"
   info "데이터 보호 키체인 프로파일·엔타이틀먼트 확인됨"
@@ -96,10 +105,7 @@ for pair in "kura-mcp:MCP 서버" "kura-cli:CLI"; do
   grep -q 'flags=.*runtime' <<<"$SC_SIG" || die \
     "$SC_BIN 에 하드닝 런타임이 없다. 이대로는 공증이 거부된다"
   if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
-    SC_ENT="$(codesign -d --entitlements :- "$SC_PATH" 2>/dev/null || true)"
-    if grep -q 'keychain-access-groups' <<<"$SC_ENT"; then
-      die "$SC_BIN 에 keychain-access-groups 엔타이틀먼트가 들어갔다 — 사이드카는 키체인 그룹을 가지면 안 된다"
-    fi
+    check_sidecar_no_dp_entitlements "$SC_PATH" "$SC_BIN"
   fi
   info "$SC_BIN · 팀 $SC_TEAM · $SC_ARCHS"
 done
@@ -202,6 +208,9 @@ if [[ $NOTARIZE -eq 1 ]]; then
 fi
 if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
   check_dp_entitlements "$UPDATER_APP" "업데이트 tar 안의 앱"
+  for sc in kura-mcp kura-cli; do
+    check_sidecar_no_dp_entitlements "$UPDATER_APP/Contents/MacOS/$sc" "업데이트 tar 안의 $sc"
+  done
 fi
 info "신원 확인: 팀 $UPD_TEAM · $UPD_IDENT · $UPD_VERSION"
 rm -rf "$UPDATER_DIR"; UPDATER_DIR=""

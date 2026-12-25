@@ -10,7 +10,7 @@ pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::fixture_wallet;
+pub(crate) use tests::{fixture_legacy_wallet, fixture_wallet};
 
 pub(crate) use crate::policy::{account_file_name, Account};
 pub(crate) use accounts::*;

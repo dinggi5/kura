@@ -86,31 +86,66 @@ BUNDLE_ENV+=("TAURI_SIGNING_PRIVATE_KEY=$UPDATER_KEY_VALUE")
 BUNDLE_ENV+=("TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$CRED_UPDATER_PASS")
 
 if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
-  PROVISION_CFG="$(mktemp -t kura-provision-XXXXXX.json)"
-  PROFILE_ABS="$(cd "$(dirname "$CRED_PROVISIONING_PROFILE_PATH")" && pwd)/$(basename "$CRED_PROVISIONING_PROFILE_PATH")"
-  ENT_ABS="$REPO_ROOT/src-tauri/Entitlements.release.plist"
-  PROFILE_ABS="$PROFILE_ABS" ENT_ABS="$ENT_ABS" PROVISION_CFG="$PROVISION_CFG" python3 - <<'PY' \
-    || die "프로비저닝 번들 설정 파일을 만들지 못했다"
-import json, os, pathlib
-doc = {
-    "bundle": {
-        "macOS": {
-            "entitlements": os.environ["ENT_ABS"],
-            "files": {
-                "embedded.provisionprofile": os.environ["PROFILE_ABS"],
-            },
-        }
-    }
-}
-pathlib.Path(os.environ["PROVISION_CFG"]).write_text(json.dumps(doc))
-PY
-  BUNDLE_ARGS+=(--config "$PROVISION_CFG")
-fi
+  # tauri-bundler는 externalBin 사이드카에도 메인 엔타이틀먼트를 함께 부여하므로,
+  # 프로파일 배포본은 앱 번들만 조립한 뒤 사이드카(엔타이틀먼트 없음)와 메인 앱을 분리 서명한다.
+  SIGN_TMP_DIR="$(mktemp -d)"
+  printf '{"bundle":{"createUpdaterArtifacts":false}}\n' > "$SIGN_TMP_DIR/no-updater.json"
+  APP_ONLY_ARGS=(--bundles app --config "$SIGN_TMP_DIR/no-updater.json")
+  if [[ $UNIVERSAL -eq 1 ]]; then
+    APP_ONLY_ARGS+=(--target universal-apple-darwin)
+  fi
+  npm run tauri bundle -- "${APP_ONLY_ARGS[@]}"
 
-env "${BUNDLE_ENV[@]}" npm run tauri bundle -- "${BUNDLE_ARGS[@]}"
-if [[ -n "$PROVISION_CFG" ]]; then
-  rm -f "$PROVISION_CFG"
-  PROVISION_CFG=""
+  APP_PATH="$BUNDLE_DIR/macos/Kura.app"
+  [[ -d "$APP_PATH" ]] || die "앱이 안 나왔다: $APP_PATH"
+  cp "$CRED_PROVISIONING_PROFILE_PATH" "$APP_PATH/Contents/embedded.provisionprofile"
+
+  ENT_ABS="$REPO_ROOT/src-tauri/Entitlements.release.plist"
+  for sc in kura-mcp kura-cli; do
+    codesign --force --timestamp --options runtime --sign "$CRED_IDENTITY" \
+      "$APP_PATH/Contents/MacOS/$sc" || die "$sc 서명 실패"
+  done
+  codesign --force --timestamp --options runtime --entitlements "$ENT_ABS" --sign "$CRED_IDENTITY" \
+    "$APP_PATH/Contents/MacOS/kura" || die "메인 실행 파일 서명 실패"
+  codesign --force --timestamp --options runtime --entitlements "$ENT_ABS" --sign "$CRED_IDENTITY" \
+    "$APP_PATH" || die "앱 번들 서명 실패"
+  codesign --verify --deep --strict "$APP_PATH" || die "직접 서명 검증 실패"
+
+  if [[ $NOTARIZE -eq 1 ]]; then
+    info "앱 공증 제출 중(프로파일 분리 서명 경로)..."
+    ditto -c -k --keepParent "$APP_PATH" "$SIGN_TMP_DIR/Kura.app.zip"
+    APP_SUBMIT_JSON="$(xcrun notarytool submit "$SIGN_TMP_DIR/Kura.app.zip" "${NOTARY_AUTH[@]}" --wait --output-format json 2>"$SIGN_TMP_DIR/notary.err")" || {
+      sed 's/^/  /' "$SIGN_TMP_DIR/notary.err"
+      die "앱 공증 제출 실패"
+    }
+    APP_NOTARY_STATUS="$(python3 -c 'import json,sys;print(json.load(sys.stdin).get("status",""))' <<<"$APP_SUBMIT_JSON" 2>/dev/null || true)"
+    APP_NOTARY_ID="$(python3 -c 'import json,sys;print(json.load(sys.stdin).get("id",""))' <<<"$APP_SUBMIT_JSON" 2>/dev/null || true)"
+    [[ "$APP_NOTARY_STATUS" == "Accepted" ]] || {
+      [[ -z "$APP_NOTARY_ID" ]] || xcrun notarytool log "$APP_NOTARY_ID" "${NOTARY_AUTH[@]}" 2>&1 | sed 's/^/  /' || true
+      die "앱 공증 거부됨 ($APP_NOTARY_STATUS)"
+    }
+    xcrun stapler staple "$APP_PATH" 2>&1 | sed 's/^/  /' || die "앱 공증 티켓 스테이플 실패"
+    info "앱 공증 완료 ($APP_NOTARY_ID)"
+  fi
+
+  COPYFILE_DISABLE=1 tar -czf "$BUNDLE_DIR/macos/Kura.app.tar.gz" -C "$BUNDLE_DIR/macos" Kura.app
+  env "TAURI_SIGNING_PRIVATE_KEY=$UPDATER_KEY_VALUE" \
+      "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$CRED_UPDATER_PASS" \
+      npx --no-install tauri signer sign "$BUNDLE_DIR/macos/Kura.app.tar.gz" \
+    || die "업데이트 tar 서명 실패"
+
+  DMG_ARCH="aarch64"
+  [[ $UNIVERSAL -eq 0 ]] || DMG_ARCH="universal"
+  mkdir -p "$BUNDLE_DIR/dmg" "$SIGN_TMP_DIR/dmg-stage"
+  cp -R "$APP_PATH" "$SIGN_TMP_DIR/dmg-stage/Kura.app"
+  ln -s /Applications "$SIGN_TMP_DIR/dmg-stage/Applications"
+  hdiutil create -volname "Kura" -srcfolder "$SIGN_TMP_DIR/dmg-stage" -ov -format UDZO \
+    "$BUNDLE_DIR/dmg/Kura_${VERSION_CONF}_${DMG_ARCH}.dmg" >/dev/null \
+    || die "DMG 생성 실패"
+  rm -rf "$SIGN_TMP_DIR"
+  SIGN_TMP_DIR=""
+else
+  env "${BUNDLE_ENV[@]}" npm run tauri bundle -- "${BUNDLE_ARGS[@]}"
 fi
 
 # 빌드 도중 작업 트리나 HEAD 가 변경되면 태그·소스 일치를 보증할 수 없으므로 다시 검증한다.

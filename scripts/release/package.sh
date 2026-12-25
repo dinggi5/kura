@@ -186,9 +186,14 @@ fi
 
 # --resume-publish 용 산출물 매니페스트 저장(공증 완료된 깨끗한 arm64 빌드만).
 if [[ $IS_DIRTY -eq 0 && $NOTARIZE -eq 1 && $UNIVERSAL -eq 0 ]]; then
+  DP_PROFILE_SHA=""
+  if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
+    DP_PROFILE_SHA="$(shasum -a 256 "$CRED_PROVISIONING_PROFILE_PATH" | awk '{print $1}')"
+  fi
   {
     printf 'M_GIT=%q\n' "$(git rev-parse HEAD)"
     printf 'M_VERSION=%q\n' "$VERSION_CONF"
+    printf 'M_DP_PROFILE_SHA=%q\n' "$DP_PROFILE_SHA"
     for pair in "DMG:$DMG_PATH" "TAR:$UPDATER_TAR" "SIG:$UPDATER_SIG" "LATEST:$LATEST_JSON" "MCPB:$MCPB_PATH" "BODY:$RELEASE_BODY"; do
       k="${pair%%:*}"; f="${pair#*:}"
       printf 'M_%s=%q\n' "$k" "$f"

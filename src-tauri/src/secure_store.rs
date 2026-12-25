@@ -3,7 +3,7 @@
 // 엔타이틀먼트가 없는 빌드만 로그인 키체인으로 내려간다.
 #[cfg(any(test, not(target_os = "macos")))]
 #[allow(unused_imports)]
-pub(crate) use fake::{delete, get, is_protected, set, set_exclusive};
+pub(crate) use fake::{delete, get, is_protected, set};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use fake::{
@@ -12,7 +12,7 @@ pub(crate) use fake::{
 };
 #[cfg(all(not(test), target_os = "macos"))]
 #[allow(unused_imports)]
-pub(crate) use keychain::{delete, get, is_protected, set, set_exclusive};
+pub(crate) use keychain::{delete, get, is_protected, set};
 
 /// 항목을 읽어 온 저장소.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,8 +36,7 @@ mod keychain {
     use security_framework::os::macos::keychain::SecKeychain;
     use security_framework::passwords::{
         delete_generic_password, delete_generic_password_options, generic_password,
-        get_generic_password, set_generic_password, set_generic_password_options,
-        PasswordOptions,
+        get_generic_password, set_generic_password_options, PasswordOptions,
     };
     use std::sync::OnceLock;
 
@@ -45,6 +44,7 @@ mod keychain {
     const NOT_FOUND: i32 = -25300; // errSecItemNotFound
     const MISSING_ENTITLEMENT: i32 = -34018; // errSecMissingEntitlement
     const DUPLICATE_ITEM: i32 = -25299; // errSecDuplicateItem
+    const MAX_LEGACY_DELETE: usize = 16;
 
     // 엔타이틀먼트 부재만 확정 신호로 캐시한다. 잠김·일시 오류로 저장소를 내려 잡지 않는다.
     static DP_AVAILABLE: OnceLock<bool> = OnceLock::new();
@@ -115,7 +115,7 @@ mod keychain {
             Ok(()) => {
                 let _ = DP_AVAILABLE.set(true);
                 // 로그인 키체인에 남은 이전 사본은 다른 프로세스가 바꿀 수 있어 정리한다.
-                let _ = delete_generic_password(SERVICE, account);
+                let _ = delete_legacy(account);
                 Ok(Some(()))
             }
             Err(e) if e.code() == MISSING_ENTITLEMENT => {
@@ -126,22 +126,20 @@ mod keychain {
         }
     }
 
-    pub(crate) fn set(account: &str, bytes: &[u8]) -> Result<(), String> {
-        if set_protected(account, bytes)?.is_some() {
-            return Ok(());
-        }
-        set_generic_password(SERVICE, account, bytes).map_err(|_| failed())
-    }
-
+    /// 파일 기반 키체인에서 같은 이름의 중복 항목이 남아도 모두 지운다.
     fn delete_legacy(account: &str) -> Result<(), String> {
-        match delete_generic_password(SERVICE, account) {
-            Err(e) if e.code() != NOT_FOUND => Err(failed()),
-            _ => Ok(()),
+        for _ in 0..MAX_LEGACY_DELETE {
+            match delete_generic_password(SERVICE, account) {
+                Ok(()) => continue,
+                Err(e) if e.code() == NOT_FOUND => return Ok(()),
+                Err(_) => return Err(failed()),
+            }
         }
+        Err(failed())
     }
 
-    /// 비밀·서명 항목 전용. 기존 항목을 고치지 않고 지운 뒤 새로 만들어 선점된 접근 목록을 물려받지 않는다.
-    pub(crate) fn set_exclusive(account: &str, bytes: &[u8]) -> Result<(), String> {
+    /// 기존 항목을 고치지 않고 지운 뒤 새로 만들어 로그인 키체인에서 선점된 접근 목록을 물려받지 않는다.
+    pub(crate) fn set(account: &str, bytes: &[u8]) -> Result<(), String> {
         if set_protected(account, bytes)?.is_some() {
             return Ok(());
         }
@@ -159,13 +157,16 @@ mod keychain {
     }
 
     pub(crate) fn delete(account: &str) -> Result<(), String> {
+        let mut protected_ok = false;
         if dp_possible() {
             match delete_generic_password_options(protected_options(account)) {
                 Ok(()) => {
                     let _ = DP_AVAILABLE.set(true);
+                    protected_ok = true;
                 }
                 Err(e) if e.code() == NOT_FOUND => {
                     let _ = DP_AVAILABLE.set(true);
+                    protected_ok = true;
                 }
                 Err(e) if e.code() == MISSING_ENTITLEMENT => {
                     let _ = DP_AVAILABLE.set(false);
@@ -173,7 +174,13 @@ mod keychain {
                 Err(_) => return Err(failed()),
             }
         }
-        delete_legacy(account)
+        if protected_ok {
+            // 보호 키체인 삭제가 끝났으면 로그인 키체인 잔여 사본 정리는 최선으로 처리한다.
+            let _ = delete_legacy(account);
+            Ok(())
+        } else {
+            delete_legacy(account)
+        }
     }
 }
 
@@ -295,10 +302,6 @@ mod fake {
             all.legacy.insert(k, bytes.to_vec());
         }
         Ok(())
-    }
-
-    pub(crate) fn set_exclusive(account: &str, bytes: &[u8]) -> Result<(), String> {
-        set(account, bytes)
     }
 
     pub(crate) fn delete(account: &str) -> Result<(), String> {

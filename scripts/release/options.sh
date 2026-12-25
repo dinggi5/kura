@@ -78,7 +78,7 @@ unset APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH \
 PROBE_DIR=""
 NOTARY_ERR=""
 UPDATER_DIR=""
-PROVISION_CFG=""
+SIGN_TMP_DIR=""
 BUNDLE_DIR=""
 OWNS_OUTPUT=0
 RELEASE_OK=0
@@ -86,7 +86,7 @@ cleanup() {
   if [[ -n "$PROBE_DIR" ]]; then rm -rf "$PROBE_DIR"; fi
   if [[ -n "$NOTARY_ERR" ]]; then rm -f "$NOTARY_ERR"; fi
   if [[ -n "$UPDATER_DIR" ]]; then rm -rf "$UPDATER_DIR"; fi
-  if [[ -n "$PROVISION_CFG" ]]; then rm -f "$PROVISION_CFG"; fi
+  if [[ -n "$SIGN_TMP_DIR" ]]; then rm -rf "$SIGN_TMP_DIR"; fi
   # 이번 실행이 출력 폴더를 비운 뒤(OWNS_OUTPUT=1) 실패한 경우에만 처리한다.
   if [[ $RELEASE_OK -eq 1 || $OWNS_OUTPUT -eq 0 || ! -d "$BUNDLE_DIR/dmg" ]]; then return 0; fi
   local f dest

@@ -49,6 +49,12 @@ if [[ $RESUME -eq 1 ]]; then
   source "$MANIFEST_REL"
   [[ "${M_GIT:-}" == "$(git rev-parse HEAD)" ]] || die "지난 빌드는 커밋 ${M_GIT:-?} 의 것이다(지금 HEAD $(git rev-parse --short HEAD)). --publish 로 처음부터"
   [[ "${M_VERSION:-}" == "$VERSION_CONF" ]] || die "지난 빌드는 버전 ${M_VERSION:-?} 이다(지금 $VERSION_CONF). --publish 로 처음부터"
+  CUR_DP_PROFILE_SHA=""
+  if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
+    CUR_DP_PROFILE_SHA="$(shasum -a 256 "$CRED_PROVISIONING_PROFILE_PATH" | awk '{print $1}')"
+  fi
+  [[ "${M_DP_PROFILE_SHA:-}" == "$CUR_DP_PROFILE_SHA" ]] || die \
+    "지난 빌드의 프로비저닝 프로파일 설정이 현재와 다르다. --publish 로 처음부터"
   [[ $IS_DIRTY -eq 0 ]] || die "커밋 안 된 변경이 있다"
   check_art() { # $1=경로 $2=기대 sha256
     [[ -f "$1" ]] || die "산출물이 없다: $1 — --publish 로 처음부터"

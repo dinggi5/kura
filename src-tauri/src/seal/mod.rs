@@ -1,5 +1,6 @@
 // 설정 보호와 복구. 쓰기 순서는 FinancePermit → 봉인 → 지갑 → 설정 → 신뢰 주소 → 등록부.
 pub(crate) mod anchor;
+mod anchor_codec;
 #[cfg(test)]
 mod anchor_tests;
 pub(crate) mod change;

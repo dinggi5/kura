@@ -598,6 +598,13 @@ pub(crate) fn fixture_wallet() -> EncryptedWallet {
     w
 }
 
+pub(crate) fn fixture_legacy_wallet() -> EncryptedWallet {
+    let address = derive_address(HARDHAT).unwrap();
+    let w = encrypt_with(HARDHAT, &address, "pw", 3, 32, 1, 1).unwrap();
+    write_encrypted(&w).unwrap();
+    w
+}
+
 #[tokio::test]
 async fn committed_wallet_survives_settings_write_failure() {
     use crate::{session, settings, store};

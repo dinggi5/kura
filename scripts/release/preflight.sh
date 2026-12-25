@@ -27,7 +27,7 @@ grep -Fq "$CRED_IDENTITY" <<<"$IDENTITIES" || die \
   "배포용 서명에는 'Developer ID Application' 인증서가 필요하다. 'Apple Development' 는 내 맥에서 돌려보는 용도라 남에게 주면 Gatekeeper 가 막는다"
 info "서명 인증서 확인됨"
 
-# 데이터 보호 키체인용 Developer ID 프로비저닝 프로파일이 지정되면 서명 전에 신원·만료를 검증한다.
+# 데이터 보호 키체인용 Developer ID 프로비저닝 프로파일이 지정되면 서명 전에 신원·인증서·만료를 검증한다.
 if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
   [[ -r "$CRED_PROVISIONING_PROFILE_PATH" ]] || die \
     "APPLE_PROVISIONING_PROFILE_PATH 파일을 읽지 못함: $CRED_PROVISIONING_PROFILE_PATH"
@@ -35,18 +35,28 @@ if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
     "엔타이틀먼트 파일이 없다: src-tauri/Entitlements.release.plist"
   PROFILE_XML="$(security cms -D -i "$CRED_PROVISIONING_PROFILE_PATH" 2>/dev/null)" || die \
     "프로비저닝 프로파일을 해석하지 못했다: $CRED_PROVISIONING_PROFILE_PATH"
-  PROFILE_INFO="$(python3 - <<'PY' <<<"$PROFILE_XML" 2>&1
-import datetime, plistlib, sys
+  SIGNING_CERTS_PEM="$(security find-certificate -a -c "$CRED_IDENTITY" -p 2>/dev/null || true)"
+  [[ -n "$SIGNING_CERTS_PEM" ]] || die \
+    "키체인에서 서명 인증서 원문을 읽지 못했다: $CRED_IDENTITY"
+  PROFILE_INFO="$(SIGNING_CERTS_PEM="$SIGNING_CERTS_PEM" python3 - <<'PY' <<<"$PROFILE_XML" 2>&1
+import base64, datetime, os, plistlib, re, sys
 data = plistlib.loads(sys.stdin.buffer.read())
 ent = data.get("Entitlements", {})
 app_id = ent.get("com.apple.application-identifier", "")
 groups = ent.get("keychain-access-groups", [])
+teams = data.get("TeamIdentifier", [])
+ent_team = ent.get("com.apple.developer.team-identifier")
+platforms = data.get("Platform", [])
 all_dev = bool(data.get("ProvisionsAllDevices", False))
 exp = data.get("ExpirationDate")
 if app_id != "74ZAMXKVXN.com.dinggi5.kura":
     sys.exit(f"application-identifier 불일치: {app_id!r}")
 if not any(g in ("74ZAMXKVXN.*", "74ZAMXKVXN.com.dinggi5.kura") for g in groups):
     sys.exit(f"keychain-access-groups 누락: {groups!r}")
+if "74ZAMXKVXN" not in teams or (ent_team is not None and ent_team != "74ZAMXKVXN"):
+    sys.exit(f"TeamIdentifier 불일치: {teams!r} / {ent_team!r}")
+if platforms and not any(p in ("OSX", "macOS") for p in platforms):
+    sys.exit(f"macOS 프로파일이 아니다: {platforms!r}")
 if not all_dev:
     sys.exit("ProvisionsAllDevices=true 인 Developer ID Direct 프로파일이 아니다")
 now = datetime.datetime.now(datetime.timezone.utc)
@@ -56,6 +66,15 @@ if exp.tzinfo is None:
     exp = exp.replace(tzinfo=datetime.timezone.utc)
 if exp <= now:
     sys.exit(f"프로비저닝 프로파일이 만료됐다: {exp.isoformat()}")
+pem_blocks = re.findall(
+    r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----",
+    os.environ["SIGNING_CERTS_PEM"],
+    re.S,
+)
+local_ders = {base64.b64decode("".join(b.split())) for b in pem_blocks}
+profile_ders = set(data.get("DeveloperCertificates") or [])
+if not (local_ders & profile_ders):
+    sys.exit("프로파일의 DeveloperCertificates 에 현재 서명 인증서가 없다")
 print(f"{data.get('Name', '(unnamed)')} (만료 {exp.date().isoformat()})")
 PY
   )" || die "프로비저닝 프로파일 검증 실패: $PROFILE_INFO"

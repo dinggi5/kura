@@ -176,7 +176,7 @@ pub(crate) fn load_verified(
     }
     // 이전 판이 로그인 키체인에 둔 키는 보호 키체인으로 옮겨 다른 프로세스가 지우지 못하게 한다.
     if secure_store::is_protected() && tier == StoreTier::Legacy {
-        let _ = secure_store::set_exclusive(&account(owner), &key[..]);
+        let _ = secure_store::set(&account(owner), &key[..]);
     }
     put_if_current(owner, started, Some(CachedKey::Valid(key.clone())));
     Ok(KeyState::Valid(key))
@@ -196,13 +196,22 @@ pub(crate) fn ensure_for_anchor(
     while *key == [0u8; 32] {
         rand::rngs::OsRng.fill_bytes(&mut key[..]);
     }
-    if let Err(e) = secure_store::set_exclusive(&account(owner), &key[..]) {
-        // 쓰기 결과를 알 수 없으면 다음 확인에서 다시 읽는다.
-        cache().remove(&cache_key(owner));
+    if let Err(e) = secure_store::set(&account(owner), &key[..]) {
+        // 세대를 올려 락 밖에서 진행 중이던 오래된 읽기가 이전 키를 다시 캐시하지 못하게 한다.
+        put(owner, CachedKey::Failed(Instant::now()));
         return Err(e);
     }
     put(owner, CachedKey::Valid(key.clone()));
     Ok((key_commit(&key), key))
+}
+
+/// 봉인 기준 저장이 실패했을 때 방금 교체한 K_cp를 이전 키로 되돌려 분할 상태를 막는다.
+pub(crate) fn restore_for_anchor(owner: &WalletOwner, previous: &Zeroizing<[u8; 32]>) {
+    if secure_store::set(&account(owner), &previous[..]).is_ok() {
+        put(owner, CachedKey::Valid(previous.clone()));
+    } else {
+        put(owner, CachedKey::Failed(Instant::now()));
+    }
 }
 
 /// 사용자가 직접 «다시 확인»을 누를 때 실패 백오프만 지운다.

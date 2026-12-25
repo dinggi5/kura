@@ -446,3 +446,116 @@ fn protected_keychain_defeats_login_keychain_forgery_and_promotes_signed_anchor(
     assert_eq!(seal_check().state, SealState::Rollback);
     crate::secure_store::set_protected_mode(false);
 }
+
+#[test]
+fn missing_or_replaced_checkpoint_key_triggers_unanchored_and_recovers_via_accept() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("anchor-missing-kcp");
+    wallet::fixture_wallet();
+    let owner = owner();
+    let key_acct = crate::checkpoint_key::account_for_test(&owner);
+    let spend_path = dir.0.join(crate::policy::chain_file_name(
+        crate::settings::read_settings().chain_id,
+        "spend",
+    ));
+
+    // K_cp가 삭제되면 비자율 지갑에서도 Unanchored로 격리되어 재승인 경로가 열린다.
+    crate::secure_store::delete_legacy(&key_acct);
+    crate::checkpoint_key::clear_cache();
+    restart();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Unanchored);
+    assert!(check.blocked && check.can_accept && !check.can_restore);
+    assert!(verify().is_err());
+
+    // 재승인으로 새 K_cp와 서명된 v2 기준이 발급되면 장부 검사·쓰기가 정상 복구된다.
+    assert_eq!(
+        seal_accept("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+    assert_eq!(
+        crate::integrity::check(&spend_path, None).unwrap(),
+        crate::integrity::Check::Fresh
+    );
+    restart();
+    assert_eq!(seal_check().state, SealState::Unverified);
+    verify().unwrap();
+
+    // K_cp를 다른 값으로 덮어써도 동일하게 Unanchored로 격리된다.
+    crate::secure_store::plant_legacy(&key_acct, &[5u8; 32]);
+    crate::checkpoint_key::clear_cache();
+    restart();
+    assert_eq!(seal_check().state, SealState::Unanchored);
+}
+
+#[test]
+fn transient_keychain_backoff_does_not_rotate_existing_checkpoint_key_on_record() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("anchor-backoff-no-rotate");
+    wallet::fixture_wallet();
+    let owner = owner();
+    let key_acct = crate::checkpoint_key::account_for_test(&owner);
+    let original_key = crate::secure_store::get_legacy_raw(&key_acct).unwrap();
+    let spend_path = dir.0.join(crate::policy::chain_file_name(
+        crate::settings::read_settings().chain_id,
+        "spend",
+    ));
+    crate::integrity::commit(
+        &spend_path,
+        b"spend-v2",
+        || {
+            fs::write(&spend_path, b"spend-v2")
+                .map_err(|e| crate::integrity::WriteErr::NotWritten(e.to_string()))
+        },
+        |e| e,
+    )
+    .unwrap();
+
+    // 일시 키체인 오류로 30초 실패 백오프가 캐시된 직후 복구되어 재승인해도 기존 K_cp가 유지된다.
+    crate::secure_store::set_failing(true);
+    restart();
+    let _ = seal_check();
+    crate::secure_store::set_failing(false);
+
+    enable_autopay();
+    assert_eq!(
+        crate::secure_store::get_legacy_raw(&key_acct).unwrap(),
+        original_key
+    );
+    crate::integrity::clear_cache();
+    assert_eq!(
+        crate::integrity::check(&spend_path, Some(b"spend-v2")).unwrap(),
+        crate::integrity::Check::Verified
+    );
+}
+
+#[test]
+fn legacy_v3_wallet_upgrade_migrates_existing_v1_ledgers_to_v2() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("anchor-v3-upgrade");
+    wallet::fixture_legacy_wallet();
+    let chain_id = crate::settings::read_settings().chain_id;
+    let spend_path = dir.0.join(crate::policy::chain_file_name(chain_id, "spend"));
+    let spend_acct = format!(
+        "file-head:v2:{}",
+        crate::policy::chain_file_name(chain_id, "spend")
+    );
+    // v3 레거시 지갑 + 기존 v1 장부 기준점 상태 구성.
+    fs::write(&spend_path, b"legacy-spend").unwrap();
+    crate::secure_store::plant_legacy(&spend_acct, &head_v1_bytes(b"legacy-spend"));
+    crate::integrity::clear_cache();
+    crate::checkpoint_key::clear_cache();
+    restart();
+
+    assert_eq!(seal_check().state, SealState::Uninitialized);
+    assert_eq!(
+        seal_initialize("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+    assert_eq!(crate::secure_store::get_legacy_raw(&spend_acct).unwrap()[0], 2);
+    crate::integrity::clear_cache();
+    assert_eq!(
+        crate::integrity::check(&spend_path, Some(b"legacy-spend")).unwrap(),
+        crate::integrity::Check::Verified
+    );
+}

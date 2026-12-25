@@ -169,6 +169,9 @@ async fn deleting_both_pins_and_checkpoint_is_caught_when_signed_history_exists(
         known(chain_id, &owner, ORIGIN).unwrap().known.keys().collect::<Vec<_>>(),
         vec![A]
     );
+    // 첫 x402 결제 직후 자기 결제를 삭제 잔여 내역으로 오인해 incomplete가 켜지지 않는다.
+    let other_before = known(chain_id, &owner, OTHER_ORIGIN).unwrap();
+    assert!(other_before.known.is_empty() && !other_before.incomplete);
 
     let file = path(chain_id).unwrap();
     let acct = format!("file-head:v2:{}", crate::policy::chain_file_name(chain_id, "pins"));
