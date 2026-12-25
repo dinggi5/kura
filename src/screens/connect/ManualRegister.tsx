@@ -1,4 +1,4 @@
-// 직접 등록 — 키를 먼저 만들어 둔 뒤 명령(Antigravity · Cursor 는 설정 항목)을 보여 준다.
+// 직접 등록 — 키를 먼저 만들어 둔 뒤 명령(Antigravity 는 설정 항목)을 보여 준다.
 
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -15,12 +15,6 @@ function manualHint(id: AgentId): string {
     return t(
       "~/.gemini/config/mcp_config.json 의 mcpServers 안에 이 항목을 넣으십시오.",
       "Add this entry under mcpServers in ~/.gemini/config/mcp_config.json.",
-    );
-  }
-  if (id === "cursor") {
-    return t(
-      "~/.cursor/mcp.json 의 mcpServers 안에 이 항목을 넣으십시오.",
-      "Add this entry under mcpServers in ~/.cursor/mcp.json.",
     );
   }
   return t(
@@ -45,7 +39,7 @@ export function ManualRegister({
   const running = useRef(false);
   const [copied, copy] = useCopy();
   const entry = manualEntry(id, mcpPath);
-  const isJson = id === "antigravity" || id === "cursor";
+  const isJson = id === "antigravity";
   const name = agentName(id);
 
   async function prepare() {

@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentId } from "@/lib/agentTypes";
+import { PRIMARY_AGENT_IDS, type AgentId } from "@/lib/agentTypes";
 import {
   CONNECT_COMMAND,
   agentName,
@@ -16,10 +16,11 @@ import type { ConnectError } from "@/lib/types";
 import { t } from "@/lib/i18n";
 import { useSealContext } from "@/screens/wallet/useSeal";
 
+const PRIMARY_SET = new Set<string>(PRIMARY_AGENT_IDS);
+
 export type Runner = {
   busy: boolean;
   error: ConnectError | null;
-  notice: string | null;
   connect: () => void;
 };
 
@@ -27,29 +28,18 @@ export function useConnectRunners(onDone: () => void): (id: AgentId) => Runner {
   const seal = useSealContext();
   const [busy, setBusy] = useState<Partial<Record<AgentId, boolean>>>({});
   const [errors, setErrors] = useState<Partial<Record<AgentId, ConnectError | null>>>({});
-  const [notices, setNotices] = useState<Partial<Record<AgentId, string | null>>>({});
   const running = useRef(new Set<AgentId>());
 
   const run = useCallback(async (id: AgentId) => {
-    if (!isOfficialAgent(id) || running.current.has(id)) return;
+    if (!PRIMARY_SET.has(id) || !isOfficialAgent(id) || running.current.has(id)) return;
     running.current.add(id);
     setBusy((b) => ({ ...b, [id]: true }));
     setErrors((e) => ({ ...e, [id]: null }));
-    setNotices((n) => ({ ...n, [id]: null }));
     const name = agentName(id);
     try {
       await withSealPassword(seal.ask, t(`${name} 연결`, `Connect ${name}`), (password) =>
         invoke(CONNECT_COMMAND[id], { password }),
       );
-      if (id === "claude-desktop") {
-        setNotices((n) => ({
-          ...n,
-          [id]: t(
-            "Claude 데스크톱에 설치 창이 떴습니다. 거기서 «설치»를 누르면 끝납니다.",
-            "Claude Desktop opened its installer. Press Install there and you're done.",
-          ),
-        }));
-      }
     } catch (e) {
       if (e !== cancelled) {
         const err = toConnectError(e);
@@ -69,7 +59,6 @@ export function useConnectRunners(onDone: () => void): (id: AgentId) => Runner {
   return (id) => ({
     busy: !!busy[id],
     error: errors[id] ?? null,
-    notice: notices[id] ?? null,
     connect: () => void run(id),
   });
 }

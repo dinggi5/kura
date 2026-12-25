@@ -1,20 +1,19 @@
 // AI 연결 화면 — 기본 목록은 Antigravity · Claude Code · Codex 3종 + 기타 AI(직접 추가).
 // 큰 창은 부두 2단 구조(왼쪽 228px 회색 목록 / 오른쪽 선택 AI 상세), 팝오버(420px)는 컴팩트 칩 목록을 쓴다.
-// 기존에 등록·연결된 Claude 데스크톱·Cursor 및 사용자 지정 키는 호환을 위해 목록에 표시해 관리·회수할 수 있게 한다.
+// 등록된 사용자 지정 키(`custom-*`)는 목록에 함께 표시해 관리·회수할 수 있게 한다.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { PanelLeft, Plug } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
-  OFFICIAL_AGENT_IDS,
   PRIMARY_AGENT_IDS,
   type AgentId,
   type AgentUsage,
   type AgentView,
   type SpendHealth,
 } from "@/lib/agentTypes";
-import { agentName, agentState, FALLBACK_MCP_PATH, registration, type AgentState } from "@/lib/agents";
+import { agentName, agentState, FALLBACK_MCP_PATH, isOfficialAgent, registration, type AgentState } from "@/lib/agents";
 import type { ConnectStatus, HistoryEntry } from "@/lib/types";
 import { usePoll } from "@/lib/usePoll";
 import { enter } from "@/components/ui";
@@ -34,18 +33,14 @@ import { useConnectRunners } from "@/screens/connect/useConnectRunner";
 type Pick = AgentId | "other";
 type DotTone = "live" | "set" | "bad" | "off";
 
-const PRIMARY_SET = new Set<string>(PRIMARY_AGENT_IDS);
-
-function dotOf(state: AgentState | null, disabled?: boolean): DotTone {
-  if (disabled) return "off";
+function dotOf(state: AgentState | null): DotTone {
   if (state === "live") return "live";
   if (state === "set") return "set";
   if (state === "stale" || state === "keyless") return "bad";
   return "off";
 }
 
-function metaOf(state: AgentState | null, view: AgentView | null, disabled?: boolean): string {
-  if (disabled) return t("확장 꺼짐", "Extension off");
+function metaOf(state: AgentState | null, view: AgentView | null): string {
   if (state === "stale" || state === "keyless") return t("다시 등록 필요", "Re-register");
   if (state === "live" || state === "set") {
     const base = state === "live" ? t("사용 중", "In use") : t("연결됨", "Connected");
@@ -114,26 +109,20 @@ export function ConnectScreen({
 
   // 등록 상태가 바뀌면 키 목록도 바로 다시 읽어 막 등록한 AI가 «키 없음» 으로 머물지 않게 한다.
   const regSig = status
-    ? OFFICIAL_AGENT_IDS.map((id) => Object.values(registration(status, id)).join()).join("|")
+    ? PRIMARY_AGENT_IDS.map((id) => Object.values(registration(status, id)).join()).join("|")
     : "";
   useEffect(() => {
     if (regSig) agents.refresh();
   }, [regSig, agents.refresh]);
 
-  // 기본 3종(Antigravity · Claude Code · Codex) + 이미 등록·연결된 레거시/사용자 지정 AI만 노출한다.
+  // 기본 3종(Antigravity · Claude Code · Codex) + 등록된 사용자 지정 AI(`custom-*`)만 노출한다.
+  // 레거시 공식 ID(claude-desktop · cursor)는 로컬 흔적이 남아 있어도 UI 목록에서 제외한다.
   const ids = useMemo<AgentId[]>(() => {
-    const extras: AgentId[] = [];
-    for (const id of OFFICIAL_AGENT_IDS) {
-      if (PRIMARY_SET.has(id)) continue;
-      const r = registration(status, id);
-      const v = agents.data?.find((a) => a.id === id);
-      if (v?.registered || r.on || r.other || r.disabled) extras.push(id);
-    }
     const custom = (agents.data ?? [])
-      .filter((a) => !PRIMARY_SET.has(a.id) && !extras.includes(a.id) && a.registered)
+      .filter((a) => !isOfficialAgent(a.id) && a.registered)
       .map((a) => a.id);
-    return [...PRIMARY_AGENT_IDS, ...extras, ...custom];
-  }, [status, agents.data]);
+    return [...PRIMARY_AGENT_IDS, ...custom];
+  }, [agents.data]);
 
   const view = (id: AgentId) => agents.data?.find((a) => a.id === id) ?? null;
   const registeredCount = useMemo(
@@ -285,7 +274,6 @@ function WindowConnectBoard({
           <Eyebrow className="px-3 mb-1.5">{t("AI 연결", "Connect AI")}</Eyebrow>
           <ul className="flex flex-col gap-0.5">
             {ids.map((id) => {
-              const r = registration(status, id);
               const s = states?.[id] ?? null;
               return (
                 <AgentNavRow
@@ -293,8 +281,8 @@ function WindowConnectBoard({
                   on={chosen === id}
                   onPick={() => onPick(id)}
                   name={agentName(id)}
-                  meta={loading ? (late ? <Skel className="mt-1.5 h-3 w-14" /> : "\u00a0") : metaOf(s, view(id), r.disabled)}
-                  dot={loading ? "off" : dotOf(s, r.disabled)}
+                  meta={loading ? (late ? <Skel className="mt-1.5 h-3 w-14" /> : "\u00a0") : metaOf(s, view(id))}
+                  dot={loading ? "off" : dotOf(s)}
                 />
               );
             })}

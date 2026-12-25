@@ -202,22 +202,16 @@ const CONNECT: HelpSection = {
         처음 지갑을 만들 때 환영 투어에서 한 번 묻습니다. 건너뛰었다면 홈 위쪽의{" "}
         <b className={em}>AI 연결 필요</b> 배지를 누르십시오.
       </p>
-      <ul className="space-y-1.5">
-        <li>
-          <b className={em}>Antigravity · Claude Code · Codex · Cursor</b> — «연결» 한 번으로 등록되고,
-          AI마다 따로 키를 받습니다. 그래서 어느 AI가 결제를 요청했는지 알 수 있습니다.
-        </li>
-        <li>
-          <b className={em}>Claude 데스크톱</b> — AI 연결 화면에서 «Claude 데스크톱에 연결»을 눌러 키를
-          만들고 확장을 설치합니다.
-        </li>
-      </ul>
+      <p>
+        <b className={em}>Antigravity · Claude Code · Codex</b>는 «연결» 한 번으로 등록되고 AI마다 따로
+        키를 받습니다. 그래서 어느 AI가 결제를 요청했는지 알 수 있습니다.
+      </p>
       <p>
         배지가 <b className={em}>준비됨</b>이면 더 할 일이 없습니다. Kura가 꺼져 있어도 AI가 결제를 요청할
         때 깨우고, 앱을 옮기거나 업데이트해도 Kura가 등록을 스스로 바로잡습니다.
       </p>
       <p className="text-ink-500">
-        다른 MCP 앱도 AI 연결 화면의 «다른 앱»에서 사용자 지정 키를 만들어 붙이면 AI 예산과 프로젝트 예산을
+        다른 MCP 앱도 AI 연결 화면의 «{isWindow ? "기타 AI" : "다른 앱"}»에서 사용자 지정 키를 만들어 붙이면 AI 예산과 프로젝트 예산을
         쓸 수 있습니다. 키 없이 서버 경로만 등록할 수도 있습니다.
       </p>
     </div>,
@@ -230,23 +224,18 @@ const CONNECT: HelpSection = {
         The welcome tour asks once when you create the wallet. If you skipped it, click the{" "}
         <b className={em}>Connect an AI</b> badge at the top of Home.
       </p>
-      <ul className="space-y-1.5">
-        <li>
-          <b className={em}>Antigravity · Claude Code · Codex · Cursor</b> — one click of «Connect»
-          registers it and gives each AI a key of its own, so you know which AI asked to pay.
-        </li>
-        <li>
-          <b className={em}>Claude Desktop</b> — press «Connect Claude Desktop» on the Connect an AI
-          screen to create its key and install the extension.
-        </li>
-      </ul>
+      <p>
+        <b className={em}>Antigravity · Claude Code · Codex</b> register with one click of «Connect»
+        and get a key of their own, so you know which AI asked to pay.
+      </p>
       <p>
         When the badge says <b className={em}>Ready</b>, there's nothing left to do. The AI wakes Kura
         when it needs to pay, and if you move or update the app, Kura fixes the entry itself.
       </p>
       <p className="text-ink-500">
-        For other MCP apps, create a custom key under «Other apps» on the Connect an AI screen to use
-        AI and project budgets, or register the server path without a key.
+        For other MCP apps, create a custom key under «{isWindow ? "Other AIs" : "Other apps"}» on
+        the Connect an AI screen to use AI and project budgets, or register the server path without a
+        key.
       </p>
     </div>,
   ),
