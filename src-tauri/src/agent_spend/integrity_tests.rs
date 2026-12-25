@@ -178,3 +178,86 @@ fn replace_rebuilt_failure_restores_damaged_file_and_keeps_blocking() {
     assert_eq!(health_at(&path, DAY), Health::Ok);
     assert_eq!(read_ledger(&path, DAY).unwrap().by_owner[OWNER].mandates["m"].total, "5");
 }
+
+#[tokio::test]
+async fn deleting_both_budget_ledger_and_checkpoint_is_caught_by_active_mandate_history() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let _dir = crate::store::test_dir::use_temp("agent-spend-wipe-both");
+    crate::wallet::fixture_wallet();
+    let owner = crate::wallet::identity::current_root_owner().unwrap();
+    let chain_id = crate::chain::active_chain().chain_id;
+    crate::agents::keys::prepare_agent_key("claude-code".into(), Some("pw".into())).unwrap();
+    let mandate = crate::agents::view::set_mandate(
+        "claude-code".into(),
+        Some("pw".into()),
+        "10".into(),
+        "5".into(),
+        vec![],
+        7,
+        false,
+        None,
+    )
+    .unwrap();
+    let active = crate::agents::mandate_for("claude-code", chain_id, &owner)
+        .unwrap()
+        .unwrap();
+    let today = crate::store::current_day();
+    let now = Clock {
+        today,
+        now: crate::store::now_secs(),
+    };
+    let path = ledger_path(chain_id).unwrap();
+    update_locked(&path, &owner, now, |s, c| {
+        s.mandates
+            .entry(active.stem.clone())
+            .or_default()
+            .reserve("r-m1", U256::from(2_000_000u64), c.today, c.now)
+    })
+    .unwrap();
+    let res = crate::limits::ledger::Reservation {
+        id: "r-m1".into(),
+        owner: owner.clone(),
+        chain_id,
+        day: today,
+        is_usdc: true,
+        amount: U256::from(2_000_000u64),
+        auto: false,
+    };
+    let tag = crate::history::AgentTag {
+        agent: "claude-code".into(),
+        project: String::new(),
+        mandate: mandate.id,
+    };
+    crate::history::log_signed_tagged(
+        owner.as_str(),
+        "USDC",
+        "0x2222222222222222222222222222222222222222",
+        "2",
+        "0x01",
+        &res,
+        None,
+        Some(&tag),
+    )
+    .unwrap();
+    assert_eq!(health_at(&path, today), Health::Ok);
+
+    // 장부 파일과 키체인 기준점을 함께 지워도 활성 위임장 내역이 있으면 Damaged로 차단한다.
+    let acct = format!(
+        "file-head:v2:{}",
+        crate::policy::chain_file_name(chain_id, "agent_spend")
+    );
+    std::fs::remove_file(&path).unwrap();
+    crate::secure_store::delete_legacy(&acct);
+    crate::integrity::clear_cache();
+    assert_eq!(health_at(&path, today), Health::Damaged);
+
+    // 내역 재집계 복구 뒤에는 사용액과 새 v2 기준점이 기록돼 정상(Ok)으로 돌아온다.
+    let members = crate::agents::stem_members(chain_id, &owner).unwrap();
+    let usage = rebuild::from_history_with_members(chain_id, &owner, &members, now).unwrap();
+    assert!(repair::replace_rebuilt_locked(&path, &owner, usage, now).unwrap());
+    assert_eq!(health_at(&path, today), Health::Ok);
+    assert_eq!(
+        read_ledger(&path, today).unwrap().by_owner[owner.as_str()].mandates[&active.stem].total,
+        "2000000"
+    );
+}

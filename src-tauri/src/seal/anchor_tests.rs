@@ -236,3 +236,213 @@ fn missing_anchor_quarantines_seal_with_trusted_sellers_even_when_autopay_is_zer
     assert_eq!(check.state, SealState::Unanchored);
     assert!(check.blocked && check.can_accept);
 }
+
+fn legacy_v1_bytes(record: &SealV1) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "v": 1,
+        "wallet_id": record.wallet_id,
+        "seq": record.seq,
+        "digest": super::model::json_hash(record),
+        "min_wallet_version": crate::wallet::protection::WALLET_VERSION_SEALED,
+    }))
+    .unwrap()
+}
+
+fn head_v1_bytes(bytes: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut out = vec![1u8, 1u8];
+    out.extend_from_slice(&Sha256::digest(bytes));
+    out
+}
+
+#[test]
+fn forged_or_corrupted_anchor_quarantines_even_without_autonomy() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let _dir = test_dir::use_temp("anchor-forged");
+    wallet::fixture_wallet();
+    let owner = owner();
+    let acct = anchor::account(&owner);
+    let record = read_record();
+
+    // 다른 개인키로 서명한 v2 기준.
+    let rogue = alloy::signers::local::PrivateKeySigner::random();
+    crate::secure_store::plant_legacy(&acct, &anchor::signed_by(&record, [7u8; 32], &rogue));
+    restart();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Unanchored);
+    assert!(check.blocked && !check.can_restore && check.can_accept);
+    assert!(verify().is_err());
+
+    // 유효 서명의 순번만 바꾼 변조 v2 기준.
+    let mut valid: serde_json::Value =
+        serde_json::from_slice(&crate::secure_store::get_legacy_raw(&acct).unwrap()).unwrap();
+    valid["seq"] = (record.seq + 10).into();
+    crate::secure_store::plant_legacy(&acct, &serde_json::to_vec(&valid).unwrap());
+    restart();
+    assert_eq!(seal_check().state, SealState::Unanchored);
+
+    // 깨진 JSON과 seq=0 v1 기준도 동일하게 격리한다.
+    crate::secure_store::plant_legacy(&acct, b"{broken");
+    restart();
+    assert_eq!(seal_check().state, SealState::Unanchored);
+    let mut bad_v1: serde_json::Value = serde_json::from_slice(&legacy_v1_bytes(&record)).unwrap();
+    bad_v1["seq"] = 0.into();
+    crate::secure_store::plant_legacy(&acct, &serde_json::to_vec(&bad_v1).unwrap());
+    restart();
+    assert_eq!(seal_check().state, SealState::Unanchored);
+
+    // 재승인으로만 정상 v2 기준으로 복구된다.
+    assert_eq!(
+        seal_accept("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+    restart();
+    assert_eq!(seal_check().state, SealState::Unverified);
+    verify().unwrap();
+}
+
+#[test]
+fn downgrading_signed_anchor_to_v1_cannot_bypass_rollback_for_autopay() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("anchor-v1-downgrade");
+    wallet::fixture_wallet();
+    // seq=2: 자율 한도 1 USDC(넓은 정책) 백업.
+    enable_autopay();
+    let wide = backup(&dir.0);
+    let wide_record = read_record();
+    // seq=3: 자율 한도를 0으로 잠근 최신 정책.
+    let mut s = crate::settings::read_settings();
+    s.auto_approve_usdc = "0".into();
+    s.limits_by_chain
+        .insert(s.chain_id.to_string(), s.top_limits());
+    snapshot::write_settings(&s).unwrap();
+    assert_eq!(
+        seal_accept("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+
+    // 공격자가 옛 넓은 봉인을 되돌리고 로그인 키체인에 서명 없는 v1 기준을 심는다.
+    put_back(&dir.0, &wide);
+    crate::secure_store::plant_legacy(&anchor::account(&owner()), &legacy_v1_bytes(&wide_record));
+    restart();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Unanchored);
+    assert!(check.blocked && !check.can_restore && check.can_accept);
+    assert!(verify().is_err());
+}
+
+#[test]
+fn legacy_v1_anchor_upgrades_seamlessly_and_migrates_matching_v1_ledgers() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("anchor-v1-migrate");
+    wallet::fixture_wallet();
+    let owner = owner();
+    let chain_id = crate::settings::read_settings().chain_id;
+    let spend_path = dir.0.join(crate::policy::chain_file_name(chain_id, "spend"));
+    let pins_path = dir.0.join(crate::policy::chain_file_name(chain_id, "pins"));
+    let today = crate::store::current_day();
+    let spend_json = serde_json::json!({
+        "v": 2,
+        "by_owner": { owner.as_str(): { "day": today, "usdc": "5000000", "eth": "0" } }
+    })
+    .to_string();
+    fs::write(&spend_path, &spend_json).unwrap();
+    fs::write(&pins_path, b"tampered-pins").unwrap();
+
+    // v0.9.0 상태 재현: 서명 없는 v1 앵커, K_cp 없음, 정상 spend v1 기준점, 불일치 pins v1 기준점.
+    let record = read_record();
+    let acct = anchor::account(&owner);
+    let spend_acct = format!(
+        "file-head:v2:{}",
+        crate::policy::chain_file_name(chain_id, "spend")
+    );
+    let pins_acct = format!(
+        "file-head:v2:{}",
+        crate::policy::chain_file_name(chain_id, "pins")
+    );
+    crate::secure_store::plant_legacy(&acct, &legacy_v1_bytes(&record));
+    crate::secure_store::delete_legacy(&crate::checkpoint_key::account_for_test(&owner));
+    crate::secure_store::plant_legacy(&spend_acct, &head_v1_bytes(spend_json.as_bytes()));
+    crate::secure_store::plant_legacy(&pins_acct, &head_v1_bytes(b"original-pins"));
+    crate::integrity::clear_cache();
+    crate::checkpoint_key::clear_cache();
+    restart();
+
+    // 자율 권한이 없으면 무중단 통과 + 첫 비밀번호 검증에서 v2 앵커와 정상 spend v2 기준점으로 승격.
+    assert_eq!(seal_check().state, SealState::Unverified);
+    assert_eq!(
+        crate::integrity::check(&spend_path, Some(spend_json.as_bytes())).unwrap(),
+        crate::integrity::Check::Verified
+    );
+    verify().unwrap();
+
+    let promoted_anchor: serde_json::Value =
+        serde_json::from_slice(&crate::secure_store::get_legacy_raw(&acct).unwrap()).unwrap();
+    assert_eq!(promoted_anchor["v"], 2);
+    assert_eq!(crate::secure_store::get_legacy_raw(&spend_acct).unwrap()[0], 2);
+    // 불일치하던 pins v1 기준점은 승격하지 않고 손상 감지를 유지한다.
+    assert_eq!(crate::secure_store::get_legacy_raw(&pins_acct).unwrap()[0], 1);
+    crate::integrity::clear_cache();
+    assert_eq!(
+        crate::integrity::check(&spend_path, Some(spend_json.as_bytes())).unwrap(),
+        crate::integrity::Check::Verified
+    );
+    assert_eq!(
+        crate::integrity::check(&pins_path, Some(b"tampered-pins")).unwrap(),
+        crate::integrity::Check::Broken
+    );
+
+    // 자율 권한이 켜진 v0.9.0 지갑은 v1 앵커로 롤백은 계속 막고, 현재 봉인은 1회 재승인으로 승격한다.
+    enable_autopay();
+    let seq2 = read_record();
+    crate::secure_store::plant_legacy(&acct, &legacy_v1_bytes(&seq2));
+    crate::checkpoint_key::clear_cache();
+    restart();
+    assert_eq!(seal_check().state, SealState::Unanchored);
+    assert_eq!(
+        seal_accept("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+    let v2: serde_json::Value =
+        serde_json::from_slice(&crate::secure_store::get_legacy_raw(&acct).unwrap()).unwrap();
+    assert_eq!(v2["v"], 2);
+}
+
+#[test]
+fn protected_keychain_defeats_login_keychain_forgery_and_promotes_signed_anchor() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("anchor-protected");
+    wallet::fixture_wallet();
+    let owner = owner();
+    let acct = anchor::account(&owner);
+    let before = backup(&dir.0);
+    enable_autopay();
+    let before_record = SealV1::decode(
+        before
+            .iter()
+            .find(|(n, _)| *n == "seal.json")
+            .unwrap()
+            .1
+            .as_ref()
+            .unwrap(),
+    )
+    .unwrap();
+
+    // 로그인 키체인에 있던 유효 v2 앵커가 보호 키체인 모드에서 자동 승격된다.
+    assert!(crate::secure_store::get_legacy_raw(&acct).is_some());
+    crate::secure_store::set_protected_mode(true);
+    restart();
+    assert_eq!(seal_check().state, SealState::Unverified);
+    assert!(crate::secure_store::get_protected_raw(&acct).is_some());
+    assert!(crate::secure_store::get_legacy_raw(&acct).is_none());
+
+    // 공격자가 옛 봉인을 되돌리고 로그인 키체인에 옛 v1 기준을 심어도 보호 키체인의 v2가 우선한다.
+    put_back(&dir.0, &before);
+    crate::secure_store::plant_legacy(&acct, &legacy_v1_bytes(&before_record));
+    restart();
+    assert_eq!(seal_check().state, SealState::Rollback);
+    crate::secure_store::delete_legacy(&acct);
+    restart();
+    assert_eq!(seal_check().state, SealState::Rollback);
+    crate::secure_store::set_protected_mode(false);
+}

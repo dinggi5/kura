@@ -9,6 +9,7 @@ mod appwin;
 mod autostart;
 mod catalog;
 mod chain;
+mod checkpoint_key;
 mod confirm;
 mod connect;
 mod deposits;

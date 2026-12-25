@@ -56,8 +56,30 @@ fn untrusted(check: Check) -> bool {
     matches!(check, Check::Broken | Check::Unanchored)
 }
 
+/// 고정 목록과 기준점이 함께 지워져도 이미 서명한 x402 내역이 남아 있거나 내역을 못 읽으면 최초 실행으로 보지 않는다.
+fn has_prior_pins_or_unreadable(chain_id: u64, owner: &WalletOwner) -> bool {
+    let Ok(wallet) = crate::wallet::read_encrypted() else {
+        return false;
+    };
+    if crate::wallet::identity::root_owner_from_encrypted(&wallet)
+        .ok()
+        .as_ref()
+        != Some(owner)
+    {
+        return false;
+    }
+    match super::reserved::reserved_by(chain_id, owner) {
+        Err(()) => true,
+        Ok(rows) => rows.iter().any(|e| {
+            super::corpus::is_payment(e)
+                && super::guard::is_normalized_origin(&e.origin)
+                && crate::policy::normalize_evm_address(&e.to).is_ok()
+        }),
+    }
+}
+
 /// 기준점과 맞는 목록만 돌려준다. 읽기 권한이 없거나 기준점과 어긋나면 `untrusted` 로 구분한다.
-fn load(path: &std::path::Path) -> Result<(PinsFile, Check, bool), ()> {
+fn load(path: &std::path::Path, chain_id: u64, owner: &WalletOwner) -> Result<(PinsFile, Check, bool), ()> {
     let bytes = match std::fs::read(path) {
         Ok(b) => Some(Ok(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -68,7 +90,10 @@ fn load(path: &std::path::Path) -> Result<(PinsFile, Check, bool), ()> {
         None | Some(Err(())) => integrity::check(path, None).map_err(|_| ())?,
     };
     let unreadable = matches!(bytes, Some(Err(())));
-    if untrusted(check) || unreadable {
+    let wiped = check == Check::Fresh
+        && bytes.is_none()
+        && has_prior_pins_or_unreadable(chain_id, owner);
+    if untrusted(check) || unreadable || wiped {
         return Ok((PinsFile::default(), check, true));
     }
     let file = match bytes {
@@ -92,7 +117,7 @@ pub(crate) fn known(
     origin: &str,
 ) -> Result<PinsLookup, ()> {
     let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (file, _, reset) = load(&path(chain_id)?)?;
+    let (file, _, reset) = load(&path(chain_id)?, chain_id, owner)?;
     if reset {
         return Err(());
     }
@@ -121,7 +146,7 @@ pub(crate) fn remember(
     }
     let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = path(chain_id)?;
-    let (mut file, _, reset) = load(&path)?;
+    let (mut file, _, reset) = load(&path, chain_id, owner)?;
     if reset {
         eprintln!("[pins] 고정 목록이 기준점과 달라 내역에서 복원해 새로 시작합니다");
         let restored = super::reserved::signed_pins(chain_id, owner);

@@ -52,8 +52,8 @@ fn digitless_input_is_not_zero() {
 #[test]
 fn reservation_commit_failures_leave_old_ledger() {
     use crate::store::fault::{next, Fail};
-    let dir = std::env::temp_dir().join(format!("kura-resv-{}", std::process::id()));
-    let path = dir.join("spend.json");
+    let dir = crate::store::test_dir::use_temp("resv");
+    let path = dir.0.join("spend.json");
     crate::store::write_atomic(&path, b"before").unwrap();
     next(Fail::NotDurable);
     assert!(commit_reservation(&path, Some("before"), "after").is_err());
@@ -63,7 +63,6 @@ fn reservation_commit_failures_leave_old_ledger() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "before");
     assert!(commit_reservation(&path, Some("before"), "after").is_ok());
     assert_eq!(fs::read_to_string(&path).unwrap(), "after");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // 동일 키·다른 날·빈 키에 대해 1회 환불 보장을 검증한다.

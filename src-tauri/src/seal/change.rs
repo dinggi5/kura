@@ -257,7 +257,7 @@ impl SealChange {
                         self.expected_seq.checked_add(1).ok_or_else(invalid)?,
                         signer,
                     )?;
-                    recovery::finish(&view.wallet, &next, false)?;
+                    recovery::finish(&view.wallet, &next, false, signer)?;
                 } else {
                     let check = Review::read()?.check;
                     if !matches!(check.state, SealState::Ok | SealState::Unverified)

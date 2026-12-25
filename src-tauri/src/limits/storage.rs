@@ -33,7 +33,11 @@ pub(super) fn read_ledger_loaded(chain_id: u64, today: u64) -> Result<LoadedLedg
         Some(Ok(b)) => crate::integrity::check(path, Some(b))?,
         None | Some(Err(())) => crate::integrity::check(path, None)?,
     };
-    if check == Check::Broken {
+    if check == Check::Broken
+        || (check == Check::Fresh
+            && bytes.is_none()
+            && has_today_history_or_unreadable(chain_id, today))
+    {
         return recover(chain_id, today);
     }
     let existed = bytes.is_some();
@@ -49,6 +53,17 @@ pub(super) fn read_ledger_loaded(chain_id: u64, today: u64) -> Result<LoadedLedg
         recovered_counted: None,
         existed,
     })
+}
+
+/// 장부 파일과 키체인 기준점이 함께 지워져도 오늘 결제 내역이 남아 있거나 내역을 못 읽으면 최초 실행으로 보지 않는다.
+fn has_today_history_or_unreadable(chain_id: u64, today: u64) -> bool {
+    let Ok(owner) = crate::wallet::identity::current_root_owner() else {
+        return false;
+    };
+    match crate::history::reserved::reserved_on(chain_id, &owner, today) {
+        Ok(rows) => !rows.is_empty(),
+        Err(()) => true,
+    }
 }
 
 fn unreadable() -> String {
