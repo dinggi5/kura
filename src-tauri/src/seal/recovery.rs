@@ -60,11 +60,11 @@ pub(crate) fn bootstrap(w: &EncryptedWallet, phrase: &str) -> Result<(), String>
             || prior.trusted_sellers.is_some()
             || prior.agents.is_some()
         {
-            persist(w, &record, &prior, &root)?;
+            persist(w, &record, &prior, &root, false)?;
             storage::block(&owner, id, SealState::Changed);
             return Ok(());
         }
-        finish(w, &record, true, &root).map(|_| ())
+        finish(w, &record, true, &root, false).map(|_| ())
     })();
     if result.is_err() {
         storage::block(&owner, id, SealState::WriteFailed);
@@ -117,7 +117,7 @@ pub(crate) fn upgrade_legacy(
             return Err(gate::BLOCKED.into());
         }
         let record = SealV1::sign(snapshot, id, 1, &root)?;
-        finish(&upgraded, &record, true, &root)?;
+        finish(&upgraded, &record, true, &root, true)?;
         Ok(upgraded)
     })();
     if result.as_ref().is_err_and(|e| e != gate::BLOCKED) {
@@ -131,6 +131,7 @@ fn persist(
     record: &SealV1,
     expected: &SealSnapshot,
     root: &PrivateKeySigner,
+    from_legacy_wallet: bool,
 ) -> Result<(), String> {
     let verify_current = || {
         let disk = Disk::read()?;
@@ -149,7 +150,7 @@ fn persist(
     if super::model::json_hash(&saved) != super::model::json_hash(record) {
         return Err(STALE.into());
     }
-    anchor::record(record, root)
+    anchor::record(record, root, from_legacy_wallet)
 }
 
 pub(super) fn finish(
@@ -157,8 +158,9 @@ pub(super) fn finish(
     record: &SealV1,
     recover: bool,
     root: &PrivateKeySigner,
+    from_legacy_wallet: bool,
 ) -> Result<SealCheck, String> {
-    persist(w, record, &record.snapshot, root)?;
+    persist(w, record, &record.snapshot, root, from_legacy_wallet)?;
     storage::authenticate(record, w.fingerprint(), recover, root)?;
     let check = Review::read()?.check;
     if check.state != SealState::Ok {
@@ -255,6 +257,11 @@ fn next_record(
 
 pub(super) fn run(action: Action, password: &str, expected: &str) -> Result<SealCheck, String> {
     let permit = finance::wallet_mutation()?;
+    // 명시적 복구 승인에서는 이전 키체인 오류 백오프를 비워 최신 키체인 상태로 검증한다.
+    anchor::invalidate_failed_all();
+    if let Ok(owner) = wallet::identity::current_root_owner() {
+        crate::checkpoint_key::invalidate_failed(&owner);
+    }
     let reviewed = {
         let _guard = storage::guard();
         let r = Review::read().map_err(|_| STALE)?;
@@ -300,7 +307,9 @@ pub(super) fn run(action: Action, password: &str, expected: &str) -> Result<Seal
             )?;
         }
         registry::write(record.snapshot.agents.as_ref())?;
-        finish(&target, &record, true, &root)
+        let from_legacy = action == Action::Initialize
+            && reviewed.wallet.protection().ok() == Some(WalletProtection::Legacy);
+        finish(&target, &record, true, &root, from_legacy)
     })();
     if result.is_err() {
         storage::block(&reviewed.owner, id, SealState::WriteFailed);

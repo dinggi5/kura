@@ -89,8 +89,11 @@ fn has_active_mandate_history(path: &Path) -> bool {
     if members.is_empty() {
         return false;
     }
-    rebuild::from_history_with_members(chain_id, &owner, &members, Clock::now())
-        .is_ok_and(|usage| !usage.is_empty())
+    match rebuild::from_history_with_members(chain_id, &owner, &members, Clock::now()) {
+        Ok(usage) => !usage.is_empty(),
+        // 활성 위임장이 있는데 내역을 읽지 못하면 최초 실행으로 열지 않는다.
+        Err(_) => true,
+    }
 }
 
 /// 키체인 기준점과 어긋난 장부(삭제·되돌림·수정)는 손상으로, 키체인 접근 오류는 별도 오류로 구분한다.
@@ -134,33 +137,42 @@ pub(crate) fn serialize(file: &AgentSpendFile) -> Result<String, String> {
 /// 디렉터리 동기화까지 끝나야 성공이다. 교체만 되고 동기화에 실패하면 이전 내용으로 되돌린다.
 /// 교체 전 실패(`NotWritten`)는 기준점을 원복해 빈 디스크에 고아 기준점이 남지 않게 한다.
 pub(crate) fn commit(path: &PathBuf, before: Option<&str>, after: &str) -> Result<(), String> {
-    let write = || match write_atomic_durable(path, after.as_bytes()) {
-        Ok(()) => Ok(()),
-        Err(DurableError::NotWritten(e)) => Err(WriteErr::NotWritten(e)),
-        Err(DurableError::NotDurable(e)) => {
-            match before {
-                Some(b) => {
-                    let _ = crate::integrity::commit(
-                        path,
-                        b.as_bytes(),
-                        || {
-                            crate::store::write_atomic(path, b.as_bytes())
-                                .map_err(WriteErr::NotWritten)
-                        },
-                        |e| e,
-                    );
-                }
-                // 파일이 없던 상태로 돌아가므로 기준점도 함께 지운다.
-                None => {
-                    if std::fs::remove_file(path).is_ok() {
-                        let _ = crate::integrity::forget(path);
-                    }
+    let mut not_durable = false;
+    let res = crate::integrity::commit(
+        path,
+        after.as_bytes(),
+        || match write_atomic_durable(path, after.as_bytes()) {
+            Ok(()) => Ok(()),
+            Err(DurableError::NotWritten(e)) => Err(WriteErr::NotWritten(e)),
+            Err(DurableError::NotDurable(e)) => {
+                not_durable = true;
+                Err(WriteErr::Uncertain(e))
+            }
+        },
+        |e| e,
+    );
+    if res.is_err() && not_durable {
+        match before {
+            Some(b) => {
+                let _ = crate::integrity::commit(
+                    path,
+                    b.as_bytes(),
+                    || {
+                        crate::store::write_atomic(path, b.as_bytes())
+                            .map_err(WriteErr::NotWritten)
+                    },
+                    |e| e,
+                );
+            }
+            // 파일이 없던 상태로 돌아가므로 기준점도 함께 지운다.
+            None => {
+                if std::fs::remove_file(path).is_ok() {
+                    let _ = crate::integrity::forget(path);
                 }
             }
-            Err(WriteErr::Uncertain(e))
         }
-    };
-    crate::integrity::commit(path, after.as_bytes(), write, |e| e)
+    }
+    res
 }
 
 /// 미지출 확정·끊긴 예약을 반영하고 오래된 기록을 지운다.

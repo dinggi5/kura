@@ -1,8 +1,9 @@
 // 재시작 사이 롤백 감지 기준. 앱이 마지막으로 쓴 봉인을 디스크와 분리된 키체인 항목에 남긴다.
 // 기준은 계정 0 키로 서명하고 장부 기준점을 인증하는 K_cp의 커밋먼트를 묶어, 다른 프로세스가 바꾸면 드러난다.
+use super::anchor_codec::{AnchorV1, AnchorV2};
 use super::model::{json_hash, SealSnapshot, SealV1};
 use crate::{
-    checkpoint_key,
+    checkpoint_key::{self, KeyState},
     policy::{self, WalletOwner},
     secure_store::{self, StoreTier},
     store::data_dir,
@@ -11,9 +12,8 @@ use crate::{
         protection::{WalletProtection, WALLET_VERSION_SEALED},
     },
 };
-use alloy::primitives::{FixedBytes, Signature, B256};
-use alloy::signers::{local::PrivateKeySigner, SignerSync};
-use serde::{Deserialize, Serialize};
+use alloy::primitives::B256;
+use alloy::signers::local::PrivateKeySigner;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -21,98 +21,6 @@ use std::{
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
-
-/// 이전 판이 남긴 서명 없는 기준. 읽기 호환용으로만 남긴다.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct AnchorV1 {
-    v: u8,
-    wallet_id: FixedBytes<16>,
-    seq: u64,
-    digest: B256,
-    min_wallet_version: u8,
-}
-
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct AnchorV2 {
-    v: u8,
-    owner: WalletOwner,
-    #[serde(deserialize_with = "super::model::fixed")]
-    wallet_id: FixedBytes<16>,
-    seq: u64,
-    #[serde(deserialize_with = "super::model::fixed")]
-    digest: B256,
-    min_wallet_version: u8,
-    #[serde(deserialize_with = "super::model::fixed")]
-    checkpoint_key_commit: B256,
-    #[serde(deserialize_with = "super::model::fixed")]
-    sig: FixedBytes<65>,
-}
-
-impl AnchorV2 {
-    fn message(&self) -> [u8; 130] {
-        let mut m = [0; 130];
-        m[..20].copy_from_slice(b"Kura/seal-anchor/v2\0");
-        m[20] = self.v;
-        m[21..41].copy_from_slice(&self.owner.as_bytes20());
-        m[41..57].copy_from_slice(self.wallet_id.as_slice());
-        m[57..65].copy_from_slice(&self.seq.to_be_bytes());
-        m[65..97].copy_from_slice(self.digest.as_slice());
-        m[97] = self.min_wallet_version;
-        m[98..].copy_from_slice(self.checkpoint_key_commit.as_slice());
-        m
-    }
-
-    fn unsigned(record: &SealV1, commit: [u8; 32]) -> Self {
-        Self {
-            v: 2,
-            owner: record.owner.clone(),
-            wallet_id: record.wallet_id,
-            seq: record.seq,
-            digest: json_hash(record),
-            min_wallet_version: WALLET_VERSION_SEALED,
-            checkpoint_key_commit: commit.into(),
-            sig: FixedBytes::ZERO,
-        }
-    }
-
-    fn sign(record: &SealV1, commit: [u8; 32], root: &PrivateKeySigner) -> Result<Self, String> {
-        if root.address().as_slice() != record.owner.as_bytes20() {
-            return Err(super::invalid());
-        }
-        let mut anchor = Self::unsigned(record, commit);
-        anchor.sig = root
-            .sign_message_sync(&anchor.message())
-            .map_err(|_| super::invalid())?
-            .as_bytes()
-            .into();
-        if !anchor.verify(&record.owner) {
-            return Err(super::invalid());
-        }
-        Ok(anchor)
-    }
-
-    fn verify(&self, owner: &WalletOwner) -> bool {
-        if self.v != 2
-            || self.owner != *owner
-            || self.seq == 0
-            || self.wallet_id.0 == [0; 16]
-            || self.min_wallet_version < WALLET_VERSION_SEALED
-            || self.checkpoint_key_commit == B256::ZERO
-            || !matches!(self.sig[64], 27 | 28)
-        {
-            return false;
-        }
-        let Ok(sig) = Signature::from_raw(self.sig.as_slice()) else {
-            return false;
-        };
-        sig.normalize_s().is_none()
-            && sig
-                .recover_address_from_msg(self.message())
-                .is_ok_and(|a| a.into_array() == owner.as_bytes20())
-    }
-}
 
 #[derive(Clone)]
 enum Loaded {
@@ -165,6 +73,24 @@ fn parse(bytes: &[u8], owner: &WalletOwner) -> Loaded {
     }
 }
 
+fn read_store(owner: &WalletOwner) -> Loaded {
+    match secure_store::get(&account(owner)) {
+        Ok(None) => Loaded::Absent,
+        Ok(Some(stored)) => {
+            let loaded = parse(&stored.bytes, owner);
+            // 서명된 기준만 보호 키체인으로 옮긴다. 서명 없는 v1은 위조와 구분할 수 없다.
+            if matches!(loaded, Loaded::SignedV2(_))
+                && secure_store::is_protected()
+                && stored.tier == StoreTier::Legacy
+            {
+                let _ = secure_store::set(&account(owner), &stored.bytes);
+            }
+            loaded
+        }
+        Err(_) => Loaded::Failed(Instant::now()),
+    }
+}
+
 fn load(owner: &WalletOwner) -> Loaded {
     let Ok(dir) = data_dir() else {
         return Loaded::Failed(Instant::now());
@@ -180,21 +106,7 @@ fn load(owner: &WalletOwner) -> Loaded {
         GEN.load(Ordering::SeqCst)
     };
     // 키체인 호출은 사용자 확인을 기다릴 수 있으므로 캐시 잠금 밖에서 한다.
-    let loaded = match secure_store::get(&account(owner)) {
-        Ok(None) => Loaded::Absent,
-        Ok(Some(stored)) => {
-            let loaded = parse(&stored.bytes, owner);
-            // 서명된 기준만 보호 키체인으로 옮긴다. 서명 없는 v1은 위조와 구분할 수 없다.
-            if matches!(loaded, Loaded::SignedV2(_))
-                && secure_store::is_protected()
-                && stored.tier == StoreTier::Legacy
-            {
-                let _ = secure_store::set_exclusive(&account(owner), &stored.bytes);
-            }
-            loaded
-        }
-        Err(_) => Loaded::Failed(Instant::now()),
-    };
+    let loaded = read_store(owner);
     // 읽는 사이 record가 넣은 새 기준을 오래된 읽기 결과로 덮지 않는다.
     let mut all = cache();
     match all.get(&key) {
@@ -205,6 +117,15 @@ fn load(owner: &WalletOwner) -> Loaded {
             loaded
         }
     }
+}
+
+/// 쓰기 직전 전용 조회. 실패 백오프를 무시하고 키체인을 직접 다시 읽어 일시 오류 뒤 K_cp 파괴 회전을 막는다.
+fn load_fresh(owner: &WalletOwner) -> Result<Loaded, String> {
+    let loaded = read_store(owner);
+    if matches!(loaded, Loaded::Failed(_)) {
+        return Err(crate::integrity::unavailable());
+    }
+    Ok(loaded)
 }
 
 fn autonomous(snapshot: &SealSnapshot) -> bool {
@@ -245,7 +166,14 @@ pub(super) fn verdict(
     };
     match loaded {
         Loaded::SignedV2(a) if behind(a.wallet_id.0, a.seq, a.digest) => Verdict::Rollback,
-        Loaded::SignedV2(_) => Verdict::Fresh,
+        // K_cp가 사라졌거나 커밋먼트와 어긋나면 재승인 화면으로 유도해 새 K_cp·기준을 다시 세우게 한다.
+        Loaded::SignedV2(a) => match checkpoint_key::load_verified(owner, &a.checkpoint_key_commit.0)
+        {
+            Ok(KeyState::Valid(_)) => Verdict::Fresh,
+            Ok(KeyState::Missing | KeyState::Mismatch) => Verdict::Unanchored,
+            Err(_) if !autonomous(&record.snapshot) => Verdict::Fresh,
+            Err(_) => Verdict::Unanchored,
+        },
         Loaded::LegacyV1(a) if behind(a.wallet_id.0, a.seq, a.digest) => Verdict::Rollback,
         // 서명 없는 기준은 서명된 기준을 지우고 심은 것과 구분할 수 없어 자율 권한이 있으면 재승인을 받는다.
         Loaded::LegacyV1(_) if !autonomous(&record.snapshot) => Verdict::Fresh,
@@ -258,38 +186,61 @@ pub(super) fn verdict(
 }
 
 /// 앱이 디스크에 쓴 봉인을 서명된 기준으로 남긴다. 실패하면 호출자가 쓰기 실패로 차단한다.
-pub(super) fn record(record: &SealV1, root: &PrivateKeySigner) -> Result<(), String> {
+pub(super) fn record(
+    record: &SealV1,
+    root: &PrivateKeySigner,
+    from_legacy_wallet: bool,
+) -> Result<(), String> {
     let dir = data_dir()?;
-    // 캐시 잠금을 잡기 전에 이전 기준을 읽는다(읽기가 같은 잠금을 쓴다).
-    let prev = load(&record.owner);
-    let existing = match &prev {
-        Loaded::SignedV2(old) if old.wallet_id == record.wallet_id => {
-            Some(old.checkpoint_key_commit.0)
+    // 캐시 백오프를 우회해 현재 키체인 상태를 직접 읽는다(일시 오류 뒤 기존 K_cp 덮어쓰기 방지).
+    let prev = load_fresh(&record.owner)?;
+    let prev_v2_key = match &prev {
+        Loaded::SignedV2(old) => {
+            match checkpoint_key::load_verified(&record.owner, &old.checkpoint_key_commit.0) {
+                Ok(KeyState::Valid(k)) => Some((old.wallet_id, old.checkpoint_key_commit.0, k)),
+                _ => None,
+            }
         }
         _ => None,
     };
-    let (commit, key) = checkpoint_key::ensure_for_anchor(&record.owner, existing.as_ref())?;
+    let reuse_commit = prev_v2_key
+        .as_ref()
+        .filter(|(id, _, _)| *id == record.wallet_id)
+        .map(|(_, c, _)| *c);
+    let (commit, key) = checkpoint_key::ensure_for_anchor(&record.owner, reuse_commit.as_ref())?;
     let anchor = AnchorV2::sign(record, commit, root)?;
     let bytes = serde_json::to_vec(&anchor).map_err(|_| super::invalid())?;
-    let stored = secure_store::set_exclusive(&account(&record.owner), &bytes);
-    // 서명된 기준을 키체인에 남긴 직후, 캐시를 v2로 전환하기 전에 v1 장부 기준점을 v2로 옮겨
-    // 동시 조회 스레드가 v2 기준과 v1 장부 사이의 일시 불일치를 보지 않게 한다.
-    // 기준이 없거나 위조된 상태에서 복구할 때는 v1 기준점을 옮기지 않아 심어 둔 기준점이 인증되지 않는다.
-    if stored.is_ok() && matches!(prev, Loaded::LegacyV1(_)) {
-        crate::integrity::migrate_legacy_heads(&record.owner, &commit, &key);
-    }
-    {
-        let mut all = cache();
-        let slot = (dir, record.owner.clone());
-        // 쓰기 결과를 알 수 없으면 다음 확인에서 다시 읽는다.
-        match &stored {
-            Ok(()) => {
+    let stored = secure_store::set(&account(&record.owner), &bytes);
+    let should_migrate = matches!(prev, Loaded::LegacyV1(_))
+        || (from_legacy_wallet && matches!(prev, Loaded::Absent));
+    let slot = (dir, record.owner.clone());
+    match &stored {
+        Ok(()) => {
+            if should_migrate {
+                // 기준 캐시 전환과 v1 장부 이관을 한 배타 구간으로 묶어 동시 쓰기와 경합을 막는다.
+                crate::integrity::with_transition_lock(|| {
+                    crate::integrity::migrate_legacy_heads(&record.owner, &commit, &key);
+                    let mut all = cache();
+                    let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
+                    all.insert(slot, (g, Loaded::SignedV2(anchor)));
+                });
+            } else {
+                let mut all = cache();
                 let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
                 all.insert(slot, (g, Loaded::SignedV2(anchor)));
             }
-            Err(_) => {
-                all.remove(&slot);
+        }
+        Err(_) => {
+            // 새 K_cp를 덮어쓴 뒤 기준 저장에 실패하면 이전 유효 K_cp를 되돌려 분할 상태를 막는다.
+            if let Some((_, old_commit, old_key)) = &prev_v2_key {
+                if *old_commit != commit {
+                    checkpoint_key::restore_for_anchor(&record.owner, old_key);
+                }
             }
+            // 세대를 올려 진행 중이던 오래된 읽기가 이전 기준을 다시 캐시하지 못하게 한다.
+            let mut all = cache();
+            let g = GEN.fetch_add(1, Ordering::SeqCst) + 1;
+            all.insert(slot, (g, Loaded::Failed(Instant::now())));
         }
     }
     stored
@@ -304,7 +255,7 @@ pub(super) fn advance(record: &SealV1, root: &PrivateKeySigner) {
         Loaded::Tampered | Loaded::Failed(_) => false,
     };
     if behind {
-        let _ = self::record(record, root);
+        let _ = self::record(record, root, false);
     }
 }
 
@@ -313,7 +264,6 @@ pub(crate) enum AnchorAuth {
     /// 서명된 기준이 있다. 기준점은 K_cp로 인증한다.
     Signed { owner: WalletOwner, commit: [u8; 32] },
     /// 이전 판의 서명 없는 기준만 있다. 서명된 기준으로 올라갈 때까지 v1 기준점을 쓴다.
-    // 소유자는 v1 경로에서 쓰지 않지만 판정 근거를 테스트에서 대조한다.
     #[allow(dead_code)]
     LegacyV1(WalletOwner),
     /// 봉인이 필요한 지갑인데 기준이 없거나 맞지 않는다.
@@ -354,7 +304,7 @@ pub(crate) fn checkpoint_auth() -> AnchorAuth {
     }
 }
 
-/// 사용자가 직접 «다시 확인»을 누를 때 현재 폴더의 실패 백오프만 지운다.
+/// 사용자가 직접 «다시 확인» 또는 복구 승인을 누를 때 현재 폴더의 실패 백오프만 지운다.
 pub(crate) fn invalidate_failed_all() {
     let Ok(dir) = data_dir() else {
         return;
@@ -386,6 +336,7 @@ pub(super) fn erase(owner: &WalletOwner) {
 /// 테스트에서 다른 키로 서명한 기준을 만든다.
 #[cfg(test)]
 pub(super) fn signed_by(record: &SealV1, commit: [u8; 32], signer: &PrivateKeySigner) -> Vec<u8> {
+    use alloy::signers::SignerSync;
     let mut anchor = AnchorV2::unsigned(record, commit);
     anchor.sig = signer
         .sign_message_sync(&anchor.message())
