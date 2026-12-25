@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { PanelLeft, Plug } from "lucide-react";
+import { Plug } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
   PRIMARY_AGENT_IDS,
@@ -18,7 +18,7 @@ import type { ConnectStatus, HistoryEntry } from "@/lib/types";
 import { usePoll } from "@/lib/usePoll";
 import { enter } from "@/components/ui";
 import { SubPageShell } from "@/components/WindowShell";
-import { Eyebrow, IconButton, Library, PageTitle, Selectable, Skel, useDelayed, usePref, useWidth } from "@/components/win";
+import { Eyebrow, PageTitle, Selectable, Skel, useDelayed, useWidth } from "@/components/win";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 import { AgentDetail } from "@/screens/connect/AgentDetail";
@@ -262,15 +262,16 @@ function WindowConnectBoard({
 }) {
   const [pageRef, pageW] = useWidth<HTMLDivElement>();
   const wide = pageW >= 690;
-  const [lib, setLib] = usePref<"open" | "closed">("agents.lib", "open");
-  const showLib = wide && lib === "open";
   const loading = states === null;
   const late = useDelayed(loading, 150);
 
   return (
     <div ref={pageRef} className="flex h-full min-h-0 min-w-0 flex-1 bg-bg">
-      {showLib && (
-        <Library label={t("AI 목록", "AI list")} onCollapse={() => setLib("closed")}>
+      {wide && (
+        <nav
+          aria-label={t("AI 목록", "AI list")}
+          className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-14 pb-6 flex flex-col"
+        >
           <Eyebrow className="px-3 mb-1.5">{t("AI 연결", "Connect AI")}</Eyebrow>
           <ul className="flex flex-col gap-0.5">
             {ids.map((id) => {
@@ -294,18 +295,12 @@ function WindowConnectBoard({
               dot="off"
             />
           </ul>
-        </Library>
+        </nav>
       )}
 
       <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-14 pb-12">
         <div className="max-w-[760px]">
-          {wide && lib === "closed" ? (
-            <div className="mb-6 flex items-center">
-              <IconButton label={t("목록 펼치기", "Show list")} onClick={() => setLib("open")}>
-                <PanelLeft size={15} />
-              </IconButton>
-            </div>
-          ) : !wide ? (
+          {!wide && (
             <div className="mb-6 flex items-center gap-2">
               <select
                 value={chosen}
@@ -319,7 +314,7 @@ function WindowConnectBoard({
                 <option value="other">{t("기타 AI (직접 추가)", "Other AIs (manual)")}</option>
               </select>
             </div>
-          ) : null}
+          )}
 
           <div className="flex flex-col gap-5 mb-6 empty:hidden">{alerts}</div>
 

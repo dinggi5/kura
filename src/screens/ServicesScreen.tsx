@@ -1,4 +1,4 @@
-// 큰 창 «x402 서비스» 2단 탐색 화면 — 내장 검증 예시 + 사용자 로컬 추가 서비스 + 로컬 거래 판매자 집계.
+// 큰 창 «x402 서비스» 2단 탐색 화면 — 내장 검증 예시 + 사용자 로컬 추가 서비스.
 // 화면을 열 때 외부 판매자 서버로 자동 요청을 보내지 않는다.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -6,55 +6,33 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence } from "framer-motion";
 import { Plus } from "lucide-react";
-import { useAddressBook } from "@/lib/addressBook";
 import {
   loadServiceCatalogView,
   removeCustomService,
   type ServiceEntry,
 } from "@/lib/catalog";
 import { chainFromId, useChain } from "@/lib/chain";
-import { shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import {
-  allowedPayTosFor,
-  isCatalogOriginAllowed,
-  sellersOf,
-} from "@/lib/services";
+import { isCatalogOriginAllowed } from "@/lib/services";
 import { useSync } from "@/lib/sync";
-import type { HistoryEntry, TrustedAddrs } from "@/lib/types";
+import type { TrustedAddrs } from "@/lib/types";
 import { useSealContext } from "@/screens/wallet/useSeal";
 import { AddServiceSheet } from "@/components/AddServiceSheet";
 import { RemoveServiceDialog } from "@/components/RemoveServiceDialog";
 import { Empty, Loading, useWidth } from "@/components/win";
-import { SellerDetail } from "./services/SellerDetail";
 import { ServiceDetail } from "./services/ServiceDetail";
 import { ServiceLibrary } from "./services/ServiceLibrary";
 
-type Selection = { kind: "catalog"; id: string } | { kind: "seller"; key: string };
-
-export function ServicesScreen({
-  entries,
-  historyError,
-  onRetryHistory,
-  partial,
-  onMore,
-}: {
-  entries: HistoryEntry[] | null;
-  historyError?: string | null;
-  onRetryHistory?: () => void;
-  partial?: number;
-  onMore?: () => void;
-}) {
+export function ServicesScreen() {
   const chain = useChain();
   const seal = useSealContext();
-  const { nameOf } = useAddressBook();
   const [pageRef, pageW] = useWidth<HTMLDivElement>();
   const wide = pageW >= 690;
 
   const [catalog, setCatalog] = useState<ServiceEntry[] | null>(null);
   const [customError, setCustomError] = useState<string | null>(null);
   const [trusted, setTrusted] = useState<TrustedAddrs | null>(null);
-  const [picked, setPicked] = useState<Selection | null>(null);
+  const [pickedId, setPickedId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<ServiceEntry | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
@@ -118,24 +96,13 @@ export function ServicesScreen({
     });
   }, [catalog, chain.id]);
 
-  const sellers = useMemo(() => (entries ? sellersOf(entries) : []), [entries]);
-
-  const activeSelection: Selection | null = useMemo(() => {
-    if (picked?.kind === "catalog" && sortedCatalog.some((s) => s.id === picked.id)) return picked;
-    if (picked?.kind === "seller" && sellers.some((s) => s.key === picked.key)) return picked;
-    if (sortedCatalog[0]) return { kind: "catalog", id: sortedCatalog[0].id };
-    if (sellers[0]) return { kind: "seller", key: sellers[0].key };
-    return null;
-  }, [picked, sortedCatalog, sellers]);
-
-  const activeService =
-    activeSelection?.kind === "catalog"
-      ? sortedCatalog.find((s) => s.id === activeSelection.id) ?? null
-      : null;
-  const activeSeller =
-    activeSelection?.kind === "seller"
-      ? sellers.find((s) => s.key === activeSelection.key) ?? null
-      : null;
+  const activeService = useMemo(() => {
+    if (pickedId) {
+      const found = sortedCatalog.find((s) => s.id === pickedId);
+      if (found) return found;
+    }
+    return sortedCatalog[0] ?? null;
+  }, [pickedId, sortedCatalog]);
 
   const handleRemoveConfirm = useCallback(async () => {
     if (!removeTarget || removeBusy) return;
@@ -153,52 +120,29 @@ export function ServicesScreen({
     }
   }, [removeTarget, removeBusy, loadCatalog]);
 
-  const sellerLabel = (s: (typeof sellers)[number]) =>
-    s.host || (s.payTos[0] ? nameOf(s.payTos[0]) : null) || shortenAddress(s.key);
-
   const compactBar = !wide && (
     <div className="mb-6 flex flex-wrap items-center gap-2">
       <select
-        value={
-          activeSelection
-            ? `${activeSelection.kind}:${activeSelection.kind === "catalog" ? activeSelection.id : activeSelection.key}`
-            : ""
-        }
+        value={activeService?.id ?? ""}
         onChange={(e) => {
-          const v = e.target.value;
           setRemoveError(null);
-          if (v.startsWith("catalog:")) {
-            setPicked({ kind: "catalog", id: v.slice(8) });
-          } else if (v.startsWith("seller:")) {
-            setPicked({ kind: "seller", key: v.slice(7) });
-          }
+          setPickedId(e.target.value);
         }}
-        aria-label={t("x402 서비스 및 판매자 선택", "Select x402 service or seller")}
+        aria-label={t("x402 서비스 선택", "Select x402 service")}
         className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
       >
-        {activeSelection === null && (
+        {activeService === null && (
           <option value="" disabled>
             {t("선택할 항목 없음", "No items available")}
           </option>
         )}
-        <optgroup label={t("x402 서비스", "x402 services")}>
-          {sortedCatalog.map((item) => (
-            <option key={item.id} value={`catalog:${item.id}`}>
-              {chainFromId(item.chain_id).testnet
-                ? `${item.name} (${t("테스트넷", "Testnet")})`
-                : item.name}
-            </option>
-          ))}
-        </optgroup>
-        {sellers.length > 0 && (
-          <optgroup label={t("거래한 판매자", "Past sellers")}>
-            {sellers.map((s) => (
-              <option key={s.key} value={`seller:${s.key}`}>
-                {sellerLabel(s)}
-              </option>
-            ))}
-          </optgroup>
-        )}
+        {sortedCatalog.map((item) => (
+          <option key={item.id} value={item.id}>
+            {chainFromId(item.chain_id).testnet
+              ? `${item.name} (${t("테스트넷", "Testnet")})`
+              : item.name}
+          </option>
+        ))}
       </select>
       <button
         type="button"
@@ -219,22 +163,13 @@ export function ServicesScreen({
           <ServiceLibrary
             chainId={chain.id}
             catalog={catalog == null ? null : sortedCatalog}
-            sellers={sellers}
-            historyError={historyError}
             trusted={trusted}
             activeServiceId={activeService?.id ?? null}
-            activeSellerKey={activeSeller?.key ?? null}
-            sellerLabel={sellerLabel}
             onAdd={() => setAddOpen(true)}
             onPickService={(id) => {
               setRemoveError(null);
-              setPicked({ kind: "catalog", id });
+              setPickedId(id);
             }}
-            onPickSeller={(key) => {
-              setRemoveError(null);
-              setPicked({ kind: "seller", key });
-            }}
-            onRetryHistory={onRetryHistory}
           />
         )}
 
@@ -262,13 +197,6 @@ export function ServicesScreen({
                     : undefined
                 }
               />
-            ) : activeSeller ? (
-              <SellerDetail
-                seller={activeSeller}
-                allowedPayTos={allowedPayTosFor(activeSeller, trusted, chain.id)}
-                partial={partial}
-                onMore={onMore}
-              />
             ) : catalog == null ? (
               <Loading />
             ) : (
@@ -282,7 +210,7 @@ export function ServicesScreen({
         {addOpen && (
           <AddServiceSheet
             onAdded={(created) => {
-              setPicked({ kind: "catalog", id: created.id });
+              setPickedId(created.id);
               setRemoveError(null);
               loadCatalog(true);
             }}
