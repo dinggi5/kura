@@ -63,6 +63,11 @@ export function chainFromId(id: number | undefined): ChainConfig {
   return CHAINS.find((c) => c.id === id) ?? BASE_SEPOLIA;
 }
 
+/** 지정 체인의 주소 탐색기 URL을 만든다. */
+export function explorerAddrUrl(chain: ChainConfig, addr: string): string {
+  return `${chain.explorerTx.replace(/\/tx\/$/, "/address/")}${addr}`;
+}
+
 const ChainContext = createContext<ChainConfig>(BASE_MAINNET);
 export const ChainProvider = ChainContext.Provider;
 export function useChain(): ChainConfig {
