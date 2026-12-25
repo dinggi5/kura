@@ -38,6 +38,8 @@ export function useSettingsForm({
   const chainPicked = useRef(false);
   const rpcEdited = useRef(false);
   const [busy, setBusy] = useState(false);
+  // 팝오버 저장 완료 후 0.5초 닫힘 대기 중에는 입력만 잠그고 탭 이탈 가드는 푼다.
+  const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -80,8 +82,8 @@ export function useSettingsForm({
   }
 
   useEffect(() => {
-    if (current && s && !dirty && !busy && current !== base.current) syncFrom(current);
-  }, [current, s, dirty, busy]);
+    if (current && s && !dirty && !busy && !closing && current !== base.current) syncFrom(current);
+  }, [current, s, dirty, busy, closing]);
 
   useEffect(() => {
     if (current && !s) syncFrom(current);
@@ -152,7 +154,7 @@ export function useSettingsForm({
   }
 
   async function save() {
-    if (!s) return;
+    if (!s || busy || closing) return;
     setBusy(true);
     setError(null);
     try {
@@ -177,6 +179,9 @@ export function useSettingsForm({
       } else {
         setSaved(true);
         setDirty(false);
+        setBusy(false);
+        setClosing(true);
+        onGuard?.({ busy: false, dirty: false });
         closeTimer.current = setTimeout(onClose, 500);
       }
     } catch (e) {
@@ -200,7 +205,6 @@ export function useSettingsForm({
   }
 
   function close() {
-    closed.current = true;
     if (closeTimer.current) clearTimeout(closeTimer.current);
     onClose();
   }
@@ -208,7 +212,7 @@ export function useSettingsForm({
   return {
     s,
     chain: chainFromId(s?.chain_id),
-    busy,
+    busy: busy || closing,
     error,
     saved,
     dirty,

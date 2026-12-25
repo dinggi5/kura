@@ -213,6 +213,20 @@ export function SettingsScreen({
                   ))}
                 </ul>
               }
+              compactNav={
+                <select
+                  value={navId}
+                  onChange={(e) => setNavId(e.target.value as SettingsGroupId)}
+                  aria-label={t("설정 묶음", "Settings groups")}
+                  className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
+                >
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+              }
               navFooter={
                 <QuitAppRow
                   dirty={form.dirty}
