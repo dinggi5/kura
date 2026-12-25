@@ -81,7 +81,7 @@ export function BackupFlow({
     setPw("");
     try {
       const w = await invoke<string[]>("reveal_mnemonic", { password });
-      if (revealSeq.current !== req || document.hidden) return;
+      if (revealSeq.current !== req || (mode === "review" && document.hidden)) return;
       setWords(w);
       setStep("intro");
     } catch (e) {
@@ -91,7 +91,7 @@ export function BackupFlow({
     } finally {
       if (revealSeq.current === req) setBusy(false);
     }
-  }, []);
+  }, [mode]);
 
   useEffect(() => {
     if (initialPassword) void reveal(initialPassword);
@@ -264,6 +264,11 @@ export function BackupFlow({
         title={t("복구 문구 백업", "Back up recovery phrase")}
         nav={
           <div className="px-3 pt-2">
+            <BackupGuide />
+          </div>
+        }
+        compactNav={
+          <div className="rounded-[var(--radius-card)] bg-surface px-4 py-3.5 max-w-[440px]">
             <BackupGuide />
           </div>
         }
