@@ -260,17 +260,7 @@ export function WalletScreen({
         />
       );
     }
-    if (nav.tab === "services" && isWindow) {
-      return (
-        <ServicesScreen
-          entries={state.history}
-          historyError={state.historyError}
-          onRetryHistory={state.retryHistory}
-          partial={partialHistory}
-          onMore={loadMoreHistory}
-        />
-      );
-    }
+    if (nav.tab === "services" && isWindow) return <ServicesScreen />;
     if (nav.tab === "help") return <HelpScreen onClose={() => navigate("home")} />;
     if (nav.tab === "connect") return <ConnectScreen entries={state.history} onClose={() => navigate("home")} />;
     return null;
