@@ -27,45 +27,10 @@ import { HomeNotices } from "@/screens/wallet/HomeNotices";
 import { TokenListSection } from "@/screens/wallet/TokenListSection";
 
 const HOME_W = "w-full max-w-[600px]";
+/** 큰 창 홈 좌·우 황금비 여백(1 : 1.618)과 본문 600px 수직 축(배너·알림 띠 공용). */
+export const HOME_GOLDEN_GRID = "grid grid-cols-[minmax(2rem,1fr)_minmax(0,600px)_minmax(2rem,1.618fr)]";
 
-export function WindowHome({
-  account,
-  address,
-  migrationPending,
-  onWalletUpdated,
-  balances,
-  balanceError,
-  refreshing,
-  onRefresh,
-  agent,
-  ready,
-  pending,
-  session,
-  settings,
-  settingsBroken,
-  spend,
-  project,
-  onEndProject,
-  projectEndBusy,
-  projectEndError,
-  locked,
-  blocked,
-  sending,
-  backedUp,
-  update,
-  onAccounts,
-  onNetwork,
-  onConnect,
-  onBackup,
-  onOpenSettings,
-  onToggleLock,
-  onOpenUnlock,
-  onLockSession,
-  onReceive,
-  onSend,
-  onAddToken,
-  sidePanel,
-}: {
+interface WindowHomeProps {
   account: Account;
   address: string | null;
   migrationPending?: boolean;
@@ -102,7 +67,17 @@ export function WindowHome({
   onSend: () => void;
   onAddToken: () => void;
   sidePanel?: React.ReactNode;
-}) {
+}
+
+export function WindowHome(props: WindowHomeProps) {
+  const {
+    account, address, migrationPending, onWalletUpdated, balances, balanceError,
+    refreshing, onRefresh, agent, ready, pending, session, settings, settingsBroken,
+    spend, project, onEndProject, projectEndBusy, projectEndError, locked, blocked,
+    sending, backedUp, update, onAccounts, onNetwork, onConnect, onBackup,
+    onOpenSettings, onToggleLock, onOpenUnlock, onLockSession, onReceive, onSend,
+    onAddToken, sidePanel,
+  } = props;
   const chain = useChain();
   const balanceLoading = address != null && balances == null && !balanceError;
   const balanceLate = useDelayed(balanceLoading, 150);
@@ -131,20 +106,8 @@ export function WindowHome({
       )}
     >
       {/* 좌·우 여백을 황금비(1 : 1.618)로 배분해 창 폭이 달라져도 본문 600px 축이 안정적으로 놓이게 한다. */}
-      <div
-        className={cn(
-          "min-w-0",
-          sidePanel
-            ? "px-8 min-[880px]:px-14"
-            : "grid grid-cols-[minmax(2rem,1fr)_minmax(0,600px)_minmax(2rem,1.618fr)]",
-        )}
-      >
-        <section
-          className={cn(
-            "min-w-0 flex flex-col pt-[60px] pb-8",
-            !sidePanel && "col-start-2",
-          )}
-        >
+      <div className={cn("min-w-0", sidePanel ? "px-8 min-[880px]:px-14" : HOME_GOLDEN_GRID)}>
+        <section className={cn("min-w-0 flex flex-col pt-[60px] pb-8", !sidePanel && "col-start-2")}>
         {/* 상단 눈썹 — 계정 · 네트워크 · AI 연결 상태 */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-md text-ink-500 min-w-0">
           <button

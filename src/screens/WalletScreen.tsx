@@ -18,7 +18,7 @@ import { HistoryScreen } from "@/screens/HistoryScreen";
 import { ServicesScreen } from "@/screens/ServicesScreen";
 import { SettingsScreen, type SettingsGroupId } from "@/screens/SettingsScreen";
 import { WelcomeTour } from "@/screens/WelcomeTour";
-import { WindowHome } from "@/screens/WindowHome";
+import { HOME_GOLDEN_GRID, WindowHome } from "@/screens/WindowHome";
 import { HomeModals } from "@/screens/wallet/HomeActionModal";
 import { LockErrorAlert } from "@/screens/wallet/HomeNotices";
 import { PopoverHome } from "@/screens/wallet/PopoverHome";
@@ -176,12 +176,7 @@ export function WalletScreen({
           {showTour && (
             <WelcomeTour
               inert={approvalOpen}
-              onDone={() => {
-                clearWelcomePending(address);
-                setShowTour(false);
-                state.loadReady();
-                notifySync();
-              }}
+              onDone={() => { clearWelcomePending(address); setShowTour(false); state.loadReady(); notifySync(); }}
             />
           )}
         </AnimatePresence>
@@ -287,6 +282,15 @@ export function WalletScreen({
 
   if (isWindow) {
     const subContent = renderTabContent();
+    const wrapHomeBand = (node: React.ReactNode, sticky = false) => {
+      const golden = !subContent && !sidePanel;
+      const cls = golden ? `${HOME_GOLDEN_GRID} pt-6` : sticky ? "px-8 pt-6 min-[880px]:px-14" : "px-8 pt-6";
+      return (
+        <div className={sticky ? `sticky top-0 z-10 bg-bg ${cls}` : cls}>
+          <div className={golden ? "col-start-2 min-w-0" : undefined}>{node}</div>
+        </div>
+      );
+    };
     return withModal(
       <WindowShell
         activeTab={nav.tab}
@@ -299,8 +303,8 @@ export function WalletScreen({
         onSelectTab={navigate}
         onToggleLock={state.toggleLock}
       >
-        {seal.blocked && <div className="px-8 pt-6"><SealBanner /></div>}
-        {state.lockError && <div className="sticky top-0 z-10 bg-bg px-8 pt-6 min-[880px]:px-14">{lockAlert}</div>}
+        {seal.blocked && wrapHomeBand(<SealBanner />)}
+        {state.lockError && wrapHomeBand(lockAlert, true)}
         {subContent ?? (
           <WindowHome
             account={account}
