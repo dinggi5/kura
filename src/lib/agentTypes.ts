@@ -1,10 +1,15 @@
 // AI 연결·에이전트 키·AI 예산·프로젝트 예산·응답 캐시 절약 기록 타입. Rust 구조체와 필드가 일치해야 한다.
 
-/** 공식 지원 에이전트 id(화면·문서 표기 순서와 같다). */
-export const OFFICIAL_AGENT_IDS = [
+/** 기본 UI에 노출하는 주요 에이전트 3종(알파벳순). */
+export const PRIMARY_AGENT_IDS = [
   "antigravity",
   "claude-code",
   "codex",
+] as const;
+
+/** 백엔드·seal.json·위임장 검증기가 인식하는 공식 에이전트 5종(기존 호환 유지). */
+export const OFFICIAL_AGENT_IDS = [
+  ...PRIMARY_AGENT_IDS,
   "claude-desktop",
   "cursor",
 ] as const;

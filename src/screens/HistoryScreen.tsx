@@ -1,305 +1,372 @@
-// 거래 내역 화면 — 구분선 없는 여백 위계. 넓은 창(768px 이상)에서는 절대 시각과 전체 주소를 표로 표시한다.
+// 거래 내역 화면 — 큰 창은 스위스 그리드 4열 좌측 축 정렬 + 인라인 상세 펼침(+ 프로젝트 있을 때 2단 목록),
+// 팝오버(420px)는 기존 컴팩트 카드 목록을 유지한다.
 
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { AnimatePresence, motion } from "framer-motion";
-import { useState } from "react";
+import { AnimatePresence } from "framer-motion";
+import { useEffect, useMemo, useState } from "react";
+import { Download, Loader2, PanelLeft } from "lucide-react";
+import type { ProjectView } from "@/lib/agentTypes";
+import { fmtExact } from "@/lib/format";
 import {
-  AlertTriangle,
-  ArrowDownLeft,
-  ArrowUpRight,
-  Ban,
-  Check,
-  Clock,
-  Download,
-  ExternalLink,
-  FileSignature,
-  History,
-  Loader2,
-  Undo2,
-} from "lucide-react";
-import { useAddressBook } from "@/lib/addressBook";
-import { cn } from "@/lib/cn";
-import { useChain } from "@/lib/chain";
-import { fmtRelTime, shortenAddress } from "@/lib/format";
-import { fmtHistoryWhen, historyAmountText, historyStatusInfo, historyTxHash } from "@/lib/historyFormat";
+  fmtUsdcSum,
+  groupByProject,
+  paidTodayCount,
+  remainingRatio,
+  remainingUsdc,
+  type HistoryScope,
+} from "@/lib/historyGroups";
 import type { HistoryEntry } from "@/lib/types";
-import { cardBase, enter } from "@/components/ui";
-import { SubPageShell } from "@/components/WindowShell";
+import {
+  Empty,
+  Eyebrow,
+  Gauge,
+  GhostButton,
+  IconButton,
+  Library,
+  LibraryItem,
+  Loading,
+  PageTitle,
+  usePref,
+  useWidth,
+} from "@/components/win";
 import { t } from "@/lib/i18n";
-import { isWindow, useWide } from "@/lib/win";
-import { EntryMeta, SavingsLine } from "@/screens/history/HistoryExtras";
+import { isWindow } from "@/lib/win";
+import { SavingsLine } from "@/screens/history/HistoryExtras";
 import { ExportPanel } from "@/screens/history/ExportPanel";
+import { HistoryList } from "@/screens/history/HistoryList";
+import { PopoverHistory } from "@/screens/history/PopoverHistory";
 
 export function HistoryScreen({
   entries,
+  project,
+  locked = false,
+  onEndProject,
+  projectEndBusy = false,
+  projectEndError = null,
   error,
   onRetry,
   onMore,
+  partial,
   onClose,
 }: {
   entries: HistoryEntry[] | null;
+  project?: ProjectView | null;
+  locked?: boolean;
+  onEndProject?: () => void;
+  projectEndBusy?: boolean;
+  projectEndError?: string | null;
   error?: string | null;
   onRetry?: () => void;
-  /** 더 오래된 기록이 남아 있을 때만 전달된다. */
   onMore?: () => void;
+  partial?: number;
   onClose: () => void;
 }) {
-  const wide = useWide();
+  if (isWindow) {
+    return (
+      <WindowHistory
+        entries={entries}
+        project={project ?? null}
+        locked={locked}
+        onEndProject={onEndProject}
+        projectEndBusy={projectEndBusy}
+        projectEndError={projectEndError}
+        error={error}
+        onRetry={onRetry}
+        onMore={onMore}
+        partial={partial}
+      />
+    );
+  }
+  return (
+    <PopoverHistory
+      entries={entries}
+      error={error}
+      onRetry={onRetry}
+      onMore={onMore}
+      onClose={onClose}
+    />
+  );
+}
+
+function WindowHistory({
+  entries,
+  project,
+  locked,
+  onEndProject,
+  projectEndBusy,
+  projectEndError,
+  error,
+  onRetry,
+  onMore,
+  partial,
+}: {
+  entries: HistoryEntry[] | null;
+  project: ProjectView | null;
+  locked: boolean;
+  onEndProject?: () => void;
+  projectEndBusy: boolean;
+  projectEndError: string | null;
+  error?: string | null;
+  onRetry?: () => void;
+  onMore?: () => void;
+  partial?: number;
+}) {
+  const [pageRef, pageW] = useWidth<HTMLDivElement>();
+  const wide = pageW >= 690;
+  const [lib, setLib] = usePref<"open" | "closed">("history.lib", "open");
+  const [scope, setScope] = useState<HistoryScope>("all");
   const [exporting, setExporting] = useState(false);
 
-  return (
-    <SubPageShell
-      icon={<History size={isWindow ? 18 : 13} />}
-      title={t("거래 내역", "History")}
-      onClose={isWindow ? undefined : onClose}
-      wide
-      action={
-        <button
-          type="button"
-          onClick={() => setExporting((v) => !v)}
-          aria-expanded={exporting}
-          className={cn(
-            "inline-flex items-center gap-1.5 text-sm transition-colors",
-            exporting ? "text-ok" : "text-ink-500 hover:text-ink-900",
-          )}
-        >
-          <Download size={13} />
-          {t("내보내기", "Export")}
-        </button>
-      }
-    >
-      <AnimatePresence initial={false}>{exporting && <ExportPanel key="export" />}</AnimatePresence>
-      <SavingsLine />
-      <motion.section
-        {...enter}
-        className={cn(!isWindow && cn(cardBase, "px-4 py-3"))}
+  const grouped = useMemo(
+    () => (entries ? groupByProject(entries) : { projects: [], noProject: [], paidAllUsdc: 0n, paidNoProjectUsdc: 0n }),
+    [entries],
+  );
+  const openProjectName = project?.project.trim() || null;
+  const pastProjects = useMemo(
+    () => grouped.projects.filter((g) => g.project !== openProjectName),
+    [grouped.projects, openProjectName],
+  );
+  const hasProjects = Boolean(openProjectName || grouped.projects.length > 0);
+  const showLib = hasProjects && wide && lib === "open";
+
+  const scopeProject = scope.startsWith("project:") ? scope.slice(8) : null;
+  const scopeLost =
+    entries !== null &&
+    ((scopeProject !== null && scopeProject !== openProjectName && !grouped.projects.some((g) => g.project === scopeProject)) ||
+      (scope === "nojob" && grouped.noProject.length === 0));
+
+  useEffect(() => {
+    if (scopeLost) setScope("all");
+  }, [scopeLost]);
+
+  const visibleEntries = useMemo(() => {
+    if (entries === null) return null;
+    if (scope === "all") return [...entries].sort((a, b) => b.ts - a.ts);
+    if (scope === "nojob") return grouped.noProject;
+    return grouped.projects.find((g) => g.project === scopeProject)?.rows ?? [];
+  }, [entries, scope, scopeProject, grouped]);
+
+  const todayCount = paidTodayCount(entries);
+  const activeGroup = scopeProject ? grouped.projects.find((g) => g.project === scopeProject) ?? null : null;
+  const isOpenScope = Boolean(scopeProject && scopeProject === openProjectName && project);
+
+  const scopeSwitcher = hasProjects && !showLib && (
+    <div className="mb-6 flex items-center gap-2">
+      {wide && lib === "closed" && (
+        <IconButton label={t("목록 펼치기", "Show list")} onClick={() => setLib("open")}>
+          <PanelLeft size={15} />
+        </IconButton>
+      )}
+      <select
+        value={scope}
+        onChange={(e) => setScope(e.target.value as HistoryScope)}
+        aria-label={t("프로젝트 범위", "Project scope")}
+        className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
       >
-        {entries == null && error ? (
-          <div className="flex flex-col items-center py-14 text-center">
-            <div className="w-12 h-12 rounded-full flex items-center justify-center bg-danger-tint text-danger">
-              <AlertTriangle size={20} />
-            </div>
-            <p className="mt-4 text-md font-medium text-ink-900">
-              {t("거래 내역을 불러오지 못했습니다.", "Couldn't load transaction history.")}
-            </p>
-            <p className="mt-1.5 text-sm text-ink-500 break-all">{error}</p>
-            {onRetry && (
-              <button
-                type="button"
-                onClick={onRetry}
-                className="mt-5 px-4 py-2 rounded-[var(--radius-pill)] bg-surface text-sm font-medium text-ink-900 hover:bg-surface-hover transition-colors"
-              >
-                {t("다시 시도", "Retry")}
-              </button>
+        <option value="all">{t("전체 거래 내역", "All transactions")}</option>
+        {openProjectName && <option value={`project:${openProjectName}`}>{openProjectName}</option>}
+        {pastProjects.map((g) => (
+          <option key={g.project} value={`project:${g.project}`}>
+            {g.project}
+          </option>
+        ))}
+        {grouped.noProject.length > 0 && <option value="nojob">{t("미분류", "Uncategorized")}</option>}
+      </select>
+    </div>
+  );
+
+  return (
+    <div ref={pageRef} className="flex h-full min-h-0 min-w-0 flex-1 bg-bg">
+      {showLib && (
+        <Library label={t("프로젝트별 거래 내역", "Transactions by project")} onCollapse={() => setLib("closed")}>
+          <Eyebrow className="px-3 mb-1.5">{t("프로젝트", "Projects")}</Eyebrow>
+          <ul className="flex flex-col gap-0.5">
+            <LibraryItem
+              on={scope === "all"}
+              onPick={() => setScope("all")}
+              name={t("전체 거래 내역", "All transactions")}
+              meta={
+                entries
+                  ? t(`${entries.length}건 · ${fmtUsdcSum(grouped.paidAllUsdc)} USDC`, `${entries.length} · ${fmtUsdcSum(grouped.paidAllUsdc)} USDC`)
+                  : "…"
+              }
+            />
+            {openProjectName && project && (
+              <LibraryItem
+                accent={!locked}
+                on={scope === `project:${openProjectName}`}
+                onPick={() => setScope(`project:${openProjectName}`)}
+                name={openProjectName}
+                meta={
+                  locked
+                    ? t("긴급 잠금 중", "Emergency lock on")
+                    : t(`${remainingUsdc(project.budget, project.spent)} 남음`, `${remainingUsdc(project.budget, project.spent)} left`)
+                }
+              />
             )}
-          </div>
-        ) : entries == null ? (
-          <div className="flex flex-col items-center py-14">
-            <Loader2 size={22} className="animate-spin text-ok" />
-            <p className="mt-3 text-md text-ink-500">{t("불러오는 중…", "Loading…")}</p>
-          </div>
-        ) : entries.length === 0 ? (
-          <div className="flex flex-col items-center py-14 text-center">
-            <div className="w-12 h-12 rounded-full flex items-center justify-center bg-surface text-ink-300">
-              <History size={20} />
-            </div>
-            <p className="mt-4 text-md text-ink-700">
-              {t("아직 거래 내역이 없습니다.", "No transactions yet.")}
-            </p>
-            <p className="mt-1 text-sm text-ink-500">
-              {t(
-                "받은 돈, 보낸 결제와 송금, 막힌 시도가 여기에 쌓입니다.",
-                "Money you receive, payments and transfers you send, and blocked attempts show up here.",
+            {pastProjects.map((g) => (
+              <LibraryItem
+                key={g.project}
+                on={scope === `project:${g.project}`}
+                onPick={() => setScope(`project:${g.project}`)}
+                name={g.project}
+                meta={t(`${g.rows.length}건 · ${fmtUsdcSum(g.paidUsdc)} USDC`, `${g.rows.length} · ${fmtUsdcSum(g.paidUsdc)} USDC`)}
+              />
+            ))}
+            {grouped.noProject.length > 0 && (
+              <LibraryItem
+                on={scope === "nojob"}
+                onPick={() => setScope("nojob")}
+                name={t("미분류", "Uncategorized")}
+                meta={t(
+                  `${grouped.noProject.length}건 · ${fmtUsdcSum(grouped.paidNoProjectUsdc)} USDC`,
+                  `${grouped.noProject.length} · ${fmtUsdcSum(grouped.paidNoProjectUsdc)} USDC`,
+                )}
+              />
+            )}
+          </ul>
+        </Library>
+      )}
+
+      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-14 pb-12">
+        <div className="max-w-[840px]">
+          {scopeSwitcher}
+
+          {scope === "all" ? (
+            <PageTitle
+              title={t("거래 내역", "History")}
+              sub={
+                <span className="num">
+                  {entries === null
+                    ? t("불러오는 중…", "Loading…")
+                    : t(`오늘 출금·정산 ${partial ? `${todayCount}+` : todayCount}건`, `Today: ${partial ? `${todayCount}+` : todayCount} paid`)}
+                </span>
+              }
+              aside={
+                <GhostButton active={exporting} onClick={() => setExporting((v) => !v)}>
+                  <Download size={13} />
+                  {t("내보내기", "Export")}
+                </GhostButton>
+              }
+            />
+          ) : scope === "nojob" ? (
+            <PageTitle
+              title={t("미분류", "Uncategorized")}
+              sub={t("프로젝트가 지정되지 않은 거래입니다.", "Transactions not assigned to a project.")}
+              aside={
+                <GhostButton active={exporting} onClick={() => setExporting((v) => !v)}>
+                  <Download size={13} />
+                  {t("내보내기", "Export")}
+                </GhostButton>
+              }
+            />
+          ) : (
+            <div>
+              <Eyebrow className="mb-1">
+                {isOpenScope ? t("진행 중인 프로젝트", "Project in progress") : t("지난 프로젝트", "Past project")}
+              </Eyebrow>
+              <PageTitle
+                title={scopeProject!}
+                sub={
+                  activeGroup ? (
+                    <span className="num">
+                      {t(
+                        `${activeGroup.rows.length}건 · 정산 ${fmtUsdcSum(activeGroup.paidUsdc)} USDC`,
+                        `${activeGroup.rows.length} transactions · ${fmtUsdcSum(activeGroup.paidUsdc)} USDC settled`,
+                      )}
+                    </span>
+                  ) : (
+                    t("아직 결제 없음", "No payments yet")
+                  )
+                }
+                aside={
+                  <>
+                    <GhostButton active={exporting} onClick={() => setExporting((v) => !v)}>
+                      <Download size={13} />
+                      {t("내보내기", "Export")}
+                    </GhostButton>
+                    {isOpenScope && onEndProject && (
+                      <GhostButton onClick={onEndProject} disabled={projectEndBusy}>
+                        {projectEndBusy && <Loader2 size={13} className="animate-spin" />}
+                        {t("끝내기", "End")}
+                      </GhostButton>
+                    )}
+                  </>
+                }
+              />
+              {isOpenScope && project && (
+                <div className="mt-6 max-w-[440px]">
+                  <Gauge
+                    title={t("프로젝트 예산", "Project budget")}
+                    total={`${fmtExact(project.budget)} USDC`}
+                    value={
+                      locked
+                        ? t("긴급 잠금 중 · 결제 멈춤", "Emergency lock on · paused")
+                        : t(`${remainingUsdc(project.budget, project.spent)} USDC 남음`, `${remainingUsdc(project.budget, project.spent)} USDC left`)
+                    }
+                    fill={locked ? 0 : remainingRatio(project.budget, project.spent)}
+                    muted={locked}
+                  />
+                  {projectEndError && (
+                    <p role="alert" className="mt-2 text-sm text-danger break-words">{projectEndError}</p>
+                  )}
+                </div>
               )}
-            </p>
+            </div>
+          )}
+
+          <div className="mt-5">
+            <AnimatePresence initial={false}>{exporting && <ExportPanel key="export" />}</AnimatePresence>
+            <SavingsLine />
           </div>
-        ) : (
-          <>
-            {wide ? (
-              <HistoryTable entries={entries} />
-            ) : (
-              <ul className="flex flex-col gap-1">
-                {entries.map((e, i) => (
-                  <HistoryRow key={`${e.ts}-${i}`} entry={e} />
-                ))}
-              </ul>
-            )}
-            {error && (
-              <div className="mt-4 flex items-center justify-between gap-3 rounded-[var(--radius-control)] bg-danger-tint px-4 py-3 text-sm text-danger">
-                <span className="min-w-0 truncate">{error}</span>
+
+          <div className="mt-6">
+            {entries === null && error ? (
+              <div className="space-y-3 py-6">
+                <p className="text-md font-medium text-ink-900">
+                  {t("거래 내역을 불러오지 못했습니다.", "Couldn't load transaction history.")}
+                </p>
+                <p className="text-sm text-danger break-words">{error}</p>
                 {onRetry && (
-                  <button
-                    type="button"
-                    onClick={onRetry}
-                    className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80 transition-opacity"
-                  >
-                    {t("다시 시도", "Retry")}
-                  </button>
+                  <GhostButton onClick={onRetry}>{t("다시 시도", "Retry")}</GhostButton>
                 )}
               </div>
+            ) : visibleEntries === null ? (
+              <Loading />
+            ) : visibleEntries.length === 0 ? (
+              <Empty
+                title={t("아직 거래 내역이 없습니다.", "No transactions yet.")}
+                body={t(
+                  "받은 돈, 보낸 결제와 송금, 막힌 시도가 여기에 쌓입니다.",
+                  "Money you receive, payments and transfers you send, and blocked attempts show up here.",
+                )}
+              />
+            ) : (
+              <>
+                <HistoryList entries={visibleEntries} />
+                {error && (
+                  <div className="mt-5 flex items-center justify-between gap-3 rounded-[var(--radius-control)] bg-danger-tint px-4 py-3 text-sm text-danger">
+                    <span className="min-w-0 truncate">{error}</span>
+                    {onRetry && (
+                      <button type="button" onClick={onRetry} className="shrink-0 font-medium underline underline-offset-2">
+                        {t("다시 시도", "Retry")}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {onMore && !error && (
+                  <button
+                    type="button"
+                    onClick={onMore}
+                    className="mt-5 text-sm font-medium text-ink-500 hover:text-ink-900 underline underline-offset-2 transition-colors"
+                  >
+                    {t("더 오래된 기록 보기", "Load older transactions")}
+                  </button>
+                )}
+              </>
             )}
-            {onMore && !error && (
-              <button
-                type="button"
-                onClick={onMore}
-                className="mt-3 w-full py-3 rounded-[var(--radius-control)] text-sm font-medium text-ink-500 hover:text-ink-900 hover:bg-surface transition-colors"
-              >
-                {t("더 보기", "Show more")}
-              </button>
-            )}
-          </>
-        )}
-      </motion.section>
-    </SubPageShell>
-  );
-}
-
-const HISTORY_ICON: Record<string, { icon: React.ReactNode; ring: string }> = {
-  received: { icon: <ArrowDownLeft size={15} />, ring: "bg-ok-tint text-ok" },
-  sent: { icon: <ArrowUpRight size={15} />, ring: "bg-ok-tint text-ok" },
-  settled: { icon: <Check size={15} />, ring: "bg-ok-tint text-ok" },
-  signed: { icon: <FileSignature size={15} />, ring: "bg-surface-hover text-ink-500" },
-  blocked: { icon: <Ban size={15} />, ring: "bg-danger-tint text-danger" },
-  failed: { icon: <AlertTriangle size={15} />, ring: "bg-danger-tint text-danger" },
-  settle_failed: { icon: <AlertTriangle size={15} />, ring: "bg-danger-tint text-danger" },
-  unknown: { icon: <AlertTriangle size={15} />, ring: "bg-danger-tint text-danger" },
-  reverted: { icon: <Undo2 size={15} />, ring: "bg-surface-hover text-ink-500" },
-  canceled: { icon: <Ban size={15} />, ring: "bg-surface-hover text-ink-500" },
-  expired: { icon: <Clock size={15} />, ring: "bg-surface-hover text-ink-500" },
-};
-
-/** 목록과 표가 동일한 링크·사유 표시 규칙을 공유한다. */
-function rowFacts(entry: HistoryEntry) {
-  const visual = HISTORY_ICON[entry.status] ?? HISTORY_ICON.failed;
-  const info = historyStatusInfo(entry.status);
-  const meta = {
-    ...visual,
-    label: info.label,
-    labelColor: info.tone === "bad" ? "text-danger" : info.tone === "idle" ? "text-ink-500" : "",
-  };
-  const received = entry.status === "received";
-  const linkTx = historyTxHash(entry);
-  const hasLink = Boolean(linkTx);
-  // signed/settled의 detail은 nonce이므로 차단·실패 사유만 표시한다.
-  const showReason = (entry.status === "blocked" || entry.status === "failed") && !!entry.detail;
-  return { meta, received, linkTx, hasLink, showReason };
-}
-
-function StatusLabel({ entry }: { entry: HistoryEntry }) {
-  const chain = useChain();
-  const { meta, linkTx, hasLink } = rowFacts(entry);
-  return hasLink ? (
-    <button
-      type="button"
-      onClick={() => openUrl(chain.explorerTx + linkTx).catch(() => {})}
-      aria-label={`${meta.label} — ${t("탐색기에서 보기", "View in explorer")}`}
-      className={cn(
-        "inline-flex items-center gap-1 text-sm hover:text-ok transition-colors",
-        meta.labelColor || "text-ink-500",
-      )}
-    >
-      {meta.label} <ExternalLink size={11} />
-    </button>
-  ) : (
-    <span className={cn("text-sm", meta.labelColor || "text-ink-500")}>{meta.label}</span>
-  );
-}
-
-function HistoryTable({ entries }: { entries: HistoryEntry[] }) {
-  const th = "pb-3 text-left font-normal text-sm text-ink-500";
-  return (
-    <table className="w-full table-fixed border-collapse">
-      <colgroup>
-        <col className="w-[9.5rem]" />
-        <col />
-        <col className="w-[8.5rem]" />
-        <col className="w-[9rem]" />
-      </colgroup>
-      <thead>
-        <tr>
-          <th className={cn(th, "pl-3")}>{t("시각", "When")}</th>
-          <th className={th}>{t("상대", "Counterparty")}</th>
-          <th className={cn(th, "text-right pr-6")}>{t("금액", "Amount")}</th>
-          <th className={cn(th, "pr-3")}>{t("상태", "Status")}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {entries.map((e, i) => (
-          <HistoryTableRow key={`${e.ts}-${i}`} entry={e} />
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-function HistoryTableRow({ entry }: { entry: HistoryEntry }) {
-  const { received, showReason } = rowFacts(entry);
-  const name = useAddressBook().nameOf(entry.to);
-  return (
-    <tr className="align-top hover:bg-surface transition-colors">
-      <td className="py-3.5 pl-3 rounded-l-[var(--radius-control)] text-sm text-ink-500 num whitespace-nowrap">
-        {fmtHistoryWhen(entry.ts)}
-      </td>
-      <td className="py-3.5 pr-4 min-w-0">
-        <p className={cn("flex items-center gap-1.5 text-sm text-ink-700 truncate", !name && "font-mono")}>
-          <span className="shrink-0 text-ink-300">
-            {received ? <ArrowDownLeft size={13} /> : <ArrowUpRight size={13} />}
-          </span>
-          <span className="truncate select-text" title={entry.to || undefined}>
-            {name ? <bdi>{name}</bdi> : entry.to || t("컨트랙트에서", "From a contract")}
-          </span>
-        </p>
-        {showReason && <p className="mt-0.5 pl-[19px] text-sm text-ink-500 truncate">{entry.detail}</p>}
-        <div className="pl-[19px]"><EntryMeta entry={entry} /></div>
-      </td>
-      <td className="py-3.5 pr-6 text-right whitespace-nowrap">
-        <span className="num text-md font-medium tracking-tight text-ink-900">
-          {received ? "+" : ""}
-          {historyAmountText(entry)}
-        </span>
-        <span className="ml-1 text-sm text-ink-500">{entry.token}</span>
-      </td>
-      <td className="py-3.5 pr-3 rounded-r-[var(--radius-control)]">
-        <StatusLabel entry={entry} />
-      </td>
-    </tr>
-  );
-}
-
-function HistoryRow({ entry }: { entry: HistoryEntry }) {
-  const { meta, received, showReason } = rowFacts(entry);
-  const name = useAddressBook().nameOf(entry.to);
-
-  return (
-    <li className="flex items-center gap-3 px-2 py-3 rounded-[var(--radius-control)] hover:bg-surface-hover win:hover:bg-surface transition-colors">
-      <div className={cn("shrink-0 w-9 h-9 rounded-full flex items-center justify-center", meta.ring)}>
-        {meta.icon}
-      </div>
-
-      <div className="flex-1 min-w-0">
-        <div className="flex items-baseline gap-1.5">
-          <span className="num text-md font-medium tracking-tight text-ink-900">
-            {historyAmountText(entry)}
-          </span>
-          <span className="text-sm text-ink-500">{entry.token}</span>
+          </div>
         </div>
-        <p className={cn("mt-0.5 flex items-center gap-1 text-sm text-ink-500 truncate", !name && "font-mono")}
-          title={entry.to || undefined}>
-          {received ? (
-            <ArrowDownLeft size={11} className="shrink-0 text-ink-300" />
-          ) : (
-            <ArrowUpRight size={11} className="shrink-0 text-ink-300" />
-          )}
-          {name ? <bdi className="truncate">{name}</bdi> : entry.to ? shortenAddress(entry.to) : t("컨트랙트에서", "From a contract")}
-        </p>
-        {showReason && <p className="mt-0.5 text-sm text-ink-500 truncate">{entry.detail}</p>}
-        <EntryMeta entry={entry} />
-      </div>
-
-      <div className="shrink-0 flex flex-col items-end gap-0.5">
-        <span className="text-sm text-ink-500 num">{fmtRelTime(entry.ts)}</span>
-        <StatusLabel entry={entry} />
-      </div>
-    </li>
+      </section>
+    </div>
   );
 }
