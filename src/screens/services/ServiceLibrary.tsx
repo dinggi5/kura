@@ -1,7 +1,7 @@
-// 큰 창 x402 서비스 2단 화면 왼쪽 목록 단(내장·사용자 추가 서비스 + 거래한 판매자).
+// 큰 창 x402 서비스 2단 화면 왼쪽 고정 목록 단(내장·사용자 추가 서비스 + 기록이 있을 때만 접힘 거래 판매자).
 
-import type { ReactNode } from "react";
-import { Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import type { ServiceEntry } from "@/lib/catalog";
 import { chainFromId } from "@/lib/chain";
 import { t } from "@/lib/i18n";
@@ -13,21 +13,18 @@ import {
   type SellerSummary,
 } from "@/lib/services";
 import type { TrustedAddrs } from "@/lib/types";
-import { Eyebrow, IconButton, Library, LibraryItem, Loading } from "@/components/win";
+import { Eyebrow, LibraryItem, Loading } from "@/components/win";
 
 export function ServiceLibrary({
   chainId,
   catalog,
-  filteredCatalog,
   sellers,
   entriesLoaded,
   historyError,
   trusted,
   activeServiceId,
   activeSellerKey,
-  filterChips,
   sellerLabel,
-  onCollapse,
   onAdd,
   onPickService,
   onPickSeller,
@@ -35,41 +32,50 @@ export function ServiceLibrary({
 }: {
   chainId: number;
   catalog: ServiceEntry[] | null;
-  filteredCatalog: ServiceEntry[];
   sellers: SellerSummary[];
   entriesLoaded: boolean;
   historyError?: string | null;
   trusted: TrustedAddrs | null;
   activeServiceId: string | null;
   activeSellerKey: string | null;
-  filterChips: ReactNode;
   sellerLabel: (s: SellerSummary) => string;
-  onCollapse: () => void;
   onAdd: () => void;
   onPickService: (id: string) => void;
   onPickSeller: (key: string) => void;
   onRetryHistory?: () => void;
 }) {
+  const [sellersOpen, setSellersOpen] = useState(false);
+  useEffect(() => {
+    if (activeSellerKey !== null) setSellersOpen(true);
+  }, [activeSellerKey]);
+
   return (
-    <Library label={t("x402 서비스 목록", "x402 services list")} onCollapse={onCollapse}>
-      <div className="px-3 mb-2 flex items-center justify-between gap-2">
+    <nav
+      aria-label={t("x402 서비스 목록", "x402 services list")}
+      className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-14 pb-6 flex flex-col"
+    >
+      <div className="px-3 mb-2.5 flex items-center justify-between gap-2">
         <Eyebrow>{t("x402 서비스", "x402 services")}</Eyebrow>
-        <IconButton label={t("서비스 추가", "Add service")} onClick={onAdd} className="w-6 h-6">
-          <Plus size={14} />
-        </IconButton>
+        <button
+          type="button"
+          onClick={onAdd}
+          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-[var(--radius-pill)] text-sm font-semibold text-ok bg-ok-tint hover:bg-ok/15 transition-colors duration-[var(--duration-fast)]"
+        >
+          <Plus size={13} aria-hidden />
+          {t("추가", "Add")}
+        </button>
       </div>
-      <div className="px-2 mb-3">{filterChips}</div>
       {catalog == null ? (
         <div className="px-3 py-2">
           <Loading />
         </div>
-      ) : filteredCatalog.length === 0 ? (
+      ) : catalog.length === 0 ? (
         <p className="px-3 py-1.5 text-sm text-ink-500">
-          {t("해당 분류의 서비스가 없습니다.", "No services in this category.")}
+          {t("표시할 서비스가 없습니다.", "No services to show.")}
         </p>
       ) : (
         <ul className="flex flex-col gap-0.5">
-          {filteredCatalog.map((item) => {
+          {catalog.map((item) => {
             const targetChain = chainFromId(item.chain_id);
             const isAllowed =
               item.chain_id === chainId && isCatalogOriginAllowed(item.origin, trusted, chainId);
@@ -94,11 +100,10 @@ export function ServiceLibrary({
         </ul>
       )}
 
-      <Eyebrow className="px-3 mt-6 mb-1.5">{t("거래한 판매자", "Past sellers")}</Eyebrow>
       {!entriesLoaded && historyError ? (
-        <div className="px-3 py-1.5 space-y-1">
+        <div className="mt-6 px-3 py-1.5 space-y-1">
           <p className="text-sm text-danger break-words">
-            {t("내역을 불러오지 못했습니다.", "Couldn't load history.")}
+            {t("거래 기록을 불러오지 못했습니다.", "Couldn't load past sellers.")}
           </p>
           {onRetryHistory && (
             <button
@@ -110,29 +115,38 @@ export function ServiceLibrary({
             </button>
           )}
         </div>
-      ) : !entriesLoaded ? (
-        <div className="px-3 py-2">
-          <Loading />
+      ) : sellers.length > 0 ? (
+        <div className="mt-6">
+          <button
+            type="button"
+            onClick={() => setSellersOpen((v) => !v)}
+            aria-expanded={sellersOpen}
+            className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-sm font-semibold text-ink-500 hover:text-ink-900 transition-colors"
+          >
+            <span className="truncate">
+              {t(`거래한 판매자 (${sellers.length})`, `Past sellers (${sellers.length})`)}
+            </span>
+            {sellersOpen ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+          </button>
+          {sellersOpen && (
+            <ul className="mt-1 flex flex-col gap-0.5">
+              {sellers.map((s) => {
+                const allowed = allowedPayTosFor(s, trusted, chainId).length > 0;
+                return (
+                  <LibraryItem
+                    key={s.key}
+                    on={activeSellerKey === s.key}
+                    onPick={() => onPickSeller(s.key)}
+                    name={sellerLabel(s)}
+                    meta={t(`${s.count}건 · ${fmtSellerPaid(s)}`, `${s.count} · ${fmtSellerPaid(s)}`)}
+                    accent={allowed}
+                  />
+                );
+              })}
+            </ul>
+          )}
         </div>
-      ) : sellers.length === 0 ? (
-        <p className="px-3 py-1.5 text-sm text-ink-500">{t("아직 결제 기록 없음", "No payments yet")}</p>
-      ) : (
-        <ul className="flex flex-col gap-0.5">
-          {sellers.map((s) => {
-            const allowed = allowedPayTosFor(s, trusted, chainId).length > 0;
-            return (
-              <LibraryItem
-                key={s.key}
-                on={activeSellerKey === s.key}
-                onPick={() => onPickSeller(s.key)}
-                name={sellerLabel(s)}
-                meta={t(`${s.count}건 · ${fmtSellerPaid(s)}`, `${s.count} · ${fmtSellerPaid(s)}`)}
-                accent={allowed}
-              />
-            );
-          })}
-        </ul>
-      )}
-    </Library>
+      ) : null}
+    </nav>
   );
 }
