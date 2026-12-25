@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { fmtExact } from "@/lib/format";
 import { inputBase } from "@/components/ui";
 import { chooseLang, lang, t, type Lang } from "@/lib/i18n";
+import { isWindow } from "@/lib/win";
 import { Row } from "./Section";
 
 /** 둘~셋 중 하나 고르기 — 알약 안의 알약. */
@@ -100,7 +101,7 @@ export function LanguageRow({ dirty }: { dirty: boolean }) {
     if (next === current || busy || dirty) return;
     setBusy(true);
     setFailed(false);
-    chooseLang(next, "settings:app").catch(() => {
+    chooseLang(next, isWindow ? "settings:app" : undefined).catch(() => {
       setBusy(false);
       setFailed(true);
     });

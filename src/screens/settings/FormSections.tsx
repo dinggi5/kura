@@ -185,7 +185,7 @@ export function SecuritySection({
       </div>
 
       <p className="mt-7 text-md font-medium tracking-tight text-ink-900">{t("RPC 서버", "RPC server")}</p>
-      <p className="mt-1.5 text-md win:text-md leading-relaxed text-ink-500">
+      <p className="mt-1.5 text-md leading-relaxed text-ink-500">
         {t(
           "메인넷을 쓰거나 프라이버시가 중요하면 개인 전용 RPC 주소(Alchemy 등)를 입력해 주십시오.",
           "On mainnet or if privacy matters, enter a private RPC URL (such as Alchemy).",

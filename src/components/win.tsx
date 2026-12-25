@@ -1,25 +1,12 @@
 // 큰 창 공용 UI 조각 — 부두(Budu) 큰 창 문법과 스위스 그리드 수직 축을 Kura 시맨틱 토큰으로 구현한다.
 
-import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
-export { RailItem, RailPage } from "./RailPage";
+export { useWidth } from "@/lib/win";
+export { RailPage } from "./RailPage";
 
 export type TagTone = "ok" | "bad" | "idle" | "accent";
-
-/** 요소의 실제 가로 폭을 추적한다(레일·보조 단 제외 기준). */
-export function useWidth<T extends HTMLElement>(): [(el: T | null) => void, number] {
-  const [el, setEl] = useState<T | null>(null);
-  const [w, setW] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 960));
-  useLayoutEffect(() => {
-    if (!el) return;
-    setW(el.getBoundingClientRect().width);
-    const ro = new ResizeObserver(([entry]) => setW(entry.contentRect.width));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [el]);
-  return [setEl, w];
-}
 
 /** 로컬 화면 선호(패널 접기 등)를 읽고 쓴다. 저장 불가 환경에서는 메모리 상태만 유지한다. */
 export function usePref<T extends string>(key: string, fallback: T): [T, (v: T) => void] {

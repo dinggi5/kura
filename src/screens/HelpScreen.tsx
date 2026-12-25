@@ -231,6 +231,16 @@ function WindowHelp({ initialTopic }: { initialTopic?: string }) {
         >
           <PageTitle title={sec.title} />
           <div className="mt-5 text-md leading-[1.75] max-w-[72ch] text-ink-700">{sec.body}</div>
+          {!wide && (
+            <button
+              type="button"
+              onClick={() => openUrl(GITHUB_URL).catch(() => {})}
+              className="mt-8 inline-flex items-center gap-1.5 text-sm text-ink-500 hover:text-ink-900 hover:underline transition-colors"
+            >
+              <ExternalLink size={12} />
+              {t("GitHub 전체 문서", "Full docs on GitHub")}
+            </button>
+          )}
         </motion.div>
       </section>
     </div>
