@@ -277,24 +277,23 @@ export function WindowHome(props: WindowHomeProps) {
 
           {hasAuto && (
             <Gauge
-              title={t("자율 결제 오늘 한도", "Autopay daily limit")}
+              title={
+                !locked && !session.unlocked
+                  ? t("자율 결제 오늘 한도 · 잠김", "Autopay daily limit · locked")
+                  : t("자율 결제 오늘 한도", "Autopay daily limit")
+              }
               total={`${fmtExact(session.auto_daily_limit)} USDC`}
               value={
                 locked
                   ? t("긴급 잠금 중 · 결제 멈춤", "Emergency lock on · paused")
-                  : session.unlocked
-                    ? t(
-                        `${remainingUsdc(session.auto_daily_limit, session.auto_spent_today)} USDC 남음`,
-                        `${remainingUsdc(session.auto_daily_limit, session.auto_spent_today)} USDC left`,
-                      )
-                    : t(
-                        `잠김 · 건당 ${fmtExact(session.auto_limit)} USDC`,
-                        `Locked · ${fmtExact(session.auto_limit)} USDC/tx`,
-                      )
+                  : t(
+                      `${remainingUsdc(session.auto_daily_limit, session.auto_spent_today)} USDC 남음`,
+                      `${remainingUsdc(session.auto_daily_limit, session.auto_spent_today)} USDC left`,
+                    )
               }
-              fill={!locked && session.unlocked ? remainingRatio(session.auto_daily_limit, session.auto_spent_today) : 0}
-              muted={locked || !session.unlocked}
-              track={!locked && session.unlocked}
+              fill={!locked ? remainingRatio(session.auto_daily_limit, session.auto_spent_today) : 0}
+              muted={locked}
+              track={!locked}
             />
           )}
 

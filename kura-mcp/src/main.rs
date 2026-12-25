@@ -13,7 +13,7 @@ use server::WalletServer;
 async fn main() -> anyhow::Result<()> {
     if kura_mcp::chain::fell_back_from_legacy_arc() {
         eprintln!(
-            "[kura] Arc 네트워크 지원이 종료되어 안전을 위해 Base Sepolia(테스트넷)로 동작합니다. 지갑 앱 설정에서 Base 네트워크를 골라 저장하십시오."
+            "[kura] Arc 네트워크 지원이 종료되어 안전을 위해 Base 테스트넷으로 동작합니다. 지갑 앱 설정에서 Base 네트워크를 골라 저장하십시오."
         );
     }
     let service = WalletServer::new().serve(stdio()).await?;

@@ -605,11 +605,10 @@ fn services_query_json_and_bilingual_format_work() {
     assert_eq!(mainnet.len(), 6);
 
     let sepolia = query_services_in(None, None, false, BASE_SEPOLIA, Lang::En).unwrap();
-    assert_eq!(sepolia.len(), 1);
-    assert_eq!(sepolia[0].id, "weatherxm-testnet");
+    assert!(sepolia.is_empty());
 
     let all = query_services_in(None, None, true, BASE_SEPOLIA, Lang::Ko).unwrap();
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 6);
 
     let search = query_services_in(None, Some(" SEARCH "), false, BASE_MAINNET, Lang::En).unwrap();
     assert_eq!(search.len(), 1);
@@ -632,17 +631,17 @@ fn services_query_json_and_bilingual_format_work() {
     assert_eq!(json["verified_at"], "2026-12-23");
     assert_eq!(json["notice"], kura_mcp::catalog::SERVICES_NOTICE);
     let items = json["services"].as_array().unwrap();
-    assert_eq!(items.len(), 7);
+    assert_eq!(items.len(), 6);
     assert!(items[0]["sample_body"].is_object());
     assert!(items[0]["summary"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(items[0]["note"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(items[0].get("summary_ko").is_none());
     assert!(items[0].get("custom").is_none());
-    let testnet_item = items
+    let weather_item = items
         .iter()
-        .find(|s| s["id"] == "weatherxm-testnet")
+        .find(|s| s["id"] == "weatherxm-current")
         .unwrap();
-    assert!(testnet_item.get("sample_body").is_none());
+    assert!(weather_item.get("sample_body").is_none());
 
     // 사용자 추가 서비스 파일이 있으면 CLI·JSON 응답에 함께 포함된다.
     let tmp = std::env::temp_dir().join(format!("kura-cli-custom-svc-{}", std::process::id()));
@@ -681,8 +680,8 @@ fn services_query_json_and_bilingual_format_work() {
     assert!(ko.contains("자동 신뢰"));
 
     let en = format_services(&sepolia, BASE_SEPOLIA.chain_id, false, Lang::En);
-    assert!(en.contains("Base Sepolia (testnet)"));
-    assert!(en.contains("WeatherXM Testnet"));
+    assert!(en.contains("Base Testnet"));
+    assert!(en.contains("--all"));
     assert!(en.contains("auto-trusted"));
 
     let empty_ko = format_services(&[], BASE_MAINNET.chain_id, false, Lang::Ko);

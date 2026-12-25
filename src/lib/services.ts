@@ -58,7 +58,6 @@ export function servicePrompt(entry: ServiceEntry): string {
         `Use Kura to request a 1KB public IPFS upload URL from ${entry.name} (${entry.url}).`,
       );
     case "weatherxm-current":
-    case "weatherxm-testnet":
       return t(
         `Kura로 ${entry.name}(${entry.url})에서 서울 현재 날씨를 가져와 줘.`,
         `Use Kura to fetch Seoul's current weather from ${entry.name} (${entry.url}).`,

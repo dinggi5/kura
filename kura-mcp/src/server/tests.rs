@@ -411,13 +411,12 @@ async fn list_services_filters_formats_and_rejects_unknown_category() {
     assert!(data_items[0].get("sample_body").is_none());
 
     let sepolia = list_services_response_in(None, None, false, BASE_SEPOLIA).unwrap();
-    assert_eq!(sepolia.services.len(), 1);
-    assert_eq!(sepolia.services[0].id, "weatherxm-testnet");
+    assert!(sepolia.services.is_empty());
 
     let all = list_services_response_in(None, None, true, BASE_SEPOLIA).unwrap();
-    assert_eq!(all.services.len(), 7);
+    assert_eq!(all.services.len(), 6);
 
-    // 사용자 추가 서비스 파일이 있으면 MCP 응답에도 custom: true 로 포함된다.
+    // 사용자 추가 서비스(직접 입력 분류 포함) 파일이 있으면 MCP 응답에도 custom: true 로 포함된다.
     let tmp = std::env::temp_dir().join(format!("kura-mcp-custom-svc-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp);
     let mut records = Vec::new();
@@ -426,7 +425,7 @@ async fn list_services_filters_formats_and_rejects_unknown_category() {
         CustomServiceInput {
             name: "Custom Weather".into(),
             url: "https://weather.example.org/v1/now".into(),
-            category: "data".into(),
+            category: "금융".into(),
             chain_id: BASE_MAINNET_ID,
             approx_usdc: "0.003".into(),
             summary: "Custom local weather".into(),
@@ -439,12 +438,14 @@ async fn list_services_filters_formats_and_rejects_unknown_category() {
         serde_json::to_vec_pretty(&records).unwrap(),
     )
     .unwrap();
-    let with_custom = list_services_response_in(Some(&tmp), Some("data"), false, BASE_MAINNET).unwrap();
+    let with_custom = list_services_response_in(Some(&tmp), Some("금융"), false, BASE_MAINNET).unwrap();
     let with_custom_json = serde_json::to_value(&with_custom).unwrap();
     let with_custom_items = with_custom_json["services"].as_array().unwrap();
-    assert_eq!(with_custom_items.len(), 2);
-    assert_eq!(with_custom_items[1]["id"], "custom-custom-weather");
-    assert_eq!(with_custom_items[1]["custom"], true);
+    assert_eq!(with_custom_items.len(), 1);
+    assert_eq!(with_custom_items[0]["id"], "custom-custom-weather");
+    assert_eq!(with_custom_items[0]["custom"], true);
+    assert_eq!(with_custom_items[0]["category"], "금융");
+    assert!(with_custom.categories.iter().any(|c| c == "금융"));
     let _ = std::fs::remove_dir_all(&tmp);
 
     let server = WalletServer::new();
@@ -458,7 +459,7 @@ async fn list_services_filters_formats_and_rejects_unknown_category() {
     let ok_json = serde_json::json!(ok.content);
     let parsed: serde_json::Value =
         serde_json::from_str(ok_json[0]["text"].as_str().unwrap()).unwrap();
-    assert!(parsed["services"].as_array().unwrap().len() >= 7);
+    assert!(parsed["services"].as_array().unwrap().len() >= 6);
 
     let err = server
         .list_services(Parameters(ListServicesArgs {

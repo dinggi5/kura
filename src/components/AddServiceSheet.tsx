@@ -23,7 +23,7 @@ import {
 
 const NETWORK_OPTIONS = [
   { id: BASE_MAINNET.id, label: () => t("Base 메인넷", "Base mainnet") },
-  { id: BASE_SEPOLIA.id, label: () => "Base Sepolia" },
+  { id: BASE_SEPOLIA.id, label: () => t("Base 테스트넷", "Base Testnet") },
 ];
 
 export function AddServiceSheet({
@@ -36,7 +36,8 @@ export function AddServiceSheet({
   const activeChain = useChain();
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  const [category, setCategory] = useState<UserServiceCategory>("data");
+  const [categoryMode, setCategoryMode] = useState<UserServiceCategory | "custom">("data");
+  const [customCategory, setCustomCategory] = useState("");
   const [chainId, setChainId] = useState<number>(activeChain.id);
   const [approxUsdc, setApproxUsdc] = useState("");
   const [summary, setSummary] = useState("");
@@ -49,7 +50,8 @@ export function AddServiceSheet({
     if (!busyRef.current) onClose();
   });
 
-  const canSubmit = !busy && name.trim().length > 0 && url.trim().length > 0;
+  const effectiveCategory = categoryMode === "custom" ? customCategory.trim() : categoryMode;
+  const canSubmit = !busy && name.trim().length > 0 && url.trim().length > 0 && effectiveCategory.length > 0;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -61,7 +63,7 @@ export function AddServiceSheet({
       const created = await addCustomService({
         name: name.trim(),
         url: url.trim(),
-        category,
+        category: effectiveCategory,
         chain_id: chainId,
         approx_usdc: approxUsdc.trim(),
         summary: summary.trim(),
@@ -121,7 +123,7 @@ export function AddServiceSheet({
               autoFocus
               disabled={busy}
               placeholder={t("예: My Weather API", "e.g. My Weather API")}
-              className={inputBase}
+              className={cn(inputBase, "h-10 text-md")}
             />
           </label>
 
@@ -140,7 +142,7 @@ export function AddServiceSheet({
               autoCorrect="off"
               disabled={busy}
               placeholder="https://api.example.com/v1/endpoint"
-              className={cn(inputBase, "font-mono text-sm")}
+              className={cn(inputBase, "h-10 font-mono text-sm")}
             />
           </label>
 
@@ -148,7 +150,7 @@ export function AddServiceSheet({
             <span className="text-sm font-medium text-ink-700">{t("분류", "Category")}</span>
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("분류", "Category")}>
               {USER_SERVICE_CATEGORIES.map((cat) => {
-                const active = category === cat;
+                const active = categoryMode === cat;
                 return (
                   <button
                     key={cat}
@@ -156,7 +158,7 @@ export function AddServiceSheet({
                     role="radio"
                     aria-checked={active}
                     disabled={busy}
-                    onClick={() => setCategory(cat)}
+                    onClick={() => setCategoryMode(cat)}
                     className={cn(
                       "px-3 py-1 rounded-[var(--radius-pill)] text-sm transition-colors duration-[var(--duration-fast)]",
                       active
@@ -168,7 +170,37 @@ export function AddServiceSheet({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={categoryMode === "custom"}
+                disabled={busy}
+                onClick={() => setCategoryMode("custom")}
+                className={cn(
+                  "px-3 py-1 rounded-[var(--radius-pill)] text-sm transition-colors duration-[var(--duration-fast)]",
+                  categoryMode === "custom"
+                    ? "bg-ok text-ok-fg font-semibold"
+                    : "bg-surface text-ink-500 hover:text-ink-900 hover:bg-surface-hover",
+                )}
+              >
+                {t("직접 입력", "Custom")}
+              </button>
             </div>
+            {categoryMode === "custom" && (
+              <input
+                type="text"
+                value={customCategory}
+                onChange={(e) => {
+                  setCustomCategory(e.target.value);
+                  if (error) setError(null);
+                }}
+                maxLength={24}
+                disabled={busy}
+                aria-label={t("분류 직접 입력", "Custom category")}
+                placeholder={t("예: 금융, 번역, 온체인", "e.g. Finance, Translation")}
+                className={cn(inputBase, "mt-1 h-10 text-md")}
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3">
@@ -187,7 +219,7 @@ export function AddServiceSheet({
                 maxLength={13}
                 disabled={busy}
                 placeholder="0.005"
-                className={cn(inputBase, "num")}
+                className={cn(inputBase, "h-10 num text-md")}
               />
             </label>
 
@@ -230,8 +262,7 @@ export function AddServiceSheet({
               }}
               maxLength={200}
               disabled={busy}
-              placeholder={t("AI가 어떤 용도로 쓰는 서비스인지 간단히 적습니다", "Briefly note what this service does")}
-              className={inputBase}
+              className={cn(inputBase, "h-10 text-md")}
             />
           </label>
 
@@ -250,7 +281,7 @@ export function AddServiceSheet({
               autoCorrect="off"
               disabled={busy}
               placeholder="https://docs.example.com"
-              className={cn(inputBase, "font-mono text-sm")}
+              className={cn(inputBase, "h-10 font-mono text-sm")}
             />
           </label>
 

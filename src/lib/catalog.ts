@@ -1,7 +1,7 @@
 // x402 서비스 카탈로그(내장 검증 예시 + 사용자 로컬 추가) 클라이언트 유틸(오프라인 · 캐시 · origin 정규화 · 첫 결제 예시).
 
 import { invoke } from "@tauri-apps/api/core";
-import { BASE_MAINNET, BASE_SEPOLIA } from "./chain";
+import { BASE_MAINNET } from "./chain";
 import { t } from "./i18n";
 import { notifySync } from "./sync";
 
@@ -57,13 +57,6 @@ const FALLBACK_MAINNET = {
   name: "Exa Search",
   approxUsdc: "0.007",
   url: "https://api.exa.ai/search",
-} as const;
-
-const FALLBACK_TESTNET = {
-  id: "weatherxm-testnet",
-  name: "WeatherXM Testnet",
-  approxUsdc: "0.005",
-  url: "https://agent-testnet.weatherxm.com/api/current?lat=37.5665&lon=126.9780",
 } as const;
 
 let cachedCatalogView: Promise<ServiceCatalogView> | null = null;
@@ -182,27 +175,10 @@ export function uniqueCatalogOrigins(entries: ServiceEntry[], chainId: number): 
   }));
 }
 
-/** 지정 체인 기준 첫 결제 예시 프롬프트를 카탈로그 항목에서 조립한다(로딩 전·실패 시 정적 폴백). */
+/** 첫 결제 예시 프롬프트를 기본 메인넷 카탈로그 항목에서 조립한다(로딩 전·실패 시 정적 폴백). */
 export function firstPaymentExample(
-  chainId: number,
   entries: ServiceEntry[] = [],
 ): FirstPaymentExample {
-  if (chainId === BASE_SEPOLIA.id) {
-    const item = entries.find((e) => e.id === FALLBACK_TESTNET.id);
-    const serviceName = item?.name ?? FALLBACK_TESTNET.name;
-    const approxUsdc = item?.approx_usdc ?? FALLBACK_TESTNET.approxUsdc;
-    const url = item?.url ?? FALLBACK_TESTNET.url;
-    return {
-      chainId: BASE_SEPOLIA.id,
-      testnet: true,
-      serviceName,
-      approxUsdc,
-      prompt: t(
-        `Kura로 ${serviceName}(${url})에서 서울 현재 날씨를 가져와 줘.`,
-        `Use Kura to fetch Seoul's current weather from ${serviceName} (${url}).`,
-      ),
-    };
-  }
   const item = entries.find((e) => e.id === FALLBACK_MAINNET.id);
   const serviceName = item?.name ?? FALLBACK_MAINNET.name;
   const approxUsdc = item?.approx_usdc ?? FALLBACK_MAINNET.approxUsdc;

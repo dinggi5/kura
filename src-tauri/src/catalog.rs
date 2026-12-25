@@ -62,6 +62,13 @@ fn localize_validation_error(err: String) -> String {
         )
         .into();
     }
+    if err.contains("Category must be") {
+        return ts!(
+            "분류를 입력하십시오 (최대 24자).",
+            "Enter a category (up to 24 characters)."
+        )
+        .into();
+    }
     if err.contains("Up to ") {
         return tf!(
             "사용자 서비스는 최대 {}개까지 추가할 수 있습니다.",
@@ -161,27 +168,30 @@ mod tests {
         let _d = test_dir::use_temp("catalog-verified");
         let view = get_service_catalog();
         assert!(view.custom_error.is_none());
-        assert_eq!(view.services.len(), 7);
+        assert_eq!(view.services.len(), 6);
         assert!(view.services.iter().any(|e| e.id == "exa-search"));
-        assert!(view.services.iter().any(|e| e.id == "weatherxm-testnet"));
+        assert!(view.services.iter().any(|e| e.id == "weatherxm-current"));
     }
 
     #[test]
     fn add_and_remove_custom_service_round_trip() {
         let _d = test_dir::use_temp("catalog-roundtrip");
-        let created = add_custom_service(sample_input("https://api.example.com/v1/feed")).unwrap();
+        let mut inp = sample_input("https://api.example.com/v1/feed");
+        inp.category = "금융".into();
+        let created = add_custom_service(inp).unwrap();
         assert!(created.custom);
         assert_eq!(created.id, "custom-my-custom-api");
+        assert_eq!(created.category, "금융");
 
         let view = get_service_catalog();
         assert!(view.custom_error.is_none());
-        assert_eq!(view.services.len(), 8);
+        assert_eq!(view.services.len(), 7);
         assert!(view.services.iter().any(|s| s.id == created.id && s.custom));
 
         assert!(remove_custom_service("exa-search".into()).is_err());
         assert!(remove_custom_service(created.id.to_string()).unwrap());
         assert!(!remove_custom_service(created.id.to_string()).unwrap());
-        assert_eq!(get_service_catalog().services.len(), 7);
+        assert_eq!(get_service_catalog().services.len(), 6);
     }
 
     #[test]
@@ -191,7 +201,7 @@ mod tests {
         std::fs::write(custom_services_path(&dir), b"not-json").unwrap();
 
         let view = get_service_catalog();
-        assert_eq!(view.services.len(), 7);
+        assert_eq!(view.services.len(), 6);
         assert!(view.custom_error.is_some());
 
         assert!(add_custom_service(sample_input("https://api.example.com/v1/feed")).is_err());

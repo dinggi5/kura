@@ -41,15 +41,15 @@ export function BackupNag({ onBackup }: { onBackup: () => void }) {
   );
 }
 
-/** 지원이 종료된 Arc 네트워크가 settings.json 에 남아 있어 안전하게 Base Sepolia 로 동작 중. */
+/** 지원이 종료된 Arc 네트워크가 settings.json 에 남아 있어 안전하게 Base 테스트넷으로 동작 중. */
 export function LegacyArcBanner({ onOpenSettings }: { onOpenSettings: () => void }) {
   return (
     <motion.div {...enter} className={dangerBanner}>
       <AlertTriangle size={16} className="shrink-0 text-danger" />
       <p className="flex-1 min-w-0 text-sm leading-snug text-ink-900">
         {t(
-          "Arc 네트워크 지원이 종료되어 안전을 위해 Base Sepolia(테스트넷)로 동작 중입니다. 설정에서 Base 네트워크를 골라 저장하십시오.",
-          "Arc network support has ended, so Kura is safely on Base Sepolia (testnet). Pick a Base network in Settings and save.",
+          "Arc 네트워크 지원이 종료되어 안전을 위해 Base 테스트넷으로 동작 중입니다. 설정에서 Base 네트워크를 골라 저장하십시오.",
+          "Arc network support has ended, so Kura is safely on Base Testnet. Pick a Base network in Settings and save.",
         )}
       </p>
       <button type="button" onClick={onOpenSettings} className={dangerPillBtn}>
