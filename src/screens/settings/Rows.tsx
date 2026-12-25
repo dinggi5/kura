@@ -6,7 +6,6 @@ import { cn } from "@/lib/cn";
 import { fmtExact } from "@/lib/format";
 import { inputBase } from "@/components/ui";
 import { chooseLang, lang, t, type Lang } from "@/lib/i18n";
-import { isWindow } from "@/lib/win";
 import { Row } from "./Section";
 
 /** 둘~셋 중 하나 고르기 — 알약 안의 알약. */
@@ -22,7 +21,7 @@ export function Segmented({
   disabled?: boolean;
 }) {
   return (
-    <div className={cn("shrink-0 flex gap-1 p-1 rounded-[var(--radius-pill)]", isWindow ? "bg-bg" : "bg-surface")}>
+    <div className="shrink-0 flex gap-1 p-1 rounded-[var(--radius-pill)] bg-surface">
       {options.map((o) => (
         <button
           key={o.value}
@@ -32,9 +31,11 @@ export function Segmented({
           disabled={disabled}
           className={cn(
             "h-7 px-3 rounded-[var(--radius-pill)] text-sm tracking-tight",
-            "transition-colors duration-[var(--duration-base)]",
+            "transition-colors duration-[var(--duration-fast)]",
             "disabled:opacity-40 disabled:cursor-not-allowed",
-            o.value === value ? "bg-ok-tint text-ok font-medium" : "text-ink-500 hover:text-ink-900",
+            o.value === value
+              ? "bg-bg text-ink-900 font-semibold border border-line/70"
+              : "text-ink-500 hover:text-ink-900",
           )}
         >
           {o.label}
@@ -73,8 +74,7 @@ export function LockRow({ value, onChange }: { value: string; onChange: (v: stri
           aria-label={t("자동 잠금", "Auto-lock")}
           className={cn(
             "appearance-none h-9 rounded-[var(--radius-pill)] pl-4 pr-9 text-md text-ink-900 outline-none cursor-pointer",
-            isWindow ? "bg-bg" : "bg-surface",
-            "hover:bg-surface-hover focus:ring-2 focus:ring-ok/40 transition-colors duration-[var(--duration-fast)]",
+            "bg-surface hover:bg-surface-hover focus:ring-2 focus:ring-ok/40 transition-colors duration-[var(--duration-fast)]",
           )}
         >
           {!known && <option value={v}>{t(`${v}분`, `${v} min`)}</option>}
@@ -100,7 +100,7 @@ export function LanguageRow({ dirty }: { dirty: boolean }) {
     if (next === current || busy || dirty) return;
     setBusy(true);
     setFailed(false);
-    chooseLang(next).catch(() => {
+    chooseLang(next, "settings:app").catch(() => {
       setBusy(false);
       setFailed(true);
     });
@@ -157,7 +157,7 @@ export function UnitInput({
         />
         <span
           aria-hidden
-          className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-500"
+          className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-300"
         >
           {unit}
         </span>
@@ -191,8 +191,8 @@ export function LimitGroup({
         </span>
       </div>
       <div className="mt-2 grid grid-cols-2 gap-3">
-        <UnitInput label={t("건당 한도", "Per-payment limit")} unit={token} value={single} onChange={onSingle} />
-        <UnitInput label={t("하루 한도", "Daily limit")} unit={token} value={daily} onChange={onDaily} />
+        <UnitInput label={t("결제당 한도", "Per payment")} unit={token} value={single} onChange={onSingle} />
+        <UnitInput label={t("하루 한도", "Per day")} unit={token} value={daily} onChange={onDaily} />
       </div>
     </div>
   );

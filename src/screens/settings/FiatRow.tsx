@@ -5,7 +5,6 @@ import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { chooseFiat, FIATS, type Fiat } from "@/lib/fiat";
 import { t } from "@/lib/i18n";
-import { isWindow } from "@/lib/win";
 import { Row } from "./Section";
 
 const OFF = "off";
@@ -52,8 +51,7 @@ export function FiatRow({ initial }: { initial: string | null | undefined }) {
           aria-label={t("보조 통화", "Secondary currency")}
           className={cn(
             "appearance-none h-9 rounded-[var(--radius-pill)] pl-4 pr-9 text-md text-ink-900 outline-none cursor-pointer",
-            isWindow ? "bg-bg" : "bg-surface",
-            "hover:bg-surface-hover focus:ring-2 focus:ring-ok/40 transition-colors duration-[var(--duration-fast)]",
+            "bg-surface hover:bg-surface-hover focus:ring-2 focus:ring-ok/40 transition-colors duration-[var(--duration-fast)]",
             "disabled:opacity-40 disabled:cursor-not-allowed",
           )}
         >

@@ -2,16 +2,30 @@
 // 실제 사용 흐름 순서(채우기 → 연결 → AI 예산 → 승인 → 자율 결제 → 내역 → 복구)로 놓고,
 // 두 언어의 내용이 어긋나지 않도록 섹션마다 나란히 둔다.
 
-import { ArrowDownLeft, Bot, Compass, KeyRound, Plug, ShieldCheck, Stamp } from "lucide-react";
+import { ArrowDownLeft, Bot, Compass, Plug, ShieldCheck, Stamp } from "lucide-react";
 
-import { AUTOPAY_HELP, HISTORY_HELP, MANDATE_HELP } from "./helpAgents";
+import { AUTOPAY_HELP, BACKUP_HELP, HISTORY_HELP, MANDATE_HELP } from "./helpAgents";
 import { t } from "./i18n";
 import { isWindow } from "./win";
 
 export const GITHUB_URL = "https://github.com/dinggi5/kura";
 
+export type HelpGroupId = "start" | "pay" | "safety";
+
+export type HelpGroup = {
+  id: HelpGroupId;
+  title: string;
+};
+
+export const HELP_GROUPS: HelpGroup[] = [
+  { id: "start", title: t("시작하기", "Getting started") },
+  { id: "pay", title: t("입금과 결제", "Funding & payments") },
+  { id: "safety", title: t("안전과 통제", "Safety & controls") },
+];
+
 export type HelpSection = {
   id: string;
+  group: HelpGroupId;
   icon: React.ReactNode;
   title: string;
   body: React.ReactNode;
@@ -21,6 +35,7 @@ const em = "font-semibold text-ink-900";
 
 const WHAT: HelpSection = {
   id: "what",
+  group: "start",
   icon: <Bot size={22} />,
   title: t("Kura는 이런 지갑입니다", "What Kura is"),
   body: t(
@@ -60,6 +75,7 @@ const WHAT: HelpSection = {
 
 const USES: HelpSection = {
   id: "uses",
+  group: "start",
   icon: <Compass size={22} />,
   title: t("Kura로 할 수 있는 일", "What you can do with Kura"),
   body: t(
@@ -127,6 +143,7 @@ const USES: HelpSection = {
 
 const FUND: HelpSection = {
   id: "fund",
+  group: "pay",
   icon: <ArrowDownLeft size={22} />,
   title: t("지갑 채우기", "Adding money"),
   body: t(
@@ -172,6 +189,7 @@ const FUND: HelpSection = {
 
 const CONNECT: HelpSection = {
   id: "connect",
+  group: "start",
   icon: <Plug size={22} />,
   title: t("AI 연결", "Connecting an AI"),
   body: t(
@@ -236,6 +254,7 @@ const CONNECT: HelpSection = {
 
 const FLOW: HelpSection = {
   id: "flow",
+  group: "pay",
   icon: <Stamp size={22} />,
   title: t("결제 승인", "Approving a payment"),
   body: t(
@@ -281,6 +300,7 @@ const FLOW: HelpSection = {
 
 const SAFETY: HelpSection = {
   id: "safety",
+  group: "safety",
   icon: <ShieldCheck size={22} />,
   title: t("안전장치", "What keeps you safe"),
   body: t(
@@ -322,52 +342,6 @@ const SAFETY: HelpSection = {
   ),
 };
 
-const BACKUP: HelpSection = {
-  id: "backup",
-  icon: <KeyRound size={22} />,
-  title: t("복구 문구 백업 (가장 중요)", "Back up your recovery phrase (most important)"),
-  body: t(
-    <div className="space-y-2.5">
-      <p>
-        복구 문구(보통 12단어)가 자산의 <b className={em}>진짜 소유 증명</b>입니다. 비밀번호를 잊으면 이
-        복구 문구로만 자산을 되찾을 수 있습니다.
-      </p>
-      <p>
-        <b className={em}>비밀번호는 복구 수단이 아닙니다.</b> 잊으면 이 지갑 파일은 다시 열 수 없습니다.
-        복구 문구가 있다면 지갑 파일을 지워 처음 상태로 되돌린 뒤 첫 화면의{" "}
-        <b className={em}>가져오기</b>를 쓰거나(방법은 GitHub 문서), 다른 BIP-39 표준 지갑에 넣으면
-        됩니다.
-      </p>
-      <p>
-        <b className={em}>복구 문구 없이 지갑 파일을 지우면 자산을 영영 잃습니다.</b> 종이에 적어 안전한
-        곳에 보관하십시오.
-      </p>
-      <p className="text-ink-500">
-        {isWindow ? "왼쪽 메뉴" : "헤더"}의 열쇠 버튼에서 언제든 다시 볼 수 있습니다.
-      </p>
-    </div>,
-    <div className="space-y-2.5">
-      <p>
-        Your recovery phrase (usually 12 words) is <b className={em}>the real proof that the funds are yours</b>.
-        If you forget your password, it's the only way back to them.
-      </p>
-      <p>
-        <b className={em}>A password is not a recovery method.</b> Forget it and this wallet file stays
-        closed for good. With the recovery phrase, delete the wallet file to start fresh and use{" "}
-        <b className={em}>Import</b> on the first screen (the GitHub docs show how), or restore it in
-        any standard BIP-39 wallet.
-      </p>
-      <p>
-        <b className={em}>Delete the wallet file without the recovery phrase and the funds are gone for
-        good.</b> Write it on paper and keep it somewhere safe.
-      </p>
-      <p className="text-ink-500">
-        The key button in the {isWindow ? "left rail" : "header"} shows it again any time.
-      </p>
-    </div>,
-  ),
-};
-
 export const HELP_SECTIONS: HelpSection[] = [
   WHAT,
   USES,
@@ -378,5 +352,5 @@ export const HELP_SECTIONS: HelpSection[] = [
   SAFETY,
   ...AUTOPAY_HELP,
   HISTORY_HELP,
-  BACKUP,
+  BACKUP_HELP,
 ];
