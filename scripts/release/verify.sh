@@ -49,8 +49,9 @@ check_dp_entitlements() {
   cmp -s "$target_app/Contents/embedded.provisionprofile" "$CRED_PROVISIONING_PROFILE_PATH" || die \
     "$label 의 embedded.provisionprofile 이 지정한 원본과 다르다"
   local ent_xml
-  ent_xml="$(codesign -d --entitlements :- "$target_app" 2>/dev/null)" || die \
+  ent_xml="$(codesign -d --entitlements - --xml "$target_app" 2>/dev/null)" || die \
     "$label 의 엔타이틀먼트를 읽지 못했다"
+  [[ -n "$ent_xml" ]] || die "$label 에 엔타이틀먼트가 비어 있다"
   local ent_err
   ent_err="$(python3 - <<'PY' <<<"$ent_xml" 2>&1
 import plistlib, sys
@@ -66,8 +67,10 @@ PY
 
 check_sidecar_no_dp_entitlements() {
   local sc_path="$1" label="$2"
+  [[ -x "$sc_path" ]] || die "$label 실행 파일이 없다: $sc_path"
   local sc_ent
-  sc_ent="$(codesign -d --entitlements :- "$sc_path" 2>/dev/null || true)"
+  sc_ent="$(codesign -d --entitlements - --xml "$sc_path" 2>/dev/null)" || die \
+    "$label 의 엔타이틀먼트를 읽지 못했다"
   if grep -Eq 'keychain-access-groups|com\.apple\.application-identifier' <<<"$sc_ent"; then
     die "$label 에 키체인·앱 식별자 엔타이틀먼트가 들어갔다 — 사이드카는 메인 앱 키체인 그룹을 가지면 안 된다"
   fi
