@@ -50,7 +50,7 @@ Kura is a non-custodial macOS desktop wallet that lets **AI agents pay for APIs 
     </tr>
     <tr>
       <td nowrap><strong>AI &amp; CLI</strong></td>
-      <td>One-click Antigravity · Claude Code · Codex setup (a signing key per agent) · Claude desktop (<code>.mcpb</code>) · bundled <code>kura</code> terminal CLI</td>
+      <td>One-click Antigravity · Claude Code · Codex · Cursor setup (a signing key per agent) · Claude desktop (<code>.mcpb</code>) · custom agents · bundled <code>kura</code> terminal CLI</td>
     </tr>
     <tr>
       <td nowrap><strong>Documentation</strong></td>
@@ -87,7 +87,7 @@ brew install --cask dinggi5/tap/kura
 Or download `Kura_<version>_aarch64.dmg` from [Releases](https://github.com/dinggi5/kura/releases/latest) and drag Kura into Applications. See [SECURITY.md](SECURITY.md#verify-a-build) to verify the code signature and Apple notarization.
 
 1. **Password & 12-word backup**: Set a password (8+ characters) and write down your 12 BIP-39 recovery words. The key stays encrypted in `~/.kura/wallet.enc` (existing installs continue using `~/.jigap`).
-2. **Connect your AI**: Connect the Antigravity, Claude Code and Codex installs Kura finds, in one click during onboarding or from the status badge.
+2. **Connect your AI**: Connect the Antigravity, Claude Code, Codex, and Cursor installs Kura finds in one click during onboarding or from the status badge, and install the Claude desktop (`.mcpb`) extension.
 3. **Fund with USDC on Base**: Send only what you want your AI to spend to your Base address. `x402` payments on Base require no ETH for gas; a small amount of ETH is only needed for manual transfers. Switch to Base Sepolia in Settings to test first.
 
 You can also use the bundled `kura` CLI from the terminal (`kura status`, `kura balance`, `kura history`, `kura pay`, `kura fetch`). Installing via Homebrew (`brew install --cask dinggi5/tap/kura`) links `kura` automatically, so `kura status` works right away. Only create the symlink manually if you installed from the DMG:
@@ -117,7 +117,9 @@ The AI connection screen finds installed apps and registers Kura in one click. E
   ```bash
   codex mcp add kura --env KURA_AGENT=codex -- /Applications/Kura.app/Contents/MacOS/kura-mcp
   ```
-- **Claude desktop**: Double-click `kura-<version>.mcpb` from [Releases](https://github.com/dinggi5/kura/releases/latest) and confirm the install prompt in Claude. The bundle contains no Mach-O executable — only a shell launcher that verifies the Apple Developer ID signature of your installed `Kura.app` and launches its embedded `kura-mcp`.
+- **Claude desktop**: Double-click `kura-<version>.mcpb` from [Releases](https://github.com/dinggi5/kura/releases/latest) and confirm the install prompt in Claude. You can issue and seal a signing key for Claude desktop from the AI connection screen; the bundle contains no Mach-O executable — only a shell launcher that verifies the Apple Developer ID signature of your installed `Kura.app` and launches its embedded `kura-mcp`.
+- **Cursor**: adds a `kura` entry to `~/.cursor/mcp.json`.
+- **Custom agents** (`custom-<slug>`): create a signing key with your chosen slug on the AI connection screen and pass the shown `KURA_AGENT` environment variable to your MCP client (up to 32 agents).
 - **Other MCP clients**:
   ```json
   {

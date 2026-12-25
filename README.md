@@ -50,7 +50,7 @@ Kura는 macOS에서 **AI 에이전트에게 유료 API 호출을 맡기면서도
     </tr>
     <tr>
       <td nowrap><strong>자동화 · CLI</strong></td>
-      <td>Antigravity · Claude Code · Codex 원클릭 연결(에이전트별 서명 키) · Claude 데스크톱(<code>.mcpb</code>) · 터미널 <code>kura</code> CLI 동봉</td>
+      <td>Antigravity · Claude Code · Codex · Cursor 원클릭 연결(에이전트별 서명 키) · Claude 데스크톱(<code>.mcpb</code>) · 사용자 지정 에이전트 · 터미널 <code>kura</code> CLI 동봉</td>
     </tr>
     <tr>
       <td nowrap><strong>공식 문서 · 위키</strong></td>
@@ -87,7 +87,7 @@ brew install --cask dinggi5/tap/kura
 Homebrew를 쓰지 않는다면 [Releases](https://github.com/dinggi5/kura/releases/latest)에서 `Kura_<버전>_aarch64.dmg`를 받아 연 뒤 Kura 앱을 응용 프로그램 폴더로 옮기면 됩니다. 배포본 서명·공증 확인 명령은 [SECURITY.md](SECURITY.md#배포본이-진짜인지-확인)에 있습니다.
 
 1. **비밀번호와 12단어 백업**: 처음 실행 시 8자 이상 비밀번호를 정하고 BIP-39 복구 단어 12개를 보관합니다. 키는 암호화되어 `~/.kura/wallet.enc`에만 저장됩니다(이전 버전 설치는 기존 `~/.jigap` 경로를 그대로 유지합니다).
-2. **AI 연결**: 둘러보기에서 설치된 Antigravity · Claude Code · Codex를 한 번에 연결할 수 있습니다.
+2. **AI 연결**: 둘러보기에서 설치된 Antigravity · Claude Code · Codex · Cursor를 한 번에 연결하고, Claude 데스크톱(`.mcpb`) 확장도 바로 설치할 수 있습니다.
 3. **자금 채우기**: 받기 화면의 Base 주소로 필요한 만큼만 USDC를 입금합니다. Base의 `x402` 결제는 ETH 가스비 없이 동작하며, 직접 송금할 때만 소량의 ETH가 필요합니다. 먼저 연습하려면 설정에서 테스트넷(Base Sepolia)으로 전환하세요.
 
 터미널에서도 앱에 동봉된 `kura` CLI로 같은 지갑을 조회·요청할 수 있습니다(`kura status`, `kura balance`, `kura history`, `kura pay`, `kura fetch`). Homebrew(`brew install --cask dinggi5/tap/kura`)로 설치했다면 `kura`가 자동으로 연결되어 바로 `kura status`를 실행할 수 있습니다. DMG로 직접 설치한 경우에만 아래 명령으로 심링크하면 됩니다.
@@ -117,7 +117,9 @@ AI 연결 화면에서 설치된 앱을 찾아 원클릭으로 등록합니다. 
   ```bash
   codex mcp add kura --env KURA_AGENT=codex -- /Applications/Kura.app/Contents/MacOS/kura-mcp
   ```
-- **Claude 데스크톱**: [Releases](https://github.com/dinggi5/kura/releases/latest)의 `kura-<버전>.mcpb`를 더블클릭하면 Claude가 확장 설치 확인 창을 띄우며, 승인하면 설치됩니다. 이 확장에는 별도의 Mach-O 바이너리가 없으며, 설치된 `Kura.app`의 Developer ID 서명을 검증한 뒤 내부 `kura-mcp`를 실행하는 셸 런처만 담겨 있습니다.
+- **Claude 데스크톱**: [Releases](https://github.com/dinggi5/kura/releases/latest)의 `kura-<버전>.mcpb`를 더블클릭하면 Claude가 확장 설치 확인 창을 띄우며, 승인하면 설치됩니다. AI 연결 화면에서 Claude 데스크톱용 서명 키를 함께 발급해 봉인할 수 있으며, 이 확장에는 별도의 Mach-O 바이너리가 없고 설치된 `Kura.app`의 Developer ID 서명을 검증한 뒤 내부 `kura-mcp`를 실행하는 셸 런처만 담겨 있습니다.
+- **Cursor**: `~/.cursor/mcp.json`에 `kura` 항목을 등록합니다.
+- **사용자 지정 에이전트** (`custom-<slug>`): AI 연결 화면에서 원하는 이름으로 서명 키를 발급하고 안내된 `KURA_AGENT` 환경변수와 함께 MCP 앱에 등록합니다(최대 32개).
 - **기타 MCP 앱**:
   ```json
   {
