@@ -104,8 +104,8 @@ export function ReceiveCard({ address, activeAccount, accountsVerified, onVerifi
           <p className="text-sm font-medium text-ink-700">{t("테스트 코인 받기", "Get test coins")}</p>
           <p className="mt-1.5 text-sm leading-relaxed text-ink-500">
             {t(
-              `주소가 복사됩니다. 열리는 페이지에 붙여넣고 네트워크를 고르십시오 — ${chain.name}.`,
-              `Your address is copied. Paste it on the page that opens and pick ${chain.name}.`,
+              `주소가 복사됩니다. 열리는 페이지에 붙여넣고 네트워크를 고르십시오 — ${chain.depositNetwork ?? chain.name}.`,
+              `Your address is copied. Paste it on the page that opens and pick ${chain.depositNetwork ?? chain.name}.`,
             )}
           </p>
           <div className="mt-3 grid grid-cols-2 gap-2.5">

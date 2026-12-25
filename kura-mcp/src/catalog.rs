@@ -7,8 +7,8 @@ use serde::Serialize;
 
 use crate::chain::ChainConfig;
 use crate::policy::{
-    all_services_in, catalog_services, filter_service_entries, ServiceEntry, CATALOG_CATEGORIES,
-    CATALOG_VERIFIED_AT,
+    all_services_in, catalog_services, collect_service_categories, filter_service_entries,
+    ServiceEntry, CATALOG_VERIFIED_AT,
 };
 
 /// 카탈로그 JSON 응답에 항상 포함하는 안내(자동 신뢰·자동 승인 대상 아님 명시).
@@ -48,17 +48,6 @@ pub struct ServicesResponse {
     pub services: Vec<ServiceItem>,
 }
 
-fn collect_categories(entries: &[ServiceEntry]) -> Vec<String> {
-    let mut out: Vec<String> = CATALOG_CATEGORIES.iter().map(|s| (*s).to_string()).collect();
-    for entry in entries {
-        let lower = entry.category.to_lowercase();
-        if !out.iter().any(|c| c.to_lowercase() == lower) {
-            out.push(entry.category.to_string());
-        }
-    }
-    out
-}
-
 fn to_item(entry: &ServiceEntry) -> ServiceItem {
     ServiceItem {
         id: entry.id.to_string(),
@@ -86,9 +75,10 @@ pub fn load_all_services(dir: Option<&Path>) -> Vec<ServiceEntry> {
     }
 }
 
-/// 이미 필터링된 카탈로그 항목 목록으로 공통 JSON 응답 구조체를 만든다.
+/// 이미 필터링된 카탈로그 항목과 전체 지원 카테고리 목록으로 공통 JSON 응답 구조체를 만든다.
 pub fn services_response_from(
     entries: &[ServiceEntry],
+    categories: Vec<String>,
     chain: ChainConfig,
     all_networks: bool,
 ) -> ServicesResponse {
@@ -97,7 +87,7 @@ pub fn services_response_from(
         network: chain.x402_network_v1,
         all_networks,
         verified_at: CATALOG_VERIFIED_AT,
-        categories: collect_categories(entries),
+        categories,
         notice: SERVICES_NOTICE,
         services: entries.iter().map(to_item).collect(),
     }
@@ -112,8 +102,9 @@ pub fn list_services_response_in(
 ) -> Result<ServicesResponse, String> {
     let filter_chain = (!all_networks).then_some(chain.chain_id);
     let all = load_all_services(dir);
+    let categories = collect_service_categories(&all);
     let entries = filter_service_entries(&all, category, filter_chain)?;
-    Ok(services_response_from(&entries, chain, all_networks))
+    Ok(services_response_from(&entries, categories, chain, all_networks))
 }
 
 /// 활성 데이터 폴더와 체인 스냅샷·필터 인자로 공통 JSON 응답 구조체를 생성한다.

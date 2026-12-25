@@ -29,10 +29,9 @@ export function ServiceDetail({
   const urlCopied = copied && copiedText === service.url;
 
   const showChainTag = targetChain.testnet || !sameChain;
-  const eyebrow =
-    targetChain.testnet && service.category !== "test"
-      ? `${categoryLabel(service.category)} · ${targetChain.name}`
-      : categoryLabel(service.category);
+  const eyebrow = targetChain.testnet
+    ? `${categoryLabel(service.category)} · ${targetChain.name}`
+    : categoryLabel(service.category);
 
   const summary = t(service.summary_ko, service.summary_en).trim();
 
@@ -56,7 +55,7 @@ export function ServiceDetail({
         <p className="mt-4 text-sm leading-relaxed text-ink-500">
           {targetChain.testnet
             ? t(
-                `현재 ${activeChain.name} 사용 중입니다. 설정 → 네트워크에서 ${targetChain.name}로 바꾸면 실제 자금 없이 시도할 수 있습니다.`,
+                `현재 ${activeChain.name} 사용 중입니다. 설정 → 네트워크에서 ${targetChain.name}으로 바꾸면 실제 자금 없이 시도할 수 있습니다.`,
                 `You are currently on ${activeChain.name}. Switch to ${targetChain.name} in Settings → Network to try without real funds.`,
               )
             : t(

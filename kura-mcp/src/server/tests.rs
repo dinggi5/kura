@@ -446,6 +446,13 @@ async fn list_services_filters_formats_and_rejects_unknown_category() {
     assert_eq!(with_custom_items[0]["custom"], true);
     assert_eq!(with_custom_items[0]["category"], "금융");
     assert!(with_custom.categories.iter().any(|c| c == "금융"));
+    // 다른 분류로 필터링해도 전체 커스텀 분류가 categories와 오류 안내에 유지된다.
+    let search_with_custom =
+        list_services_response_in(Some(&tmp), Some("search"), false, BASE_MAINNET).unwrap();
+    assert!(search_with_custom.categories.iter().any(|c| c == "금융"));
+    let bad_err =
+        list_services_response_in(Some(&tmp), Some("unknown-cat"), false, BASE_MAINNET).err().unwrap();
+    assert!(bad_err.contains("금융"));
     let _ = std::fs::remove_dir_all(&tmp);
 
     let server = WalletServer::new();

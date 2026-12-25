@@ -13,7 +13,7 @@ export interface ChainConfig {
   defaultRpc: string;
   publicNode: string;
   testnet: boolean;
-  /** 거래소 출금 네트워크 표기명(메인넷 전용; 표시 이름과 다르므로 별도 지정). */
+  /** 외부 거래소·Faucet 화면에서 선택해야 하는 공식 네트워크 표기명(앱 표시 이름과 다를 때 지정). */
   depositNetwork?: string;
   usdcFaucet?: string;
   gasFaucet?: string;
@@ -28,6 +28,7 @@ export const BASE_SEPOLIA: ChainConfig = {
   defaultRpc: "https://sepolia.base.org",
   publicNode: "https://base-sepolia-rpc.publicnode.com",
   testnet: true,
+  depositNetwork: "Base Sepolia",
   usdcFaucet: "https://faucet.circle.com",
   gasFaucet: "https://portal.cdp.coinbase.com/products/faucet",
   erc8004: true,

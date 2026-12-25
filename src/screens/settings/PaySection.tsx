@@ -1,6 +1,6 @@
 // 설정 «결제» 묶음 — 큰 창은 스위스 3열 그리드(무테두리 색면 숫자 칸), 팝오버는 기존 컴팩트 레이아웃 유지.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, CreditCard, Plus } from "lucide-react";
 import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
@@ -91,6 +91,7 @@ export function PaySection({
 }) {
   const [bookOpen, setBookOpen] = useState(false);
   const [bookAdding, setBookAdding] = useState(false);
+  const bookAddBtnRef = useRef<HTMLButtonElement>(null);
 
   // 허용 판매자·주소 제한은 자율 결제가 켜져 있을 때만 의미가 있어 꺼져 있으면 흐리게 둔다.
   const autoSingleOn = Number(s.auto_approve_usdc) > 0;
@@ -254,6 +255,7 @@ export function PaySection({
               )}
             </button>
             <button
+              ref={bookAddBtnRef}
               type="button"
               disabled={!trusted}
               onClick={() => {
@@ -284,6 +286,7 @@ export function PaySection({
                 onRevokeSeller={onRevokeTrustedSeller}
                 adding={bookAdding}
                 onAddingChange={setBookAdding}
+                fallbackFocusRef={bookAddBtnRef}
               />
             </div>
           )}

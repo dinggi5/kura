@@ -22,8 +22,6 @@ export function categoryLabel(category: string): string {
       return t("저장소", "Storage");
     case "data":
       return t("실시간 데이터", "Live data");
-    case "test":
-      return t("테스트넷", "Testnet");
     default:
       return category;
   }

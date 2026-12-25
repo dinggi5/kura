@@ -36,8 +36,8 @@ pub use approval::{
     REQUEST_LEASE_SECS,
 };
 pub use catalog::{
-    catalog_services, filter_catalog_services, filter_service_entries, ServiceEntry,
-    CATALOG_CATEGORIES, CATALOG_VERIFIED_AT,
+    catalog_services, collect_service_categories, filter_catalog_services, filter_service_entries,
+    ServiceEntry, CATALOG_CATEGORIES, CATALOG_VERIFIED_AT,
 };
 pub use custom_services::{
     all_services_in, append_custom_service, custom_service_id_ok, custom_services_path,

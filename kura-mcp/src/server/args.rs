@@ -47,7 +47,7 @@ pub(super) struct HistoryArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct ListServicesArgs {
-    /// Optional category filter: search, crawl, llm, image, storage, data, or test.
+    /// Optional category filter: search, crawl, llm, image, storage, data, or a custom category added by the user.
     #[serde(default)]
     #[schemars(transform = plain_optional)]
     pub(super) category: Option<String>,

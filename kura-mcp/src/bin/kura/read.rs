@@ -148,9 +148,9 @@ pub(crate) fn cmd_services(cli: &Cli) -> Result<(), String> {
     let all = cli.flags.contains("all");
     let category = cli.opts.get("category").map(String::as_str);
     let current_lang = lang();
-    let entries = query_services(category, all, chain, current_lang)?;
+    let (entries, categories) = query_services(category, all, chain, current_lang)?;
     if cli.json {
-        return print_json(&services_json(&entries, chain, all));
+        return print_json(&services_json(&entries, categories, chain, all));
     }
     println!("{}", format_services(&entries, chain.chain_id, all, current_lang));
     Ok(())
