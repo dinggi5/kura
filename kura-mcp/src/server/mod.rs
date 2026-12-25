@@ -96,7 +96,7 @@ impl WalletServer {
         description = "Returns the wallet's state, active account, and active Base network. state is encrypted (normal), legacy, or none. \
         address is the ACTIVE account's address; accounts lists every account in the wallet (index, address, \
         label) and account is the active index. chain_id and network identify the active Base network (8453/base or 84532/base-sepolia); \
-        legacy_arc_fallback is true when saved settings still reference retired Arc so Kura safely fell back to Base Sepolia. \
+        legacy_arc_fallback is true when saved settings still reference retired Arc so Kura safely fell back to Base Testnet. \
         Balances, history, and payment requests all use the active account, and only the user can switch accounts or networks in the wallet app. No password needed — read only.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -107,7 +107,7 @@ impl WalletServer {
 
     #[tool(
         title = "Balances",
-        description = "Reads the active account's USDC (for payments) and ETH (for gas) balances on the active Base network (Base mainnet or Base Sepolia, per the user's setting). Errors if there is no wallet.",
+        description = "Reads the active account's USDC (for payments) and ETH (for gas) balances on the active Base network (Base mainnet or Base Testnet, per the user's setting). Errors if there is no wallet.",
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     async fn get_balances(&self) -> Result<CallToolResult, McpError> {
@@ -148,7 +148,7 @@ impl WalletServer {
 
     #[tool(
         title = "List x402 services",
-        description = "Returns Kura's offline catalog of verified x402 example endpoints plus any custom x402 services the user added locally in Kura, filtered to the active network by default (pass all_networks: true for both Base mainnet and Base Sepolia, or category for search, crawl, llm, image, storage, data, or test). Each entry gives method, url, approximate USDC cost, docs_url, and an optional sample_body JSON object ready for x402_fetch. Examples and local entries only — not endorsements, auto-trusted sellers, or auto-approved payments; confirm the live price in the 402 response. Read only, offline.",
+        description = "Returns Kura's offline catalog of verified x402 example endpoints plus any custom x402 services the user added locally in Kura, filtered to the active network by default (pass all_networks: true for both Base mainnet and Base Testnet, or category for search, crawl, llm, image, storage, data, or any custom category added by the user). Each entry gives method, url, approximate USDC cost, docs_url, and an optional sample_body JSON object ready for x402_fetch. Examples and local entries only — not endorsements, auto-trusted sellers, or auto-approved payments; confirm the live price in the 402 response. Read only, offline.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_services(
@@ -340,7 +340,7 @@ impl ServerHandler for WalletServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             instructions: Some(
-                "Kura — a local Base wallet for AI agents (Base mainnet or Base Sepolia testnet, per the \
+                "Kura — a local Base wallet for AI agents (Base mainnet or Base Testnet, per the \
                  user's setting; on Base mainnet the funds are real). The wallet can hold several accounts from one \
                  seed; every tool works on the active one, and only the user can switch accounts, in the app.\n\n\
                  Reading is free: get_wallet_status, get_balances, get_history, list_services and lookup_agent never move \
@@ -375,7 +375,7 @@ impl ServerHandler for WalletServer {
                  or auto-trusted sellers; confirm the current endpoint, network and live price in each seller's docs \
                  and 402 response). Categories include web search/crawl (Exa), LLM completions (BlockRun), image \
                  generation (AiSpace — saved to saved_file and attached when small), IPFS storage (Pinata), weather \
-                 data (WeatherXM), and Base Sepolia testnet practice (WeatherXM Testnet)."
+                 data (WeatherXM), and any custom x402 services added locally by the user."
                     .into(),
             ),
             capabilities: ServerCapabilities::builder().enable_tools().build(),

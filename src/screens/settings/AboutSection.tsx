@@ -205,7 +205,10 @@ export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCh
         </button>
         {/* Pretendard OFL 1.1 라이선스 고지(전문은 public/fonts/LICENSE-Pretendard.txt 동봉) */}
         <span className="mt-1 text-ink-300">
-          {t("글꼴 Pretendard — SIL Open Font License 1.1", "Font Pretendard — SIL Open Font License 1.1")}
+          {t(
+            "글꼴 Pretendard(한글, SIL OFL 1.1) · Helvetica Neue(macOS 시스템)",
+            "Fonts Pretendard (Hangul, SIL OFL 1.1) · Helvetica Neue (macOS system)",
+          )}
         </span>
         <span className="text-ink-300">{t("MIT 라이선스", "MIT License")}</span>
       </div>

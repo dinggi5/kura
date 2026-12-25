@@ -10,7 +10,7 @@ use crate::{
 #[test]
 fn catalog_entries_satisfy_schema_and_seller_invariants() {
     let entries = catalog_services();
-    assert_eq!(entries.len(), 7);
+    assert_eq!(entries.len(), 6);
     assert_eq!(CATALOG_VERIFIED_AT, "2026-12-23");
 
     let mut ids = HashSet::new();
@@ -106,25 +106,21 @@ fn catalog_entries_satisfy_schema_and_seller_invariants() {
 #[test]
 fn filter_catalog_services_normalizes_category_and_filters_chain() {
     let all = filter_catalog_services(None, None).unwrap();
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 6);
 
     let blank = filter_catalog_services(Some("   "), None).unwrap();
-    assert_eq!(blank.len(), 7);
+    assert_eq!(blank.len(), 6);
 
     let mainnet = filter_catalog_services(None, Some(BASE_MAINNET_ID)).unwrap();
     assert_eq!(mainnet.len(), 6);
     assert!(mainnet.iter().all(|e| e.chain_id == BASE_MAINNET_ID));
 
     let sepolia = filter_catalog_services(None, Some(BASE_SEPOLIA_ID)).unwrap();
-    assert_eq!(sepolia.len(), 1);
-    assert_eq!(sepolia[0].id, "weatherxm-testnet");
+    assert!(sepolia.is_empty());
 
     let search = filter_catalog_services(Some("  SEARCH "), Some(BASE_MAINNET_ID)).unwrap();
     assert_eq!(search.len(), 1);
     assert_eq!(search[0].id, "exa-search");
-
-    let none_on_mainnet = filter_catalog_services(Some("test"), Some(BASE_MAINNET_ID)).unwrap();
-    assert!(none_on_mainnet.is_empty());
 
     let err = filter_catalog_services(Some("video"), None).unwrap_err();
     assert!(err.contains("video") && err.contains("search"));

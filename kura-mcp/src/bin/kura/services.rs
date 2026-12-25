@@ -57,8 +57,8 @@ fn network_label(chain_id: u64, lang: Lang) -> String {
     match (chain_id, lang) {
         (BASE_MAINNET_ID, Lang::Ko) => "Base 메인넷".into(),
         (BASE_MAINNET_ID, Lang::En) => "Base mainnet".into(),
-        (BASE_SEPOLIA_ID, Lang::Ko) => "Base Sepolia (테스트넷)".into(),
-        (BASE_SEPOLIA_ID, Lang::En) => "Base Sepolia (testnet)".into(),
+        (BASE_SEPOLIA_ID, Lang::Ko) => "Base 테스트넷".into(),
+        (BASE_SEPOLIA_ID, Lang::En) => "Base Testnet".into(),
         (id, Lang::Ko) => format!("체인 {id}"),
         (id, Lang::En) => format!("chain {id}"),
     }

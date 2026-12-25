@@ -2,13 +2,13 @@
 
 import { Bell, ChevronDown, Network, Power, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { CHAINS, isLegacyArcChain, type ChainConfig } from "@/lib/chain";
+import { BASE_MAINNET, BASE_SEPOLIA, isLegacyArcChain, type ChainConfig } from "@/lib/chain";
 import type { Settings } from "@/lib/types";
 import { inputBase } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { FiatRow } from "./FiatRow";
-import { LanguageRow, LockRow } from "./Rows";
-import { RowGroup, Section, ToggleRow } from "./Section";
+import { LanguageRow, LockRow, Segmented } from "./Rows";
+import { Row, RowGroup, Section, ToggleRow } from "./Section";
 import { presetUrl, RPC_CUSTOM, rpcPresets, type BoolSettingKey } from "./settingsForm";
 
 export function AppSection({
@@ -56,59 +56,31 @@ export function NetworkSection({
         <div className="mb-4 rounded-[var(--radius-control)] bg-danger-tint px-4 py-3">
           <p className="text-sm leading-relaxed text-ink-900">
             {t(
-              "기존 설정이 지원 종료된 Arc 네트워크로 되어 있어 안전을 위해 Base Sepolia(테스트넷)로 동작 중입니다. 아래에서 Base 네트워크를 골라 저장하십시오. Arc에 남아 있는 자산은 기존 복구 문구로 Arc를 지원하는 신뢰할 수 있는 지갑에서 확인할 수 있으며, 여러 계정을 썼다면 기존 계정 주소가 일치하는지 확인하십시오. 복구 문구를 웹사이트나 AI 대화창에 입력하지 마십시오.",
-              "Your saved settings still point to Arc, which is no longer supported, so Kura fell back safely to Base Sepolia (testnet). Pick a Base network below and save. Any funds left on Arc can be accessed with your existing recovery phrase in a trusted wallet that supports Arc — if you used multiple accounts, verify the derived account address matches. Never enter your recovery phrase on a website or in an AI chat.",
+              "기존 설정이 지원 종료된 Arc 네트워크로 되어 있어 안전을 위해 Base 테스트넷으로 동작 중입니다. 아래에서 Base 네트워크를 골라 저장하십시오. Arc에 남아 있는 자산은 기존 복구 문구로 Arc를 지원하는 신뢰할 수 있는 지갑에서 확인할 수 있으며, 여러 계정을 썼다면 기존 계정 주소가 일치하는지 확인하십시오. 복구 문구를 웹사이트나 AI 대화창에 입력하지 마십시오.",
+              "Your saved settings still point to Arc, which is no longer supported, so Kura fell back safely to Base Testnet. Pick a Base network below and save. Any funds left on Arc can be accessed with your existing recovery phrase in a trusted wallet that supports Arc — if you used multiple accounts, verify the derived account address matches. Never enter your recovery phrase on a website or in an AI chat.",
             )}
           </p>
         </div>
       )}
-      <div className="grid grid-cols-2 gap-2.5">
-        {CHAINS.map((c) => {
-          const active = c.id === s.chain_id;
-          const isMainnet = !c.testnet;
-          return (
-            <button
-              key={c.id}
-              type="button"
-              aria-pressed={active}
-              onClick={() => onSelectChain(c.id)}
-              className={cn(
-                "rounded-[var(--radius-control)] border px-3 py-3 text-sm transition-colors",
-                active
-                  ? isMainnet
-                    ? "border-ok bg-ok-tint text-ok font-semibold"
-                    : "border-ink-500 bg-surface text-ink-900 font-semibold"
-                  : "border-line bg-bg text-ink-500 hover:border-ink-300 hover:text-ink-900",
-              )}
-            >
-              <span className="inline-flex items-center justify-center gap-1.5">
-                <span
-                  aria-hidden
-                  className={cn(
-                    "w-1.5 h-1.5 shrink-0 rounded-full",
-                    isMainnet ? "bg-ok" : "bg-ink-300",
-                  )}
-                />
-                <span>{c.name}</span>
-              </span>
-              <span
-                className={cn(
-                  "block mt-0.5 text-sm font-normal",
-                  active && isMainnet ? "text-ok/80" : "text-ink-500",
-                )}
-              >
-                {c.testnet ? t("테스트용", "Testnet") : t("실제 자금", "Real funds")}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      {!chain.testnet && (
-        <p className="mt-2.5 text-sm text-danger">{t("메인넷은 실제 자금이 오갑니다.", "Mainnet moves real funds.")}</p>
-      )}
-
-      {chain.erc8004 && (
-        <RowGroup>
+      <RowGroup first>
+        <Row
+          title={t("Base 네트워크", "Base network")}
+          desc={
+            chain.testnet
+              ? t("실제 자금 없이 연습하는 테스트용 네트워크입니다.", "Test network using no real funds.")
+              : t("메인넷은 실제 자금이 오갑니다.", "Mainnet moves real funds.")
+          }
+        >
+          <Segmented
+            options={[
+              { value: String(BASE_MAINNET.id), label: t("메인넷", "Mainnet") },
+              { value: String(BASE_SEPOLIA.id), label: t("테스트넷", "Testnet") },
+            ]}
+            value={String(s.chain_id)}
+            onPick={(v) => onSelectChain(Number(v))}
+          />
+        </Row>
+        {chain.erc8004 && (
           <ToggleRow
             title={t("에이전트 신원 조회 (ERC-8004)", "Agent identity lookup (ERC-8004)")}
             desc={t(
@@ -118,8 +90,8 @@ export function NetworkSection({
             checked={s.agent_lookup}
             onToggle={() => onToggle("agent_lookup")}
           />
-        </RowGroup>
-      )}
+        )}
+      </RowGroup>
     </Section>
   );
 }

@@ -151,6 +151,10 @@ export function SettingsScreen({
             chain={form.chain}
             spend={form.chain.id === chainFromId(current?.chain_id).id ? spend : null}
             trusted={trusted}
+            trustedError={trustedError}
+            setTrustedError={setTrustedError}
+            onRevokeTrusted={revokeTrusted}
+            onRevokeTrustedSeller={revokeTrustedSeller}
             onField={form.field}
             onToggle={form.toggle}
             onOpenAddressBook={() => {
@@ -253,7 +257,7 @@ export function SettingsScreen({
       </div>
 
       <AnimatePresence>
-        {showTrusted && trusted && (
+        {!isWindow && showTrusted && trusted && (
           <AddressBookModal
             chainName={chainFromId(trusted.chain_id).name}
             trustedAddrs={trusted.addrs}

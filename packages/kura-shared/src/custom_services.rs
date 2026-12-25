@@ -25,6 +25,7 @@ pub const CUSTOM_SERVICES_MAX_BYTES: usize = 256 * 1024;
 pub const CUSTOM_SERVICE_PREFIX: &str = "custom-";
 
 const MAX_NAME_CHARS: usize = 60;
+const MAX_CATEGORY_CHARS: usize = 24;
 const MAX_SUMMARY_CHARS: usize = 200;
 const MAX_SLUG_CHARS: usize = 32;
 
@@ -213,10 +214,21 @@ fn validate_record_fields(rec: &CustomServiceRecord) -> Result<CustomServiceReco
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS || has_unsafe_control_chars(name) {
         return Err(format!("Service name must be 1..={MAX_NAME_CHARS} characters"));
     }
-    let category = rec.category.trim().to_ascii_lowercase();
-    if !CATALOG_CATEGORIES.contains(&category.as_str()) {
-        return Err(format!("Unsupported category: {:?}", rec.category));
+    let raw_cat = rec.category.trim();
+    if raw_cat.is_empty()
+        || raw_cat.chars().count() > MAX_CATEGORY_CHARS
+        || has_unsafe_control_chars(raw_cat)
+    {
+        return Err(format!(
+            "Category must be 1..={MAX_CATEGORY_CHARS} characters"
+        ));
     }
+    let lower_cat = raw_cat.to_ascii_lowercase();
+    let category = if CATALOG_CATEGORIES.contains(&lower_cat.as_str()) {
+        lower_cat
+    } else {
+        raw_cat.to_string()
+    };
     if !SUPPORTED_CHAIN_IDS.contains(&rec.chain_id) {
         return Err(format!("Unsupported chain_id: {}", rec.chain_id));
     }

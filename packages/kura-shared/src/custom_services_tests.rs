@@ -145,28 +145,41 @@ fn append_rejects_bad_cost_and_enforces_cap() {
 #[test]
 fn reads_merges_and_fails_closed_on_corrupt_or_oversized_file() {
     let dir = temp_dir("io");
-    // 파일이 없으면 내장 7종만 오류 없이 반환한다.
+    // 파일이 없으면 내장 6종만 오류 없이 반환한다.
     let (initial, err) = all_services_in(&dir);
     assert!(err.is_none());
-    assert_eq!(initial.len(), 7);
+    assert_eq!(initial.len(), 6);
     assert!(initial.iter().all(|e| !e.custom));
 
-    // 정상 JSON 기록 후 병합 조회.
+    // 정상 JSON 기록 후 병합 조회(직접 입력 분류 포함).
     let mut list = Vec::new();
-    append_custom_service(&mut list, sample_input("https://api.example.com/v1/feed")).unwrap();
+    let mut custom_inp = sample_input("https://api.example.com/v1/feed");
+    custom_inp.category = "  금융  ".into();
+    let created = append_custom_service(&mut list, custom_inp).unwrap();
+    assert_eq!(created.category, "금융");
     let path = custom_services_path(&dir);
     fs::write(&path, serde_json::to_vec_pretty(&list).unwrap()).unwrap();
     let (merged, err) = all_services_in(&dir);
     assert!(err.is_none());
-    assert_eq!(merged.len(), 8);
+    assert_eq!(merged.len(), 7);
     assert!(merged.last().unwrap().custom);
+    let filtered = crate::filter_service_entries(&merged, Some("금융"), Some(BASE_MAINNET_ID)).unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].id, created.id);
+
+    // 빈 분류·길이 초과·제어문자는 차단한다.
+    for bad_cat in ["", "   ", &"a".repeat(25), "fin\nance"] {
+        let mut bad = sample_input("https://api.example.com/v1/badcat");
+        bad.category = bad_cat.into();
+        assert!(append_custom_service(&mut Vec::new(), bad).is_err());
+    }
 
     // 손상된 JSON이면 내장 목록은 유지하되 오류를 반환한다.
     fs::write(&path, b"{broken").unwrap();
     assert!(read_custom_services_in(&dir).is_err());
     let (fallback, err) = all_services_in(&dir);
     assert!(err.is_some());
-    assert_eq!(fallback.len(), 7);
+    assert_eq!(fallback.len(), 6);
 
     // 파일 크기 상한 초과도 차단한다.
     fs::write(&path, vec![b' '; CUSTOM_SERVICES_MAX_BYTES + 1]).unwrap();
