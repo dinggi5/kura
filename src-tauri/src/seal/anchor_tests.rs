@@ -511,13 +511,24 @@ fn transient_keychain_backoff_does_not_rotate_existing_checkpoint_key_on_record(
     )
     .unwrap();
 
-    // 일시 키체인 오류로 30초 실패 백오프가 캐시된 직후 복구되어 재승인해도 기존 K_cp가 유지된다.
-    crate::secure_store::set_failing(true);
-    restart();
+    // anchor 캐시가 SignedV2인 상태에서 checkpoint_key 캐시만 비우고 저장소 오류를 주입해
+    // checkpoint_key::CACHE에 30초 Failed 백오프가 실제로 남도록 만든다.
     let _ = seal_check();
-    crate::secure_store::set_failing(false);
-
-    enable_autopay();
+    crate::checkpoint_key::clear_cache();
+    crate::secure_store::set_failing_keep_cache(true);
+    let _ = crate::integrity::check(&spend_path, Some(b"spend-v2"));
+    crate::secure_store::set_failing_keep_cache(false);
+    // 비자율 지갑은 checkpoint_key 실패 백오프 상태에서도 설정 변경(SealChange)에 진입할 수 있다.
+    let permit = finance::wallet_mutation().unwrap();
+    let mut change = super::change::SealChange::begin(&permit).unwrap();
+    let mut s = change.source().clone();
+    s.notify_auto = !s.notify_auto;
+    change.settings(&s).unwrap();
+    let keys = change.signing_keys(Some("pw".into())).unwrap();
+    change
+        .commit(&permit, keys.as_ref(), || snapshot::write_settings(&s))
+        .unwrap();
+    drop(permit);
     assert_eq!(
         crate::secure_store::get_legacy_raw(&key_acct).unwrap(),
         original_key
@@ -525,6 +536,51 @@ fn transient_keychain_backoff_does_not_rotate_existing_checkpoint_key_on_record(
     crate::integrity::clear_cache();
     assert_eq!(
         crate::integrity::check(&spend_path, Some(b"spend-v2")).unwrap(),
+        crate::integrity::Check::Verified
+    );
+}
+
+#[test]
+fn delayed_legacy_upgrade_initialization_also_migrates_v1_ledgers() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("anchor-v3-delayed");
+    let old = wallet::fixture_legacy_wallet();
+    let chain_id = crate::settings::read_settings().chain_id;
+    let spend_path = dir.0.join(crate::policy::chain_file_name(chain_id, "spend"));
+    let spend_acct = format!(
+        "file-head:v2:{}",
+        crate::policy::chain_file_name(chain_id, "spend")
+    );
+    // 자율 한도가 켜진 v3 지갑: upgrade_legacy가 v4로 먼저 교체하고 Uninitialized로 검토를 요구한다.
+    let mut s = crate::settings::read_settings();
+    s.wallet_owner = Some(owner().to_string());
+    s.auto_approve_usdc = "1".into();
+    s.limits_by_chain
+        .insert(s.chain_id.to_string(), s.top_limits());
+    snapshot::write_settings(&s).unwrap();
+    fs::write(&spend_path, b"delayed-spend").unwrap();
+    crate::secure_store::plant_legacy(&spend_acct, &head_v1_bytes(b"delayed-spend"));
+    crate::integrity::clear_cache();
+    crate::checkpoint_key::clear_cache();
+    restart();
+
+    let dec = wallet::decrypt_protected(&old, "pw").unwrap();
+    let prepared = old.prepare_v4("pw", &dec).unwrap();
+    assert_eq!(
+        super::upgrade_legacy(&old, prepared, &dec.phrase)
+            .err()
+            .as_deref(),
+        Some(gate::BLOCKED)
+    );
+    assert_eq!(seal_check().state, SealState::Uninitialized);
+    assert_eq!(
+        seal_initialize("pw".into(), digest()).unwrap().state,
+        SealState::Ok
+    );
+    assert_eq!(crate::secure_store::get_legacy_raw(&spend_acct).unwrap()[0], 2);
+    crate::integrity::clear_cache();
+    assert_eq!(
+        crate::integrity::check(&spend_path, Some(b"delayed-spend")).unwrap(),
         crate::integrity::Check::Verified
     );
 }

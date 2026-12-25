@@ -38,8 +38,11 @@ if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
   SIGNING_CERTS_PEM="$(security find-certificate -a -c "$CRED_IDENTITY" -p 2>/dev/null || true)"
   [[ -n "$SIGNING_CERTS_PEM" ]] || die \
     "키체인에서 서명 인증서 원문을 읽지 못했다: $CRED_IDENTITY"
-  PROFILE_INFO="$(SIGNING_CERTS_PEM="$SIGNING_CERTS_PEM" python3 - <<'PY' <<<"$PROFILE_XML" 2>&1
-import base64, datetime, os, plistlib, re, sys
+  VALID_CERT_SHAS="$(awk -v id="$CRED_IDENTITY" 'index($0, "\"" id "\"") > 0 { print toupper($2) }' <<<"$IDENTITIES")"
+  [[ -n "$VALID_CERT_SHAS" ]] || die \
+    "유효한 서명 인증서 지문을 찾지 못했다: $CRED_IDENTITY"
+  PROFILE_INFO="$(SIGNING_CERTS_PEM="$SIGNING_CERTS_PEM" VALID_CERT_SHAS="$VALID_CERT_SHAS" python3 - <<'PY' <<<"$PROFILE_XML" 2>&1
+import base64, datetime, hashlib, os, plistlib, re, sys
 data = plistlib.loads(sys.stdin.buffer.read())
 ent = data.get("Entitlements", {})
 app_id = ent.get("com.apple.application-identifier", "")
@@ -66,15 +69,21 @@ if exp.tzinfo is None:
     exp = exp.replace(tzinfo=datetime.timezone.utc)
 if exp <= now:
     sys.exit(f"프로비저닝 프로파일이 만료됐다: {exp.isoformat()}")
+valid_shas = set(os.environ["VALID_CERT_SHAS"].split())
 pem_blocks = re.findall(
     r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----",
     os.environ["SIGNING_CERTS_PEM"],
     re.S,
 )
-local_ders = {base64.b64decode("".join(b.split())) for b in pem_blocks}
+local_ders = {
+    der
+    for b in pem_blocks
+    for der in (base64.b64decode("".join(b.split())),)
+    if hashlib.sha1(der).hexdigest().upper() in valid_shas
+}
 profile_ders = set(data.get("DeveloperCertificates") or [])
 if not (local_ders & profile_ders):
-    sys.exit("프로파일의 DeveloperCertificates 에 현재 서명 인증서가 없다")
+    sys.exit("프로파일의 DeveloperCertificates 에 현재 유효 서명 인증서가 없다")
 print(f"{data.get('Name', '(unnamed)')} (만료 {exp.date().isoformat()})")
 PY
   )" || die "프로비저닝 프로파일 검증 실패: $PROFILE_INFO"

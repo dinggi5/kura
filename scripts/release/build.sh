@@ -98,7 +98,8 @@ if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
 
   APP_PATH="$BUNDLE_DIR/macos/Kura.app"
   [[ -d "$APP_PATH" ]] || die "앱이 안 나왔다: $APP_PATH"
-  cp "$CRED_PROVISIONING_PROFILE_PATH" "$APP_PATH/Contents/embedded.provisionprofile"
+  # 로컬 0600 권한이 번들에 남아 다중 사용자 검증이 막히지 않게 0644로 내장한다.
+  install -m 0644 "$CRED_PROVISIONING_PROFILE_PATH" "$APP_PATH/Contents/embedded.provisionprofile"
 
   ENT_ABS="$REPO_ROOT/src-tauri/Entitlements.release.plist"
   for sc in kura-mcp kura-cli; do
@@ -136,12 +137,15 @@ if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
 
   DMG_ARCH="aarch64"
   [[ $UNIVERSAL -eq 0 ]] || DMG_ARCH="universal"
+  DMG_OUT="$BUNDLE_DIR/dmg/Kura_${VERSION_CONF}_${DMG_ARCH}.dmg"
   mkdir -p "$BUNDLE_DIR/dmg" "$SIGN_TMP_DIR/dmg-stage"
   cp -R "$APP_PATH" "$SIGN_TMP_DIR/dmg-stage/Kura.app"
   ln -s /Applications "$SIGN_TMP_DIR/dmg-stage/Applications"
   hdiutil create -volname "Kura" -srcfolder "$SIGN_TMP_DIR/dmg-stage" -ov -format UDZO \
-    "$BUNDLE_DIR/dmg/Kura_${VERSION_CONF}_${DMG_ARCH}.dmg" >/dev/null \
-    || die "DMG 생성 실패"
+    "$DMG_OUT" >/dev/null || die "DMG 생성 실패"
+  codesign --force --timestamp --sign "$CRED_IDENTITY" "$DMG_OUT" \
+    || die "DMG 서명 실패"
+  codesign --verify --strict "$DMG_OUT" || die "DMG 서명 검증 실패"
   rm -rf "$SIGN_TMP_DIR"
   SIGN_TMP_DIR=""
 else

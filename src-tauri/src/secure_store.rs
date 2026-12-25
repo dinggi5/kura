@@ -8,7 +8,7 @@ pub(crate) use fake::{delete, get, is_protected, set};
 #[allow(unused_imports)]
 pub(crate) use fake::{
     delete_legacy, get_legacy_raw, get_protected_raw, plant_legacy, set_failing,
-    set_protected_mode,
+    set_failing_keep_cache, set_protected_mode,
 };
 #[cfg(all(not(test), target_os = "macos"))]
 #[allow(unused_imports)]
@@ -157,16 +157,13 @@ mod keychain {
     }
 
     pub(crate) fn delete(account: &str) -> Result<(), String> {
-        let mut protected_ok = false;
         if dp_possible() {
             match delete_generic_password_options(protected_options(account)) {
                 Ok(()) => {
                     let _ = DP_AVAILABLE.set(true);
-                    protected_ok = true;
                 }
                 Err(e) if e.code() == NOT_FOUND => {
                     let _ = DP_AVAILABLE.set(true);
-                    protected_ok = true;
                 }
                 Err(e) if e.code() == MISSING_ENTITLEMENT => {
                     let _ = DP_AVAILABLE.set(false);
@@ -174,13 +171,8 @@ mod keychain {
                 Err(_) => return Err(failed()),
             }
         }
-        if protected_ok {
-            // 보호 키체인 삭제가 끝났으면 로그인 키체인 잔여 사본 정리는 최선으로 처리한다.
-            let _ = delete_legacy(account);
-            Ok(())
-        } else {
-            delete_legacy(account)
-        }
+        // get()이 보호 키체인 NOT_FOUND 시 로그인 키체인으로 폴백하므로 레거시 삭제 오류도 전파한다.
+        delete_legacy(account)
     }
 }
 
@@ -205,6 +197,12 @@ mod fake {
         crate::integrity::clear_cache();
         crate::checkpoint_key::clear_cache();
         crate::seal::anchor_forget_cache_for_test();
+    }
+
+    /// 테스트에서 실패 백오프 캐시를 유지한 채 저장소 오류만 켠다/끈다.
+    #[cfg(test)]
+    pub(crate) fn set_failing_keep_cache(on: bool) {
+        FAIL.set(on);
     }
 
     /// 현재 스레드를 데이터 보호 키체인이 있는 배포본처럼 동작하게 한다.

@@ -307,8 +307,8 @@ pub(super) fn run(action: Action, password: &str, expected: &str) -> Result<Seal
             )?;
         }
         registry::write(record.snapshot.agents.as_ref())?;
-        let from_legacy = action == Action::Initialize
-            && reviewed.wallet.protection().ok() == Some(WalletProtection::Legacy);
+        // upgrade_legacy 지연 경로는 이미 v4로 교체된 뒤 Uninitialized에 머물므로 상태 기준으로 판정한다.
+        let from_legacy = reviewed.check.state == SealState::Uninitialized;
         finish(&target, &record, true, &root, from_legacy)
     })();
     if result.is_err() {
