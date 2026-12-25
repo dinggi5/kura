@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { PRIMARY_AGENT_IDS, type AgentView } from "@/lib/agentTypes";
+import { PRIMARY_AGENT_IDS, type AgentView, type PrimaryAgentId } from "@/lib/agentTypes";
 import {
   AGENT_NAME,
   CONNECT_COMMAND,
@@ -19,7 +19,7 @@ import { t } from "@/lib/i18n";
 import { useSealContext } from "@/screens/wallet/useSeal";
 
 const em = "font-semibold text-ink-900";
-type BatchAgentId = (typeof PRIMARY_AGENT_IDS)[number];
+type BatchAgentId = PrimaryAgentId;
 
 function StepRow({
   title,

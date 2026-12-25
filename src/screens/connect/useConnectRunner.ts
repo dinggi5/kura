@@ -2,12 +2,12 @@
 
 import { useCallback, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { PRIMARY_AGENT_IDS, type AgentId } from "@/lib/agentTypes";
+import type { AgentId } from "@/lib/agentTypes";
 import {
   CONNECT_COMMAND,
   agentName,
   cancelled,
-  isOfficialAgent,
+  isPrimaryAgent,
   toConnectError,
   withSealPassword,
 } from "@/lib/agents";
@@ -15,8 +15,6 @@ import { isSealBlocked } from "@/lib/seal";
 import type { ConnectError } from "@/lib/types";
 import { t } from "@/lib/i18n";
 import { useSealContext } from "@/screens/wallet/useSeal";
-
-const PRIMARY_SET = new Set<string>(PRIMARY_AGENT_IDS);
 
 export type Runner = {
   busy: boolean;
@@ -31,7 +29,7 @@ export function useConnectRunners(onDone: () => void): (id: AgentId) => Runner {
   const running = useRef(new Set<AgentId>());
 
   const run = useCallback(async (id: AgentId) => {
-    if (!PRIMARY_SET.has(id) || !isOfficialAgent(id) || running.current.has(id)) return;
+    if (!isPrimaryAgent(id) || running.current.has(id)) return;
     running.current.add(id);
     setBusy((b) => ({ ...b, [id]: true }));
     setErrors((e) => ({ ...e, [id]: null }));

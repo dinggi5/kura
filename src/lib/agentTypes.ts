@@ -6,6 +6,7 @@ export const PRIMARY_AGENT_IDS = [
   "claude-code",
   "codex",
 ] as const;
+export type PrimaryAgentId = (typeof PRIMARY_AGENT_IDS)[number];
 
 /** 백엔드·seal.json·위임장 검증기가 인식하는 공식 에이전트 5종(기존 호환 유지). */
 export const OFFICIAL_AGENT_IDS = [

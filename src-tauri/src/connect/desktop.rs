@@ -131,12 +131,6 @@ pub(super) fn desktop_ext_status() -> DesktopExtStatus {
     }
 }
 
-/// 확장이 설치돼 있고 꺼져 있지 않은지 확인한다.
-pub(super) fn desktop_ext_active() -> bool {
-    let ext = desktop_ext_status();
-    ext.installed && !ext.disabled
-}
-
 /// 앱·동봉 확장 존재를 먼저 확인한 뒤 `claude-desktop` 키를 준비하고 Claude 데스크톱으로 `kura.mcpb`를 연다.
 pub(super) fn connect_blocking(
     app: &tauri::AppHandle,
