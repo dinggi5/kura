@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import {
+  Database,
   HelpCircle,
   History,
   Home,
@@ -18,7 +19,7 @@ import { isWindow } from "@/lib/win";
 import { shell } from "@/components/ui";
 import { SealBanner } from "./SealDialogs";
 
-export type AppTab = "home" | "history" | "connect" | "backup" | "help" | "settings";
+export type AppTab = "home" | "history" | "services" | "connect" | "backup" | "help" | "settings";
 
 function RailButton({
   icon,
@@ -135,6 +136,13 @@ export function WindowShell({
           active={activeTab === "history"}
           disabled={sending}
           onClick={() => onSelectTab("history")}
+        />
+        <RailButton
+          icon={<Database size={18} />}
+          label={t("x402 서비스", "x402 services")}
+          active={activeTab === "services"}
+          disabled={sending}
+          onClick={() => onSelectTab("services")}
         />
         <RailButton
           icon={<Plug size={18} />}

@@ -20,6 +20,7 @@ import { BackupFlow } from "@/screens/BackupFlow";
 import { ConnectScreen } from "@/screens/ConnectScreen";
 import { HelpScreen } from "@/screens/HelpScreen";
 import { HistoryScreen } from "@/screens/HistoryScreen";
+import { ServicesScreen } from "@/screens/ServicesScreen";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { WelcomeTour } from "@/screens/WelcomeTour";
 import { UnsavedLeaveDialog } from "@/screens/wallet/UnsavedLeaveDialog";
@@ -224,6 +225,16 @@ export function WalletScreen({
         />
       );
     }
+    if (nav.tab === "services" && isWindow) {
+      const partial = state.history && state.history.length >= state.historyLimit ? state.history.length : undefined;
+      return (
+        <ServicesScreen
+          entries={state.history}
+          partial={partial}
+          onMore={partial ? () => state.setHistoryPage(state.historyLimit + HISTORY_PAGE) : undefined}
+        />
+      );
+    }
     if (nav.tab === "help") return <HelpScreen onClose={() => navigate("home")} />;
     if (nav.tab === "connect") return <ConnectScreen onClose={() => navigate("home")} />;
     return null;
@@ -238,12 +249,7 @@ export function WalletScreen({
       <button type="button" onClick={state.retryLock} className="shrink-0 font-medium underline">
         {t("다시 시도", "Retry")}
       </button>
-      <button
-        type="button"
-        onClick={state.dismissLockError}
-        aria-label={t("잠금 오류 닫기", "Dismiss lock error")}
-        className="shrink-0 p-1 hover:text-danger-hover"
-      >
+      <button type="button" onClick={state.dismissLockError} aria-label={t("잠금 오류 닫기", "Dismiss lock error")} className="shrink-0 p-1 hover:text-danger-hover">
         <X size={14} />
       </button>
     </div>

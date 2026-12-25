@@ -109,6 +109,8 @@ export type HistoryEntry = {
   checked?: boolean;
   /** 확인 전에는 판매자가 보고한 정산 해시다. 해시를 모르면 비워 둔다. */
   settle_tx?: string;
+  /** x402 결제 대상의 정규화된 판매자 origin(`scheme://host[:port]`). */
+  origin?: string;
   /** 요청에 서명한 등록 에이전트 id. */
   agent?: string;
   project?: string;
@@ -116,6 +118,8 @@ export type HistoryEntry = {
   mandate?: string;
   /** 에이전트 키로 서명된 조달 영수증. */
   receipt?: SignedNote | null;
+  /** 세션 자율 승인으로 예약한 결제 여부. */
+  auto?: boolean;
 };
 
 /** 서명된 문서(AI 예산·영수증). `message`는 서명 원문 JSON이다. */
