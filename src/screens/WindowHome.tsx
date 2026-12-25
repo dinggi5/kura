@@ -373,7 +373,11 @@ export function WindowHome({
               eth={balanceError ? undefined : balances?.eth}
               usdc={balanceError ? undefined : balances?.usdc}
               usdcFiat={fiat}
-              tokens={balances?.tokens ?? []}
+              tokens={
+                balanceError
+                  ? (balances?.tokens ?? []).map((tok) => ({ ...tok, balance: null }))
+                  : balances?.tokens ?? []
+              }
               disabled={refreshing || sending}
               addDisabled={!balances || Boolean(balanceError) || blocked || sending}
               onAdd={onAddToken}
