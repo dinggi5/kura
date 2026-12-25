@@ -43,9 +43,20 @@ pub struct ServicesResponse {
     pub network: &'static str,
     pub all_networks: bool,
     pub verified_at: &'static str,
-    pub categories: &'static [&'static str],
+    pub categories: Vec<String>,
     pub notice: &'static str,
     pub services: Vec<ServiceItem>,
+}
+
+fn collect_categories(entries: &[ServiceEntry]) -> Vec<String> {
+    let mut out: Vec<String> = CATALOG_CATEGORIES.iter().map(|s| (*s).to_string()).collect();
+    for entry in entries {
+        let lower = entry.category.to_lowercase();
+        if !out.iter().any(|c| c.to_lowercase() == lower) {
+            out.push(entry.category.to_string());
+        }
+    }
+    out
 }
 
 fn to_item(entry: &ServiceEntry) -> ServiceItem {
@@ -86,7 +97,7 @@ pub fn services_response_from(
         network: chain.x402_network_v1,
         all_networks,
         verified_at: CATALOG_VERIFIED_AT,
-        categories: CATALOG_CATEGORIES,
+        categories: collect_categories(entries),
         notice: SERVICES_NOTICE,
         services: entries.iter().map(to_item).collect(),
     }

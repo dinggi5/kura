@@ -192,8 +192,8 @@ export function LimitGroup({
         </span>
       </div>
       <div className="mt-2 grid grid-cols-2 gap-3">
-        <UnitInput label={t("결제당 한도", "Per payment")} unit={token} value={single} onChange={onSingle} />
         <UnitInput label={t("하루 한도", "Per day")} unit={token} value={daily} onChange={onDaily} />
+        <UnitInput label={t("결제당 한도", "Per payment")} unit={token} value={single} onChange={onSingle} />
       </div>
     </div>
   );

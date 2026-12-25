@@ -94,8 +94,8 @@ const USES: HelpSection = {
           이미지를 만들어 다운로드 안 Kura 폴더에 저장합니다.
         </li>
         <li>
-          <b className={em}>저장 · 실시간 데이터 · 테스트넷 연습</b> — Pinata IPFS 업로드, WeatherXM
-          기상 조회를 쓰고, Base Sepolia에서는 WeatherXM 테스트넷으로 실제 자금 없이 연습합니다.
+          <b className={em}>저장 · 실시간 데이터 · 직접 추가</b> — Pinata IPFS 업로드, WeatherXM 기상
+          조회를 쓸 수 있고 원하는 x402 서비스를 목록에 직접 추가할 수도 있습니다.
         </li>
       </ul>
       <p>
@@ -123,9 +123,8 @@ const USES: HelpSection = {
           AiSpace, saved to a Kura folder in Downloads.
         </li>
         <li>
-          <b className={em}>Storage, live data &amp; testnet practice</b> — pin files with Pinata IPFS,
-          read live WeatherXM stations, or practice without real funds on Base Sepolia with WeatherXM
-          Testnet.
+          <b className={em}>Storage, live data &amp; custom services</b> — pin files with Pinata IPFS,
+          read live WeatherXM stations, or add your own x402 endpoints to the local list.
         </li>
       </ul>
       <p>

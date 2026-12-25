@@ -1,15 +1,16 @@
 // 설정 «결제» 묶음 — 큰 창은 스위스 3열 그리드(무테두리 색면 숫자 칸), 팝오버는 기존 컴팩트 레이아웃 유지.
 
-import type { ReactNode } from "react";
-import { CreditCard } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, CreditCard, Plus } from "lucide-react";
 import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
-import type { ChainConfig } from "@/lib/chain";
+import { chainFromId, type ChainConfig } from "@/lib/chain";
 import type { Settings, SpendView, TrustedAddrs } from "@/lib/types";
 import { fmtExact } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { isWindow } from "@/lib/win";
 import { TokenIcon } from "@/components/TokenIcon";
+import { AddressBookContent } from "./AddressBookContent";
 import { LimitGroup, UnitInput } from "./Rows";
 import { Row, RowGroup, Section, ToggleRow } from "./Section";
 import type { BoolSettingKey } from "./settingsForm";
@@ -22,19 +23,10 @@ const SWISS_NUM_INPUT = cn(
   "transition-colors duration-[var(--duration-fast)]",
 );
 
-function hasUsed(raw: string | undefined): boolean {
-  return Boolean(raw && Number(raw) > 0);
-}
+const hasUsed = (raw: string | undefined) => Boolean(raw && Number(raw) > 0);
 
 function SwissLimitRow({
-  lead,
-  sub,
-  singleLabel,
-  dailyLabel,
-  single,
-  daily,
-  onSingle,
-  onDaily,
+  lead, sub, singleLabel, dailyLabel, single, daily, onSingle, onDaily,
 }: {
   lead: ReactNode;
   sub?: string | null;
@@ -54,18 +46,6 @@ function SwissLimitRow({
       <div className="grid grid-cols-2 gap-2.5 min-[520px]:contents">
         <label className="block">
           <span className="mb-1 block text-sm text-ink-500 min-[520px]:hidden">
-            {t("1회 한도", "Per payment")}
-          </span>
-          <input
-            value={single}
-            onChange={(e) => onSingle(e.target.value)}
-            inputMode="decimal"
-            aria-label={singleLabel}
-            className={SWISS_NUM_INPUT}
-          />
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-sm text-ink-500 min-[520px]:hidden">
             {t("하루 한도", "Per day")}
           </span>
           <input
@@ -76,44 +56,64 @@ function SwissLimitRow({
             className={SWISS_NUM_INPUT}
           />
         </label>
+        <label className="block">
+          <span className="mb-1 block text-sm text-ink-500 min-[520px]:hidden">
+            {t("1회 한도", "Per payment")}
+          </span>
+          <input
+            value={single}
+            onChange={(e) => onSingle(e.target.value)}
+            inputMode="decimal"
+            aria-label={singleLabel}
+            className={SWISS_NUM_INPUT}
+          />
+        </label>
       </div>
     </div>
   );
 }
 
 export function PaySection({
-  s,
-  chain,
-  spend,
-  trusted,
-  onField,
-  onToggle,
-  onOpenAddressBook,
+  s, chain, spend, trusted, trustedError, setTrustedError,
+  onRevokeTrusted, onRevokeTrustedSeller, onField, onToggle, onOpenAddressBook,
 }: {
   s: Settings;
   chain: ChainConfig;
   spend: SpendView | null;
   trusted: TrustedAddrs | null;
+  trustedError: string | null;
+  setTrustedError: (error: string | null) => void;
+  onRevokeTrusted: (addr: string) => Promise<void>;
+  onRevokeTrustedSeller: (origin: string, payTo: string) => Promise<void>;
   onField: (key: keyof Settings, value: string) => void;
   onToggle: (key: BoolSettingKey) => void;
   onOpenAddressBook: () => void;
 }) {
+  const [bookOpen, setBookOpen] = useState(false);
+  const [bookAdding, setBookAdding] = useState(false);
+
   // 허용 판매자·주소 제한은 자율 결제가 켜져 있을 때만 의미가 있어 꺼져 있으면 흐리게 둔다.
-  const autopayOff = !(Number(s.auto_approve_usdc) > 0 && Number(s.auto_daily_usdc) > 0);
-  const autopayNeedsDaily = Number(s.auto_approve_usdc) > 0 && !(Number(s.auto_daily_usdc) > 0);
+  const autoSingleOn = Number(s.auto_approve_usdc) > 0;
+  const autoDailyOn = Number(s.auto_daily_usdc) > 0;
+  const autopayOff = !(autoSingleOn && autoDailyOn);
+  const autopayHint =
+    autoDailyOn && !autoSingleOn
+      ? t("1회 한도도 0보다 크게 입력하면 자율 결제가 켜집니다.", "Set a per-payment limit above 0 to enable autopay.")
+      : autoSingleOn && !autoDailyOn
+        ? t("하루 한도도 0보다 크게 입력하면 자율 결제가 켜집니다.", "Set a daily limit above 0 to enable autopay.")
+        : null;
+
   const { names } = useAddressBook();
   const bookSize = trusted === null ? 0 : new Set([...trusted.addrs, ...Object.keys(names)]).size;
   const sellerCount = trusted?.sellers.length ?? 0;
+  const totalBookCount = bookSize + sellerCount;
 
   const addressBookDesc =
     trusted === null
       ? t("불러오는 중…", "Loading…")
-      : bookSize === 0 && sellerCount === 0
-        ? t("등록된 판매자나 주소가 없습니다.", "No allowed sellers or addresses yet.")
-        : t(
-            `허용 판매자 ${sellerCount}곳 · 주소 ${bookSize}곳`,
-            `${sellerCount} allowed sellers · ${bookSize} addresses`,
-          );
+      : totalBookCount === 0
+        ? t("등록된 주소가 없습니다.", "No saved addresses yet.")
+        : t(`${totalBookCount}개 등록됨`, `${totalBookCount} saved`);
 
   if (isWindow) {
     return (
@@ -128,15 +128,15 @@ export function PaySection({
             : t("한도를 넘으면 결제를 막습니다.", "Payments over a limit are blocked.")}
         </p>
 
-        {/* 스위스 3열 한도 표 — 열 헤더 1회 + 무테두리 연회색 색면 입력 */}
+        {/* 스위스 3열 한도 표 — 하루 한도(좌) · 1회 한도(우) + 무테두리 연회색 색면 입력 */}
         <div className="mt-7">
           <div className="pb-2.5 min-[520px]:grid min-[520px]:grid-cols-[minmax(0,1fr)_128px_128px] min-[520px]:items-baseline min-[520px]:gap-x-3">
             <span className="text-sm font-semibold text-ink-500">{t("결제 한도", "Limits")}</span>
             <span className="hidden min-[520px]:block pr-3.5 text-right text-sm text-ink-500">
-              {t("1회 한도", "Per payment")}
+              {t("하루 한도", "Per day")}
             </span>
             <span className="hidden min-[520px]:block pr-3.5 text-right text-sm text-ink-500">
-              {t("하루 한도", "Per day")}
+              {t("1회 한도", "Per payment")}
             </span>
           </div>
 
@@ -217,11 +217,7 @@ export function PaySection({
             />
           </div>
 
-          {autopayNeedsDaily && (
-            <p className="mt-2 text-sm text-danger">
-              {t("하루 한도도 0보다 크게 입력하십시오.", "Set a daily limit above 0 to enable autopay.")}
-            </p>
-          )}
+          {autopayHint && <p className="mt-2 text-sm text-ink-500">{autopayHint}</p>}
 
           <div className={cn("mt-3 transition-opacity duration-[var(--duration-base)]", autopayOff && "opacity-40")}>
             <ToggleRow
@@ -236,20 +232,61 @@ export function PaySection({
           </div>
         </div>
 
+        {/* 주소록 — 큰 창에서는 별도 모달 대신 인라인 접기/펼치기 */}
         <div className="mt-8">
-          <Row
-            title={t("주소록 · 허용 판매자", "Address book · Allowed sellers")}
-            desc={addressBookDesc}
-          >
+          <div className="flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={onOpenAddressBook}
-              disabled={!trusted}
-              className="shrink-0 text-sm font-medium text-ok disabled:text-ink-300 hover:underline transition-colors"
+              onClick={() => {
+                setTrustedError(null);
+                setBookOpen((o) => {
+                  if (o) setBookAdding(false);
+                  return !o;
+                });
+              }}
+              aria-expanded={bookOpen}
+              className="inline-flex items-center gap-1.5 text-md font-semibold text-ink-700 hover:text-ink-900 transition-colors"
             >
-              {t("관리", "Manage")}
+              {bookOpen ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
+              <span>{t("주소록", "Address book")}</span>
+              {trusted !== null && totalBookCount > 0 && (
+                <span className="text-sm font-normal text-ink-500 num">{totalBookCount}</span>
+              )}
             </button>
-          </Row>
+            <button
+              type="button"
+              disabled={!trusted}
+              onClick={() => {
+                setTrustedError(null);
+                setBookOpen(true);
+                setBookAdding(true);
+              }}
+              className={cn(
+                "shrink-0 inline-flex items-center gap-1 h-7 px-2.5 rounded-[var(--radius-pill)]",
+                "text-sm font-medium text-ink-500 hover:text-ink-900 hover:bg-surface transition-colors",
+                "disabled:opacity-40 disabled:cursor-not-allowed",
+              )}
+            >
+              <Plus size={13} aria-hidden />
+              {t("주소 추가", "Add address")}
+            </button>
+          </div>
+          {bookOpen && trusted && (
+            <div className="mt-2">
+              <AddressBookContent
+                inline
+                chainName={chainFromId(trusted.chain_id).name}
+                trustedAddrs={trusted.addrs}
+                trustedSellers={trusted.sellers}
+                error={trustedError}
+                setError={setTrustedError}
+                onRevoke={onRevokeTrusted}
+                onRevokeSeller={onRevokeTrustedSeller}
+                adding={bookAdding}
+                onAddingChange={setBookAdding}
+              />
+            </div>
+          )}
         </div>
       </Section>
     );
@@ -302,23 +339,19 @@ export function PaySection({
       </p>
       <div className="mt-4 grid grid-cols-2 gap-3">
         <UnitInput
-          label={t("결제당 한도", "Per payment")}
-          unit="USDC"
-          value={s.auto_approve_usdc}
-          onChange={(v) => onField("auto_approve_usdc", v)}
-        />
-        <UnitInput
           label={t("하루 한도", "Per day")}
           unit="USDC"
           value={s.auto_daily_usdc}
           onChange={(v) => onField("auto_daily_usdc", v)}
         />
+        <UnitInput
+          label={t("결제당 한도", "Per payment")}
+          unit="USDC"
+          value={s.auto_approve_usdc}
+          onChange={(v) => onField("auto_approve_usdc", v)}
+        />
       </div>
-      {autopayNeedsDaily && (
-        <p className="mt-2 text-sm text-danger">
-          {t("하루 한도도 0보다 크게 입력하십시오.", "Set a daily limit above 0 to enable autopay.")}
-        </p>
-      )}
+      {autopayHint && <p className="mt-2 text-sm text-ink-500">{autopayHint}</p>}
 
       <div className={cn("transition-opacity duration-[var(--duration-base)]", autopayOff && "opacity-40")}>
         <RowGroup>
@@ -335,7 +368,7 @@ export function PaySection({
       </div>
 
       <RowGroup>
-        <Row title={t("주소록 · 허용 판매자", "Address book · Allowed sellers")} desc={addressBookDesc}>
+        <Row title={t("주소록", "Address book")} desc={addressBookDesc}>
           <button
             type="button"
             onClick={onOpenAddressBook}

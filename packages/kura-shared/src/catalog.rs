@@ -5,14 +5,14 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BASE_MAINNET_ID, BASE_SEPOLIA_ID};
+use crate::BASE_MAINNET_ID;
 
 /// 정적 카탈로그의 라이브 HTTP 402 검증 기준일(YYYY-MM-DD).
 pub const CATALOG_VERIFIED_AT: &str = "2026-12-23";
 
-/// 정적 카탈로그에서 지원하는 서비스 카테고리 목록.
+/// 정적 카탈로그에서 지원하는 기본 서비스 카테고리 목록.
 pub const CATALOG_CATEGORIES: &[&str] = &[
-    "search", "crawl", "llm", "image", "storage", "data", "test",
+    "search", "crawl", "llm", "image", "storage", "data",
 ];
 
 /// 검증된 x402 예시 서비스 항목.
@@ -188,34 +188,6 @@ const SERVICES: &[ServiceEntry] = &[
         note_en: Cow::Borrowed("Change the lat and lon query parameters for any location (GET request)."),
         custom: false,
     },
-    ServiceEntry {
-        id: Cow::Borrowed("weatherxm-testnet"),
-        name: Cow::Borrowed("WeatherXM Testnet"),
-        category: Cow::Borrowed("test"),
-        chain_id: BASE_SEPOLIA_ID,
-        network: Cow::Borrowed("base-sepolia"),
-        origin: Cow::Borrowed("https://agent-testnet.weatherxm.com"),
-        method: Cow::Borrowed("GET"),
-        url: Cow::Borrowed(
-            "https://agent-testnet.weatherxm.com/api/current?lat=37.5665&lon=126.9780",
-        ),
-        approx_usdc: Cow::Borrowed("0.005"),
-        sample_body: None,
-        docs_url: Cow::Borrowed("https://weatherxm.com"),
-        summary_ko: Cow::Borrowed(
-            "Base Sepolia 테스트넷 USDC로 x402 결제를 연습하는 실시간 기상 API입니다.",
-        ),
-        summary_en: Cow::Borrowed(
-            "Live weather API on Base Sepolia testnet for practicing x402 payments with test USDC.",
-        ),
-        note_ko: Cow::Borrowed(
-            "실제 자금이 나가지 않는 테스트넷 전용 예시입니다. Faucet으로 테스트 USDC를 받은 뒤 시도하십시오.",
-        ),
-        note_en: Cow::Borrowed(
-            "Testnet-only example using no real funds. Grab test USDC from a faucet first.",
-        ),
-        custom: false,
-    },
 ];
 
 /// 오프라인 정적 x402 카탈로그 전체를 반환한다.
@@ -224,7 +196,8 @@ pub fn catalog_services() -> &'static [ServiceEntry] {
 }
 
 /// 카테고리와 체인 ID로 임의의 `ServiceEntry` 목록을 필터링한다.
-/// 카테고리는 앞뒤 공백을 제거하고 대소문자를 무시해 비교하며, 알 수 없는 값이면 오류를 반환한다.
+/// 기본 카테고리 외에 사용자가 등록한 커스텀 카테고리도 대소문자를 무시해 매칭하며,
+/// 기본 목록에도 현재 항목에도 없는 카테고리이면 오류를 반환한다.
 pub fn filter_service_entries(
     entries: &[ServiceEntry],
     category: Option<&str>,
@@ -232,8 +205,12 @@ pub fn filter_service_entries(
 ) -> Result<Vec<ServiceEntry>, String> {
     let normalized_cat = match category.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => {
-            let lower = raw.to_ascii_lowercase();
-            if !CATALOG_CATEGORIES.contains(&lower.as_str()) {
+            let lower = raw.to_lowercase();
+            let known_builtin = CATALOG_CATEGORIES.contains(&lower.as_str());
+            let known_custom = entries
+                .iter()
+                .any(|entry| entry.category.to_lowercase() == lower);
+            if !known_builtin && !known_custom {
                 return Err(format!(
                     "Unknown category {raw:?}. Supported categories: {}",
                     CATALOG_CATEGORIES.join(", ")
@@ -247,13 +224,10 @@ pub fn filter_service_entries(
     Ok(entries
         .iter()
         .filter(|entry| {
-            normalized_cat.as_deref().is_none_or(|c| {
-                if c == "test" {
-                    entry.category == "test" || entry.chain_id == BASE_SEPOLIA_ID
-                } else {
-                    entry.category == c
-                }
-            }) && chain_id.is_none_or(|id| entry.chain_id == id)
+            normalized_cat
+                .as_deref()
+                .is_none_or(|c| entry.category.to_lowercase() == c)
+                && chain_id.is_none_or(|id| entry.chain_id == id)
         })
         .cloned()
         .collect())

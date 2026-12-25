@@ -22,7 +22,7 @@ export interface ChainConfig {
 
 export const BASE_SEPOLIA: ChainConfig = {
   id: 84532,
-  name: "Base Sepolia",
+  name: t("Base 테스트넷", "Base Testnet"),
   explorerName: "BaseScan",
   explorerTx: "https://sepolia.basescan.org/tx/",
   defaultRpc: "https://sepolia.base.org",
