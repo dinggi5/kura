@@ -1,6 +1,7 @@
 // 큰 창 홈의 활성 상태 배너 묶음(승인 대기·긴급 잠금·자율 결제·백업·레거시 Arc·설정 오류·업데이트) 및 잠금 오류 알림.
 
 import { X } from "lucide-react";
+import { isPositiveUsdc } from "@/lib/autopay";
 import { isLegacyArcChain } from "@/lib/chain";
 import { t } from "@/lib/i18n";
 import type { PaymentRequest, SessionStatus, Settings, WalletStatus } from "@/lib/types";
@@ -52,7 +53,7 @@ export function HomeNotices({
     !locked &&
     (session.verification_required ||
       session.daily_limit_required ||
-      Number(session.auto_limit) > 0 ||
+      isPositiveUsdc(session.auto_limit) ||
       session.unlocked);
 
   const hasNotices = Boolean(
@@ -76,6 +77,7 @@ export function HomeNotices({
       {showSessionBar && (
         <SessionBar
           session={session}
+          settings={settings}
           onUnlock={onOpenUnlock}
           onLock={onLockSession}
           onOpenSettings={() => onOpenSettings("pay")}

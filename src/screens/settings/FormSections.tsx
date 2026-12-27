@@ -1,6 +1,7 @@
 // 설정 묶음 — 앱 · 네트워크 · 알림 · 보안. 결제는 PaySection, 정보는 AboutSection.
 
 import { Bell, ChevronDown, Network, Power, ShieldCheck } from "lucide-react";
+import { isAutopayActive } from "@/lib/autopay";
 import { cn } from "@/lib/cn";
 import { BASE_MAINNET, BASE_SEPOLIA, isLegacyArcChain, type ChainConfig } from "@/lib/chain";
 import type { Settings } from "@/lib/types";
@@ -137,7 +138,7 @@ export function SecuritySection({
   onToggle: (key: BoolSettingKey) => void;
 }) {
   // 잠금은 자율 결제 세션에만 의미가 있어 자율 결제가 꺼져 있으면 흐리게 둔다.
-  const autopayOff = !(Number(s.auto_approve_usdc) > 0 && Number(s.auto_daily_usdc) > 0);
+  const autopayOff = !isAutopayActive(s.auto_approve_usdc, s.auto_daily_usdc);
   const presets = rpcPresets(chain);
   return (
     <Section icon={<ShieldCheck size={15} className="text-ok" />} title={t("보안", "Security")}>

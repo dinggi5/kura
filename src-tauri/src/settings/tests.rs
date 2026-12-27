@@ -897,3 +897,71 @@ fn inactive_chain_legacy_autopay_is_preserved_until_edited() {
     assert!(preserved_legacy_auto_unchanged(&cur, &form).contains(&BASE_MAINNET.chain_id.to_string()));
     assert!(preserved_legacy_auto_unchanged(&cur, &edited_main).is_empty());
 }
+
+// 테스트넷 전역 한도 0(무제한) 상태에서는 자율 결제 활성화를 차단하고,
+// 별도 자율 상한은 전역 USDC 한도를 넘길 수 없다.
+#[test]
+fn testnet_unlimited_blocks_autopay_and_autopay_cannot_exceed_global() {
+    let lim = |single: &str, daily: &str, auto: &str, auto_daily: &str| ChainLimits {
+        single_usdc: single.into(),
+        daily_usdc: daily.into(),
+        auto_approve_usdc: auto.into(),
+        auto_daily_usdc: auto_daily.into(),
+        ..Default::default()
+    };
+
+    // 테스트넷 무제한(0) + 자율 꺼짐(0/0)은 허용한다.
+    assert!(validate_chain_limits(BASE_SEPOLIA.chain_id, &lim("0", "0", "0", "0")).is_ok());
+    assert!(validate_chain_limits(BASE_SEPOLIA.chain_id, &lim("0", "20", "0", "0")).is_ok());
+    assert!(validate_chain_limits(BASE_SEPOLIA.chain_id, &lim("5", "0", "0", "0")).is_ok());
+
+    // 테스트넷 전역 한도가 0(무제한)일 때 자율 결제를 켜려 하면 차단한다.
+    for bad in [
+        lim("0", "0", "5", "20"),
+        lim("0", "20", "1", "5"),
+        lim("5", "0", "1", "5"),
+        lim("0", "0", "0", "5"),
+    ] {
+        assert!(
+            validate_chain_limits(BASE_SEPOLIA.chain_id, &bad).is_err(),
+            "무제한 전역 한도에 자율 결제가 통과하면 안 된다: {bad:?}"
+        );
+    }
+
+    // 메인넷·테스트넷 공통: 전역 동일 및 별도 소액 상한은 허용하고, 전역 한도 초과는 차단한다.
+    for chain in [BASE_MAINNET.chain_id, BASE_SEPOLIA.chain_id] {
+        assert!(validate_chain_limits(chain, &lim("5", "20", "5", "20")).is_ok());
+        assert!(validate_chain_limits(chain, &lim("5", "20", "1", "4")).is_ok());
+        assert!(validate_chain_limits(chain, &lim("5", "20", "6", "20")).is_err());
+        assert!(validate_chain_limits(chain, &lim("5", "20", "5", "25")).is_err());
+        assert!(validate_chain_limits(chain, &lim("5", "20", "0", "25")).is_err());
+    }
+
+    // 기존 v0.9.2 테스트넷 무제한+자율 설정이 비활성 체인에 남아 있어도 미수정 시 메인넷 저장을 막지 않는다.
+    let legacy_testnet = lim("0", "0", "1", "5");
+    let mut cur = Settings {
+        chain_id: BASE_MAINNET.chain_id,
+        ..Default::default()
+    }
+    .hydrated();
+    cur.limits_by_chain
+        .insert(BASE_SEPOLIA.chain_id.to_string(), legacy_testnet.clone());
+
+    let mut main_edit = cur.clone();
+    main_edit.auto_lock_mins = "15".into();
+    let changed = vec!["auto_lock_mins".to_string()];
+    let merged = merge_edit(&cur, &main_edit, &changed, BASE_MAINNET.chain_id).unwrap();
+    let legacy = preserved_legacy_auto_for(&cur, merged.chain_id, &changed);
+    assert!(legacy.contains(&BASE_SEPOLIA.chain_id.to_string()));
+    assert!(validate_for_save(merged, &BTreeMap::new(), &legacy).is_ok());
+
+    // 해당 비활성 테스트넷의 전역/자율 한도를 직접 수정하거나 활성 체인으로 전환하면 차단한다.
+    let mut switch_test = cur.clone();
+    switch_test.chain_id = BASE_SEPOLIA.chain_id;
+    switch_test.apply_top_limits(&legacy_testnet);
+    let switch_changed = vec!["chain_id".to_string()];
+    let merged_switch =
+        merge_edit(&cur, &switch_test, &switch_changed, BASE_MAINNET.chain_id).unwrap();
+    let legacy_switch = preserved_legacy_auto_for(&cur, merged_switch.chain_id, &switch_changed);
+    assert!(validate_for_save(merged_switch, &BTreeMap::new(), &legacy_switch).is_err());
+}

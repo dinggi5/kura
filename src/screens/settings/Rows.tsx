@@ -1,6 +1,6 @@
 // 설정 줄 — 둘~셋 중 고르기 · 자동 잠금 · 언어 · 단위 입력 · 한도 묶음.
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmtExact } from "@/lib/format";
@@ -138,12 +138,16 @@ export function UnitInput({
   unit,
   value,
   onChange,
+  onBlur,
+  error = false,
   intOnly = false,
 }: {
   label: string;
   unit: string;
   value: string;
   onChange: (v: string) => void;
+  onBlur?: () => void;
+  error?: boolean;
   intOnly?: boolean;
 }) {
   return (
@@ -153,8 +157,10 @@ export function UnitInput({
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onBlur={onBlur}
+          aria-invalid={error || undefined}
           inputMode={intOnly ? "numeric" : "decimal"}
-          className={cn(inputBase, "num text-md pr-14")}
+          className={cn(inputBase, "num text-md pr-14", error && "border-danger focus:border-danger")}
         />
         <span
           aria-hidden
@@ -194,6 +200,84 @@ export function LimitGroup({
       <div className="mt-2 grid grid-cols-2 gap-3">
         <UnitInput label={t("하루 한도", "Per day")} unit={token} value={daily} onChange={onDaily} />
         <UnitInput label={t("결제당 한도", "Per payment")} unit={token} value={single} onChange={onSingle} />
+      </div>
+    </div>
+  );
+}
+
+const SWISS_GRID = "grid grid-cols-1 min-[520px]:grid-cols-[minmax(0,1fr)_128px_128px] items-center gap-x-3 gap-y-2";
+
+const SWISS_NUM_INPUT = cn(
+  "h-10 w-full rounded-[var(--radius-control)] bg-surface px-3.5 text-right num text-md font-medium text-ink-900",
+  "outline-none hover:bg-surface-hover focus:bg-bg focus:ring-2 focus:ring-ok/40",
+  "transition-colors duration-[var(--duration-fast)]",
+);
+
+const SWISS_NUM_ERR = "ring-2 ring-danger/50 focus:ring-danger/60";
+
+/** 큰 창 스위스 3열 한도 행(좌 라벨 · 중 하루 한도 · 우 1회 한도). */
+export function SwissLimitRow({
+  lead,
+  sub,
+  singleLabel,
+  dailyLabel,
+  single,
+  daily,
+  singleError,
+  dailyError,
+  onSingle,
+  onDaily,
+  onSingleBlur,
+  onDailyBlur,
+}: {
+  lead: ReactNode;
+  sub?: string | null;
+  singleLabel: string;
+  dailyLabel: string;
+  single: string;
+  daily: string;
+  singleError?: boolean;
+  dailyError?: boolean;
+  onSingle: (v: string) => void;
+  onDaily: (v: string) => void;
+  onSingleBlur?: () => void;
+  onDailyBlur?: () => void;
+}) {
+  return (
+    <div className={SWISS_GRID}>
+      <div className="min-w-0">
+        {lead}
+        {sub && <p className="mt-0.5 text-sm text-ink-500 num">{sub}</p>}
+      </div>
+      <div className="grid grid-cols-2 gap-2.5 min-[520px]:contents">
+        <label className="block">
+          <span className="mb-1 block text-sm text-ink-500 min-[520px]:hidden">
+            {t("하루 한도", "Per day")}
+          </span>
+          <input
+            value={daily}
+            onChange={(e) => onDaily(e.target.value)}
+            onBlur={onDailyBlur}
+            aria-invalid={dailyError || undefined}
+            inputMode="decimal"
+            aria-label={dailyLabel}
+            className={cn(SWISS_NUM_INPUT, dailyError && SWISS_NUM_ERR)}
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-sm text-ink-500 min-[520px]:hidden">
+            {t("1회 한도", "Per payment")}
+          </span>
+          <input
+            value={single}
+            onChange={(e) => onSingle(e.target.value)}
+            onBlur={onSingleBlur}
+            aria-invalid={singleError || undefined}
+            inputMode="decimal"
+            aria-label={singleLabel}
+            className={cn(SWISS_NUM_INPUT, singleError && SWISS_NUM_ERR)}
+          />
+        </label>
       </div>
     </div>
   );

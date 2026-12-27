@@ -1,7 +1,8 @@
 // 팝오버(420px) 전용 홈 뷰 — 기존 카드 중심 레이아웃을 그대로 유지한다.
 
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { cn } from "@/lib/cn";
 import type { ChainConfig } from "@/lib/chain";
 import type {
   Account,
@@ -15,8 +16,9 @@ import type {
 } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
 import { t } from "@/lib/i18n";
-import { ActionButton, shell } from "@/components/ui";
+import { ActionButton, cardBase, enter, shell } from "@/components/ui";
 import { BalanceCard } from "@/components/BalanceCard";
+import { DailyLimitGauge } from "@/components/DailyLimitGauge";
 import { ReceiveCard } from "@/components/ReceiveCard";
 import { SealBanner } from "@/components/SealDialogs";
 import { SendCard } from "@/components/SendCard";
@@ -183,6 +185,18 @@ export function PopoverHome({
             />
           )}
         </AnimatePresence>
+        {mode === "balance" && (
+          <motion.section {...enter} className={cn(cardBase, "mt-3 px-5 py-4")}>
+            <DailyLimitGauge
+              chain={chain}
+              settings={settings}
+              spend={spend}
+              session={session}
+              locked={locked}
+              compact
+            />
+          </motion.section>
+        )}
       </div>
       <div className="w-full max-w-md grid grid-cols-2 gap-3">
         <ActionButton
