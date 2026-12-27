@@ -13,6 +13,7 @@ import { shortenAddress } from "@/lib/format";
 import {
   fmtHistoryWhen,
   historyAmountText,
+  historyOriginHost,
   historySettledTx,
   historyStatusInfo,
   historyTxHash,
@@ -44,15 +45,6 @@ function fmtFullTime(ts: number): string {
     second: "2-digit",
     hour12: false,
   });
-}
-
-function hostOf(origin: string | undefined): string {
-  if (!origin) return "";
-  try {
-    return new URL(origin).host;
-  } catch {
-    return origin;
-  }
 }
 
 /** 행 아래로 펼쳐지는 인라인 상세(트랜잭션 해시 · 상대 · 프로젝트 · AI · 영수증 · 검증 링크). */
@@ -228,7 +220,7 @@ export function HistoryList({
           const info = historyStatusInfo(entry.status);
           const received = entry.status === "received";
           const named = nameOf(entry.to);
-          const originHost = hostOf(entry.origin);
+          const originHost = historyOriginHost(entry.origin);
           const counterparty = originHost || named || (entry.to ? shortenAddress(entry.to) : t("컨트랙트에서", "From a contract"));
           const isMonoAddr = !originHost && !named && Boolean(entry.to);
 

@@ -40,7 +40,7 @@ export function WalletScreen({
 }: {
   status: WalletStatus;
   onAccountsChange: (status: WalletStatus) => void;
-  /** 큰 창 홈의 우측 보조 패널(320px) 확장 슬롯. */
+  /** 큰 창 홈의 우측 보조 패널(38.2%) 재정의 슬롯. */
   sidePanel?: React.ReactNode;
 }) {
   const { accounts, active, backed_up: initialBackedUp } = status;
@@ -329,6 +329,10 @@ export function WalletScreen({
             onReceive={() => setMode("receive")}
             onSend={() => setMode("send")}
             onAddToken={unlessSending(() => setShowAddToken(true))}
+            history={state.history}
+            historyError={state.historyError}
+            onRetryHistory={state.retryHistory}
+            onOpenHistory={unlessSending(() => navigate("history"))}
             sidePanel={sidePanel}
           />
         )}
