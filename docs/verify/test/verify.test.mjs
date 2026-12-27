@@ -297,7 +297,8 @@ test("readTx handles x402 batch, direct USDC, direct ETH, self-transfer, and fak
   assert.equal(ethFact.decimals, 18);
   assert.equal(formatUnits(ethFact.amount, 18), "1");
 
-  // Direct ETH transfer with Kura ERC-8021 Schema 0 suffix
+  // Direct ETH transfer with Kura ERC-8021 Schema 0 suffix (cross-checked against Rust vector)
+  assert.equal(KURA_ERC8021_SUFFIX, VEC.erc8021Suffix);
   const eth8021 = readTx(
     { ...ethTx, tx: { ...ethTx.tx, input: KURA_ERC8021_SUFFIX } },
     CHAINS.mainnet,

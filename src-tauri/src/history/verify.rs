@@ -243,6 +243,7 @@ mod tests {
             "agentAddress": agent_addr,
             "payTo": "0x1111111111111111111111111111111111111111",
             "amountUnits": "250000",
+            "erc8021Suffix": alloy::hex::encode_prefixed(kura_shared::erc8021::kura_data_suffix()),
             "mandate": mandate,
             "receipt": receipt,
             "unlinkedReceipt": unlinked_receipt,

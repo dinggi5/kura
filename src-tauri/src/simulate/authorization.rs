@@ -8,7 +8,6 @@ use super::{
 use crate::chain::{ChainConfig, TransferWithAuthorization, IEIP3009, IERC20};
 use crate::transfer::prepare::{Asset, Intent};
 use alloy::primitives::{Address, Signature, B256, U256};
-use alloy::rpc::types::TransactionRequest;
 use alloy::sol_types::{eip712_domain, Eip712Domain, SolCall, SolStruct};
 
 #[derive(Clone, Copy)]
@@ -75,22 +74,7 @@ async fn precheck(
             require_false(&at, usdc, state, "AUTHORIZATION_USED").await?;
         }
         // 표준 x402(EIP-3009)는 오프체인 서명이므로 대리 transfer 시뮬레이션에 ERC-8021 접미사를 섞지 않는다.
-        let proxy_call = TransactionRequest {
-            from: Some(intent.from),
-            chain_id: Some(chain.chain_id),
-            ..Default::default()
-        }
-        .to(usdc)
-        .value(U256::ZERO)
-        .input(
-            IERC20::transferCall {
-                to: intent.to,
-                amount: intent.amount,
-            }
-            .abi_encode()
-            .into(),
-        );
-        check_call(&at, &proxy_call, Asset::Usdc).await?;
+        check_call(&at, &intent.plain_request(chain), Asset::Usdc).await?;
         let changes = eval::usdc(sender, recipient, intent.amount, None)?;
         Ok(SimulationPreview::success(&at.head, changes, None))
     })
