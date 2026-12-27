@@ -1,6 +1,6 @@
-// 도움말 — AI 예산·자율 결제·프로젝트 예산·내역. 두 언어를 나란히 둔다.
+// 도움말 — AI 예산·자율 결제·프로젝트 예산·내역·백업·빌더 코드. 두 언어를 나란히 둔다.
 
-import { Briefcase, Gauge, History, KeyRound, Zap } from "lucide-react";
+import { Briefcase, Gauge, History, KeyRound, Tag, Zap } from "lucide-react";
 import type { HelpSection } from "./helpContent";
 import { t } from "./i18n";
 import { isWindow } from "./win";
@@ -211,6 +211,46 @@ export const BACKUP_HELP: HelpSection = {
       </p>
       <p className="text-ink-500">
         The key button in the {isWindow ? "left rail" : "header"} shows it again any time.
+      </p>
+    </div>,
+  ),
+};
+
+export const BUILDER_CODE_HELP: HelpSection = {
+  id: "builder-code",
+  group: "safety",
+  icon: <Tag size={22} />,
+  title: t("온체인 빌더 코드", "On-chain builder code"),
+  body: t(
+    <div className="space-y-2.5">
+      <p>
+        Kura가 직접 보내는 온체인 송금(USDC · ETH)에는 Base 공개 빌더 코드(
+        <code className="font-mono text-ink-900">bc_gdvtjrbf</code>, ERC-8021 29바이트)를 항상
+        붙입니다. 별도 해제 설정은 없습니다.
+      </p>
+      <p>
+        이 코드에는 <b className={em}>앱 공통 공개 식별자만</b> 담으며 지갑 주소, 기기, 계정, 거래
+        메모 같은 <b className={em}>개인 식별 정보는 넣지 않습니다.</b>
+      </p>
+      <p className="text-ink-500">
+        오프체인 서명인 x402 결제에는 붙이지 않습니다. 서명 전 검증에서 Kura가 조립한 접미사 외의
+        임의 바이트나 다른 코드는 모두 차단합니다.
+      </p>
+    </div>,
+    <div className="space-y-2.5">
+      <p>
+        Direct on-chain transfers submitted by Kura (USDC and ETH) always append Kura's public Base
+        Builder Code (<code className="font-mono text-ink-900">bc_gdvtjrbf</code>, 29-byte
+        ERC-8021 suffix). There is no opt-out toggle.
+      </p>
+      <p>
+        It carries <b className={em}>only the shared public app identifier</b> and{" "}
+        <b className={em}>no personal or account-identifying data</b> such as your address, device,
+        or memo.
+      </p>
+      <p className="text-ink-500">
+        Off-chain x402 payments are not modified. Pre-signing checks reject any arbitrary trailing
+        bytes or foreign codes outside Kura's exact suffix.
       </p>
     </div>,
   ),

@@ -4,7 +4,13 @@
 
 import { ArrowDownLeft, Bot, Compass, Plug, ShieldCheck, Stamp } from "lucide-react";
 
-import { AUTOPAY_HELP, BACKUP_HELP, HISTORY_HELP, MANDATE_HELP } from "./helpAgents";
+import {
+  AUTOPAY_HELP,
+  BACKUP_HELP,
+  BUILDER_CODE_HELP,
+  HISTORY_HELP,
+  MANDATE_HELP,
+} from "./helpAgents";
 import { t } from "./i18n";
 import { isWindow } from "./win";
 
@@ -341,4 +347,5 @@ export const HELP_SECTIONS: HelpSection[] = [
   ...AUTOPAY_HELP,
   HISTORY_HELP,
   BACKUP_HELP,
+  BUILDER_CODE_HELP,
 ];

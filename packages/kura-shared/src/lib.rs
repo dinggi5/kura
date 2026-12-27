@@ -7,6 +7,7 @@ pub mod approval;
 pub mod catalog;
 pub mod custom_services;
 mod custom_services_url;
+pub mod erc8021;
 pub mod export;
 pub mod guard;
 mod history;
@@ -44,6 +45,12 @@ pub use custom_services::{
     read_custom_services_in, validate_public_https_url, validate_stored_custom_services,
     CustomServiceInput, CustomServiceRecord, CUSTOM_SERVICES_FILE, CUSTOM_SERVICES_MAX_BYTES,
     CUSTOM_SERVICE_PREFIX, MAX_CUSTOM_SERVICES,
+};
+pub use erc8021::{
+    append_kura_suffix, decode_schema0_suffix, encode_schema0, is_valid_code, kura_data_suffix,
+    strip_kura_suffix, DecodedSuffix, Erc8021Error, ERC8021_DELIMITER, ERC8021_MARKER,
+    ERC8021_MAX_CODES_BYTES, ERC8021_SCHEMA_0, KURA_BUILDER_CODE, KURA_DATA_SUFFIX,
+    KURA_DATA_SUFFIX_LEN,
 };
 pub use guard::{
     has_unsafe_control_chars, host_is_idn_or_punycode, is_valid_evm_address,
@@ -86,6 +93,8 @@ mod agent_tests;
 mod catalog_tests;
 #[cfg(test)]
 mod custom_services_tests;
+#[cfg(test)]
+mod erc8021_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]

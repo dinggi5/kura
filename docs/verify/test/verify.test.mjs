@@ -25,7 +25,14 @@ import {
 } from "../codec.js";
 import { COPY } from "../i18n.js";
 import { isValidRpcUrl, verifyOnChain } from "../rpc.js";
-import { AUTH_USED_TOPIC, CHAINS, TRANSFER_TOPIC, evaluate, readTx } from "../verify.js";
+import {
+  AUTH_USED_TOPIC,
+  CHAINS,
+  KURA_ERC8021_SUFFIX,
+  TRANSFER_TOPIC,
+  evaluate,
+  readTx,
+} from "../verify.js";
 
 const VEC = JSON.parse(readFileSync(new URL("./vectors.json", import.meta.url), "utf8"));
 
@@ -289,6 +296,31 @@ test("readTx handles x402 batch, direct USDC, direct ETH, self-transfer, and fak
   assert.equal(ethFact.kind, "eth");
   assert.equal(ethFact.decimals, 18);
   assert.equal(formatUnits(ethFact.amount, 18), "1");
+
+  // Direct ETH transfer with Kura ERC-8021 Schema 0 suffix
+  const eth8021 = readTx(
+    { ...ethTx, tx: { ...ethTx.tx, input: KURA_ERC8021_SUFFIX } },
+    CHAINS.mainnet,
+  );
+  assert.equal(eth8021.kind, "eth");
+  assert.equal(formatUnits(eth8021.amount, 18), "1");
+
+  // Arbitrary calldata, foreign builder code, or contract-emitted logs must stay unsupported
+  assert.equal(
+    readTx({ ...ethTx, tx: { ...ethTx.tx, input: "0xdeadbeef" } }, CHAINS.mainnet).shape,
+    "unsupported",
+  );
+  assert.equal(
+    readTx(
+      {
+        ...ethTx,
+        tx: { ...ethTx.tx, input: KURA_ERC8021_SUFFIX },
+        receipt: { ...ethTx.receipt, logs: [{ address: VEC.payTo, topics: [], data: "0x" }] },
+      },
+      CHAINS.mainnet,
+    ).shape,
+    "unsupported",
+  );
 });
 
 test("evaluate catches missing notes, expiry slack, signer mismatch, and scope violations", () => {

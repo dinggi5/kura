@@ -170,6 +170,7 @@ fn native_tx() -> TransactionRequest {
     TransactionRequest::default()
         .with_to(Address::from([0x22u8; 20]))
         .with_value(U256::from(1u64))
+        .with_input(kura_shared::erc8021::kura_data_suffix().to_vec())
 }
 
 // 제출된 raw tx 바이트가 모두 동일하며 해시와 일치하는지 검증한다.
@@ -492,8 +493,10 @@ async fn wrong_rpc_chain_stops_before_signing_and_submission() {
 #[tokio::test]
 async fn reverting_call_never_reaches_journal_or_submission() {
     let _serial = crate::finance::TEST_GATE.lock().await;
-    let f = fake_rpc_with(vec![Act::Ok], |r| {
-        (r["method"] == "eth_call" && data(r) == "0x").then_some(Reply::Error("execution reverted"))
+    let suffix_hex = alloy::hex::encode_prefixed(kura_shared::erc8021::kura_data_suffix());
+    let f = fake_rpc_with(vec![Act::Ok], move |r| {
+        (r["method"] == "eth_call" && data(r) == suffix_hex)
+            .then_some(Reply::Error("execution reverted"))
     })
     .await;
     let signer = PrivateKeySigner::random();
@@ -563,6 +566,25 @@ async fn signed_transactions_match_simulated_fields_and_unsigned_oracle_bytes() 
                     env.input(),
                     &original.input.into_input().unwrap_or_default()
                 );
+                let decoded_suffix =
+                    kura_shared::erc8021::decode_schema0_suffix(env.input()).unwrap();
+                assert_eq!(
+                    decoded_suffix.codes,
+                    vec![kura_shared::erc8021::KURA_BUILDER_CODE]
+                );
+                assert_eq!(
+                    decoded_suffix.suffix_len,
+                    kura_shared::erc8021::KURA_DATA_SUFFIX_LEN
+                );
+                if token == "ETH" {
+                    assert!(decoded_suffix.payload.is_empty());
+                } else {
+                    assert_eq!(decoded_suffix.payload.len(), 68);
+                    let call = IERC20::transferCall::abi_decode_validate(decoded_suffix.payload)
+                        .unwrap();
+                    assert_eq!(call.to, Address::repeat_byte(0x22));
+                    assert_eq!(call.amount, U256::from(1_000_000u64));
+                }
                 assert_eq!(env.nonce(), 7);
                 let oracle = log
                     .iter()
@@ -607,6 +629,12 @@ fn reject_unapproved_fields_and_noncanonical_calldata() {
         assert!(read(modified).is_err());
     }
     let data = tx.input.input().unwrap().to_vec();
+    let bare_usdc = data[..68].to_vec();
+    let suffix = kura_shared::erc8021::kura_data_suffix();
+    let foreign_suffix = kura_shared::erc8021::encode_schema0(&["other_app"]).unwrap();
+    let multi_suffix =
+        kura_shared::erc8021::encode_schema0(&[kura_shared::erc8021::KURA_BUILDER_CODE, "extra"])
+            .unwrap();
     let mut wrong_selector = data.clone();
     wrong_selector[0] ^= 1;
     let mut bad_padding = data.clone();
@@ -614,13 +642,134 @@ fn reject_unapproved_fields_and_noncanonical_calldata() {
     for bad in [
         wrong_selector,
         bad_padding,
+        bare_usdc.clone(),
         data[..67].to_vec(),
-        [data, vec![0]].concat(),
+        [bare_usdc.as_slice(), &[0x00]].concat(),
+        [bare_usdc.as_slice(), &[0x00], suffix].concat(),
+        [bare_usdc.as_slice(), foreign_suffix.as_slice()].concat(),
+        [bare_usdc.as_slice(), multi_suffix.as_slice()].concat(),
+        [data.as_slice(), &[0x00]].concat(),
+        [data.as_slice(), suffix].concat(),
     ] {
+        assert!(crate::transfer::prepare::decode_transfer(&bad).is_err());
         assert!(read(tx.clone().with_input(bad)).is_err());
     }
-    assert!(Intent::read(chain, signer, "ETH", native_tx().with_input(vec![1])).is_err());
+    let eth_bare = TransactionRequest::default()
+        .with_to(to)
+        .with_value(U256::from(1u64));
+    for bad_eth in [
+        eth_bare.clone(),
+        eth_bare.clone().with_input(Vec::<u8>::new()),
+        eth_bare.clone().with_input(vec![1]),
+        eth_bare.clone().with_input(foreign_suffix),
+        eth_bare.clone().with_input(multi_suffix),
+        eth_bare.clone().with_input([&[0x01][..], suffix].concat()),
+        eth_bare.clone().with_input([suffix, &[0x00][..]].concat()),
+        eth_bare.clone().with_input([suffix, suffix].concat()),
+    ] {
+        assert!(Intent::read(chain, signer, "ETH", bad_eth).is_err());
+    }
     assert!(Intent::parse(chain, signer, "USDC", &to.to_string(), "0.0000001").is_err());
+}
+
+#[tokio::test]
+async fn verify_envelope_rejects_missing_foreign_and_trailing_calldata() {
+    use crate::transfer::prepare::{verify_envelope, Intent};
+    use alloy::network::{eip2718::Encodable2718, EthereumWallet, NetworkTransactionBuilder};
+
+    let signer = PrivateKeySigner::random();
+    let wallet = EthereumWallet::from(signer.clone());
+    let chain = BASE_SEPOLIA;
+    let to = Address::repeat_byte(0x33);
+    let suffix = kura_shared::erc8021::kura_data_suffix();
+    let foreign = kura_shared::erc8021::encode_schema0(&["other_app"]).unwrap();
+    let multi =
+        kura_shared::erc8021::encode_schema0(&[kura_shared::erc8021::KURA_BUILDER_CODE, "other"])
+            .unwrap();
+
+    let finalize = |mut tx: TransactionRequest| {
+        tx.nonce = Some(7);
+        tx.gas = Some(60_000);
+        tx.max_fee_per_gas = Some(100);
+        tx.max_priority_fee_per_gas = Some(2);
+        tx
+    };
+
+    let sign_raw = |tx: TransactionRequest| {
+        let wallet = wallet.clone();
+        async move { tx.build(&wallet).await.unwrap().encoded_2718() }
+    };
+
+    let valid_eth = finalize(
+        Intent::parse(chain, signer.address(), "ETH", &to.to_string(), "1")
+            .unwrap()
+            .request(chain),
+    );
+    let raw_eth = sign_raw(valid_eth.clone()).await;
+    assert!(verify_envelope(&raw_eth, &valid_eth).is_ok());
+
+    let valid_usdc = finalize(
+        Intent::parse(chain, signer.address(), "USDC", &to.to_string(), "1")
+            .unwrap()
+            .request(chain),
+    );
+    let raw_usdc = sign_raw(valid_usdc.clone()).await;
+    assert!(verify_envelope(&raw_usdc, &valid_usdc).is_ok());
+
+    let bare_usdc = IERC20::transferCall {
+        to,
+        amount: U256::from(1_000_000u64),
+    }
+    .abi_encode();
+
+    // 서명이 일치하더라도 suffix 누락·외부 코드·임의 바이트·비인가 필드가 섞이면 fail-closed 차단한다.
+    let mut bad_requests = vec![
+        valid_eth.clone().with_input(Vec::<u8>::new()),
+        valid_eth.clone().with_input(vec![0xaa]),
+        valid_eth.clone().with_input(foreign.clone()),
+        valid_eth.clone().with_input(multi.clone()),
+        valid_eth.clone().with_input([&[0x01][..], suffix].concat()),
+        valid_eth.clone().with_input([suffix, &[0x00][..]].concat()),
+        valid_eth.clone().with_input([suffix, suffix].concat()),
+        valid_usdc.clone().with_input(bare_usdc.clone()),
+        valid_usdc
+            .clone()
+            .with_input([bare_usdc.as_slice(), foreign.as_slice()].concat()),
+        valid_usdc
+            .clone()
+            .with_input([bare_usdc.as_slice(), multi.as_slice()].concat()),
+        valid_usdc
+            .clone()
+            .with_input([bare_usdc.as_slice(), &[0x00], suffix].concat()),
+        valid_usdc
+            .clone()
+            .with_input([bare_usdc.as_slice(), suffix, &[0x00]].concat()),
+        valid_usdc
+            .clone()
+            .with_input([bare_usdc.as_slice(), suffix, suffix].concat()),
+        TransactionRequest {
+            access_list: Some(alloy::rpc::types::AccessList(vec![
+                alloy::rpc::types::AccessListItem {
+                    address: to,
+                    storage_keys: vec![],
+                },
+            ])),
+            ..valid_eth.clone()
+        },
+        TransactionRequest {
+            to: Some(alloy::primitives::TxKind::Create),
+            ..valid_eth.clone()
+        },
+    ];
+    for bad in bad_requests.drain(..) {
+        let raw = sign_raw(bad.clone()).await;
+        assert!(verify_envelope(&raw, &bad).is_err());
+    }
+
+    // input과 data에 서로 다른 calldata가 동시에 들어 있으면 거부한다.
+    let mut dual = valid_eth.clone();
+    dual.input.data = Some(vec![0x01].into());
+    assert!(verify_envelope(&raw_eth, &dual).is_err());
 }
 
 // 정상 제출은 1회 전송으로 성공한다.
@@ -652,13 +801,13 @@ async fn broadcast_from_an_empty_key_is_a_definite_failure() {
         // USDC 0.01: 가스 추정 단계 revert.
         let tx = TransactionRequest::default()
             .with_to(BASE_SEPOLIA.usdc_address)
-            .with_input(
-                IERC20::transferCall {
+            .with_input(kura_shared::erc8021::append_kura_suffix(
+                &IERC20::transferCall {
                     to,
                     amount: U256::from(10_000u64),
                 }
                 .abi_encode(),
-            );
+            ));
         match broadcast_via(
             BASE_SEPOLIA.default_rpc,
             &signer,
@@ -675,7 +824,8 @@ async fn broadcast_from_an_empty_key_is_a_definite_failure() {
         // 0 ETH 네이티브: 서명·제출 단계 가스 부족 거절.
         let tx = TransactionRequest::default()
             .with_to(to)
-            .with_value(U256::ZERO);
+            .with_value(U256::ZERO)
+            .with_input(kura_shared::erc8021::kura_data_suffix().to_vec());
         match broadcast_via(
             BASE_SEPOLIA.default_rpc,
             &signer,
