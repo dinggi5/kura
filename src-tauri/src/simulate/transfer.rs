@@ -101,7 +101,15 @@ pub(crate) async fn checked_transfer(
                     tokio::try_join!(at.balance(intent.to), at.has_code(intent.to))?;
                 if has_code {
                     // 호출이 성공해도 수취 컨트랙트가 ETH를 다시 보낼 수 있다.
-                    check_call(&at, &intent.request(chain), Asset::Eth).await?;
+                    // ERC-8021 접미사는 EOA ETH 송금에만 붙이므로 컨트랙트 사전 판별은 순수 ETH 호출로 확인한다.
+                    let probe = TransactionRequest {
+                        from: Some(intent.from),
+                        chain_id: Some(chain.chain_id),
+                        ..Default::default()
+                    }
+                    .to(intent.to)
+                    .value(intent.amount);
+                    check_call(&at, &probe, Asset::Eth).await?;
                     return Err(SimError::unavailable("CONTRACT_RECIPIENT"));
                 }
                 (eth, recipient)
