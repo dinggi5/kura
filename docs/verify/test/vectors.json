@@ -2,6 +2,7 @@
   "agentAddress": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
   "amountUnits": "250000",
   "chainId": 8453,
+  "erc8021Suffix": "0x62635f676476746a7262660b0080218021802180218021802180218021",
   "mandate": {
     "message": "{\"v\":1,\"kind\":\"kura.mandate\",\"id\":\"m-1700000000-01020304\",\"chain_id\":8453,\"owner\":\"0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266\",\"agent\":\"claude-code\",\"agent_address\":\"0x70997970c51812dc3a010c7d01b50e0d17dc79c8\",\"budget\":\"10000000\",\"daily\":\"5000000\",\"sellers\":[\"https://api.example.com\"],\"expires_at\":1700086400,\"issued_at\":1700000000,\"prev\":\"\",\"revoked\":false}",
     "sig": "0x0c28e9c503094fb1ffb70d878749ea2afb3b33fa97a72323065464337e877b42308083af5c2549e7bc9499739310cfd8e80acb7a986d97efef48a76cdb6e23761b",

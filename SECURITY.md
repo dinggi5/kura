@@ -41,7 +41,7 @@ English below: [English](#english)
 
 Kura가 직접 제출하는 온체인 송금(USDC `transfer` · EOA 대상 ETH 송금)의 calldata 끝에는 Base Builder Codes(ERC-8021 Schema 0) 공개 식별자(`bc_gdvtjrbf`, 29바이트 접미사)를 항상 붙입니다. 별도의 끄기 옵션은 두지 않습니다.
 
-- 이 접미사에는 앱 공통 공개 코드만 담습니다. 지갑 주소, 기기, 계정, 거래 메모 같은 개인 식별 정보는 넣지 않습니다.
+- 이 접미사에는 앱 공통 공개 코드만 담습니다. 지갑 주소, 기기, 계정, 거래 메모 같은 개인 식별 정보는 넣지 않습니다. 다만 체인을 보는 누구나 그 주소의 직접 송금을 Kura에서 보냈다는 사실은 확인할 수 있습니다.
 - 서명 전 검증에서 Kura가 조립한 고정 29바이트 접미사만 통과시키며, 접미사가 빠지거나 임의 바이트·다른 빌더 코드가 섞인 calldata는 차단합니다.
 - 오프체인 서명인 x402(EIP-3009) 인가에는 붙이지 않습니다. 컨트랙트 주소 대상 ETH 송금 차단(`CONTRACT_RECIPIENT`) 규칙도 그대로 유지합니다.
 
@@ -106,7 +106,7 @@ An already compromised Mac; a forgotten password with no 12-word backup (there's
 
 Every direct on-chain transfer submitted by Kura (USDC `transfer` and ETH transfers to EOAs) appends Kura's public Base Builder Code (`bc_gdvtjrbf`, 29-byte ERC-8021 Schema 0 suffix) to calldata. There is no opt-out toggle.
 
-- The suffix carries only the shared public app identifier and no personally identifying information such as wallet addresses, device details, accounts, or payment memos.
+- The suffix carries only the shared public app identifier and no personally identifying information such as wallet addresses, device details, accounts, or payment memos. Anyone inspecting the public chain can still tell that those direct transfers were sent from Kura.
 - Pre-signing verification accepts only the exact 29-byte suffix assembled by Kura and fails closed on missing suffixes, foreign builder codes, or arbitrary trailing calldata.
 - Off-chain x402 (EIP-3009) authorizations are not modified, and ETH transfers to contract recipients remain blocked (`CONTRACT_RECIPIENT`).
 

@@ -230,7 +230,8 @@ export const BUILDER_CODE_HELP: HelpSection = {
       </p>
       <p>
         이 코드에는 <b className={em}>앱 공통 공개 식별자만</b> 담으며 지갑 주소, 기기, 계정, 거래
-        메모 같은 <b className={em}>개인 식별 정보는 넣지 않습니다.</b>
+        메모 같은 <b className={em}>개인 식별 정보는 넣지 않습니다.</b> 다만 체인을 보는 누구나 그
+        주소의 직접 송금을 Kura에서 보냈다는 사실은 확인할 수 있습니다.
       </p>
       <p className="text-ink-500">
         오프체인 서명인 x402 결제에는 붙이지 않습니다. 서명 전 검증에서 Kura가 조립한 접미사 외의
@@ -246,7 +247,8 @@ export const BUILDER_CODE_HELP: HelpSection = {
       <p>
         It carries <b className={em}>only the shared public app identifier</b> and{" "}
         <b className={em}>no personal or account-identifying data</b> such as your address, device,
-        or memo.
+        or memo. Anyone inspecting the public chain can still tell that those direct transfers were
+        sent from Kura.
       </p>
       <p className="text-ink-500">
         Off-chain x402 payments are not modified. Pre-signing checks reject any arbitrary trailing
