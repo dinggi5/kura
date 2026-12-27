@@ -115,6 +115,7 @@ fn receipt_mismatches_are_rejected() {
 #[test]
 fn unverifiable_receipt_is_dropped_on_settlement() {
     // 등록부가 비어 있으면(키를 확인할 수 없으면) 영수증을 붙이지 않는다.
+    let _dir = crate::store::test_dir::use_temp("receipt-drop");
     let key = signer(7);
     let mut e = entry();
     attach(&mut e, Some(&note(&key, &body())));

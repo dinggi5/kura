@@ -221,6 +221,15 @@ pub(super) fn invalidate_other_wallets(
 /// 테스트에서 앱 재시작을 흉내 낸다: 현재 폴더의 실행 중 순번 감시를 비운다.
 #[cfg(test)]
 pub(super) fn forget_runtime() {
-    let dir = data_dir().unwrap();
-    SEEN.lock().unwrap().retain(|(path, _, _), _| *path != dir);
+    if let Ok(dir) = data_dir() {
+        forget_runtime_dir(&dir);
+    }
+}
+
+/// 테스트 폴더 정리 시 해당 폴더의 실행 중 순번 감시만 제거한다.
+#[cfg(test)]
+pub(super) fn forget_runtime_dir(dir: &Path) {
+    SEEN.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(path, _, _), _| path != dir);
 }

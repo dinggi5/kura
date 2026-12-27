@@ -5,6 +5,15 @@ use crate::i18n::{tf, ts};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// 현재 사용자 홈 폴더(테스트에서는 스레드 로컬 임시 홈으로 오버라이드한다).
+pub(super) fn home_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = test_home::get() {
+        return Some(dir);
+    }
+    dirs::home_dir()
+}
+
 /// 실행 파일 옆 MCP 사이드카 이름.
 pub(super) const MCP_BIN_NAME: &str = "kura-mcp";
 
@@ -241,4 +250,41 @@ pub(super) fn missing_cli_message(name: &str) -> String {
 pub(super) fn require_mcp() -> Result<PathBuf, ConnectError> {
     let (mcp, temp) = registerable_mcp_path();
     mcp.ok_or_else(|| bare(missing_mcp_message(temp)))
+}
+
+#[cfg(test)]
+pub(super) mod test_home {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local!(static HOME: RefCell<Option<PathBuf>> = const { RefCell::new(None) });
+
+    pub(in crate::connect) fn get() -> Option<PathBuf> {
+        HOME.with(|h| h.borrow().clone())
+    }
+
+    pub(in crate::connect) struct Guard {
+        pub(in crate::connect) path: PathBuf,
+        prev: Option<PathBuf>,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            HOME.with(|h| {
+                let mut cur = h.borrow_mut();
+                if cur.as_ref() == Some(&self.path) {
+                    *cur = self.prev.take();
+                }
+            });
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    pub(in crate::connect) fn use_temp(tag: &str) -> Guard {
+        let r: u64 = rand::random();
+        let path = std::env::temp_dir().join(format!("kura-connect-home-{tag}-{r:016x}"));
+        std::fs::create_dir_all(&path).unwrap();
+        let prev = HOME.with(|h| h.borrow_mut().replace(path.clone()));
+        Guard { path, prev }
+    }
 }

@@ -48,6 +48,8 @@ struct SessionKey {
     mnemonic: Zeroizing<String>,
     last_active: Instant,
     idle: u64,
+    #[cfg(test)]
+    test_dir: Option<std::path::PathBuf>,
 }
 
 /// 자동 잠금 시간(분)을 초로 변환한다. 0은 비활성, 파싱 실패 시 안전 측 기본값(30분)을 사용한다.
@@ -67,6 +69,10 @@ fn within_auto_limit(token: &str, amount: U256, auto_limit: U256) -> bool {
 
 impl SessionKey {
     fn valid(&self, owner: &WalletOwner, now: Instant, idle: u64) -> bool {
+        #[cfg(test)]
+        if self.test_dir != crate::store::test_dir::get() {
+            return false;
+        }
         self.root_owner == *owner
             && self.wallet_epoch == FINANCE_GATE.wallet_epoch()
             && FINANCE_GATE.validate_session(self.session_epoch).is_ok()
@@ -149,6 +155,8 @@ fn unlock(
         mnemonic: decrypted.phrase,
         last_active: Instant::now(),
         idle: policy.auto_lock_secs,
+        #[cfg(test)]
+        test_dir: crate::store::test_dir::get(),
     })
 }
 
@@ -207,7 +215,23 @@ fn record_activity(epoch: u64) {
 pub(crate) fn clear() {
     let _release = release_guard();
     FINANCE_GATE.bump_session_epoch();
-    *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(test)]
+    if let Some(dir) = crate::store::test_dir::get() {
+        if guard.as_ref().and_then(|k| k.test_dir.as_ref()) != Some(&dir) {
+            return;
+        }
+    }
+    *guard = None;
+}
+
+/// 테스트 폴더 정리 시 해당 폴더에 묶인 세션만 제거한다.
+#[cfg(test)]
+pub(crate) fn clear_test_dir(dir: &std::path::Path) {
+    let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.as_ref().and_then(|k| k.test_dir.as_deref()) == Some(dir) {
+        *guard = None;
+    }
 }
 
 #[tauri::command]

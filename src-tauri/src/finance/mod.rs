@@ -59,14 +59,48 @@ impl GateError {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+struct SealSlot {
+    seal_blocked: bool,
+    policy_epoch: u64,
+    session_epoch: u64,
+}
+
 struct GateState {
     phase: GatePhase,
     next_id: u64,
     wallet_epoch: u64,
-    session_epoch: u64,
-    policy_epoch: u64,
     emergency_locked: bool,
-    seal_blocked: bool,
+    seal: SealSlot,
+    #[cfg(test)]
+    dir_seals: Option<std::collections::HashMap<std::path::PathBuf, SealSlot>>,
+}
+
+impl GateState {
+    fn seal(&self) -> SealSlot {
+        #[cfg(test)]
+        if let Some(dir) = crate::store::test_dir::get() {
+            return self
+                .dir_seals
+                .as_ref()
+                .and_then(|m| m.get(&dir))
+                .copied()
+                .unwrap_or_default();
+        }
+        self.seal
+    }
+
+    fn seal_mut(&mut self) -> &mut SealSlot {
+        #[cfg(test)]
+        if let Some(dir) = crate::store::test_dir::get() {
+            return self
+                .dir_seals
+                .get_or_insert_with(Default::default)
+                .entry(dir)
+                .or_default();
+        }
+        &mut self.seal
+    }
 }
 
 pub(crate) struct FinanceGate {
@@ -128,10 +162,14 @@ impl FinanceGate {
                 phase: Ready,
                 next_id: 1,
                 wallet_epoch: 0,
-                session_epoch: 0,
                 emergency_locked: false,
-                policy_epoch: 0,
-                seal_blocked: false,
+                seal: SealSlot {
+                    seal_blocked: false,
+                    policy_epoch: 0,
+                    session_epoch: 0,
+                },
+                #[cfg(test)]
+                dir_seals: None,
             }),
             #[cfg(test)]
             app_lock_ok: true,
@@ -173,7 +211,8 @@ impl FinanceGate {
         if state.emergency_locked && op.requires_unlocked() {
             return Err(GateError::EmergencyLocked);
         }
-        if state.seal_blocked && op == AutoApproval {
+        let seal = state.seal();
+        if seal.seal_blocked && op == AutoApproval {
             return Err(GateError::SealBlocked);
         }
         let id = state.next_id;
@@ -184,8 +223,8 @@ impl FinanceGate {
             id,
             op,
             wallet_epoch: state.wallet_epoch,
-            session_epoch: state.session_epoch,
-            policy_epoch: state.policy_epoch,
+            session_epoch: seal.session_epoch,
+            policy_epoch: seal.policy_epoch,
             armed: true,
         })
     }
@@ -227,19 +266,29 @@ impl FinanceGate {
     }
 
     pub(crate) fn policy_epoch(&self) -> u64 {
-        self.state_for_update().policy_epoch
+        self.state_for_update().seal().policy_epoch
     }
 
     pub(crate) fn seal_blocked(&self) -> bool {
-        self.checked().map_or(true, |s| s.seal_blocked)
+        self.checked().map_or(true, |s| s.seal().seal_blocked)
     }
 
     pub(crate) fn set_seal_blocked(&self, blocked: bool) {
         let mut state = self.state_for_update();
-        state.seal_blocked = blocked;
-        state.policy_epoch = state.policy_epoch.wrapping_add(1);
+        let slot = state.seal_mut();
+        slot.seal_blocked = blocked;
+        slot.policy_epoch = slot.policy_epoch.wrapping_add(1);
         if blocked {
-            state.session_epoch = state.session_epoch.wrapping_add(1);
+            slot.session_epoch = slot.session_epoch.wrapping_add(1);
+        }
+    }
+
+    /// 테스트 폴더 정리 시 해당 폴더에 묶인 봉인 격리 상태만 제거한다.
+    #[cfg(test)]
+    pub(crate) fn clear_test_dir(&self, dir: &std::path::Path) {
+        let mut state = self.state_for_update();
+        if let Some(map) = state.dir_seals.as_mut() {
+            map.remove(dir);
         }
     }
 
@@ -247,14 +296,17 @@ impl FinanceGate {
         let mut state = self.state_for_update();
         state.emergency_locked = locked;
         if locked {
-            state.session_epoch = state.session_epoch.wrapping_add(1);
+            let slot = state.seal_mut();
+            slot.session_epoch = slot.session_epoch.wrapping_add(1);
+            slot.session_epoch
+        } else {
+            state.seal().session_epoch
         }
-        state.session_epoch
     }
     // 복호화 중 새로 요청한 긴급 잠금은 이전 해제 요청보다 우선한다.
     pub(crate) fn unlock_if_current(&self, epoch: u64) -> Result<(), GateError> {
         let mut state = self.checked()?;
-        if state.session_epoch != epoch {
+        if state.seal().session_epoch != epoch {
             return Err(GateError::SessionInvalidated);
         }
         state.emergency_locked = false;
@@ -265,11 +317,12 @@ impl FinanceGate {
     }
     pub(crate) fn bump_session_epoch(&self) -> u64 {
         let mut state = self.state_for_update();
-        state.session_epoch = state.session_epoch.wrapping_add(1);
-        state.session_epoch
+        let slot = state.seal_mut();
+        slot.session_epoch = slot.session_epoch.wrapping_add(1);
+        slot.session_epoch
     }
     pub(crate) fn session_epoch(&self) -> u64 {
-        self.state_for_update().session_epoch
+        self.state_for_update().seal().session_epoch
     }
     pub(crate) fn wallet_epoch(&self) -> u64 {
         self.state_for_update().wallet_epoch
@@ -277,19 +330,21 @@ impl FinanceGate {
     pub(crate) fn bump_wallet_epoch(&self, _permit: &FinancePermit<'_>) -> u64 {
         let mut state = self.state_for_update();
         state.wallet_epoch = state.wallet_epoch.wrapping_add(1);
-        state.session_epoch = state.session_epoch.wrapping_add(1);
+        let slot = state.seal_mut();
+        slot.session_epoch = slot.session_epoch.wrapping_add(1);
         state.wallet_epoch
     }
 
     pub(crate) fn validate_session(&self, expected_session_epoch: u64) -> Result<(), GateError> {
         let state = self.checked()?;
-        if state.seal_blocked {
+        let seal = state.seal();
+        if seal.seal_blocked {
             return Err(GateError::SealBlocked);
         }
         if state.emergency_locked {
             return Err(GateError::EmergencyLocked);
         }
-        if state.session_epoch != expected_session_epoch {
+        if seal.session_epoch != expected_session_epoch {
             return Err(GateError::SessionInvalidated);
         }
         Ok(())
@@ -301,20 +356,21 @@ impl FinanceGate {
         require_session: bool,
     ) -> Result<(), GateError> {
         let state = self.checked()?;
+        let seal = state.seal();
         if !permit.active_in(self, state.phase) {
             return Err(GateError::SessionInvalidated);
         }
         if state.emergency_locked && permit.op.requires_unlocked() {
             return Err(GateError::EmergencyLocked);
         }
-        if state.seal_blocked || state.policy_epoch != permit.policy_epoch {
+        if seal.seal_blocked || seal.policy_epoch != permit.policy_epoch {
             return Err(GateError::SealBlocked);
         }
         if state.wallet_epoch != permit.wallet_epoch() {
             return Err(GateError::WalletChanged);
         }
         // 세션 잠금 안에서도 게이트를 검사하므로 두 잠금을 역순으로 잡지 않는다.
-        if require_session && state.session_epoch != permit.session_epoch() {
+        if require_session && seal.session_epoch != permit.session_epoch() {
             return Err(GateError::SessionInvalidated);
         }
         drop(state);

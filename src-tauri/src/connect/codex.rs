@@ -72,6 +72,10 @@ pub(super) fn probe_codex_home() {
 
 /// codex가 읽는 설정 폴더 — 앱 환경 CODEX_HOME → 로그인 셸 CODEX_HOME(읽혀 있을 때만) → `~/.codex`.
 pub(super) fn codex_home() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = super::common::test_home::get() {
+        return Some(dir.join(".codex"));
+    }
     if let Ok(dir) = std::env::var("CODEX_HOME") {
         if !dir.trim().is_empty() {
             return Some(PathBuf::from(dir));
@@ -80,7 +84,7 @@ pub(super) fn codex_home() -> Option<PathBuf> {
     if let Some(Some(dir)) = SHELL_CODEX_HOME.get() {
         return Some(PathBuf::from(dir));
     }
-    dirs::home_dir().map(|h| h.join(".codex"))
+    super::common::home_dir().map(|h| h.join(".codex"))
 }
 
 pub(super) fn find_codex_cli() -> Option<PathBuf> {
