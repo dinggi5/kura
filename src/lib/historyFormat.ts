@@ -88,3 +88,13 @@ export function fmtHistoryWhen(ts: number): string {
     minute: "2-digit",
   });
 }
+
+/** 판매자 origin에서 호스트를 추출한다(파싱 실패 시 원문 유지). */
+export function historyOriginHost(origin: string | undefined): string {
+  if (!origin) return "";
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin;
+  }
+}
