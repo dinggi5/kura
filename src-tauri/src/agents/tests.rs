@@ -687,3 +687,66 @@ fn revoking_agent_with_mandate_clears_unlocked_session() {
     assert!(!crate::session::session_status().unlocked);
     crate::session::clear();
 }
+
+#[test]
+fn legacy_keys_revoke_cleans_seal_registry_and_key_files() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let dir = test_dir::use_temp("agents-legacy-cleanup");
+    wallet::fixture_wallet();
+
+    // 신규·미등록 환경에서는 레거시 키가 등록되어 있지 않다.
+    let initial = get_agents();
+    for id in ["claude-desktop", "cursor"] {
+        let row = initial.iter().find(|a| a.id == id).unwrap();
+        assert!(!row.registered);
+        assert!(!row.key_file);
+    }
+
+    // 이전 버전에서 등록된 claude-desktop(위임장 포함)·cursor 키 상태를 재현한다.
+    ensure_key("claude-desktop", Some("pw".into())).unwrap();
+    ensure_key("cursor", Some("pw".into())).unwrap();
+    set_mandate(
+        "claude-desktop".into(),
+        Some("pw".into()),
+        "10".into(),
+        "5".into(),
+        vec![],
+        7,
+        false,
+        None,
+    )
+    .unwrap();
+    assert!(dir.0.join("agents/claude-desktop.key").exists());
+    assert!(dir.0.join("agents/cursor.key").exists());
+    let registered: Vec<String> = get_agents()
+        .into_iter()
+        .filter(|a| matches!(a.id.as_str(), "claude-desktop" | "cursor") && a.registered)
+        .map(|a| a.id)
+        .collect();
+    assert_eq!(registered, vec!["claude-desktop", "cursor"]);
+
+    // 위임장이 있는 레거시 키는 비밀번호 검증 후 봉인·키 파일·위임장 판을 모두 정리한다.
+    crate::session::unlock_for_test().unwrap();
+    assert_eq!(
+        revoke_agent_key("claude-desktop".into(), None).unwrap_err(),
+        NEEDS_UNLOCK
+    );
+    revoke_agent_key("claude-desktop".into(), Some("pw".into())).unwrap();
+    revoke_agent_key("cursor".into(), Some("pw".into())).unwrap();
+
+    assert!(!dir.0.join("agents/claude-desktop.key").exists());
+    assert!(!dir.0.join("agents/cursor.key").exists());
+    assert!(registered_address("claude-desktop").is_none());
+    assert!(registered_address("cursor").is_none());
+    assert_eq!(mandate_for("claude-desktop", chain(), &owner()).unwrap(), None);
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Ok);
+    assert!(!check.blocked);
+    let after = get_agents();
+    for id in ["claude-desktop", "cursor"] {
+        let row = after.iter().find(|a| a.id == id).unwrap();
+        assert!(!row.registered);
+        assert!(!row.key_file);
+        assert!(row.mandate.is_none());
+    }
+}

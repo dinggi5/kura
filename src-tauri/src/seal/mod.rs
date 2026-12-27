@@ -46,8 +46,15 @@ pub(crate) fn restart_for_test() {
     anchor::forget_cache();
 }
 
-/// 테스트에서 보안 저장소 상태가 바뀔 때 봉인 기준 캐시를 비운다.
+/// 테스트에서 보안 저장소 상태가 바뀔 때 현재 폴더의 봉인 기준 캐시만 비운다.
 #[cfg(test)]
 pub(crate) fn anchor_forget_cache_for_test() {
-    anchor::forget_all();
+    anchor::forget_cache();
+}
+
+/// 테스트 폴더 정리 시 해당 폴더의 봉인 순번 감시와 기준 캐시를 함께 비운다.
+#[cfg(test)]
+pub(crate) fn forget_test_dir(dir: &std::path::Path) {
+    storage::forget_runtime_dir(dir);
+    anchor::forget_dir(dir);
 }

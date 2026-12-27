@@ -95,10 +95,15 @@ static GEN: AtomicU64 = AtomicU64::new(0);
 static CACHE: LazyLock<Mutex<HashMap<CacheKey, (u64, CachedKey)>>> =
     LazyLock::new(Default::default);
 
+#[cfg(test)]
+fn current_scope() -> CacheScope {
+    crate::store::test_dir::get()
+        .map_or_else(|| CacheScope::Thread(std::thread::current().id()), CacheScope::Dir)
+}
+
 fn cache_key(owner: &WalletOwner) -> CacheKey {
     #[cfg(test)]
-    let scope = crate::store::test_dir::get()
-        .map_or_else(|| CacheScope::Thread(std::thread::current().id()), CacheScope::Dir);
+    let scope = current_scope();
     #[cfg(not(test))]
     let scope = ();
     (scope, account(owner))
@@ -248,10 +253,17 @@ pub(crate) fn invalidate_failed(owner: &WalletOwner) {
     }
 }
 
-/// 테스트에서 메모리 키 캐시를 비운다.
+/// 테스트에서 현재 활성 테스트 폴더(또는 스레드)의 메모리 키 캐시만 비운다.
 #[cfg(test)]
 pub(crate) fn clear_cache() {
-    cache().clear();
+    let scope = current_scope();
+    cache().retain(|(s, _), _| *s != scope);
+}
+
+/// 테스트 폴더 정리 시 해당 폴더의 키 캐시만 제거한다.
+#[cfg(test)]
+pub(crate) fn clear_cache_for_dir(dir: &std::path::Path) {
+    cache().retain(|(s, _), _| !matches!(s, CacheScope::Dir(p) if p == dir));
 }
 
 #[cfg(test)]

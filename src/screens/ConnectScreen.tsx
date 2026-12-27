@@ -13,7 +13,16 @@ import {
   type AgentView,
   type SpendHealth,
 } from "@/lib/agentTypes";
-import { agentName, agentState, FALLBACK_MCP_PATH, isOfficialAgent, registration, type AgentState } from "@/lib/agents";
+import {
+  agentName,
+  agentState,
+  FALLBACK_MCP_PATH,
+  hasActiveMandate,
+  isLegacyAgent,
+  isOfficialAgent,
+  registration,
+  type AgentState,
+} from "@/lib/agents";
 import type { ConnectStatus, HistoryEntry } from "@/lib/types";
 import { usePoll } from "@/lib/usePoll";
 import { enter } from "@/components/ui";
@@ -27,6 +36,7 @@ import { OtherClientsCard } from "@/screens/connect/ClientCards";
 import { StaleInstallNote } from "@/screens/connect/ConnectPrimitives";
 import { CustomAgentPanel } from "@/screens/connect/CustomAgentPanel";
 import { LedgerRepair } from "@/screens/connect/LedgerRepair";
+import { LegacyKeyCleanup } from "@/screens/connect/LegacyKeyCleanup";
 import { OtherApps } from "@/screens/connect/OtherApps";
 import { useConnectRunners } from "@/screens/connect/useConnectRunner";
 
@@ -44,9 +54,7 @@ function metaOf(state: AgentState | null, view: AgentView | null): string {
   if (state === "stale" || state === "keyless") return t("다시 등록 필요", "Re-register");
   if (state === "live" || state === "set") {
     const base = state === "live" ? t("사용 중", "In use") : t("연결됨", "Connected");
-    const m = view?.mandate;
-    const activeMandate = m && !m.stale && (m.expires_at === 0 || m.expires_at * 1000 > Date.now());
-    return activeMandate ? t(`${base} · AI 예산`, `${base} · budget`) : base;
+    return hasActiveMandate(view) ? t(`${base} · AI 예산`, `${base} · budget`) : base;
   }
   return t("꺼짐", "Off");
 }
@@ -116,13 +124,19 @@ export function ConnectScreen({
   }, [regSig, agents.refresh]);
 
   // 기본 3종(Antigravity · Claude Code · Codex) + 등록된 사용자 지정 AI(`custom-*`)만 노출한다.
-  // 레거시 공식 ID(claude-desktop · cursor)는 로컬 흔적이 남아 있어도 UI 목록에서 제외한다.
+  // 레거시 공식 ID(claude-desktop · cursor)는 로컬 흔적이 남아 있어도 UI 목록에서 제외하며,
+  // 봉인된 agents.json에 실제 등록된 키가 있을 때만 하단 1회 정리 경로를 조건부 노출한다.
   const ids = useMemo<AgentId[]>(() => {
     const custom = (agents.data ?? [])
       .filter((a) => !isOfficialAgent(a.id) && a.registered)
       .map((a) => a.id);
     return [...PRIMARY_AGENT_IDS, ...custom];
   }, [agents.data]);
+
+  const legacyAgents = useMemo<AgentView[]>(
+    () => (agents.data ?? []).filter((a) => isLegacyAgent(a.id) && a.registered),
+    [agents.data],
+  );
 
   const view = (id: AgentId) => agents.data?.find((a) => a.id === id) ?? null;
   const registeredCount = useMemo(
@@ -179,6 +193,7 @@ export function ConnectScreen({
     return (
       <WindowConnectBoard
         ids={ids}
+        legacyAgents={legacyAgents}
         chosen={chosen}
         onPick={setPick}
         status={status}
@@ -224,6 +239,7 @@ export function ConnectScreen({
             refreshAll();
           }}
         />
+        {legacyAgents.length > 0 && <LegacyKeyCleanup agents={legacyAgents} onChanged={refreshAll} />}
       </motion.div>
     </SubPageShell>
   );
@@ -231,6 +247,7 @@ export function ConnectScreen({
 
 function WindowConnectBoard({
   ids,
+  legacyAgents,
   chosen,
   onPick,
   status,
@@ -246,6 +263,7 @@ function WindowConnectBoard({
   onChanged,
 }: {
   ids: AgentId[];
+  legacyAgents: AgentView[];
   chosen: Pick;
   onPick: (p: Pick) => void;
   status: ConnectStatus | null;
@@ -356,6 +374,12 @@ function WindowConnectBoard({
               runner={runner(chosen)}
               onChanged={onChanged}
             />
+          )}
+
+          {legacyAgents.length > 0 && (
+            <div className="mt-10">
+              <LegacyKeyCleanup agents={legacyAgents} onChanged={onChanged} />
+            </div>
           )}
         </div>
       </section>

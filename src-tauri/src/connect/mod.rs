@@ -1,4 +1,4 @@
-// AI 연결 — Antigravity · Claude Code · Codex · Cursor 사용자 범위 MCP 등록 대행과 Claude 데스크톱 확장(kura.mcpb) 실행.
+// AI 연결 — Antigravity · Claude Code · Codex 사용자 범위 MCP 등록 대행과 자가 복구.
 // 감지는 모두 이 맥의 로컬 파일만 읽으며, 실제 실행 상태 표시는 `ipc::get_agent_status`가 담당한다.
 
 mod antigravity;
@@ -99,12 +99,11 @@ pub(crate) trait AiClient: Sync {
     fn heal_blocking(&self, ours: &Path) -> Option<String>;
 }
 
-/// 자동 파일 등록·자가 복구 대상 4종(Claude 데스크톱은 `.mcpb` 확장 설치로 별도 연결).
+/// 자동 파일 등록·자가 복구 대상 기본 3종(Antigravity · Claude Code · Codex).
 pub(crate) static CLIENTS: &[&dyn AiClient] = &[
     &antigravity::Antigravity,
     &claude_code::ClaudeCode,
     &codex::Codex,
-    &cursor::Cursor,
 ];
 
 fn client(id: &str) -> Option<&'static dyn AiClient> {
@@ -228,10 +227,12 @@ pub(crate) async fn connect_codex(password: Option<String>) -> Result<(), Connec
     register_in_background(codex::ID, password).await
 }
 
-/// Cursor 설정 파일(`~/.cursor/mcp.json`)에 kura를 등록한다.
+/// Cursor 설정 파일(`~/.cursor/mcp.json`)에 kura를 등록한다(호환 커맨드, 시작 시 자가 복구 대상 아님).
 #[tauri::command]
 pub(crate) async fn connect_cursor(password: Option<String>) -> Result<(), ConnectError> {
-    register_in_background(cursor::ID, password).await
+    tauri::async_runtime::spawn_blocking(move || cursor::register(password))
+        .await
+        .unwrap_or_else(|e| Err(common::bare(e.to_string())))
 }
 
 /// `claude-desktop` 키를 준비하고 동봉된 `kura.mcpb` 확장을 Claude 데스크톱으로 열어 설치 창을 표시한다.
@@ -257,16 +258,21 @@ pub(crate) fn get_connect_ready() -> bool {
     [ag, cli, codex].iter().any(|c| same_cmd(c, &ours))
 }
 
-/// 시작 시 백그라운드에서 Codex 설정 폴더를 확정하고, 네 AI의 기존 kura 등록 경로가 어긋났으면 현재 번들로 고친다.
+fn heal_clients(ours: &Path) -> Vec<String> {
+    CLIENTS
+        .iter()
+        .filter_map(|c| c.heal_blocking(ours))
+        .collect()
+}
+
+/// 시작 시 백그라운드에서 Codex 설정 폴더를 확정하고, 기본 3종 AI의 기존 kura 등록 경로가 어긋났으면 현재 번들로 고친다.
 /// 정식 앱 번들에서만 고치며, 항목이 없으면 동의 없이 새로 만들지 않고 키도 발급하지 않는다.
 pub(crate) fn spawn_heal() {
     std::thread::spawn(|| {
         codex::probe_codex_home();
         let Some(ours) = heal_target() else { return };
-        for c in CLIENTS {
-            if let Some(msg) = c.heal_blocking(&ours) {
-                eprintln!("[kura] {msg}");
-            }
+        for msg in heal_clients(&ours) {
+            eprintln!("[kura] {msg}");
         }
     });
 }

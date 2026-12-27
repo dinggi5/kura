@@ -182,16 +182,23 @@ pub(crate) mod test_dir {
         DIR.with(|d| d.borrow().clone())
     }
 
-    thread_local!(pub(crate) static BLOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-
-    pub(crate) struct Guard(pub(crate) PathBuf);
+    pub(crate) struct Guard(pub(crate) PathBuf, Option<PathBuf>);
 
     impl Drop for Guard {
         fn drop(&mut self) {
-            if BLOCKED.replace(false) {
-                crate::finance::FINANCE_GATE.set_seal_blocked(false);
-            }
-            DIR.with(|d| *d.borrow_mut() = None);
+            crate::integrity::clear_cache_for_dir(&self.0);
+            crate::checkpoint_key::clear_cache_for_dir(&self.0);
+            crate::seal::forget_test_dir(&self.0);
+            crate::secure_store::clear_dir(&self.0);
+            crate::session::clear_test_dir(&self.0);
+            crate::history::clear_recent_test_dir(&self.0);
+            crate::finance::FINANCE_GATE.clear_test_dir(&self.0);
+            DIR.with(|d| {
+                let mut cur = d.borrow_mut();
+                if cur.as_ref() == Some(&self.0) {
+                    *cur = self.1.take();
+                }
+            });
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
@@ -203,8 +210,8 @@ pub(crate) mod test_dir {
         let dir = std::env::temp_dir().join(format!("kura-test-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
-        Guard(dir)
+        let prev = DIR.with(|d| d.borrow_mut().replace(dir.clone()));
+        Guard(dir, prev)
     }
 }
 

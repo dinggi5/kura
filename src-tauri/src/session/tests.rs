@@ -48,6 +48,7 @@ fn invalidation_between_decryption_and_storage_discards_the_key() {
             mnemonic,
             last_active: Instant::now(),
             idle: 60,
+            test_dir: crate::store::test_dir::get(),
         };
         match event {
             "lock" => {

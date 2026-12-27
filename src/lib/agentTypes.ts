@@ -8,11 +8,14 @@ export const PRIMARY_AGENT_IDS = [
 ] as const;
 export type PrimaryAgentId = (typeof PRIMARY_AGENT_IDS)[number];
 
+/** 이전 버전(v0.9.1 이하) 등록 키 회수 전용 레거시 공식 ID(신규 화면 비노출). */
+export const LEGACY_AGENT_IDS = ["claude-desktop", "cursor"] as const;
+export type LegacyAgentId = (typeof LEGACY_AGENT_IDS)[number];
+
 /** 백엔드·seal.json·위임장 검증기가 인식하는 공식 에이전트 5종(기존 호환 유지). */
 export const OFFICIAL_AGENT_IDS = [
   ...PRIMARY_AGENT_IDS,
-  "claude-desktop",
-  "cursor",
+  ...LEGACY_AGENT_IDS,
 ] as const;
 export type OfficialAgentId = (typeof OFFICIAL_AGENT_IDS)[number];
 /** 공식 5종 또는 사용자 지정 `custom-<slug>`. */

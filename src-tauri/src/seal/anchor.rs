@@ -335,17 +335,18 @@ pub(crate) fn invalidate_failed_all() {
     cache().retain(|(path, _), (_, v)| *path != dir || !matches!(v, Loaded::Failed { .. }));
 }
 
-/// 테스트에서 앱 재시작을 흉내 낸다: 현재 폴더의 키체인 캐시를 비운다.
+/// 테스트에서 앱 재시작을 흉내 낸다: 현재 폴더의 키체인 캐시만 비운다.
 #[cfg(test)]
 pub(super) fn forget_cache() {
-    let dir = data_dir().unwrap();
-    cache().retain(|(path, _), _| *path != dir);
+    if let Ok(dir) = data_dir() {
+        forget_dir(&dir);
+    }
 }
 
-/// 테스트에서 보안 저장소 상태가 바뀔 때 모든 기준 캐시를 비운다.
+/// 테스트 폴더 정리 시 해당 폴더의 봉인 기준 캐시만 제거한다.
 #[cfg(test)]
-pub(super) fn forget_all() {
-    cache().clear();
+pub(super) fn forget_dir(dir: &std::path::Path) {
+    cache().retain(|(path, _), _| path != dir);
 }
 
 /// 테스트에서 키체인 항목이 지워진 상황을 만든다.

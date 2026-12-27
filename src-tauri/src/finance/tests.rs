@@ -309,3 +309,66 @@ fn quarantine_and_recovery_do_not_resurrect_permits() {
     );
     assert!(gate.try_enter(WalletMutation).is_ok());
 }
+
+#[test]
+fn test_dir_isolates_seal_blocked_and_cache_clears_across_threads() {
+    let _serial = TEST_GATE.blocking_lock();
+    let dir_a = crate::store::test_dir::use_temp("iso-a");
+    crate::wallet::fixture_wallet();
+    let path_a = dir_a.0.join("spend.json");
+    let owner = crate::wallet::identity::current_root_owner().unwrap();
+    let anchor_auth = crate::seal::anchor::checkpoint_auth();
+    let commit_a = match anchor_auth {
+        crate::seal::anchor::AnchorAuth::Signed { commit, .. } => commit,
+        _ => panic!("봉인된 테스트 지갑의 서명 기준을 읽지 못했습니다"),
+    };
+    crate::integrity::commit(
+        &path_a,
+        b"alpha",
+        || {
+            std::fs::write(&path_a, b"alpha")
+                .map_err(|e| crate::integrity::WriteErr::NotWritten(e.to_string()))
+        },
+        |e| e,
+    )
+    .unwrap();
+    let epoch_a = FINANCE_GATE.policy_epoch();
+    let session_a = FINANCE_GATE.session_epoch();
+    assert!(!FINANCE_GATE.seal_blocked());
+
+    let ready = Barrier::new(2);
+    let done = Barrier::new(2);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let _dir_b = crate::store::test_dir::use_temp("iso-b");
+            FINANCE_GATE.set_seal_blocked(true);
+            assert!(FINANCE_GATE.seal_blocked());
+            crate::secure_store::set_failing(true);
+            crate::secure_store::set_failing(false);
+            ready.wait();
+            done.wait();
+        });
+        ready.wait();
+        assert!(!FINANCE_GATE.seal_blocked());
+        assert_eq!(FINANCE_GATE.policy_epoch(), epoch_a);
+        assert_eq!(FINANCE_GATE.session_epoch(), session_a);
+        // B 스레드의 set_failing(캐시 초기화)은 A 폴더의 integrity·checkpoint_key·seal::anchor 캐시를 비우지 않는다.
+        crate::secure_store::set_failing_keep_cache(true);
+        assert!(matches!(
+            crate::seal::anchor::checkpoint_auth(),
+            crate::seal::anchor::AnchorAuth::Signed { commit, .. } if commit == commit_a
+        ));
+        assert_eq!(
+            crate::integrity::check(&path_a, Some(b"alpha")).unwrap(),
+            crate::integrity::Check::Verified
+        );
+        assert!(matches!(
+            crate::checkpoint_key::load_verified(&owner, &commit_a).unwrap(),
+            crate::checkpoint_key::KeyState::Valid(_)
+        ));
+        crate::secure_store::set_failing_keep_cache(false);
+        done.wait();
+    });
+    assert!(!FINANCE_GATE.seal_blocked());
+    assert_eq!(FINANCE_GATE.policy_epoch(), epoch_a);
+}

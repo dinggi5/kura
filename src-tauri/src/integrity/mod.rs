@@ -84,10 +84,15 @@ pub(crate) fn unavailable() -> String {
     .into()
 }
 
+#[cfg(test)]
+fn current_scope() -> CacheScope {
+    crate::store::test_dir::get()
+        .map_or_else(|| CacheScope::Thread(std::thread::current().id()), CacheScope::Dir)
+}
+
 fn cache_key(path: &Path, commit: Option<[u8; 32]>) -> CacheKey {
     #[cfg(test)]
-    let scope = crate::store::test_dir::get()
-        .map_or_else(|| CacheScope::Thread(std::thread::current().id()), CacheScope::Dir);
+    let scope = current_scope();
     #[cfg(not(test))]
     let scope = ();
     CacheKey {
@@ -299,10 +304,17 @@ fn forget_locked(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 테스트에서 메모리 기준점 캐시를 비운다.
+/// 테스트에서 현재 활성 테스트 폴더(또는 스레드)의 메모리 기준점 캐시만 비운다.
 #[cfg(test)]
 pub(crate) fn clear_cache() {
-    cache().clear();
+    let scope = current_scope();
+    cache().retain(|k, _| k.scope != scope);
+}
+
+/// 테스트 폴더 정리 시 해당 폴더의 기준점 캐시만 제거한다.
+#[cfg(test)]
+pub(crate) fn clear_cache_for_dir(dir: &Path) {
+    cache().retain(|k, _| !matches!(&k.scope, CacheScope::Dir(p) if p == dir));
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ pub(crate) use fake::{delete, get, is_protected, set};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use fake::{
-    delete_legacy, get_legacy_raw, get_protected_raw, plant_legacy, set_failing,
+    clear_dir, delete_legacy, get_legacy_raw, get_protected_raw, plant_legacy, set_failing,
     set_failing_keep_cache, set_protected_mode,
 };
 #[cfg(all(not(test), target_os = "macos"))]
@@ -331,5 +331,15 @@ mod fake {
     #[cfg(test)]
     pub(crate) fn get_legacy_raw(account: &str) -> Option<Vec<u8>> {
         items().legacy.get(&key(account)).cloned()
+    }
+
+    /// 테스트 폴더 정리 시 해당 폴더에 묶인 가상 키체인 항목만 제거한다.
+    #[cfg(test)]
+    pub(crate) fn clear_dir(dir: &std::path::Path) {
+        let mut all = items();
+        all.protected
+            .retain(|(s, _), _| !matches!(s, Scope::Dir(p) if p == dir));
+        all.legacy
+            .retain(|(s, _), _| !matches!(s, Scope::Dir(p) if p == dir));
     }
 }

@@ -273,3 +273,43 @@ fn volume_read_only_smoke() {
     assert!(!volume_is_read_only(Path::new("/Applications")));
     assert!(!volume_is_read_only(Path::new("/no/such/path/anywhere")));
 }
+
+// spawn_heal 복구 루프는 기본 대상(Antigravity)의 죽은 경로는 고치되 ~/.cursor/mcp.json은 수정하지 않는다.
+#[test]
+fn spawn_heal_leaves_cursor_mcp_json_untouched() {
+    use super::common::test_home;
+    use serde_json::Value;
+    use std::path::Path;
+
+    const MCP: &str = "/Applications/Kura.app/Contents/MacOS/kura-mcp";
+    let home = test_home::use_temp("heal-no-cursor");
+    let stale_json = serde_json::json!({
+        "mcpServers": {
+            "kura": {
+                "command": "/gone/Kura.app/Contents/MacOS/kura-mcp",
+                "args": [],
+                "env": { "KURA_AGENT": "cursor" }
+            }
+        }
+    })
+    .to_string();
+    let cursor_dir = home.path.join(".cursor");
+    std::fs::create_dir_all(&cursor_dir).unwrap();
+    let cursor_cfg = cursor_dir.join("mcp.json");
+    std::fs::write(&cursor_cfg, &stale_json).unwrap();
+
+    let ag_dir = home.path.join(".gemini/config");
+    std::fs::create_dir_all(&ag_dir).unwrap();
+    let ag_cfg = ag_dir.join("mcp_config.json");
+    std::fs::write(
+        &ag_cfg,
+        r#"{"mcpServers":{"kura":{"command":"/gone/Kura.app/Contents/MacOS/kura-mcp","args":[],"env":{"KURA_AGENT":"antigravity"}}}}"#,
+    )
+    .unwrap();
+
+    let logs = super::heal_clients(Path::new(MCP));
+    assert_eq!(logs.len(), 1);
+    let ag_after: Value = serde_json::from_str(&std::fs::read_to_string(&ag_cfg).unwrap()).unwrap();
+    assert_eq!(ag_after["mcpServers"]["kura"]["command"], MCP);
+    assert_eq!(std::fs::read_to_string(&cursor_cfg).unwrap(), stale_json);
+}

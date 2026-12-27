@@ -19,7 +19,7 @@ const SPEC: JsonMcpSpec = JsonMcpSpec {
 };
 
 pub(super) fn config_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".gemini").join("config"))
+    super::common::home_dir().map(|h| h.join(".gemini").join("config"))
 }
 
 pub(super) fn config_path() -> Option<PathBuf> {
