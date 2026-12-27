@@ -37,6 +37,14 @@ English below: [English](#english)
 - 같은 사용자 권한으로 도는 다른 프로그램이 에이전트 키(`~/.kura/agents/`, 이전 설치는 `~/.jigap/agents/`)를 읽는 경우. 이 키는 지갑 키가 아니라 요청이 어느 에이전트에서 왔는지 가리는 용도입니다. 키를 가진 쪽도 그 에이전트의 AI 예산과 승인 규칙 밖으로는 결제할 수 없습니다.
 - 다른 지갑, 거래소, x402 상대방의 문제.
 
+## 온체인 빌더 코드(ERC-8021)
+
+Kura가 직접 제출하는 온체인 송금(USDC `transfer` · EOA 대상 ETH 송금)의 calldata 끝에는 Base Builder Codes(ERC-8021 Schema 0) 공개 식별자(`bc_gdvtjrbf`, 29바이트 접미사)를 항상 붙입니다. 별도의 끄기 옵션은 두지 않습니다.
+
+- 이 접미사에는 앱 공통 공개 코드만 담습니다. 지갑 주소, 기기, 계정, 거래 메모 같은 개인 식별 정보는 넣지 않습니다.
+- 서명 전 검증에서 Kura가 조립한 고정 29바이트 접미사만 통과시키며, 접미사가 빠지거나 임의 바이트·다른 빌더 코드가 섞인 calldata는 차단합니다.
+- 오프체인 서명인 x402(EIP-3009) 인가에는 붙이지 않습니다. 컨트랙트 주소 대상 ETH 송금 차단(`CONTRACT_RECIPIENT`) 규칙도 그대로 유지합니다.
+
 ## 배포본이 진짜인지 확인
 
 설치한 앱은 아래 명령으로 확인할 수 있습니다.
@@ -93,6 +101,14 @@ Security fixes go into the latest release only. On fresh installs, automatic upd
 ### Out of scope
 
 An already compromised Mac; a forgotten password with no 12-word backup (there's deliberately no recovery path); payments the user approved; another program running as the same user reading an agent key in `~/.kura/agents/` (or `~/.jigap/agents/` on earlier installs — those keys only say which agent sent a request and can't pay outside that agent's AI budget and approval rules); what the RPC server and the public chain can see; problems in other wallets, exchanges, or x402 counterparties.
+
+### On-chain Builder Code (ERC-8021)
+
+Every direct on-chain transfer submitted by Kura (USDC `transfer` and ETH transfers to EOAs) appends Kura's public Base Builder Code (`bc_gdvtjrbf`, 29-byte ERC-8021 Schema 0 suffix) to calldata. There is no opt-out toggle.
+
+- The suffix carries only the shared public app identifier and no personally identifying information such as wallet addresses, device details, accounts, or payment memos.
+- Pre-signing verification accepts only the exact 29-byte suffix assembled by Kura and fails closed on missing suffixes, foreign builder codes, or arbitrary trailing calldata.
+- Off-chain x402 (EIP-3009) authorizations are not modified, and ETH transfers to contract recipients remain blocked (`CONTRACT_RECIPIENT`).
 
 ### Verify a build
 

@@ -236,19 +236,27 @@ pub(crate) fn normal(req: &Value, chain: ChainConfig) -> Reply {
                 json!("0x")
             }
         }
-        "eth_call" => match data(req).get(..10).unwrap_or(data(req)) {
-            "0x" => json!("0x"),
-            "0x70a08231" => word(U256::from(1_000_000)),
-            "0x3644e515" => json!(eip712_domain! {
-                name: chain.usdc_eip712_name, version: chain.usdc_eip712_version,
-                chain_id: chain.chain_id, verifying_contract: chain.usdc_address,
+        "eth_call" => {
+            let input = data(req);
+            if input == "0x"
+                || input == alloy::hex::encode_prefixed(kura_shared::erc8021::kura_data_suffix())
+            {
+                json!("0x")
+            } else {
+                match input.get(..10).unwrap_or(input) {
+                    "0x70a08231" => word(U256::from(1_000_000)),
+                    "0x3644e515" => json!(eip712_domain! {
+                        name: chain.usdc_eip712_name, version: chain.usdc_eip712_version,
+                        chain_id: chain.chain_id, verifying_contract: chain.usdc_address,
+                    }
+                    .separator()),
+                    "0xa9059cbb" => word(U256::ONE),
+                    "0x5c975abb" | "0xfe575a87" | "0xe94a0102" => word(U256::ZERO),
+                    "0x49948e0e" => word(U256::from(17)),
+                    unknown => panic!("unexpected calldata selector {unknown}"),
+                }
             }
-            .separator()),
-            "0xa9059cbb" => word(U256::ONE),
-            "0x5c975abb" | "0xfe575a87" | "0xe94a0102" => word(U256::ZERO),
-            "0x49948e0e" => word(U256::from(17)),
-            unknown => panic!("unexpected calldata selector {unknown}"),
-        },
+        }
         method => panic!("unexpected RPC {method}"),
     })
 }
@@ -617,15 +625,15 @@ async fn rpc_only_sees_pinned_reads_and_unsigned_proxy_calls() {
                         68
                     }
                     "0xa9059cbb" => {
+                        use alloy::sol_types::SolCall;
                         transfers += 1;
                         assert_eq!(p[0]["from"], json!(FROM));
-                        assert_eq!(
-                            crate::transfer::prepare::decode_transfer(
-                                &alloy::hex::decode(input).unwrap()
-                            )
-                            .unwrap(),
-                            (TO, U256::ONE)
-                        );
+                        let raw = alloy::hex::decode(input).unwrap();
+                        // x402 대리 호출에는 ERC-8021 접미사를 섞지 않는다.
+                        assert!(crate::transfer::prepare::decode_transfer(&raw).is_err());
+                        let call = crate::chain::IERC20::transferCall::abi_decode_validate(&raw)
+                            .unwrap();
+                        assert_eq!((call.to, call.amount), (TO, U256::ONE));
                         68
                     }
                     _ => panic!("unexpected selector"),
@@ -912,4 +920,77 @@ async fn seal_blocked_stops_simulation_rpc_before_and_during_calls() {
     crate::finance::FINANCE_GATE.set_seal_blocked(false);
     assert_eq!(mid_err, SimError::unavailable(crate::seal::gate::BLOCKED));
     assert_eq!(mid_calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn direct_transfers_attach_erc8021_suffix_while_contract_eth_probe_stays_plain() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let suffix = kura_shared::erc8021::kura_data_suffix();
+    let suffix_hex = alloy::hex::encode_prefixed(suffix);
+
+    // 1) EOA ETH 송금: estimateGas·eth_call 모두 Kura 29B 접미사가 붙는다.
+    let eth_log = Arc::new(Mutex::new(vec![]));
+    let log_ref = eth_log.clone();
+    let f = fixture(move |r| {
+        log_ref.lock().unwrap().push(r.clone());
+        None
+    })
+    .await;
+    eth(&f.url).await.unwrap();
+    {
+        let reqs = eth_log.lock().unwrap();
+        let est = reqs
+            .iter()
+            .find(|r| r["method"] == "eth_estimateGas")
+            .unwrap();
+        assert_eq!(data(est), suffix_hex);
+        let call = reqs
+            .iter()
+            .find(|r| r["method"] == "eth_call" && r["params"][0]["from"] == json!(FROM))
+            .unwrap();
+        assert_eq!(data(call), suffix_hex);
+    }
+
+    // 2) USDC 송금: estimateGas·eth_call 모두 68B transfer + 29B Kura 접미사(97B)가 붙는다.
+    let usdc_log = Arc::new(Mutex::new(vec![]));
+    let log_ref = usdc_log.clone();
+    let f = fixture(move |r| {
+        log_ref.lock().unwrap().push(r.clone());
+        None
+    })
+    .await;
+    usdc(&f.url).await.unwrap();
+    {
+        let reqs = usdc_log.lock().unwrap();
+        let est = reqs
+            .iter()
+            .find(|r| r["method"] == "eth_estimateGas")
+            .unwrap();
+        let est_bytes = alloy::hex::decode(data(est)).unwrap();
+        assert_eq!(est_bytes.len(), 68 + suffix.len());
+        assert_eq!(
+            crate::transfer::prepare::decode_transfer(&est_bytes).unwrap(),
+            (TO, U256::ONE)
+        );
+        let call = reqs
+            .iter()
+            .find(|r| r["method"] == "eth_call" && r["params"][0]["from"] == json!(FROM))
+            .unwrap();
+        assert_eq!(data(call), data(est));
+    }
+
+    // 3) 컨트랙트 수신자 ETH 송금: 순수 ETH 호출로 판별 뒤 CONTRACT_RECIPIENT로 차단하고 estimateGas를 호출하지 않는다.
+    let contract_log = Arc::new(Mutex::new(vec![]));
+    let log_ref = contract_log.clone();
+    let f = fixture(move |r| {
+        log_ref.lock().unwrap().push(r.clone());
+        (r["method"] == "eth_getCode" && r["params"][0] == json!(TO))
+            .then(|| Reply::Ok(json!("0x6000")))
+    })
+    .await;
+    assert_eq!(eth(&f.url).await.unwrap_err().code, "CONTRACT_RECIPIENT");
+    let reqs = contract_log.lock().unwrap();
+    let probe = reqs.iter().find(|r| r["method"] == "eth_call").unwrap();
+    assert_eq!(data(probe), "0x");
+    assert!(!reqs.iter().any(|r| r["method"] == "eth_estimateGas"));
 }

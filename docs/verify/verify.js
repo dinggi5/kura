@@ -41,6 +41,9 @@ export const AUTH_USED_TOPIC =
   "0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5";
 export const TRANSFER_TOPIC =
   "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+// Kura 직접 송금에 붙이는 ERC-8021 Schema 0 공개 빌더 코드 접미사(bc_gdvtjrbf, 29B).
+export const KURA_ERC8021_SUFFIX =
+  "0x62635f676476746a7262660b0080218021802180218021802180218021";
 
 // EIP-3009 서명 후 페이실리테이터 정산까지 지연을 고려한 만료 여유(10분)와 로컬 시계 오차 여유(1분).
 const EXPIRY_SLACK_SECS = 600;
@@ -202,10 +205,11 @@ export function readTx({ tx, receipt, block, latestBlock }, chain, hint = null) 
     }
   }
 
-  // 3) 직접 ETH 송금: 데이터 없는 EOA 송금(tx.input === "0x")에 value > 0.
+  // 3) 직접 ETH 송금: 데이터 없는 EOA 송금(0x) 또는 Kura ERC-8021 접미사만 있는 로그 없는 EOA 송금에 value > 0.
   const input = typeof tx?.input === "string" ? tx.input.toLowerCase() : "";
   const val = parseHexBigInt(tx?.value);
-  if (txFrom && txTo && input === "0x" && val !== null && val > 0n) {
+  const ethInputOk = input === "0x" || (input === KURA_ERC8021_SUFFIX && logs.length === 0);
+  if (txFrom && txTo && ethInputOk && val !== null && val > 0n) {
     if (txFrom === txTo) {
       out.shape = "self";
       return out;
