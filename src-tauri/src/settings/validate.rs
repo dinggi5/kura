@@ -82,7 +82,7 @@ fn validate_chain_limits_with(
         )
         .into());
     }
-    if !allow_legacy_auto && (!auto.is_zero() || !auto_daily.is_zero()) {
+    if !allow_legacy_auto && !auto.is_zero() {
         // 전역 USDC 한도가 0(무제한)인 테스트넷에서는 무제한 자율 승인을 막기 위해 자율 결제를 차단한다.
         if single_usdc.is_zero() || daily_usdc.is_zero() {
             return Err(ts!(
@@ -91,14 +91,14 @@ fn validate_chain_limits_with(
             )
             .into());
         }
-        if !auto.is_zero() && auto > single_usdc {
+        if auto > single_usdc {
             return Err(ts!(
                 "자율 결제 1회 한도는 전역 USDC 1회 한도를 넘길 수 없습니다",
                 "The per-payment autopay limit can't exceed the global per-payment USDC limit"
             )
             .into());
         }
-        if !auto_daily.is_zero() && auto_daily > daily_usdc {
+        if auto_daily > daily_usdc {
             return Err(ts!(
                 "자율 결제 하루 한도는 전역 USDC 하루 한도를 넘길 수 없습니다",
                 "The daily autopay limit can't exceed the global daily USDC limit"
@@ -248,10 +248,12 @@ fn is_legacy_auto(chain_id: u64, lim: &ChainLimits) -> bool {
     ) else {
         return false;
     };
-    (!auto.is_zero() && auto_daily.is_zero())
-        || ((!auto.is_zero() || !auto_daily.is_zero()) && (single.is_zero() || daily.is_zero()))
-        || (!auto.is_zero() && !single.is_zero() && auto > single)
-        || (!auto_daily.is_zero() && !daily.is_zero() && auto_daily > daily)
+    !auto.is_zero()
+        && (auto_daily.is_zero()
+            || single.is_zero()
+            || daily.is_zero()
+            || auto > single
+            || auto_daily > daily)
 }
 
 /// 편집하지 않은 비활성 체인 중 구버전 자율 한도 조합을 가진 체인을 수집한다.

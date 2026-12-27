@@ -910,17 +910,17 @@ fn testnet_unlimited_blocks_autopay_and_autopay_cannot_exceed_global() {
         ..Default::default()
     };
 
-    // 테스트넷 무제한(0) + 자율 꺼짐(0/0)은 허용한다.
+    // 테스트넷 무제한(0) + 자율 꺼짐(0/0 및 구버전 auto_approve=0·auto_daily>0 잔여)은 저장을 막지 않는다.
     assert!(validate_chain_limits(BASE_SEPOLIA.chain_id, &lim("0", "0", "0", "0")).is_ok());
     assert!(validate_chain_limits(BASE_SEPOLIA.chain_id, &lim("0", "20", "0", "0")).is_ok());
     assert!(validate_chain_limits(BASE_SEPOLIA.chain_id, &lim("5", "0", "0", "0")).is_ok());
+    assert!(validate_chain_limits(BASE_SEPOLIA.chain_id, &lim("0", "0", "0", "5")).is_ok());
 
     // 테스트넷 전역 한도가 0(무제한)일 때 자율 결제를 켜려 하면 차단한다.
     for bad in [
         lim("0", "0", "5", "20"),
         lim("0", "20", "1", "5"),
         lim("5", "0", "1", "5"),
-        lim("0", "0", "0", "5"),
     ] {
         assert!(
             validate_chain_limits(BASE_SEPOLIA.chain_id, &bad).is_err(),
@@ -928,13 +928,13 @@ fn testnet_unlimited_blocks_autopay_and_autopay_cannot_exceed_global() {
         );
     }
 
-    // 메인넷·테스트넷 공통: 전역 동일 및 별도 소액 상한은 허용하고, 전역 한도 초과는 차단한다.
+    // 메인넷·테스트넷 공통: 전역 동일 및 별도 소액 상한은 허용하고, 활성 자율 한도의 전역 초과는 차단한다.
     for chain in [BASE_MAINNET.chain_id, BASE_SEPOLIA.chain_id] {
         assert!(validate_chain_limits(chain, &lim("5", "20", "5", "20")).is_ok());
         assert!(validate_chain_limits(chain, &lim("5", "20", "1", "4")).is_ok());
+        assert!(validate_chain_limits(chain, &lim("5", "20", "0", "25")).is_ok());
         assert!(validate_chain_limits(chain, &lim("5", "20", "6", "20")).is_err());
         assert!(validate_chain_limits(chain, &lim("5", "20", "5", "25")).is_err());
-        assert!(validate_chain_limits(chain, &lim("5", "20", "0", "25")).is_err());
     }
 
     // 기존 v0.9.2 테스트넷 무제한+자율 설정이 비활성 체인에 남아 있어도 미수정 시 메인넷 저장을 막지 않는다.
