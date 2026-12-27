@@ -69,36 +69,57 @@ export function LibraryItem({
 /** 한도·예산 게이지 — 남은 몫 숫자와 토스 블루 진행 막대로 위계를 만든다. */
 export function Gauge({
   title,
+  status,
   total,
   value,
   fill,
   muted,
   warn,
   track = true,
+  compact = false,
   action,
 }: {
   title: string;
+  status?: ReactNode;
   total: string;
   value: string;
   fill: number;
   muted?: boolean;
   warn?: boolean;
   track?: boolean;
+  compact?: boolean;
   action?: ReactNode;
 }) {
   const clamped = Math.min(1, Math.max(0, fill));
   const showTrack = clamped > 0 || (!muted && !warn && track);
   return (
     <div className="min-w-0">
-      <div className="flex items-baseline justify-between gap-3 text-sm text-ink-500 mb-2">
-        <span className="truncate">{title}</span>
+      <div
+        className={cn(
+          "flex items-baseline justify-between gap-3 text-sm text-ink-500",
+          compact ? "mb-1.5" : "mb-2",
+        )}
+      >
+        <span className="inline-flex items-baseline gap-1.5 min-w-0 truncate">
+          <span className="truncate">{title}</span>
+          {status && (
+            <>
+              <span aria-hidden>·</span>
+              <span className="shrink-0">{status}</span>
+            </>
+          )}
+        </span>
         <span className="num shrink-0">{total}</span>
       </div>
-      <div className="flex items-baseline justify-between gap-3 mb-2.5">
+      <div className={cn("flex items-baseline justify-between gap-3", compact ? "mb-2" : "mb-2.5")}>
         <div
           className={cn(
             "num font-semibold min-w-0 truncate",
-            warn ? "text-danger text-md" : muted ? "text-ink-300 text-lg" : "text-ink-900 text-lg",
+            warn
+              ? "text-danger text-md"
+              : muted
+                ? cn("text-ink-300", compact ? "text-md" : "text-lg")
+                : cn("text-ink-900", compact ? "text-md" : "text-lg"),
           )}
         >
           {value}

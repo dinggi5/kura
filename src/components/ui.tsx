@@ -332,10 +332,12 @@ export function Switch({
   checked,
   onToggle,
   label,
+  disabled,
 }: {
   checked: boolean;
   onToggle: () => void;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -343,9 +345,11 @@ export function Switch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={onToggle}
       className={cn(
         "shrink-0 relative w-10 h-6 rounded-full transition-colors duration-[var(--duration-base)]",
+        "disabled:opacity-40 disabled:cursor-not-allowed",
         checked ? "bg-ok" : "bg-line",
       )}
     >

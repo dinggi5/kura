@@ -55,7 +55,7 @@ export const AUTOPAY_HELP: HelpSection[] = [
     body: t(
       <div className="space-y-2.5">
         <p>
-          비밀번호를 한 번 넣어 자율 결제를 풀면, 전역 <b className={em}>건당 · 하루 자율 한도</b>와 AI 예산의{" "}
+          비밀번호를 한 번 넣어 자율 결제를 풀면, 전역 <b className={em}>USDC 한도(또는 별도 소액 상한)</b>와 AI 예산의{" "}
           <b className={em}>자율 건당 한도</b> 중 작은 값 이하의 결제를 비밀번호 없이 승인합니다. 기본 설정에서는
           승인 창에서 명시적으로 허용한 <b className={em}>x402 판매자(도메인·수취 주소 쌍)</b>와{" "}
           <b className={em}>신뢰 주소</b>만 해당합니다.
@@ -74,7 +74,7 @@ export const AUTOPAY_HELP: HelpSection[] = [
       <div className="space-y-2.5">
         <p>
           Unlock autopay once with your password and payments within the smaller of your global{" "}
-          <b className={em}>per-payment &amp; daily autopay limits</b> and each AI's{" "}
+          <b className={em}>USDC limits (or custom lower cap)</b> and each AI's{" "}
           <b className={em}>autopay per-tx cap</b> go through without asking. By default, only{" "}
           <b className={em}>x402 sellers (domain + recipient pair)</b> and{" "}
           <b className={em}>trusted addresses</b> you explicitly allowed qualify.

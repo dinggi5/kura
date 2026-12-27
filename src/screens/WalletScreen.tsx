@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import type { Account, WalletStatus } from "@/lib/types";
+import { isAutopayActive } from "@/lib/autopay";
 import { ChainProvider } from "@/lib/chain";
 import { useCopy } from "@/lib/useCopy";
 import { clearWelcomePending, isWelcomePending } from "@/lib/welcome";
@@ -116,7 +117,7 @@ export function WalletScreen({
 
   const seal = useSealContext();
   const blocked = !seal.check || seal.blocked;
-  const autopayReady = Number(state.session.auto_limit) > 0 && Number(state.session.auto_daily_limit) > 0;
+  const autopayReady = isAutopayActive(state.session.auto_limit, state.session.auto_daily_limit);
   const canUnlock = !state.locked && !state.session.unlocked && (!blocked || seal.check?.state === "unverified")
     && (state.session.verification_required === true || autopayReady);
   useEffect(() => { if (!canUnlock) setShowUnlock(false); }, [canUnlock]);

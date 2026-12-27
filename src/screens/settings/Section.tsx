@@ -104,17 +104,21 @@ export function Row({
 export function ToggleRow({
   title,
   desc,
+  tone,
   checked,
+  disabled,
   onToggle,
 }: {
   title: string;
   desc?: string;
+  tone?: "danger";
   checked: boolean;
+  disabled?: boolean;
   onToggle: () => void;
 }) {
   return (
-    <Row title={title} desc={desc}>
-      <Switch checked={checked} onToggle={onToggle} label={title} />
+    <Row title={title} desc={desc} tone={tone}>
+      <Switch checked={checked} disabled={disabled} onToggle={onToggle} label={title} />
     </Row>
   );
 }

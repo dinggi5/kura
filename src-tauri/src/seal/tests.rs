@@ -722,21 +722,21 @@ fn open_session_cannot_sign_relaxations_on_either_chain() {
         assert_eq!(set_settings(s, None).unwrap_err(), NEEDS_UNLOCK);
         assert!(crate::session::is_live(epoch));
     };
-    for fields in [
-        &["daily_eth"][..],
-        &["single_eth"],
-        &["daily_usdc"],
-        &["single_usdc"],
-        &["auto_approve_usdc", "auto_daily_usdc"],
-        &["auto_daily_usdc"],
+    for (fields, raised) in [
+        (&["daily_eth"][..], "100"),
+        (&["single_eth"][..], "100"),
+        (&["daily_usdc"][..], "100"),
+        (&["single_usdc"][..], "100"),
+        (&["auto_approve_usdc", "auto_daily_usdc"][..], "5"),
+        (&["auto_daily_usdc"][..], "5"),
     ] {
         for id in CHAINS {
             let mut data = serde_json::to_value(&base).unwrap();
             for &field in fields {
                 if id == base.chain_id {
-                    data[field] = "100".into();
+                    data[field] = raised.into();
                 }
-                data["limits_by_chain"][id.to_string()][field] = "100".into();
+                data["limits_by_chain"][id.to_string()][field] = raised.into();
             }
             check(serde_json::from_value(data).unwrap());
         }
@@ -889,4 +889,229 @@ fn reset_chain_id_prefers_verified_seal_then_valid_settings_then_default() {
     .unwrap();
     let check = seal_check();
     assert_eq!(check.reset_chain_id, crate::policy::BASE_SEPOLIA_ID);
+}
+
+#[test]
+fn v092_existing_seals_load_and_reseal_across_all_three_autopay_modes() {
+    use crate::settings::{get_settings, save_settings_edit, set_settings, SettingsEdit};
+
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let modes: [(&str, &str, &str, bool); 3] = [
+        ("off", "0", "0", false),
+        ("synced", "5", "20", true),
+        ("lower-cap", "1", "4", true),
+    ];
+
+    for (label, auto_single, auto_daily, expect_verify_prompt) in modes {
+        let dir = test_dir::use_temp(&format!("seal-v092-{label}"));
+        wallet::fixture_wallet();
+        let chain = crate::settings::read_settings().chain_id;
+        let chain_key = chain.to_string();
+
+        // v0.9.2 봉인 상태 구성: settings.json + 서명된 seal.json (Units 스키마·해시 무변경).
+        let mut s = get_settings();
+        s.single_usdc = "5".into();
+        s.daily_usdc = "20".into();
+        s.auto_approve_usdc = auto_single.into();
+        s.auto_daily_usdc = auto_daily.into();
+        if let Some(lim) = s.limits_by_chain.get_mut(&chain_key) {
+            lim.single_usdc = "5".into();
+            lim.daily_usdc = "20".into();
+            lim.auto_approve_usdc = auto_single.into();
+            lim.auto_daily_usdc = auto_daily.into();
+        }
+        set_settings(s, Some("pw".into())).unwrap();
+        let before = read_record();
+        let raw_seal = fs::read_to_string(dir.0.join("seal.json")).unwrap();
+        if auto_daily == "0" {
+            assert!(
+                !raw_seal.contains("auto_daily_usdc"),
+                "자율 꺼짐 봉인은 auto_daily_usdc 키를 생략해 기존 해시를 유지해야 한다"
+            );
+        } else {
+            assert!(raw_seal.contains("auto_daily_usdc"));
+        }
+
+        // 콜드 재시작 시뮬레이션: 기존 v0.9.2 봉인이 변조/오류 없이 로드되어야 한다.
+        crate::session::clear();
+        crate::seal::restart_for_test();
+        let check = seal_check();
+        assert_eq!(check.state, SealState::Unverified, "{label}");
+        assert!(check.items.is_empty(), "{label}: {:?}", check.items.len());
+        let cold_status = crate::session::session_status();
+        assert_eq!(
+            cold_status.verification_required, expect_verify_prompt,
+            "{label}"
+        );
+        assert!(!cold_status.daily_limit_required, "{label}");
+
+        // 비밀번호 검증 후 기존 한도 3종이 손실 없이 복원된다.
+        let keys = wallet::storage::unlock_verified("pw").unwrap();
+        let policy = gate::VerifiedPolicy::verify(&keys).unwrap();
+        assert_eq!(seal_check().state, SealState::Ok, "{label}");
+        assert_eq!(policy.limits.single_usdc, "5", "{label}");
+        assert_eq!(policy.limits.daily_usdc, "20", "{label}");
+        assert_eq!(policy.limits.auto_approve_usdc, auto_single, "{label}");
+        assert_eq!(policy.limits.auto_daily_usdc, auto_daily, "{label}");
+        let verified_status = serde_json::to_value(crate::session::session_status()).unwrap();
+        assert_eq!(verified_status["auto_limit"], auto_single, "{label}");
+        assert_eq!(verified_status["auto_daily_limit"], auto_daily, "{label}");
+
+        // 모드별 재봉인 시나리오 검증.
+        match label {
+            "off" => {
+                // 자율 켜기(전역 5/20 동기화) → 재봉인 → 다시 끄기(0/0) → auto_daily_usdc 생략 복원.
+                let mut form = get_settings();
+                form.auto_approve_usdc = "5".into();
+                form.auto_daily_usdc = "20".into();
+                form.limits_by_chain
+                    .get_mut(&chain_key)
+                    .unwrap()
+                    .auto_approve_usdc = "5".into();
+                form.limits_by_chain
+                    .get_mut(&chain_key)
+                    .unwrap()
+                    .auto_daily_usdc = "20".into();
+                save_settings_edit(
+                    SettingsEdit {
+                        form,
+                        changed: vec![
+                            format!("limits:{chain}:auto_approve_usdc"),
+                            format!("limits:{chain}:auto_daily_usdc"),
+                        ],
+                        base_chain_id: chain,
+                    },
+                    Some("pw".into()),
+                )
+                .unwrap();
+                let on_rec = read_record();
+                assert_eq!(on_rec.seq, before.seq + 1);
+                assert_eq!(
+                    on_rec.snapshot.settings.limits_by_chain.get(chain).unwrap().auto_daily_usdc.as_deref(),
+                    Some("20000000")
+                );
+                let mut off = get_settings();
+                off.auto_approve_usdc = "0".into();
+                off.auto_daily_usdc = "0".into();
+                off.limits_by_chain
+                    .get_mut(&chain_key)
+                    .unwrap()
+                    .auto_approve_usdc = "0".into();
+                off.limits_by_chain
+                    .get_mut(&chain_key)
+                    .unwrap()
+                    .auto_daily_usdc = "0".into();
+                save_settings_edit(
+                    SettingsEdit {
+                        form: off,
+                        changed: vec![
+                            format!("limits:{chain}:auto_approve_usdc"),
+                            format!("limits:{chain}:auto_daily_usdc"),
+                        ],
+                        base_chain_id: chain,
+                    },
+                    Some("pw".into()),
+                )
+                .unwrap();
+                let off_rec = read_record();
+                assert_eq!(off_rec.seq, before.seq + 2);
+                assert_eq!(
+                    off_rec.snapshot.settings.limits_by_chain.get(chain).unwrap().auto_daily_usdc,
+                    None
+                );
+                assert_eq!(seal_check().state, SealState::Ok);
+            }
+            "synced" => {
+                // 전역+자율 동기화 상향(10/40) 재봉인 검증.
+                let mut form = get_settings();
+                form.single_usdc = "10".into();
+                form.daily_usdc = "40".into();
+                form.auto_approve_usdc = "10".into();
+                form.auto_daily_usdc = "40".into();
+                let lim = form.limits_by_chain.get_mut(&chain_key).unwrap();
+                lim.single_usdc = "10".into();
+                lim.daily_usdc = "40".into();
+                lim.auto_approve_usdc = "10".into();
+                lim.auto_daily_usdc = "40".into();
+                save_settings_edit(
+                    SettingsEdit {
+                        form,
+                        changed: vec![
+                            format!("limits:{chain}:single_usdc"),
+                            format!("limits:{chain}:daily_usdc"),
+                            format!("limits:{chain}:auto_approve_usdc"),
+                            format!("limits:{chain}:auto_daily_usdc"),
+                        ],
+                        base_chain_id: chain,
+                    },
+                    Some("pw".into()),
+                )
+                .unwrap();
+                assert_eq!(read_record().seq, before.seq + 1);
+                let next = gate::VerifiedPolicy::verify(&keys).unwrap();
+                assert_eq!(
+                    (
+                        next.limits.single_usdc.as_str(),
+                        next.limits.daily_usdc.as_str(),
+                        next.limits.auto_approve_usdc.as_str(),
+                        next.limits.auto_daily_usdc.as_str(),
+                    ),
+                    ("10", "40", "10", "40")
+                );
+            }
+            "lower-cap" => {
+                // 무관한 설정 변경 재봉인 시 기존 별도 소액 상한(1/4) 보존 + 열린 세션 축소 재봉인 검증.
+                let mut form = get_settings();
+                form.notify_auto = false;
+                save_settings_edit(
+                    SettingsEdit {
+                        form,
+                        changed: vec!["notify_auto".into()],
+                        base_chain_id: chain,
+                    },
+                    Some("pw".into()),
+                )
+                .unwrap();
+                assert_eq!(read_record().seq, before.seq + 1);
+                let kept = gate::VerifiedPolicy::verify(&keys).unwrap();
+                assert_eq!(
+                    (
+                        kept.limits.auto_approve_usdc.as_str(),
+                        kept.limits.auto_daily_usdc.as_str(),
+                    ),
+                    ("1", "4")
+                );
+                crate::session::unlock_for_test().unwrap();
+                let mut tighten = get_settings();
+                tighten.auto_approve_usdc = "0.5".into();
+                tighten.auto_daily_usdc = "2".into();
+                let lim = tighten.limits_by_chain.get_mut(&chain_key).unwrap();
+                lim.auto_approve_usdc = "0.5".into();
+                lim.auto_daily_usdc = "2".into();
+                save_settings_edit(
+                    SettingsEdit {
+                        form: tighten,
+                        changed: vec![
+                            format!("limits:{chain}:auto_approve_usdc"),
+                            format!("limits:{chain}:auto_daily_usdc"),
+                        ],
+                        base_chain_id: chain,
+                    },
+                    None,
+                )
+                .unwrap();
+                assert_eq!(read_record().seq, before.seq + 2);
+                let tighter = gate::VerifiedPolicy::verify(&keys).unwrap();
+                assert_eq!(
+                    (
+                        tighter.limits.auto_approve_usdc.as_str(),
+                        tighter.limits.auto_daily_usdc.as_str(),
+                    ),
+                    ("0.5", "2")
+                );
+                crate::session::clear();
+            }
+            _ => unreachable!(),
+        }
+    }
 }

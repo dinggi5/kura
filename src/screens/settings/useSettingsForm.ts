@@ -1,15 +1,26 @@
-// 설정 폼 상태·체인 전환·저장 및 자동 시작 토글 훅.
+// 설정 폼 상태·체인 전환·자율 결제 동기화·저장 및 자동 시작 토글 훅.
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { chainFromId } from "@/lib/chain";
+import {
+  deriveAutopayMode,
+  deriveAutopayModes,
+  firstAutopayError,
+  isGlobalUsdcUnlimited,
+  isPositiveUsdc,
+  validateAutopayChain,
+  type AutopayErrors,
+  type AutopayMode,
+} from "@/lib/autopay";
+import { CHAINS, chainFromId } from "@/lib/chain";
 import { holdLangReload, t } from "@/lib/i18n";
-import type { Settings } from "@/lib/types";
+import type { ChainLimits, Settings } from "@/lib/types";
 import { isWindow } from "@/lib/win";
 import { cancelled, useSealContext } from "@/screens/wallet/useSeal";
 import { settingsEdit } from "./settingsEdit";
 import {
   isLimitField,
+  LIMIT_FIELDS,
   limitsForChain,
   normalizeForm,
   presetUrl,
@@ -18,6 +29,9 @@ import {
 } from "./settingsForm";
 
 export type SettingsGroupId = "app" | "network" | "pay" | "notify" | "security" | "about";
+export type AutopayTouched = { single: boolean; daily: boolean };
+
+const UNTOUCHED: AutopayTouched = { single: false, daily: false };
 
 export function useSettingsForm({
   current,
@@ -37,6 +51,11 @@ export function useSettingsForm({
   const base = useRef<Settings | null>(current);
   const chainPicked = useRef(false);
   const rpcEdited = useRef(false);
+  const [autopayByChain, setAutopayByChain] = useState<Record<string, AutopayMode>>(() =>
+    deriveAutopayModes(normalizeForm(current), limitsForChain),
+  );
+  const autopayRef = useRef(autopayByChain);
+  const [autopayTouched, setAutopayTouched] = useState<AutopayTouched>(UNTOUCHED);
   const [busy, setBusy] = useState(false);
   // 팝오버 저장 완료 후 0.5초 닫힘 대기 중에는 입력만 잠그고 탭 이탈 가드는 푼다.
   const [closing, setClosing] = useState(false);
@@ -50,6 +69,11 @@ export function useSettingsForm({
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closed = useRef(false);
+
+  function setModes(next: Record<string, AutopayMode>) {
+    autopayRef.current = next;
+    setAutopayByChain(next);
+  }
 
   useEffect(() => {
     onGuard?.({ busy, dirty });
@@ -76,7 +100,10 @@ export function useSettingsForm({
     base.current = next;
     chainPicked.current = false;
     rpcEdited.current = false;
-    setS(normalizeForm(next));
+    const normalized = normalizeForm(next);
+    setS(normalized);
+    setModes(deriveAutopayModes(normalized, limitsForChain));
+    setAutopayTouched(UNTOUCHED);
     const c = chainFromId(next.chain_id);
     setRpcCustom(!rpcPresets(c).some((p) => p.url === presetUrl(next.rpc_url, c)));
   }
@@ -100,6 +127,17 @@ export function useSettingsForm({
     }
   }
 
+  function applyChainLimits(prev: Settings, cid: string, nextLimits: ChainLimits): Settings {
+    return {
+      ...prev,
+      ...nextLimits,
+      limits_by_chain: {
+        ...(prev.limits_by_chain ?? {}),
+        [cid]: nextLimits,
+      },
+    };
+  }
+
   function field(key: keyof Settings, value: string) {
     if (key === "rpc_url") rpcEdited.current = true;
     setS((prev) => {
@@ -107,19 +145,102 @@ export function useSettingsForm({
       if (isLimitField(key)) {
         const cid = String(chainFromId(prev.chain_id).id);
         const curLimits = limitsForChain(prev, prev.chain_id);
-        return {
-          ...prev,
-          [key]: value,
-          limits_by_chain: {
-            ...(prev.limits_by_chain ?? {}),
-            [cid]: { ...curLimits, [key]: value },
-          },
-        };
+        const mode = autopayRef.current[cid] ?? deriveAutopayMode(curLimits);
+        const nextLimits: ChainLimits = { ...curLimits, [key]: value };
+        // 자율 결제가 전역 한도 동기화 상태면 USDC 전역 한도 수정 시 자율 한도도 함께 맞춘다.
+        if (mode.enabled && !mode.custom) {
+          if (key === "single_usdc") nextLimits.auto_approve_usdc = value;
+          if (key === "daily_usdc") nextLimits.auto_daily_usdc = value;
+        }
+        return applyChainLimits(prev, cid, nextLimits);
       }
       return { ...prev, [key]: value };
     });
+    setError(null);
     setSaved(false);
     setDirty(true);
+  }
+
+  function toggleAutopay() {
+    if (!s) return;
+    const cid = String(chainFromId(s.chain_id).id);
+    const curLimits = limitsForChain(s, s.chain_id);
+    const mode = autopayRef.current[cid] ?? deriveAutopayMode(curLimits);
+    if (!mode.enabled) {
+      // 테스트넷 무제한(0) 또는 유효하지 않은 전역 USDC 한도에서는 자율 결제 활성화를 막는다.
+      if (
+        isGlobalUsdcUnlimited(curLimits.single_usdc, curLimits.daily_usdc) ||
+        !isPositiveUsdc(curLimits.single_usdc) ||
+        !isPositiveUsdc(curLimits.daily_usdc)
+      ) {
+        return;
+      }
+      const nextLimits: ChainLimits = {
+        ...curLimits,
+        auto_approve_usdc: curLimits.single_usdc.trim(),
+        auto_daily_usdc: curLimits.daily_usdc.trim(),
+      };
+      setModes({ ...autopayRef.current, [cid]: { enabled: true, custom: false } });
+      setAutopayTouched(UNTOUCHED);
+      setS((prev) => (prev ? applyChainLimits(prev, cid, nextLimits) : prev));
+    } else {
+      const nextLimits: ChainLimits = {
+        ...curLimits,
+        auto_approve_usdc: "0",
+        auto_daily_usdc: "0",
+      };
+      setModes({ ...autopayRef.current, [cid]: { enabled: false, custom: false } });
+      setAutopayTouched(UNTOUCHED);
+      setS((prev) => (prev ? applyChainLimits(prev, cid, nextLimits) : prev));
+    }
+    setError(null);
+    setSaved(false);
+    setDirty(true);
+  }
+
+  function toggleAutopayCustom() {
+    if (!s) return;
+    const cid = String(chainFromId(s.chain_id).id);
+    const curLimits = limitsForChain(s, s.chain_id);
+    const mode = autopayRef.current[cid] ?? deriveAutopayMode(curLimits);
+    if (!mode.enabled) return;
+
+    if (!mode.custom) {
+      setModes({ ...autopayRef.current, [cid]: { enabled: true, custom: true } });
+      setAutopayTouched(UNTOUCHED);
+      setError(null);
+      return;
+    }
+
+    // 별도 소액 상한을 끄면 전역 한도와 동기화한다. 전역이 무제한(0)이면 전환을 막는다.
+    if (
+      isGlobalUsdcUnlimited(curLimits.single_usdc, curLimits.daily_usdc) ||
+      !isPositiveUsdc(curLimits.single_usdc) ||
+      !isPositiveUsdc(curLimits.daily_usdc)
+    ) {
+      return;
+    }
+    const nextSingle = curLimits.single_usdc.trim();
+    const nextDaily = curLimits.daily_usdc.trim();
+    const changed =
+      curLimits.auto_approve_usdc !== nextSingle || curLimits.auto_daily_usdc !== nextDaily;
+    setModes({ ...autopayRef.current, [cid]: { enabled: true, custom: false } });
+    setAutopayTouched(UNTOUCHED);
+    setError(null);
+    if (changed) {
+      const nextLimits: ChainLimits = {
+        ...curLimits,
+        auto_approve_usdc: nextSingle,
+        auto_daily_usdc: nextDaily,
+      };
+      setS((prev) => (prev ? applyChainLimits(prev, cid, nextLimits) : prev));
+      setSaved(false);
+      setDirty(true);
+    }
+  }
+
+  function touchAutopay(which: "single" | "daily") {
+    setAutopayTouched((prev) => (prev[which] ? prev : { ...prev, [which]: true }));
   }
 
   function toggle(key: BoolSettingKey) {
@@ -132,6 +253,10 @@ export function useSettingsForm({
     const next = chainFromId(id);
     chainPicked.current = true;
     rpcEdited.current = false;
+    if (s && !autopayRef.current[String(next.id)]) {
+      const nextLimits = s.limits_by_chain?.[String(next.id)] ?? limitsForChain(s, next.id);
+      setModes({ ...autopayRef.current, [String(next.id)]: deriveAutopayMode(nextLimits) });
+    }
     setS((prev) => {
       if (!prev) return prev;
       const prevChain = chainFromId(prev.chain_id);
@@ -148,13 +273,43 @@ export function useSettingsForm({
       byChain[String(next.id)] = nextLimits;
       return { ...prev, chain_id: id, rpc_url, ...nextLimits, limits_by_chain: byChain };
     });
+    setAutopayTouched(UNTOUCHED);
     setRpcCustom(false);
+    setError(null);
     setSaved(false);
     setDirty(true);
   }
 
   async function save() {
     if (!s || busy || closing) return;
+
+    const activeCid = chainFromId(s.chain_id).id;
+    const chainsToValidate = new Set<number>([activeCid]);
+    if (base.current) {
+      for (const c of CHAINS) {
+        const after = limitsForChain(s, c.id);
+        const before = limitsForChain(base.current, c.id);
+        if (LIMIT_FIELDS.some((f) => after[f] !== before[f])) {
+          chainsToValidate.add(c.id);
+        }
+      }
+    } else {
+      for (const c of CHAINS) chainsToValidate.add(c.id);
+    }
+
+    for (const cid of chainsToValidate) {
+      const c = chainFromId(cid);
+      const lim = limitsForChain(s, cid);
+      const mode = autopayRef.current[String(cid)] ?? deriveAutopayMode(lim);
+      const msg = firstAutopayError(validateAutopayChain(lim, mode, c.testnet));
+      if (msg) {
+        if (cid === activeCid) setAutopayTouched({ single: true, daily: true });
+        setError(cid === activeCid ? msg : `${c.name}: ${msg}`);
+        if (isWindow) onJumpGroup("pay");
+        return;
+      }
+    }
+
     setBusy(true);
     setError(null);
     try {
@@ -209,9 +364,21 @@ export function useSettingsForm({
     onClose();
   }
 
+  const chain = chainFromId(s?.chain_id);
+  const activeLimits = s ? limitsForChain(s, s.chain_id) : null;
+  const autopay: AutopayMode = activeLimits
+    ? (autopayByChain[String(chain.id)] ?? deriveAutopayMode(activeLimits))
+    : { enabled: false, custom: false };
+  const autopayErrors: AutopayErrors = activeLimits
+    ? validateAutopayChain(activeLimits, autopay, chain.testnet)
+    : {};
+
   return {
     s,
-    chain: chainFromId(s?.chain_id),
+    chain,
+    autopay,
+    autopayErrors,
+    autopayTouched,
     busy: busy || closing,
     error,
     saved,
@@ -221,6 +388,9 @@ export function useSettingsForm({
     autostart,
     closed,
     toggleAutostart,
+    toggleAutopay,
+    toggleAutopayCustom,
+    touchAutopay,
     field,
     toggle,
     selectChain,

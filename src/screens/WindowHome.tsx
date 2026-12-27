@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { explorerAddrUrl, useChain } from "@/lib/chain";
 import { fmtFiat, useFiatRate } from "@/lib/fiat";
 import { accountName, fmtAmount, fmtExact } from "@/lib/format";
-import { limitKind, remainingRatio, remainingUsdc } from "@/lib/historyGroups";
+import { remainingRatio, remainingUsdc } from "@/lib/historyGroups";
 import { t } from "@/lib/i18n";
 import type {
   Account,
@@ -20,6 +20,7 @@ import type {
   WalletStatus,
 } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
+import { DailyLimitGauge } from "@/components/DailyLimitGauge";
 import { prettyClient } from "@/components/ui";
 import { Addr, Eyebrow, Gauge, GhostButton, IconButton, Skel, useDelayed } from "@/components/win";
 import type { SettingsGroupId } from "@/screens/SettingsScreen";
@@ -86,11 +87,7 @@ export function WindowHome(props: WindowHomeProps) {
   const rate = useFiatRate(balances, settings?.chain_id);
   const fiat = fmtFiat(balanceError ? undefined : balances?.usdc, rate);
 
-  const daily = settings?.daily_usdc?.trim() ?? "";
-  const dailyKind = limitKind(settings?.daily_usdc);
-  const mainnetUnlimitedBlocked = !chain.testnet && dailyKind === "unlimited";
   const spent = spend?.usdc;
-  const hasAuto = Number(session.auto_limit) > 0 && Number(session.auto_daily_limit) > 0;
 
   const agentLabel = agent.connected
     ? t(`${prettyClient(agent.client)} 사용 중`, `${prettyClient(agent.client)} in use`)
@@ -244,58 +241,15 @@ export function WindowHome(props: WindowHomeProps) {
           </div>
         </div>
 
-        {/* 한도 · 자율 결제 · 프로젝트 예산 게이지 */}
+        {/* 오늘 한도(자율 상태 통합) · 프로젝트 예산 게이지 */}
         <div className={cn("mt-12 grid grid-cols-1 gap-7", HOME_W)}>
-          <Gauge
-            title={t("오늘 한도", "Today's limit")}
-            total={
-              mainnetUnlimitedBlocked
-                ? ""
-                : dailyKind === "set"
-                  ? `${fmtExact(daily)} USDC`
-                  : dailyKind === "unlimited"
-                    ? t("없음", "none")
-                    : ""
-            }
-            value={
-              dailyKind === "loading"
-                ? "—"
-                : dailyKind === "unknown"
-                  ? t("한도 못 읽음 · 결제 막힘", "Limit unreadable · blocked")
-                  : mainnetUnlimitedBlocked
-                    ? t("메인넷 무제한 불가 · 결제 막힘", "Unlimited not allowed on mainnet · blocked")
-                    : dailyKind === "unlimited"
-                      ? t("한도 없음", "No daily limit")
-                      : spent == null
-                        ? "—"
-                        : t(`${remainingUsdc(daily, spent)} USDC 남음`, `${remainingUsdc(daily, spent)} USDC left`)
-            }
-            fill={dailyKind === "set" && spent != null ? remainingRatio(daily, spent) : 0}
-            warn={dailyKind === "unknown" || mainnetUnlimitedBlocked}
-            track={dailyKind === "set" && spent != null}
+          <DailyLimitGauge
+            chain={chain}
+            settings={settings}
+            spend={spend}
+            session={session}
+            locked={locked}
           />
-
-          {hasAuto && (
-            <Gauge
-              title={
-                !locked && !session.unlocked
-                  ? t("자율 결제 오늘 한도 · 잠김", "Autopay daily limit · locked")
-                  : t("자율 결제 오늘 한도", "Autopay daily limit")
-              }
-              total={`${fmtExact(session.auto_daily_limit)} USDC`}
-              value={
-                locked
-                  ? t("긴급 잠금 중 · 결제 멈춤", "Emergency lock on · paused")
-                  : t(
-                      `${remainingUsdc(session.auto_daily_limit, session.auto_spent_today)} USDC 남음`,
-                      `${remainingUsdc(session.auto_daily_limit, session.auto_spent_today)} USDC left`,
-                    )
-              }
-              fill={!locked ? remainingRatio(session.auto_daily_limit, session.auto_spent_today) : 0}
-              muted={locked}
-              track={!locked}
-            />
-          )}
 
           <div>
             <Gauge
