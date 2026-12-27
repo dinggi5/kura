@@ -15,6 +15,7 @@ import {
 import type { Account, AgentStatus, PaymentRequest, SessionStatus, Settings } from "@/lib/types";
 import type { ChainConfig } from "@/lib/chain";
 import type { UpdateHook } from "@/lib/useUpdate";
+import { isPositiveUsdc } from "@/lib/autopay";
 import { cn } from "@/lib/cn";
 import { accountName } from "@/lib/format";
 import { isLegacyArcChain } from "@/lib/chain";
@@ -169,11 +170,12 @@ export function WalletHeader({
       {!locked && (
         session.verification_required ||
         session.daily_limit_required ||
-        Number(session.auto_limit) > 0 ||
+        isPositiveUsdc(session.auto_limit) ||
         session.unlocked
       ) && (
         <SessionBar
           session={session}
+          settings={settings}
           onUnlock={onOpenUnlock}
           onLock={onLockSession}
           onOpenSettings={unlessSending(onOpenSettings)}

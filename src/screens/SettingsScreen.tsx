@@ -153,10 +153,16 @@ export function SettingsScreen({
             trusted={trusted}
             trustedError={trustedError}
             setTrustedError={setTrustedError}
+            autopay={form.autopay}
+            autopayErrors={form.autopayErrors}
+            autopayTouched={form.autopayTouched}
             onRevokeTrusted={revokeTrusted}
             onRevokeTrustedSeller={revokeTrustedSeller}
             onField={form.field}
             onToggle={form.toggle}
+            onToggleAutopay={form.toggleAutopay}
+            onToggleAutopayCustom={form.toggleAutopayCustom}
+            onTouchAutopay={form.touchAutopay}
             onOpenAddressBook={() => {
               setTrustedError(null);
               setShowTrusted(true);

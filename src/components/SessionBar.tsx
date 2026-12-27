@@ -3,20 +3,23 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { Clock, Loader2, Unlock, Zap } from "lucide-react";
+import { hasSeparateLowerAutoCap, isPositiveUsdc } from "@/lib/autopay";
 import { cn } from "@/lib/cn";
 import { fmtCountdown, fmtExact } from "@/lib/format";
-import type { SessionStatus } from "@/lib/types";
+import type { SessionStatus, Settings } from "@/lib/types";
 import { enter, modalCard, modalOverlay, primaryBtn, secondaryBtn, useDialogFocus, PwInput } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
 /** 자율 결제 한도가 설정돼 있을 때 표시하는 상태 바와 잠금 해제 제어. */
 export function SessionBar({
   session,
+  settings,
   onUnlock,
   onLock,
   onOpenSettings,
 }: {
   session: SessionStatus;
+  settings?: Settings | null;
   onUnlock: () => void;
   onLock: () => void;
   onOpenSettings?: () => void;
@@ -25,10 +28,18 @@ export function SessionBar({
   const limit = fmtExact(session.auto_limit);
   const daily = fmtExact(session.auto_daily_limit);
   const spent = fmtExact(session.auto_spent_today);
-  const hasPerTx = Number(session.auto_limit) > 0;
-  const hasDaily = Number(session.auto_daily_limit) > 0;
+  const hasPerTx = isPositiveUsdc(session.auto_limit);
+  const hasDaily = isPositiveUsdc(session.auto_daily_limit);
   const active = hasPerTx && hasDaily;
   const needsDaily = Boolean(session.daily_limit_required) || (hasPerTx && !hasDaily && !session.verification_required);
+  const separateCap =
+    active &&
+    hasSeparateLowerAutoCap({
+      single_usdc: settings?.single_usdc,
+      daily_usdc: settings?.daily_usdc,
+      auto_approve_usdc: session.auto_limit,
+      auto_daily_usdc: session.auto_daily_limit,
+    });
 
   if (session.unlocked) {
     return (
@@ -45,13 +56,22 @@ export function SessionBar({
             "text-sm leading-snug tracking-tight",
             active ? "font-medium text-ink-900" : "text-ink-700",
           )}>
-            {active ? t(
-              <>
-                자율 결제 켜짐 · 건당 <span className="num">{limit}</span> · 하루 <span className="num">{spent}/{daily}</span> USDC
-              </>,
-              <>
-                Autopay on · <span className="num">{limit}</span>/tx · <span className="num">{spent}/{daily}</span> USDC today
-              </>,
+            {active ? (
+              separateCap
+                ? t(
+                    <>
+                      자율 결제 켜짐 · 별도 상한 1회 <span className="num">{limit}</span> · 하루{" "}
+                      <span className="num">{spent}/{daily}</span> USDC
+                    </>,
+                    <>
+                      Autopay on · custom cap <span className="num">{limit}</span>/tx ·{" "}
+                      <span className="num">{spent}/{daily}</span> USDC today
+                    </>,
+                  )
+                : t(
+                    "자율 결제 켜짐 · 결제 한도 내 자동 승인",
+                    "Autopay on · auto-approving within payment limits",
+                  )
             ) : needsDaily ? t(
               "자율 결제 하루 한도가 설정되지 않아 멈춰 있습니다. 설정에서 하루 한도를 정해 주십시오.",
               "Autopay is paused because no daily autopay limit is set. Set one in Settings.",
@@ -117,15 +137,18 @@ export function SessionBar({
         ) : needsDaily ? t(
           "자율 결제 하루 한도가 설정되지 않아 멈춰 있습니다. 설정에서 하루 한도를 정해 주십시오.",
           "Autopay is paused because no daily autopay limit is set. Set one in Settings.",
+        ) : separateCap ? t(
+          <>
+            자율 결제 잠김 — 해제하면 별도 상한(1회 <span className="num">{limit}</span> · 하루{" "}
+            <span className="num">{daily}</span> USDC)까지 AI가 비밀번호 없이 결제합니다.
+          </>,
+          <>
+            Autopay is locked — unlock it and AI can pay up to your custom cap (
+            <span className="num">{limit}</span>/tx · <span className="num">{daily}</span> USDC/day) without your password.
+          </>,
         ) : t(
-          <>
-            자율 결제 잠김 — 해제하면 건당 <span className="num">{limit}</span> · 하루{" "}
-            <span className="num">{daily}</span> USDC까지 AI가 비밀번호 없이 결제합니다.
-          </>,
-          <>
-            Autopay is locked — unlock it and AI can pay up to <span className="num">{limit}</span>/tx (
-            <span className="num">{daily}</span> USDC/day) without your password.
-          </>,
+          "자율 결제 잠김 — 해제하면 결제 한도 내에서 AI가 비밀번호 없이 결제합니다.",
+          "Autopay is locked — unlock it and AI can pay within your limits without your password.",
         )}
       </p>
       {needsDaily ? onOpenSettings && (

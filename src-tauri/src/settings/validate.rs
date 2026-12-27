@@ -66,7 +66,7 @@ fn validate_chain_limits_with(
         .to_string()
     })?;
     // 소액 반복 결제가 하루 한도 전체를 소진하지 않도록 자율 결제에는 별도 하루 한도를 요구한다.
-    // 편집하지 않은 비활성 체인의 구버전(v0.8) 자율 설정은 런타임에서 이미 차단되므로 저장만 보존한다.
+    // 편집하지 않은 비활성 체인의 구버전 자율 설정은 저장 시점에만 보존한다.
     if !auto.is_zero() && auto_daily.is_zero() {
         if !allow_legacy_auto {
             return Err(ts!(
@@ -81,6 +81,30 @@ fn validate_chain_limits_with(
             "The daily autopay limit has to be at least the per-payment autopay limit"
         )
         .into());
+    }
+    if !allow_legacy_auto && (!auto.is_zero() || !auto_daily.is_zero()) {
+        // 전역 USDC 한도가 0(무제한)인 테스트넷에서는 무제한 자율 승인을 막기 위해 자율 결제를 차단한다.
+        if single_usdc.is_zero() || daily_usdc.is_zero() {
+            return Err(ts!(
+                "전역 USDC 한도가 무제한(0)일 때는 자율 결제를 켤 수 없습니다",
+                "Autopay can't be enabled while global USDC limits are unlimited (0)"
+            )
+            .into());
+        }
+        if !auto.is_zero() && auto > single_usdc {
+            return Err(ts!(
+                "자율 결제 1회 한도는 전역 USDC 1회 한도를 넘길 수 없습니다",
+                "The per-payment autopay limit can't exceed the global per-payment USDC limit"
+            )
+            .into());
+        }
+        if !auto_daily.is_zero() && auto_daily > daily_usdc {
+            return Err(ts!(
+                "자율 결제 하루 한도는 전역 USDC 하루 한도를 넘길 수 없습니다",
+                "The daily autopay limit can't exceed the global daily USDC limit"
+            )
+            .into());
+        }
     }
 
     if !chain.testnet {
@@ -216,16 +240,21 @@ fn is_legacy_auto(chain_id: u64, lim: &ChainLimits) -> bool {
         return false;
     };
     let dec = chain.usdc_decimals;
-    let Ok(auto) = parse_usdc_nonneg(&lim.auto_approve_usdc, dec) else {
+    let (Ok(single), Ok(daily), Ok(auto), Ok(auto_daily)) = (
+        parse_usdc_nonneg(&lim.single_usdc, dec),
+        parse_usdc_nonneg(&lim.daily_usdc, dec),
+        parse_usdc_nonneg(&lim.auto_approve_usdc, dec),
+        parse_usdc_nonneg(&lim.auto_daily_usdc, dec),
+    ) else {
         return false;
     };
-    let Ok(daily) = parse_usdc_nonneg(&lim.auto_daily_usdc, dec) else {
-        return false;
-    };
-    !auto.is_zero() && daily.is_zero()
+    (!auto.is_zero() && auto_daily.is_zero())
+        || ((!auto.is_zero() || !auto_daily.is_zero()) && (single.is_zero() || daily.is_zero()))
+        || (!auto.is_zero() && !single.is_zero() && auto > single)
+        || (!auto_daily.is_zero() && !daily.is_zero() && auto_daily > daily)
 }
 
-/// 편집하지 않은 비활성 체인 중 구버전 자율 한도(`auto_approve_usdc > 0` · `auto_daily_usdc == 0`) 체인을 수집한다.
+/// 편집하지 않은 비활성 체인 중 구버전 자율 한도 조합을 가진 체인을 수집한다.
 pub(super) fn preserved_legacy_auto_for(
     baseline: &Settings,
     active_chain_id: u64,
@@ -236,11 +265,13 @@ pub(super) fn preserved_legacy_auto_for(
         if id == active_chain_id {
             continue;
         }
-        let edited_auto = changed.iter().any(|k| {
-            k == &format!("limits:{id}:auto_approve_usdc")
+        let edited_usdc_or_auto = changed.iter().any(|k| {
+            k == &format!("limits:{id}:single_usdc")
+                || k == &format!("limits:{id}:daily_usdc")
+                || k == &format!("limits:{id}:auto_approve_usdc")
                 || k == &format!("limits:{id}:auto_daily_usdc")
         });
-        if edited_auto {
+        if edited_usdc_or_auto {
             continue;
         }
         if is_legacy_auto(id, &baseline.limits_for(id)) {
@@ -266,6 +297,8 @@ pub(super) fn preserved_legacy_auto_unchanged(
             continue;
         };
         if is_legacy_auto(id, &cur)
+            && next.single_usdc == cur.single_usdc
+            && next.daily_usdc == cur.daily_usdc
             && next.auto_approve_usdc == cur.auto_approve_usdc
             && next.auto_daily_usdc == cur.auto_daily_usdc
         {
