@@ -1,12 +1,11 @@
 // 잔액 카드 — 메인 화면의 첫 면. 홈 잔액(text-hero) + 보조 통화 + 가스 한 줄 + 더한 토큰 + 주소 복사.
 
-import { motion } from "framer-motion";
 import { Check, Copy, Fuel, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmtFiat, useFiatRate } from "@/lib/fiat";
 import { fmtAmount, shortenAddress } from "@/lib/format";
 import type { Balances } from "@/lib/types";
-import { cardBase, enter } from "@/components/ui";
+import { cardBase } from "@/components/ui";
 import { TokenList } from "@/components/TokenList";
 import { t } from "@/lib/i18n";
 
@@ -42,7 +41,7 @@ export function BalanceCard({
         : "text-hero";
 
   return (
-    <motion.section {...enter} className={cn(cardBase, "px-7 py-8 win:px-8 win:py-10")}>
+    <section className={cn(cardBase, "px-7 py-8 win:px-8 win:py-10")}>
       <div className="flex items-center justify-between">
         <span aria-hidden />
         <button
@@ -112,6 +111,6 @@ export function BalanceCard({
           )}
         </div>
       )}
-    </motion.section>
+    </section>
   );
 }

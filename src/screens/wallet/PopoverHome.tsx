@@ -145,18 +145,29 @@ export function PopoverHome({
         {migrationPending && <MigrationNotice onComplete={onWalletUpdated} />}
         <AnimatePresence mode="wait">
           {mode === "balance" && (
-            <BalanceCard
-              key="balance"
-              address={receivingAddress}
-              copied={copied}
-              onCopy={onCopyAddress}
-              onVerify={sending ? undefined : () => setMode("receive")}
-              balances={balances}
-              chainId={settings?.chain_id}
-              balanceError={balanceError}
-              refreshing={refreshing}
-              onRefresh={onRefreshBalances}
-            />
+            <motion.div key="balance" {...enter}>
+              <BalanceCard
+                address={receivingAddress}
+                copied={copied}
+                onCopy={onCopyAddress}
+                onVerify={sending ? undefined : () => setMode("receive")}
+                balances={balances}
+                chainId={settings?.chain_id}
+                balanceError={balanceError}
+                refreshing={refreshing}
+                onRefresh={onRefreshBalances}
+              />
+              <section className={cn(cardBase, "mt-3 px-5 py-4")}>
+                <DailyLimitGauge
+                  chain={chain}
+                  settings={settings}
+                  spend={spend}
+                  session={session}
+                  locked={locked}
+                  compact
+                />
+              </section>
+            </motion.div>
           )}
           {mode === "receive" && (
             <ReceiveCard
@@ -185,18 +196,6 @@ export function PopoverHome({
             />
           )}
         </AnimatePresence>
-        {mode === "balance" && (
-          <motion.section {...enter} className={cn(cardBase, "mt-3 px-5 py-4")}>
-            <DailyLimitGauge
-              chain={chain}
-              settings={settings}
-              spend={spend}
-              session={session}
-              locked={locked}
-              compact
-            />
-          </motion.section>
-        )}
       </div>
       <div className="w-full max-w-md grid grid-cols-2 gap-3">
         <ActionButton
