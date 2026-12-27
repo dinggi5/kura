@@ -23,13 +23,17 @@ pub const ERC8021_MAX_CODES_BYTES: usize = u8::MAX as usize;
 /// Kura 고정 ERC-8021 Schema 0 접미사 바이트 길이(11 + 1 + 1 + 16 = 29B).
 pub const KURA_DATA_SUFFIX_LEN: usize = KURA_BUILDER_CODE.len() + 2 + ERC8021_MARKER.len();
 
+const fn is_valid_code_byte(b: u8) -> bool {
+    b.is_ascii_graphic() && b != ERC8021_DELIMITER
+}
+
 const fn build_kura_suffix() -> [u8; KURA_DATA_SUFFIX_LEN] {
     let code = KURA_BUILDER_CODE.as_bytes();
     assert!(!code.is_empty() && code.len() <= ERC8021_MAX_CODES_BYTES);
     let mut out = [0u8; KURA_DATA_SUFFIX_LEN];
     let mut i = 0;
     while i < code.len() {
-        assert!(code[i].is_ascii_graphic() && code[i] != ERC8021_DELIMITER);
+        assert!(is_valid_code_byte(code[i]));
         out[i] = code[i];
         i += 1;
     }
@@ -90,10 +94,7 @@ pub struct DecodedSuffix<'a> {
 
 /// 단일 빌더 코드가 쉼표 없는 비공백 7비트 출력 가능 ASCII(`0x21..=0x7E`)인지 검증한다.
 pub fn is_valid_code(code: &str) -> bool {
-    !code.is_empty()
-        && code
-            .bytes()
-            .all(|b| b.is_ascii_graphic() && b != ERC8021_DELIMITER)
+    !code.is_empty() && code.bytes().all(is_valid_code_byte)
 }
 
 /// 하나 이상의 빌더 코드를 ERC-8021 Schema 0 접미사 바이트로 인코딩한다.
@@ -106,10 +107,7 @@ pub fn encode_schema0(codes: &[&str]) -> Result<Vec<u8>, Erc8021Error> {
         if code.is_empty() {
             return Err(Erc8021Error::EmptyCodes);
         }
-        if !code
-            .bytes()
-            .all(|b| b.is_ascii_graphic() && b != ERC8021_DELIMITER)
-        {
+        if !code.bytes().all(is_valid_code_byte) {
             return Err(Erc8021Error::InvalidCodeChar);
         }
         if idx > 0 {

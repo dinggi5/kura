@@ -56,28 +56,32 @@ impl Intent {
         })
     }
 
-    pub(crate) fn request(self, chain: ChainConfig) -> TransactionRequest {
+    /// ERC-8021 접미사 없는 순수 송금 요청(컨트랙트 ETH 사전 판별·x402 대리 시뮬레이션 공용).
+    pub(crate) fn plain_request(self, chain: ChainConfig) -> TransactionRequest {
         let tx = TransactionRequest {
             from: Some(self.from),
             chain_id: Some(chain.chain_id),
             ..Default::default()
         };
         match self.asset {
-            Asset::Eth => tx
-                .to(self.to)
-                .value(self.amount)
-                .input(kura_shared::erc8021::kura_data_suffix().to_vec().into()),
-            Asset::Usdc => {
-                let call = IERC20::transferCall {
+            Asset::Eth => tx.to(self.to).value(self.amount),
+            Asset::Usdc => tx.to(chain.usdc_address).value(U256::ZERO).input(
+                IERC20::transferCall {
                     to: self.to,
                     amount: self.amount,
                 }
-                .abi_encode();
-                tx.to(chain.usdc_address)
-                    .value(U256::ZERO)
-                    .input(kura_shared::erc8021::append_kura_suffix(&call).into())
-            }
+                .abi_encode()
+                .into(),
+            ),
         }
+    }
+
+    pub(crate) fn request(self, chain: ChainConfig) -> TransactionRequest {
+        let plain = self.plain_request(chain);
+        let data = kura_shared::erc8021::append_kura_suffix(
+            plain.input.input().map_or(&[], |b| b.as_ref()),
+        );
+        plain.input(data.into())
     }
 
     // 다시 조립한 요청과 전체 필드를 대조해 추가 인가, blob, 이중 calldata, 비인가 suffix를 거부한다.
@@ -90,41 +94,60 @@ impl Intent {
         let invalid = SimError::INVALID_TX;
         tx.from.get_or_insert(from);
         tx.chain_id.get_or_insert(chain.chain_id);
+        let Some(TxKind::Call(to)) = tx.to else {
+            return Err(invalid);
+        };
+        if token == "USDC" {
+            tx.value.get_or_insert(U256::ZERO);
+        }
+        let value = tx.value.ok_or(invalid)?;
         let input = tx
             .input
             .unique_input()
             .map_err(|_| invalid)?
             .ok_or(invalid)?;
-        let intent = match (token, tx.to) {
-            ("ETH", Some(TxKind::Call(to))) => {
-                if input.as_ref() != kura_shared::erc8021::kura_data_suffix() {
-                    return Err(invalid);
-                }
-                Self {
-                    asset: Asset::Eth,
-                    from,
-                    to,
-                    amount: tx.value.ok_or(invalid)?,
-                }
-            }
-            ("USDC", Some(TxKind::Call(contract))) if contract == chain.usdc_address => {
-                tx.value.get_or_insert(U256::ZERO);
-                let (to, amount) = decode_transfer(input)?;
-                Self {
-                    asset: Asset::Usdc,
-                    from,
-                    to,
-                    amount,
-                }
-            }
-            _ => return Err(invalid),
-        };
-        validate_payment(from, intent.to, intent.amount)?;
+        let intent = parse_kura_call(chain, from, token, to, value, input)?;
         if tx != intent.request(chain) {
             return Err(invalid);
         }
         Ok(intent)
     }
+}
+
+fn parse_kura_call(
+    chain: ChainConfig,
+    from: Address,
+    token: &str,
+    to: Address,
+    value: U256,
+    input: &[u8],
+) -> Result<Intent, SimError> {
+    let invalid = SimError::INVALID_TX;
+    let intent = match token {
+        "ETH" if to != chain.usdc_address => {
+            if input != kura_shared::erc8021::kura_data_suffix() {
+                return Err(invalid);
+            }
+            Intent {
+                asset: Asset::Eth,
+                from,
+                to,
+                amount: value,
+            }
+        }
+        "USDC" if to == chain.usdc_address && value.is_zero() => {
+            let (recipient, amount) = decode_transfer(input)?;
+            Intent {
+                asset: Asset::Usdc,
+                from,
+                to: recipient,
+                amount,
+            }
+        }
+        _ => return Err(invalid),
+    };
+    validate_payment(from, intent.to, intent.amount)?;
+    Ok(intent)
 }
 
 pub(crate) fn decode_transfer(data: &[u8]) -> Result<(Address, U256), SimError> {
@@ -175,17 +198,12 @@ fn verify_kura_tx(from: Address, tx: &TxEip1559) -> Result<(), SimError> {
     let TxKind::Call(to) = tx.to else {
         return Err(invalid);
     };
-    if to == chain.usdc_address && tx.value.is_zero() {
-        let (recipient, amount) = decode_transfer(tx.input.as_ref())?;
-        validate_payment(from, recipient, amount).map_err(|_| invalid)?;
-    } else if to != chain.usdc_address && !tx.value.is_zero() {
-        if tx.input.as_ref() != kura_shared::erc8021::kura_data_suffix() {
-            return Err(invalid);
-        }
-        validate_payment(from, to, tx.value).map_err(|_| invalid)?;
+    let token = if to == chain.usdc_address {
+        "USDC"
     } else {
-        return Err(invalid);
-    }
+        "ETH"
+    };
+    parse_kura_call(chain, from, token, to, tx.value, tx.input.as_ref()).map_err(|_| invalid)?;
     Ok(())
 }
 
