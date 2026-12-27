@@ -30,12 +30,16 @@ pub(in crate::connect) fn claude_json_kura_command(json: &str) -> Option<String>
 
 /// `CLAUDE_CONFIG_DIR`을 우선 반영해 claude CLI가 읽는 `.claude.json` 경로를 반환한다.
 fn claude_json_path() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = super::super::common::test_home::get() {
+        return Some(dir.join(".claude.json"));
+    }
     if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
         if !dir.trim().is_empty() {
             return Some(PathBuf::from(dir).join(".claude.json"));
         }
     }
-    dirs::home_dir().map(|h| h.join(".claude.json"))
+    super::super::common::home_dir().map(|h| h.join(".claude.json"))
 }
 
 fn read_claude_json() -> Option<String> {

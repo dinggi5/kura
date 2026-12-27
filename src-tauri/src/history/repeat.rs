@@ -7,9 +7,22 @@ use crate::policy::{is_active_payment_status as counts_as_paid, REPEAT_WINDOW_SE
 use crate::store::now_secs;
 use std::fs;
 
+#[cfg(test)]
+struct RecentItem {
+    test_dir: Option<std::path::PathBuf>,
+    chain: u64,
+    entry: HistoryEntry,
+}
+
+#[cfg(not(test))]
+struct RecentItem {
+    chain: u64,
+    entry: HistoryEntry,
+}
+
 /// 최근 결제 시도 메모리 캐시 `(chain_id, entry)` (10분 창).
 /// 디스크 기록이 실패해도 같은 프로세스의 자율 결제 중복 검사가 방금 나간 결제를 감지하게 한다.
-static RECENT_PAID: std::sync::Mutex<Vec<(u64, HistoryEntry)>> = std::sync::Mutex::new(Vec::new());
+static RECENT_PAID: std::sync::Mutex<Vec<RecentItem>> = std::sync::Mutex::new(Vec::new());
 
 pub(super) fn remember_recent(entry: &HistoryEntry) {
     if !counts_as_paid(&entry.status) {
@@ -18,27 +31,64 @@ pub(super) fn remember_recent(entry: &HistoryEntry) {
     let chain = crate::chain::active_chain().chain_id;
     let mut list = RECENT_PAID.lock().unwrap_or_else(|e| e.into_inner());
     let now = now_secs();
-    list.retain(|(_, e)| now.saturating_sub(e.ts) <= REPEAT_WINDOW_SECS);
-    list.push((chain, entry.clone()));
+    list.retain(|item| now.saturating_sub(item.entry.ts) <= REPEAT_WINDOW_SECS);
+    list.push(RecentItem {
+        #[cfg(test)]
+        test_dir: crate::store::test_dir::get(),
+        chain,
+        entry: entry.clone(),
+    });
 }
 
 /// 선기록한 "unknown" 항목의 메모리 사본을 최종 상태로 갱신한다(미전송이면 제거).
 pub(super) fn settle_recent(id: &str, status: &str) {
     let mut list = RECENT_PAID.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(test)]
+    let scope = crate::store::test_dir::get();
+    let matches_scope = |item: &RecentItem| -> bool {
+        #[cfg(test)]
+        {
+            item.test_dir == scope
+        }
+        #[cfg(not(test))]
+        {
+            let _ = item;
+            true
+        }
+    };
     if counts_as_paid(status) {
-        for (_, e) in list.iter_mut().filter(|(_, e)| e.id == id) {
-            e.status = status.into();
+        for item in list
+            .iter_mut()
+            .filter(|item| matches_scope(item) && item.entry.id == id)
+        {
+            item.entry.status = status.into();
         }
     } else {
-        list.retain(|(_, e)| e.id != id);
+        list.retain(|item| !(matches_scope(item) && item.entry.id == id));
     }
 }
 
 pub(super) fn forget_recent(id: &str) {
+    #[cfg(test)]
+    let scope = crate::store::test_dir::get();
     RECENT_PAID
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .retain(|(_, e)| e.id != id);
+        .retain(|item| {
+            #[cfg(test)]
+            if item.test_dir != scope {
+                return true;
+            }
+            item.entry.id != id
+        });
+}
+
+#[cfg(test)]
+pub(crate) fn clear_recent_test_dir(dir: &std::path::Path) {
+    RECENT_PAID
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|item| item.test_dir.as_deref() != Some(dir));
 }
 
 #[cfg(test)]
@@ -47,12 +97,20 @@ pub(super) fn recent_in_memory() -> Vec<HistoryEntry> {
 }
 
 pub(super) fn recent_for_chain(chain: u64) -> Vec<HistoryEntry> {
+    #[cfg(test)]
+    let scope = crate::store::test_dir::get();
     RECENT_PAID
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .filter(|(c, _)| *c == chain)
-        .map(|(_, e)| e.clone())
+        .filter(|item| {
+            #[cfg(test)]
+            if item.test_dir != scope {
+                return false;
+            }
+            item.chain == chain
+        })
+        .map(|item| item.entry.clone())
         .collect()
 }
 

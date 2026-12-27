@@ -35,8 +35,6 @@ pub(crate) fn apply_change(change: Change) {
         // 첫 비밀번호 검증은 정책 자체를 바꾸지 않는다.
         Change::Authenticated => return,
     };
-    #[cfg(test)]
-    crate::store::test_dir::BLOCKED.set(blocked);
     crate::finance::FINANCE_GATE.set_seal_blocked(blocked);
     if blocked {
         crate::session::clear();

@@ -1,4 +1,4 @@
-// AI 연결 4종(Antigravity · Claude Code · Codex · Cursor) 설정 편집·판독·후보 탐색·복구 명령과 파일 유틸 단위 테스트.
+// AI 연결 기본 3종(Antigravity · Claude Code · Codex) 설정 편집·판독·후보 탐색·복구 명령과 파일 유틸 단위 테스트.
 // 실제 홈 디렉터리와 CLI는 건드리지 않고 임시 디렉터리만 쓴다.
 
 use super::antigravity::{config_with_command, config_with_kura};
@@ -11,9 +11,7 @@ use super::codex::{
     restore_command as codex_restore,
 };
 use super::common::{dirs_by_version_desc, entry_has_agent, is_mcp_bin_name, version_key};
-use super::cursor::{
-    config_with_command as cursor_config_with_command, config_with_kura as cursor_config_with_kura,
-};
+use super::cursor::config_with_kura as cursor_config_with_kura;
 use super::fsutil::{
     is_trusted_executable, read_limited, resolve_target_path, write_replace_checked,
 };
@@ -50,12 +48,14 @@ fn set_mode(p: &Path, m: u32) {
 
 const MCP: &str = "/Applications/Kura.app/Contents/MacOS/kura-mcp";
 
-// 자동 파일 등록·자가 복구 대상 4종과 Claude 데스크톱 확장 1종이 공용 공식 에이전트 5종과 일치해야 한다.
+// 자동 파일 등록·자가 복구 대상은 기본 3종(Antigravity · Claude Code · Codex)만 포함하며, cursor는 제외한다.
 #[test]
 fn clients_follow_agent_order() {
     let mut ids: Vec<&str> = CLIENTS.iter().map(|c| c.id()).collect();
-    assert_eq!(ids, vec!["antigravity", "claude-code", "codex", "cursor"]);
-    ids.insert(3, super::desktop::ID);
+    assert_eq!(ids, vec!["antigravity", "claude-code", "codex"]);
+    assert!(!ids.contains(&super::cursor::ID));
+    ids.push(super::desktop::ID);
+    ids.push(super::cursor::ID);
     assert_eq!(ids, kura_shared::agent::AGENT_IDS.to_vec());
 }
 
@@ -113,9 +113,9 @@ fn antigravity_heal_edit_only_command() {
     assert_eq!(config_with_command("", Path::new(MCP)).unwrap(), None);
 }
 
-// Cursor 설정 편집은 KURA_AGENT=cursor를 넣고 기존 서버·env를 보존하며, 자가 복구는 command만 갱신한다.
+// Cursor 호환 설정 편집은 KURA_AGENT=cursor를 넣고 기존 서버·env를 보존한다.
 #[test]
-fn cursor_config_edit_and_heal() {
+fn cursor_config_edit() {
     let fresh: Value =
         serde_json::from_str(&cursor_config_with_kura("", Path::new(MCP)).unwrap()).unwrap();
     assert_eq!(fresh["mcpServers"]["kura"]["command"], MCP);
@@ -129,20 +129,6 @@ fn cursor_config_edit_and_heal() {
     assert_eq!(edited["mcpServers"]["other"]["command"], "/y");
     assert_eq!(edited["mcpServers"]["kura"]["env"]["KURA_LANG"], "ko");
     assert_eq!(edited["mcpServers"]["kura"]["env"]["KURA_AGENT"], "cursor");
-
-    let healed: Value = serde_json::from_str(
-        &cursor_config_with_command(old, Path::new(MCP))
-            .unwrap()
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(healed["mcpServers"]["kura"]["command"], MCP);
-    assert_eq!(healed["mcpServers"]["kura"]["args"], json!(["--v"]));
-    assert_eq!(
-        healed["mcpServers"]["kura"]["env"],
-        json!({"KURA_LANG": "ko"})
-    );
-    assert_eq!(cursor_config_with_command("", Path::new(MCP)).unwrap(), None);
 }
 
 // 신규 생성·변경 없는 교체는 성공하고 권한을 유지하며, 그 사이 바뀐 파일은 덮지 않는다.

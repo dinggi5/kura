@@ -2,10 +2,12 @@
 
 import {
   CUSTOM_AGENT_PREFIX,
+  LEGACY_AGENT_IDS,
   OFFICIAL_AGENT_IDS,
   PRIMARY_AGENT_IDS,
   type AgentId,
   type AgentView,
+  type LegacyAgentId,
   type OfficialAgentId,
   type PrimaryAgentId,
 } from "./agentTypes";
@@ -31,6 +33,16 @@ export const CONNECT_COMMAND: Record<OfficialAgentId, string> = {
 
 export function isPrimaryAgent(id: string): id is PrimaryAgentId {
   return (PRIMARY_AGENT_IDS as readonly string[]).includes(id);
+}
+
+export function isLegacyAgent(id: string): id is LegacyAgentId {
+  return (LEGACY_AGENT_IDS as readonly string[]).includes(id);
+}
+
+/** 현재 시각 기준 유효한(stale 아님 · 미만료) AI 예산 위임장이 있는지 판정한다. */
+export function hasActiveMandate(view: AgentView | null | undefined): boolean {
+  const m = view?.mandate;
+  return Boolean(m && !m.stale && (m.expires_at === 0 || m.expires_at * 1000 > Date.now()));
 }
 
 export function isOfficialAgent(id: string): id is OfficialAgentId {
