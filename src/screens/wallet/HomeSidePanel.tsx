@@ -5,10 +5,8 @@ import type { HistoryEntry } from "@/lib/types";
 import { RecentActivityBlock } from "./RecentActivityBlock";
 
 export interface HomeSidePanelProps {
-  /** 상단 경량 명령 바 확장 슬롯(후속 기능 주입용). */
-  commandSlot?: ReactNode;
-  /** 상단 자동화 워커 현황 확장 슬롯(후속 기능 주입용). */
-  workerSlot?: ReactNode;
+  /** 상단 명령 바·워커 영역 확장 슬롯. */
+  topSlot?: ReactNode;
   entries: HistoryEntry[] | null;
   historyError: string | null;
   onRetryHistory: () => void;
@@ -17,24 +15,16 @@ export interface HomeSidePanelProps {
 }
 
 export function HomeSidePanel({
-  commandSlot,
-  workerSlot,
+  topSlot,
   entries,
   historyError,
   onRetryHistory,
   onOpenHistory,
   sending,
 }: HomeSidePanelProps) {
-  const hasTopSlot = Boolean(commandSlot || workerSlot);
-
   return (
     <div className="min-w-0 flex flex-col gap-8">
-      {hasTopSlot && (
-        <div className="min-w-0 flex flex-col gap-6">
-          {commandSlot}
-          {workerSlot}
-        </div>
-      )}
+      {topSlot}
       <RecentActivityBlock
         entries={entries}
         error={historyError}

@@ -73,9 +73,6 @@ interface WindowHomeProps {
   historyError: string | null;
   onRetryHistory: () => void;
   onOpenHistory: () => void;
-  commandSlot?: React.ReactNode;
-  workerSlot?: React.ReactNode;
-  sidePanel?: React.ReactNode;
 }
 
 export function WindowHome(props: WindowHomeProps) {
@@ -86,7 +83,6 @@ export function WindowHome(props: WindowHomeProps) {
     sending, backedUp, update, onAccounts, onNetwork, onConnect, onBackup,
     onOpenSettings, onToggleLock, onOpenUnlock, onLockSession, onReceive, onSend,
     onAddToken, history, historyError, onRetryHistory, onOpenHistory,
-    commandSlot, workerSlot, sidePanel,
   } = props;
   const chain = useChain();
   const balanceLoading = address != null && balances == null && !balanceError;
@@ -334,7 +330,6 @@ export function WindowHome(props: WindowHomeProps) {
 
       {/* 테두리·그림자·구분선 없이 bg-bg ↔ bg-surface 색면 교대로만 경계를 나눈다. */}
       <aside
-        aria-label={t("최근 거래 및 빠른 작업", "Recent activity and quick actions")}
         className={cn(
           "min-w-0 bg-surface py-8",
           HOME_PAD_X,
@@ -342,17 +337,13 @@ export function WindowHome(props: WindowHomeProps) {
         )}
       >
         <div className={cn("min-w-0", HOME_W)}>
-          {sidePanel ?? (
-            <HomeSidePanel
-              commandSlot={commandSlot}
-              workerSlot={workerSlot}
-              entries={history}
-              historyError={historyError}
-              onRetryHistory={onRetryHistory}
-              onOpenHistory={onOpenHistory}
-              sending={sending}
-            />
-          )}
+          <HomeSidePanel
+            entries={history}
+            historyError={historyError}
+            onRetryHistory={onRetryHistory}
+            onOpenHistory={onOpenHistory}
+            sending={sending}
+          />
         </div>
       </aside>
     </div>
