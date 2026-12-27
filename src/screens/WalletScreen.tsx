@@ -36,12 +36,9 @@ type Mode = "balance" | "receive" | "send";
 export function WalletScreen({
   status,
   onAccountsChange,
-  sidePanel,
 }: {
   status: WalletStatus;
   onAccountsChange: (status: WalletStatus) => void;
-  /** 큰 창 홈의 우측 보조 패널(38.2%) 재정의 슬롯. */
-  sidePanel?: React.ReactNode;
 }) {
   const { accounts, active, backed_up: initialBackedUp } = status;
   const address = status.address!;
@@ -333,7 +330,6 @@ export function WalletScreen({
             historyError={state.historyError}
             onRetryHistory={state.retryHistory}
             onOpenHistory={unlessSending(() => navigate("history"))}
-            sidePanel={sidePanel}
           />
         )}
       </WindowShell>,

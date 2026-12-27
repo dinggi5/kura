@@ -1,6 +1,6 @@
 // 거래 내역·판매자 상세·검증 링크가 공유하는 단일 진실 공급원(시각·금액·상태·해시 포맷).
 
-import { fmtAmount, fmtExact } from "./format";
+import { fmtAmount, fmtExact, shortenAddress } from "./format";
 import { locale, t } from "./i18n";
 import type { HistoryEntry } from "./types";
 
@@ -97,4 +97,17 @@ export function historyOriginHost(origin: string | undefined): string {
   } catch {
     return origin;
   }
+}
+
+/** 거래 상대 표시 문구와 고정폭 주소 여부(판매자 호스트 → 주소록 이름 → 축약 주소 → 컨트랙트). */
+export function historyCounterparty(
+  entry: Pick<HistoryEntry, "origin" | "to">,
+  nameOf: (addr: string | null | undefined) => string | null,
+): { label: string; mono: boolean } {
+  const originHost = historyOriginHost(entry.origin);
+  const named = nameOf(entry.to);
+  if (originHost) return { label: originHost, mono: false };
+  if (named) return { label: named, mono: false };
+  if (entry.to) return { label: shortenAddress(entry.to), mono: true };
+  return { label: t("컨트랙트에서", "From a contract"), mono: false };
 }

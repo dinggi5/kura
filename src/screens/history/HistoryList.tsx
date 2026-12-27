@@ -9,11 +9,10 @@ import { useAddressBook } from "@/lib/addressBook";
 import { agentName } from "@/lib/agents";
 import { cn } from "@/lib/cn";
 import { explorerAddrUrl, useChain } from "@/lib/chain";
-import { shortenAddress } from "@/lib/format";
 import {
   fmtHistoryWhen,
   historyAmountText,
-  historyOriginHost,
+  historyCounterparty,
   historySettledTx,
   historyStatusInfo,
   historyTxHash,
@@ -219,10 +218,7 @@ export function HistoryList({
           const expanded = openKey === key;
           const info = historyStatusInfo(entry.status);
           const received = entry.status === "received";
-          const named = nameOf(entry.to);
-          const originHost = historyOriginHost(entry.origin);
-          const counterparty = originHost || named || (entry.to ? shortenAddress(entry.to) : t("컨트랙트에서", "From a contract"));
-          const isMonoAddr = !originHost && !named && Boolean(entry.to);
+          const { label: counterparty, mono: isMonoAddr } = historyCounterparty(entry, nameOf);
 
           return (
             <li key={key}>
