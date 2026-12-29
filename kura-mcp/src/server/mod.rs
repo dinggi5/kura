@@ -3,7 +3,7 @@
 
 use kura_mcp::fetch::FetchRequest;
 use kura_mcp::flow::{self, X402Options, X402Result};
-use kura_mcp::{erc8004, payment, wallet};
+use kura_mcp::{erc8004, wallet};
 
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -61,17 +61,8 @@ fn x402_result(out: X402Result) -> Result<CallToolResult, McpError> {
         agent,
         agent_note,
     } = out;
-    // CLI와 동일한 JSON 형식을 사용한다.
-    let mut body = outcome.to_json();
-    // 서명한 조달 영수증이 있으면 AI도 받은 본문의 해시를 대조할 수 있게 보여 준다.
-    if let flow::X402Outcome::Paid { settlement_tx, .. } = &outcome {
-        if let Some(sha) = (!settlement_tx.is_empty())
-            .then(|| payment::take_receipt_sha256(settlement_tx))
-            .flatten()
-        {
-            body["receipt_sha256"] = serde_json::json!(sha);
-        }
-    }
+    // CLI와 동일한 JSON 형식을 사용한다(서명한 조달 영수증 본문 해시 포함).
+    let mut body = outcome.to_json_with_receipt();
     // 대조 사실만 전달하고 안전 판정은 내리지 않는다.
     if let Some(a) = agent {
         body["agent"] = serde_json::to_value(a).unwrap_or(serde_json::Value::Null);

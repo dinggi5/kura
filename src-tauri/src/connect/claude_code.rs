@@ -36,7 +36,7 @@ pub(super) fn find_claude_cli() -> Option<PathBuf> {
         .find(|p| is_trusted_executable(p))
 }
 
-/// 찾는 순서: 따로 설치한 CLI(`~/.local/bin` · 구 로컬 · Homebrew · PATH)가 먼저, Claude 데스크톱 내장본은 맨 끝.
+/// 찾는 순서: 따로 설치한 CLI(`~/.local/bin` · 구 로컬 · nvm 최신 버전 · Homebrew · PATH)가 먼저, Claude 데스크톱 내장본은 맨 끝.
 /// 내장본은 업데이트 때 옛 폴더가 지워지기도 해 최신 버전 폴더부터 본다.
 pub(super) fn claude_candidates(
     home: Option<&Path>,
@@ -46,6 +46,11 @@ pub(super) fn claude_candidates(
     if let Some(home) = home {
         out.push(home.join(".local/bin/claude"));
         out.push(home.join(".claude/local/claude"));
+        out.extend(
+            dirs_by_version_desc(&home.join(".nvm/versions/node"))
+                .into_iter()
+                .map(|v| v.join("bin/claude")),
+        );
     }
     out.push(PathBuf::from("/opt/homebrew/bin/claude"));
     out.push(PathBuf::from("/usr/local/bin/claude"));
@@ -77,7 +82,8 @@ pub(super) fn claude_candidates(
 }
 
 fn run(cli: &Path, args: &[&str], extra: Option<&str>) -> std::io::Result<std::process::Output> {
-    let mut cmd = build_cli_command(cli, false);
+    // npm·nvm 설치본은 `#!/usr/bin/env node` 래퍼라 macOS `.app`의 최소 PATH로는 node를 찾지 못한다.
+    let mut cmd = build_cli_command(cli, true);
     cmd.args(args);
     if let Some(a) = extra {
         cmd.arg(a);

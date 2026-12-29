@@ -217,20 +217,22 @@ pub(crate) fn decrypt_protected(
         .into());
     }
     let nonce = Nonce::from_slice(&nonce_bytes);
-    let plaintext = cipher
-        .decrypt(
-            nonce,
-            Payload {
-                msg: &ciphertext,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| {
-            ts!("비밀번호가 올바르지 않습니다", "That password isn't right").to_string()
-        })?;
+    let plaintext = Zeroizing::new(
+        cipher
+            .decrypt(
+                nonce,
+                Payload {
+                    msg: &ciphertext,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| {
+                ts!("비밀번호가 올바르지 않습니다", "That password isn't right").to_string()
+            })?,
+    );
 
-    let phrase = String::from_utf8(plaintext)
-        .map(Zeroizing::new)
+    let phrase = std::str::from_utf8(&plaintext)
+        .map(|s| Zeroizing::new(s.to_owned()))
         .map_err(|e| {
             tf!(
                 "복호화한 데이터가 손상되었습니다: {e}",

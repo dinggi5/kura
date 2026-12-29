@@ -307,16 +307,18 @@ fn cold_start_exposes_only_an_unlock_prompt_for_signed_autopay() {
 fn cold_start_exposes_daily_limit_notice_for_v08_seal_without_auto_daily() {
     let _serial = crate::finance::TEST_GATE.blocking_lock();
     let _dir = crate::store::test_dir::use_temp("session-cold-v08");
-    crate::wallet::fixture_wallet();
-    // v0.8 봉인 직후(auto_approve_usdc > 0, auto_daily_usdc 없음) 상태를 구성한다.
-    let mut s = crate::settings::read_settings();
-    s.auto_approve_usdc = "1".into();
-    s.auto_daily_usdc = "0".into();
-    s.limits_by_chain.insert(s.chain_id.to_string(), s.top_limits());
-    crate::store::write_json(crate::store::data_dir().unwrap().join("settings.json"), &s).unwrap();
-    let digest = crate::seal::commands::seal_check().digest.unwrap();
+    crate::wallet::fixture_legacy_wallet();
+    // v0.8 봉인 직후(auto_approve_usdc > 0, auto_daily_usdc 없음) 상태를 레거시 초기화 경로로 구성한다.
+    let s = crate::settings::Settings {
+        auto_approve_usdc: "1".into(),
+        auto_daily_usdc: "0".into(),
+        ..Default::default()
+    };
+    crate::settings::save_settings(&s).unwrap();
+    let check = crate::seal::commands::seal_check();
+    assert_eq!(check.state, crate::seal::diff::SealState::Uninitialized);
     assert_eq!(
-        crate::seal::commands::seal_accept("pw".into(), digest)
+        crate::seal::commands::seal_initialize("pw".into(), check.digest.unwrap())
             .unwrap()
             .state,
         crate::seal::diff::SealState::Ok
@@ -417,8 +419,118 @@ async fn autopay_respects_the_active_eth_cap_and_testnet_fallback() {
     clear();
 }
 
+#[tokio::test]
+async fn open_project_over_budget_or_unapproved_seller_never_falls_back_to_global_autopay() {
+    use crate::agents::ensure_key;
+    use crate::policy::{request_message, AgentSig};
+    use alloy::signers::SignerSync;
+
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let dir = crate::store::test_dir::use_temp("autopay-project-no-fallback");
+    let w = crate::wallet::fixture_wallet();
+    let owner = current_root_owner().unwrap();
+    let chain = active_chain().chain_id;
+    let _rpc = crate::simulate::tests::payment_rpc(|_| None);
+
+    // 전역 자율 한도를 넉넉히(5 / 20, 허용 판매자 제한 해제) 열어 폴백 취약점이 있으면 자동 승인되게 구성한다.
+    let mut s = crate::settings::get_settings();
+    s.auto_trusted_only = false;
+    s.single_usdc = "5".into();
+    s.daily_usdc = "20".into();
+    s.auto_approve_usdc = "5".into();
+    s.auto_daily_usdc = "20".into();
+    s.notify_auto = false;
+    crate::settings::set_settings(s, Some("pw".into())).unwrap();
+
+    ensure_key("claude-code", Some("pw".into())).unwrap();
+    let key_json: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.0.join("agents/claude-code.key")).unwrap(),
+    )
+    .unwrap();
+    let signer: alloy::signers::local::PrivateKeySigner =
+        key_json["secret"].as_str().unwrap().parse().unwrap();
+    let agent_addr = alloy::primitives::hex::encode_prefixed(signer.address().as_slice());
+
+    unlock_for_test().unwrap();
+    let seller_ok = "https://approved.example";
+    let payee = "0x4444444444444444444444444444444444444444";
+
+    // 열린 프로젝트 예산 1 USDC(이미 0.8 USDC 사용) 구성.
+    let session_tag = crate::project::session_tag();
+    let facts = crate::project::Facts {
+        agent: "claude-code",
+        agent_address: &agent_addr,
+        project: "audit-proj",
+        kind: "x402",
+        token: "USDC",
+        chain_id: chain,
+        from: &w.address,
+        seller: seller_ok,
+        taint_clean: true,
+        amount: U256::from(800_000u64),
+    };
+    crate::agent_spend::update(&owner, chain, |o, clock| {
+        crate::project::open_or_raise(
+            o,
+            &facts,
+            U256::from(1_000_000u64),
+            "r0",
+            clock,
+            &session_tag,
+        )
+    })
+    .await
+    .unwrap();
+
+    let write_signed = |id: &str, amount: &str, resource: &str| {
+        let mut req: crate::ipc::PaymentRequest = serde_json::from_value(serde_json::json!({
+            "id": id,
+            "token": "USDC",
+            "to": payee,
+            "amount": amount,
+            "memo": "",
+            "created": now_secs(),
+            "kind": "x402",
+            "resource": resource,
+            "chain_id": chain,
+            "account": 0,
+            "from": w.address,
+            "taint_checked": true,
+            "tainted_from": "",
+            "project": "audit-proj",
+        }))
+        .unwrap();
+        let sig = signer
+            .sign_message_sync(&request_message(&crate::agents::fields(&req)))
+            .unwrap();
+        req.agent_sig = Some(AgentSig {
+            id: "claude-code".into(),
+            address: agent_addr.clone(),
+            sig: alloy::primitives::hex::encode_prefixed(sig.as_bytes()),
+        });
+        crate::store::write_json(dir.0.join("payment_request.json"), &req).unwrap();
+    };
+
+    // 1) 프로젝트 남은 예산(0.2)을 초과하는 0.5 요청 → 전역 자율로 폴백 금지(NEEDS_PASSWORD).
+    write_signed("overbudget1", "0.5", "https://approved.example/pay");
+    assert_eq!(
+        auto_approve_payment("overbudget1".into()).await.err().as_deref(),
+        Some(NEEDS_PASSWORD)
+    );
+    // 2) 미승인 판매자의 0.1 요청 → 전역 자율로 폴백 금지(NEEDS_PASSWORD).
+    write_signed("badseller1", "0.1", "https://unapproved.example/pay");
+    assert_eq!(
+        auto_approve_payment("badseller1".into()).await.err().as_deref(),
+        Some(NEEDS_PASSWORD)
+    );
+    let snap = crate::agent_spend::snapshot(&owner, chain).unwrap();
+    let key = crate::project::project_key("claude-code", &w.address, "audit-proj");
+    assert_eq!(snap.projects[&key].spent, "800000");
+    clear();
+}
+
 mod route {
-    use super::super::autopay::{decide_auto_route, trusted_match, AutoFacts};
+    use super::super::autopay::{decide_auto_route, effective_auto_caps, trusted_match, AutoFacts};
     use crate::ipc::risk::{Risk, RiskReport, UnverifiedField};
     use crate::ipc::PaymentRequest;
     use crate::policy::TrustedSeller;
@@ -615,5 +727,28 @@ mod route {
         let mut c = Case::x402();
         c.req.kind = "other".into();
         assert!(c.run().is_err());
+    }
+
+    #[test]
+    fn effective_auto_caps_enforces_global_limits() {
+        assert_eq!(
+            effective_auto_caps(u(0), u(20), u(5), u(10)),
+            None,
+            "전역 건당 0(무제한)은 자율 차단"
+        );
+        assert_eq!(
+            effective_auto_caps(u(5), u(0), u(5), u(10)),
+            None,
+            "전역 일일 0(무제한)은 자율 차단"
+        );
+        assert_eq!(
+            effective_auto_caps(u(5), u(20), u(10), u(30)),
+            Some((u(5), u(20))),
+            "자율 한도는 전역 한도로 클램프"
+        );
+        assert_eq!(
+            effective_auto_caps(u(5), u(20), u(2), u(8)),
+            Some((u(2), u(8)))
+        );
     }
 }

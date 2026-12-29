@@ -30,6 +30,28 @@ fn payment_only_over_https_or_loopback() {
     assert!(!ok("ftp://localhost/x"));
 }
 
+#[test]
+fn to_json_with_receipt_includes_and_consumes_receipt_sha256() {
+    let tx = format!("0x{}", "ab".repeat(32));
+    crate::payment::note_receipt(&tx, "deadbeef");
+    let out = X402Outcome::Paid {
+        notice: String::new(),
+        http_status: 200,
+        evidence: SettlementEvidence::Verified { tx: tx.clone() },
+        amount: "0.01".into(),
+        pay_to: "0x1111111111111111111111111111111111111111".into(),
+        resource: "https://api.example/data".into(),
+        settlement: String::new(),
+        settlement_tx: tx,
+        settlement_explorer: String::new(),
+        body: FetchedBody::text("ok"),
+    };
+    let first = out.to_json_with_receipt();
+    assert_eq!(first["receipt_sha256"], "deadbeef");
+    let second = out.to_json_with_receipt();
+    assert!(second.get("receipt_sha256").is_none());
+}
+
 /// 목 서버가 수신한 HTTP 요청.
 #[derive(Debug, Clone)]
 struct Seen {

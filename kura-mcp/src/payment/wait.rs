@@ -4,7 +4,7 @@
 use super::delivery::{poll_delivery, Delivery};
 use crate::policy::{self, PaymentSlot, RemoveOutcome};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant};
 
 use crate::wallet::data_dir;
 
@@ -97,7 +97,7 @@ pub(super) async fn await_result_with(
         path: &req_path,
         armed: true,
     };
-    let start = SystemTime::now();
+    let start = Instant::now();
     let mut last_touch = start;
     let mut indeterminate = false;
     loop {
@@ -111,16 +111,12 @@ pub(super) async fn await_result_with(
                 return Some(r);
             }
         }
-        let elapsed = SystemTime::now().duration_since(start).unwrap_or(timeout);
-        if elapsed >= timeout {
+        if start.elapsed() >= timeout {
             break;
         }
         // 요청 파일의 mtime을 주기적으로 갱신해 임대(`policy::lease_lapsed`)를 유지한다.
-        let since_touch = SystemTime::now()
-            .duration_since(last_touch)
-            .unwrap_or_default();
-        if since_touch >= Duration::from_secs(crate::policy::LEASE_TOUCH_SECS) {
-            last_touch = SystemTime::now();
+        if last_touch.elapsed() >= Duration::from_secs(crate::policy::LEASE_TOUCH_SECS) {
+            last_touch = Instant::now();
             touch_if_mine(&req_path, id);
         }
         tokio::time::sleep(Duration::from_millis(700)).await;
@@ -133,7 +129,7 @@ pub(super) async fn await_result_with(
         "[kura] 요청 {id}: 승인 대기 시간이 다 됐다 — 회수 결과({cancel_outcome:?})와 결제 시도 기록을 본다"
     );
     // 2) 회수 직전 도착한 결과 파일과 시도 기록을 함께 확인한다.
-    let late_start = SystemTime::now();
+    let late_start = Instant::now();
     loop {
         match poll_delivery(dir, id) {
             Delivery::Ready(r) => return Some(r),
@@ -150,10 +146,7 @@ pub(super) async fn await_result_with(
             return (!cancel_outcome.confirmed_gone())
                 .then(|| PaymentResult::cancel_unconfirmed(id));
         }
-        let waited = SystemTime::now()
-            .duration_since(late_start)
-            .unwrap_or(late_wait);
-        if waited >= late_wait {
+        if late_start.elapsed() >= late_wait {
             if let Delivery::Ready(r) = poll_delivery(dir, id) {
                 return Some(r);
             }

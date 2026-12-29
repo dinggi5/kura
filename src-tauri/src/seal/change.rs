@@ -101,9 +101,8 @@ impl SealChange {
 
     pub(crate) fn signing_keys(
         &mut self,
-        password: Option<String>,
+        password: Option<zeroize::Zeroizing<String>>,
     ) -> Result<Option<VerifiedSigners>, String> {
-        let password = password.map(zeroize::Zeroizing::new);
         if self.before == self.candidate {
             return Ok(None);
         }

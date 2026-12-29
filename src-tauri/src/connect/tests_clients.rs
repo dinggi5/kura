@@ -11,7 +11,6 @@ use super::codex::{
     restore_command as codex_restore,
 };
 use super::common::{dirs_by_version_desc, entry_has_agent, is_mcp_bin_name, version_key};
-use super::cursor::config_with_kura as cursor_config_with_kura;
 use super::fsutil::{
     is_trusted_executable, read_limited, resolve_target_path, write_replace_checked,
 };
@@ -48,15 +47,12 @@ fn set_mode(p: &Path, m: u32) {
 
 const MCP: &str = "/Applications/Kura.app/Contents/MacOS/kura-mcp";
 
-// 자동 파일 등록·자가 복구 대상은 기본 3종(Antigravity · Claude Code · Codex)만 포함하며, cursor는 제외한다.
+// 자동 파일 등록·자가 복구 대상은 기본 3종(Antigravity · Claude Code · Codex)만 포함한다.
 #[test]
 fn clients_follow_agent_order() {
-    let mut ids: Vec<&str> = CLIENTS.iter().map(|c| c.id()).collect();
+    let ids: Vec<&str> = CLIENTS.iter().map(|c| c.id()).collect();
     assert_eq!(ids, vec!["antigravity", "claude-code", "codex"]);
-    assert!(!ids.contains(&super::cursor::ID));
-    ids.push(super::desktop::ID);
-    ids.push(super::cursor::ID);
-    assert_eq!(ids, kura_shared::agent::AGENT_IDS.to_vec());
+    assert_eq!(&kura_shared::agent::AGENT_IDS[..3], ids.as_slice());
 }
 
 // 빈 파일은 새 설정으로 만들고, 다른 서버·최상위 키·기존 kura 칸과 env는 보존한다.
@@ -111,24 +107,6 @@ fn antigravity_heal_edit_only_command() {
         None
     );
     assert_eq!(config_with_command("", Path::new(MCP)).unwrap(), None);
-}
-
-// Cursor 호환 설정 편집은 KURA_AGENT=cursor를 넣고 기존 서버·env를 보존한다.
-#[test]
-fn cursor_config_edit() {
-    let fresh: Value =
-        serde_json::from_str(&cursor_config_with_kura("", Path::new(MCP)).unwrap()).unwrap();
-    assert_eq!(fresh["mcpServers"]["kura"]["command"], MCP);
-    assert_eq!(fresh["mcpServers"]["kura"]["args"], json!([]));
-    assert_eq!(fresh["mcpServers"]["kura"]["env"]["KURA_AGENT"], "cursor");
-    assert!(entry_has_agent(&fresh["mcpServers"]["kura"], "cursor"));
-
-    let old = r#"{"mcpServers":{"other":{"command":"/y"},"kura":{"command":"/old/kura-mcp","args":["--v"],"env":{"KURA_LANG":"ko"}}}}"#;
-    let edited: Value =
-        serde_json::from_str(&cursor_config_with_kura(old, Path::new(MCP)).unwrap()).unwrap();
-    assert_eq!(edited["mcpServers"]["other"]["command"], "/y");
-    assert_eq!(edited["mcpServers"]["kura"]["env"]["KURA_LANG"], "ko");
-    assert_eq!(edited["mcpServers"]["kura"]["env"]["KURA_AGENT"], "cursor");
 }
 
 // 신규 생성·변경 없는 교체는 성공하고 권한을 유지하며, 그 사이 바뀐 파일은 덮지 않는다.
@@ -231,10 +209,13 @@ fn version_dirs_sorted_numerically() {
     assert!(dirs_by_version_desc(&dir.0.join("none")).is_empty());
 }
 
-// 따로 설치한 CLI가 먼저, 데스크톱 내장본은 최신 버전부터 맨 끝에 온다.
+// 따로 설치한 CLI(로컬 · nvm 최신 버전 · Homebrew · PATH)가 먼저, 데스크톱 내장본은 최신 버전부터 맨 끝에 온다.
 #[test]
 fn claude_candidate_order() {
     let home = TempDir::new("claude-home");
+    let nvm = home.0.join(".nvm/versions/node");
+    std::fs::create_dir_all(nvm.join("v18.19.0")).unwrap();
+    std::fs::create_dir_all(nvm.join("v22.1.0")).unwrap();
     let base = home
         .0
         .join("Library/Application Support/Claude/claude-code");
@@ -246,21 +227,23 @@ fn claude_candidate_order() {
     let s: Vec<String> = c.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     assert_eq!(s[0], home.0.join(".local/bin/claude").to_string_lossy());
     assert_eq!(s[1], home.0.join(".claude/local/claude").to_string_lossy());
-    assert_eq!(s[2], "/opt/homebrew/bin/claude");
-    assert_eq!(s[3], "/usr/local/bin/claude");
-    assert_eq!(s[4], "/custom/bin/claude");
+    assert_eq!(c[2], nvm.join("v22.1.0/bin/claude"));
+    assert_eq!(c[3], nvm.join("v18.19.0/bin/claude"));
+    assert_eq!(s[4], "/opt/homebrew/bin/claude");
+    assert_eq!(s[5], "/usr/local/bin/claude");
+    assert_eq!(s[6], "/custom/bin/claude");
     assert!(!s.iter().any(|p| p.starts_with("rel/")));
     assert_eq!(
-        c[5],
+        c[7],
         base.join("2.1.334/ahash/claude.app/Contents/MacOS/claude")
     );
     assert_eq!(
-        c[6],
+        c[8],
         base.join("2.1.334/bhash/claude.app/Contents/MacOS/claude")
     );
-    assert_eq!(c[7], base.join("2.1.334/claude"));
-    assert_eq!(c[8], base.join("2.1.9/claude"));
-    assert_eq!(c.len(), 9);
+    assert_eq!(c[9], base.join("2.1.334/claude"));
+    assert_eq!(c[10], base.join("2.1.9/claude"));
+    assert_eq!(c.len(), 11);
 }
 
 // nvm 최신 버전 → Homebrew → PATH → ChatGPT 내장본 순서.
@@ -556,5 +539,21 @@ fn output_within_times_out() {
     let started = std::time::Instant::now();
     let err = output_within(slow, 1).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    // SIGTERM에 즉시 종료되는 자식은 고정 1.5초 유예를 기다리지 않고 빠르게 회수된다.
+    assert!(started.elapsed() < std::time::Duration::from_millis(2200));
+}
+
+#[test]
+fn build_cli_command_augments_path_for_wrapper_scripts() {
+    let dir = TempDir::new("claude-path");
+    let fake_node = dir.0.join("kura-test-node-shim");
+    std::fs::write(&fake_node, b"#!/bin/sh\necho node-shim-ok\n").unwrap();
+    set_mode(&fake_node, 0o755);
+    let cli = dir.0.join("claude");
+    std::fs::write(&cli, b"#!/usr/bin/env kura-test-node-shim\n").unwrap();
+    set_mode(&cli, 0o755);
+    let cmd = super::process::build_cli_command(&cli, true);
+    let out = output_within(cmd, 5).unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "node-shim-ok");
 }

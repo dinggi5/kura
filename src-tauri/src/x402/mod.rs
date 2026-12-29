@@ -6,7 +6,7 @@ mod tests;
 use crate::{
     chain::active_chain,
     finance::{FinancePermit, FINANCE_GATE},
-    history::{guard::normalize_resource_url, log_attempt, AgentTag},
+    history::{guard::normalize_resource_url, log_blocked_tagged as record_blocked_tagged, AgentTag},
     i18n::ts,
     ipc::PaymentRequest,
     limits::{parse_limit_usdc, parse_usdc_nonneg, refund_reservation, reserve_spend},
@@ -50,9 +50,22 @@ pub(crate) struct X402Payment {
 pub(crate) const DEFAULT_VALID_SECS: u64 = 600;
 
 /// 자율 하루 한도에 걸린 요청은 사람 승인으로 넘기므로 차단 내역을 남기지 않는다.
+#[cfg(test)]
 pub(crate) fn log_blocked(token: &str, to: &str, amount: &str, e: &str) {
+    log_blocked_tagged(token, to, amount, e, None, None);
+}
+
+/// 자율 전환(`NEEDS_PASSWORD`)이 아닌 차단만 에이전트·대상 표지와 함께 기록한다.
+pub(crate) fn log_blocked_tagged(
+    token: &str,
+    to: &str,
+    amount: &str,
+    e: &str,
+    target: Option<(&str, &str)>,
+    tag: Option<&AgentTag>,
+) {
     if e != crate::session::NEEDS_PASSWORD {
-        log_attempt(token, to, amount, "blocked", e);
+        record_blocked_tagged(token, to, amount, e, target, tag);
     }
 }
 
@@ -131,7 +144,7 @@ pub(crate) async fn do_sign_x402_tagged(
         auto_daily,
     )
     .await
-    .inspect_err(|e| log_blocked("USDC", to, amt, e))?;
+    .inspect_err(|e| log_blocked_tagged("USDC", to, amt, e, Some((&origin, &target_hash)), tag))?;
     let signed = (|| {
         policy.validate_payment(permit, Some(req))?;
         let bytes = sign::sign(signer, &draft)?;
@@ -142,7 +155,14 @@ pub(crate) async fn do_sign_x402_tagged(
         Ok(bytes) => bytes,
         Err(e) => {
             match refund_reservation(&reservation).await {
-                Ok(_) => log_attempt("USDC", to, amt, "blocked", &e),
+                Ok(_) => record_blocked_tagged(
+                    "USDC",
+                    to,
+                    amt,
+                    &e,
+                    Some((&origin, &target_hash)),
+                    tag,
+                ),
                 Err(_) => crate::history::log_refund_pending_tagged(
                     &draft.from.to_string(),
                     "USDC",

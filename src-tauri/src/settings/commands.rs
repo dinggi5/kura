@@ -11,6 +11,7 @@ use super::{
 use crate::chain::{chain_by_id, BASE_SEPOLIA};
 use crate::i18n::ts;
 use std::collections::BTreeMap;
+use zeroize::Zeroizing;
 
 /// 현재 설정을 반환한다.
 #[tauri::command]
@@ -37,6 +38,7 @@ pub(crate) struct SettingsEdit {
 
 #[tauri::command]
 pub(crate) fn set_settings(settings: Settings, password: Option<String>) -> Result<(), String> {
+    let password = password.map(Zeroizing::new);
     let permit = crate::finance::wallet_mutation()?;
     let legacy_auto = read_settings_for_update()
         .map(|cur| preserved_legacy_auto_unchanged(&cur, &settings))
@@ -56,7 +58,7 @@ fn save_change(
     permit: &crate::finance::FinancePermit<'_>,
     mut change: crate::seal::change::SealChange,
     mut settings: Settings,
-    password: Option<String>,
+    password: Option<Zeroizing<String>>,
 ) -> Result<(), String> {
     preserve_managed(&mut settings, change.source());
     settings.stamp_owner();
@@ -114,6 +116,7 @@ pub(crate) fn save_settings_edit(
     edit: SettingsEdit,
     password: Option<String>,
 ) -> Result<(), String> {
+    let password = password.map(Zeroizing::new);
     let permit = crate::finance::wallet_mutation()?;
     let change =
         crate::seal::change::SealChange::begin(&permit).map_err(|_| crate::seal::gate::BLOCKED)?;

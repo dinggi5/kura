@@ -7,11 +7,11 @@ use crate::limits::{parse_eth_nonneg, parse_usdc_nonneg};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 지정 체인의 결제·자율 한도를 검증한다. Base 메인넷에서는 4개 결제 한도의 0(무제한)을 거부한다.
-pub(super) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Result<(), String> {
+pub(crate) fn validate_chain_limits(chain_id: u64, limits: &ChainLimits) -> Result<(), String> {
     validate_chain_limits_with(chain_id, limits, false)
 }
 
-fn validate_chain_limits_with(
+pub(crate) fn validate_chain_limits_with(
     chain_id: u64,
     limits: &ChainLimits,
     allow_legacy_auto: bool,

@@ -178,10 +178,6 @@ export type AgentStatus = { connected: boolean; client: string };
 
 /** 로컬 파일 기반 AI 연결 감지 상태(실제 연결 여부는 AgentStatus 기준). */
 export type ConnectStatus = {
-  desktop_installed: boolean;
-  desktop_ext_installed: boolean;
-  desktop_ext_disabled: boolean;
-  desktop_ext_keyed: boolean;
   cli_path: string | null;
   cli_registered: boolean;
   /** 다른 경로로 등록된 kura 항목 존재 여부. */
@@ -204,11 +200,6 @@ export type ConnectStatus = {
   codex_registered: boolean;
   codex_registered_other: boolean;
   codex_keyed: boolean;
-  cursor_installed: boolean;
-  cursor_path: string | null;
-  cursor_registered: boolean;
-  cursor_registered_other: boolean;
-  cursor_registered_keyed: boolean;
 };
 
 export type ConnectError = {

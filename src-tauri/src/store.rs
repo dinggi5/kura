@@ -70,6 +70,31 @@ fn unique_tmp(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()))
 }
 
+/// 임시 파일이 중간 실패로 남지 않도록 자동 정리하는 가드(교체 성공 시 해제).
+struct TmpGuard(Option<PathBuf>);
+
+impl TmpGuard {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+
+    fn path(&self) -> &PathBuf {
+        self.0.as_ref().expect("tmp path active")
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TmpGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 /// 임시 파일에 0600 권한으로 기록한 뒤 rename으로 원자 교체한다(디렉터리는 0700).
 /// 쓰기 전에 권한을 좁혀 임시 파일이 느슨한 umask로 노출되는 창을 없앤다.
 pub(crate) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
@@ -89,9 +114,12 @@ pub(crate) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
     if fault::take_atomic() {
         return Err("주입된 원자 쓰기 실패".into());
     }
-    let tmp = unique_tmp(path);
-    write_file_private(&tmp, bytes)?;
-    fs::rename(&tmp, path).map_err(|e| tf!("파일을 바꾸지 못했습니다: {e}", "Couldn't replace the file: {e}"))
+    let mut tmp = TmpGuard::new(unique_tmp(path));
+    write_file_private(tmp.path(), bytes)?;
+    fs::rename(tmp.path(), path)
+        .map_err(|e| tf!("파일을 바꾸지 못했습니다: {e}", "Couldn't replace the file: {e}"))?;
+    tmp.disarm();
+    Ok(())
 }
 
 /// 내구성 있는 원자적 쓰기 실패 구분.
@@ -141,17 +169,18 @@ fn write_durable(path: &PathBuf, bytes: &[u8], replace: bool) -> Result<(), Dura
     if fault == fault::Fail::NotWritten {
         return Err(not("주입된 실패".into()));
     }
-    let tmp = unique_tmp(path);
-    write_file_private(&tmp, bytes).map_err(not)?;
-    fs::File::open(&tmp)
+    let mut tmp = TmpGuard::new(unique_tmp(path));
+    write_file_private(tmp.path(), bytes).map_err(not)?;
+    fs::File::open(tmp.path())
         .and_then(|f| f.sync_all())
         .map_err(|e| not(tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}")))?;
     if replace {
-        fs::rename(&tmp, path)
+        fs::rename(tmp.path(), path)
             .map_err(|e| not(tf!("파일을 바꾸지 못했습니다: {e}", "Couldn't replace the file: {e}")))?;
+        tmp.disarm();
     } else {
-        let linked = fs::hard_link(&tmp, path);
-        let _ = fs::remove_file(&tmp);
+        let linked = fs::hard_link(tmp.path(), path);
+        drop(tmp);
         linked.map_err(|e| {
             not(if e.kind() == std::io::ErrorKind::AlreadyExists {
                 ts!("이미 파일이 있습니다", "The file already exists").into()
@@ -279,89 +308,5 @@ pub(crate) fn write_json<T: Serialize>(path: PathBuf, value: &T) -> Result<(), S
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // 동시 원자적 쓰기에서도 파일 내용이 섞이지 않아야 한다.
-    #[test]
-    fn concurrent_atomic_writes_never_mix() {
-        let dir = std::env::temp_dir().join(format!("kura-test-race-{}", std::process::id()));
-        let path = dir.join("wallet.enc");
-        let a = vec![b'a'; 256 * 1024];
-        let b = vec![b'b'; 64 * 1024];
-        for _ in 0..40 {
-            let (p1, p2) = (path.clone(), path.clone());
-            let (a1, b1) = (a.clone(), b.clone());
-            let t1 = std::thread::spawn(move || {
-                for _ in 0..5 {
-                    let _ = write_atomic(&p1, &a1);
-                }
-            });
-            let t2 = std::thread::spawn(move || {
-                for _ in 0..5 {
-                    let _ = write_atomic(&p2, &b1);
-                }
-            });
-            t1.join().unwrap();
-            t2.join().unwrap();
-            let got = fs::read(&path).unwrap();
-            assert!(got == a || got == b, "섞인 내용: len={}", got.len());
-        }
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    // create_durable은 기존 파일을 덮어쓰지 않고 임시 파일도 남기지 않는다.
-    #[test]
-    fn create_durable_never_replaces() {
-        let dir = std::env::temp_dir().join(format!("kura-create-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let path = dir.join("wallet.enc");
-        create_durable(&path, b"first").unwrap();
-        assert!(matches!(
-            create_durable(&path, b"second"),
-            Err(DurableError::NotWritten(_))
-        ));
-        assert_eq!(fs::read(&path).unwrap(), b"first");
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    // 원자적 쓰기의 내용 교체, 임시 파일 정리, 0600/0700 권한을 검증한다.
-    #[test]
-    fn write_atomic_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("kura-test-{}", std::process::id()));
-        let path = dir.join("atomic.json");
-        write_atomic(&path, b"one").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "one");
-        write_atomic(&path, b"two").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "two");
-        let leftovers = fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
-            .count();
-        assert_eq!(leftovers, 0);
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let fmode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            let dmode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
-            assert_eq!(fmode, 0o600, "파일 권한 0600");
-            assert_eq!(dmode, 0o700, "디렉터리 권한 0700");
-        }
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn data_dir_label_reflects_active_folder_name() {
-        let _kura = test_dir::use_temp("label-kura");
-        assert_eq!(get_data_dir_label(), "~/.kura");
-        let base = std::env::temp_dir().join(format!("kura-label-legacy-{}", std::process::id()));
-        let leg = base.join(".jigap");
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&leg).unwrap();
-        assert_eq!(policy::data_dir_label(&leg), "~/.jigap");
-        let _ = fs::remove_dir_all(&base);
-    }
-}
+#[path = "store_tests.rs"]
+mod tests;

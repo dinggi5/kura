@@ -194,6 +194,7 @@ pub(crate) fn remove_trusted_addr(
     password: Option<String>,
     expected_chain_id: Option<u64>,
 ) -> Result<TrustedAddrs, String> {
+    let password = password.map(zeroize::Zeroizing::new);
     let permit = crate::finance::wallet_mutation()?;
     let mut change = SealChange::begin(&permit).map_err(|_| BLOCKED)?;
     let owner = current_root_owner()?;

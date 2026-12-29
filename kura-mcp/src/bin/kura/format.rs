@@ -57,7 +57,7 @@ pub(crate) fn x402_json(
     agent: Option<&AgentTrust>,
     agent_note: &str,
 ) -> serde_json::Value {
-    let mut v = x402_outcome_json(out);
+    let mut v = out.to_json_with_receipt();
     if let Some(a) = agent {
         v["agent"] = serde_json::to_value(a).unwrap_or(serde_json::Value::Null);
     }
@@ -67,6 +67,7 @@ pub(crate) fn x402_json(
     v
 }
 
+#[cfg(test)]
 pub(crate) fn x402_outcome_json(out: &X402Outcome) -> serde_json::Value {
     out.to_json()
 }

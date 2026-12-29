@@ -397,6 +397,7 @@ fn recovery_rechecks_review_and_replaces_lost_baseline() {
     let mut s = crate::settings::read_settings();
     s.auto_trusted_only = false;
     s.auto_approve_usdc = "1".into();
+    s.auto_daily_usdc = "1".into();
     s.limits_by_chain
         .insert(s.chain_id.to_string(), s.top_limits());
     snapshot::write_settings(&s).unwrap();
@@ -1114,4 +1115,64 @@ fn v092_existing_seals_load_and_reseal_across_all_three_autopay_modes() {
             _ => unreachable!(),
         }
     }
+}
+
+#[test]
+fn seal_accept_rejects_invalid_autopay_limits_on_either_chain() {
+    let _serial = finance::TEST_GATE.blocking_lock();
+    let _dir = test_dir::use_temp("seal-accept-limits");
+    wallet::fixture_wallet();
+
+    // 1) 테스트넷 전역 한도 0(무제한) + 자율 결제 켜짐 → 외부 변경 수용 거부
+    let mut s = crate::settings::read_settings();
+    s.chain_id = crate::policy::BASE_SEPOLIA_ID;
+    s.single_usdc = "0".into();
+    s.daily_usdc = "20".into();
+    s.auto_approve_usdc = "1".into();
+    s.auto_daily_usdc = "2".into();
+    s.limits_by_chain
+        .insert(crate::policy::BASE_SEPOLIA_ID.to_string(), s.top_limits());
+    snapshot::write_settings(&s).unwrap();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Changed);
+    assert!(!check.can_accept);
+    assert!(seal_accept("pw".into(), check.digest.unwrap()).is_err());
+
+    // 2) 활성 체인의 자율 건당 > 전역 건당 → 수용 거부
+    let mut over = crate::settings::read_settings();
+    over.chain_id = crate::policy::BASE_SEPOLIA_ID;
+    over.single_usdc = "5".into();
+    over.daily_usdc = "20".into();
+    over.auto_approve_usdc = "6".into();
+    over.auto_daily_usdc = "10".into();
+    over.limits_by_chain.insert(
+        crate::policy::BASE_SEPOLIA_ID.to_string(),
+        over.top_limits(),
+    );
+    snapshot::write_settings(&over).unwrap();
+    let check = seal_check();
+    assert!(!check.can_accept);
+    assert!(seal_accept("pw".into(), check.digest.unwrap()).is_err());
+
+    // 3) 비활성 체인(메인넷)에 자율 하루 한도 누락(auto > 0, auto_daily = 0) 주입 → 수용 거부
+    let mut inactive = crate::settings::read_settings();
+    inactive.chain_id = crate::policy::BASE_SEPOLIA_ID;
+    inactive.single_usdc = "5".into();
+    inactive.daily_usdc = "20".into();
+    inactive.auto_approve_usdc = "1".into();
+    inactive.auto_daily_usdc = "2".into();
+    inactive.limits_by_chain.insert(
+        crate::policy::BASE_SEPOLIA_ID.to_string(),
+        inactive.top_limits(),
+    );
+    let main_lim = inactive
+        .limits_by_chain
+        .get_mut(&crate::policy::BASE_MAINNET_ID.to_string())
+        .unwrap();
+    main_lim.auto_approve_usdc = "1".into();
+    main_lim.auto_daily_usdc = "0".into();
+    snapshot::write_settings(&inactive).unwrap();
+    let check = seal_check();
+    assert!(!check.can_accept);
+    assert!(seal_accept("pw".into(), check.digest.unwrap()).is_err());
 }

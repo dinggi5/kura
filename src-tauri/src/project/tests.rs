@@ -211,6 +211,22 @@ fn charge_auto_and_join_reserve_against_the_open_project() {
 }
 
 #[test]
+fn join_open_ignores_non_x402_or_non_usdc() {
+    let mut o = opened(100, 10);
+    let mut transfer = facts(20);
+    transfer.kind = "transfer";
+    assert!(!join_open(&mut o, &transfer, "r-transfer", clock()).unwrap());
+
+    let mut eth = facts(0);
+    eth.token = "ETH";
+    assert!(!join_open(&mut o, &eth, "r-eth", clock()).unwrap());
+
+    let p = &o.projects[&key()];
+    assert_eq!(p.spent, "10");
+    assert_eq!(p.charges.len(), 1);
+}
+
+#[test]
 fn taint_must_be_checked_and_empty() {
     assert!(taint_clean(&TaintEvidence::clean()));
     assert!(!taint_clean(&TaintEvidence::default()));

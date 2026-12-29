@@ -15,6 +15,7 @@ pub(crate) use owner::{bind_wallet_owner_and_reset_auto, settings_guard};
 pub(crate) use storage::{
     effective_rpc, read_settings, read_settings_for_update, save_settings, wallet_exists,
 };
+pub(crate) use validate::validate_chain_limits_with;
 
 use crate::chain::{chain_by_id, BASE_MAINNET, BASE_SEPOLIA};
 use crate::policy;
