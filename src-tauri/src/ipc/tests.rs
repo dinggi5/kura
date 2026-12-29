@@ -906,3 +906,65 @@ async fn approve_with_budget_rejects_simultaneous_project_budget_and_trust() {
         .unwrap()
         .is_none());
 }
+
+#[test]
+fn precheck_refuse_outside_records_agent_mandate_and_origin() {
+    use crate::agents::ensure_key;
+    use crate::policy::{request_message, AgentSig};
+    use alloy::signers::SignerSync;
+
+    let _serial = crate::finance::TEST_GATE.blocking_lock();
+    let dir = crate::store::test_dir::use_temp("precheck-blocked-tag");
+    let w = crate::wallet::fixture_wallet();
+    let chain_id = crate::settings::read_settings().chain_id;
+
+    ensure_key("claude-code", Some("pw".into())).unwrap();
+    let mandate = crate::agents::view::set_mandate(
+        "claude-code".into(),
+        Some("pw".into()),
+        "1".into(),
+        "1".into(),
+        vec!["https://allowed.example".into()],
+        0,
+        false,
+        None,
+    )
+    .unwrap();
+    let key_json: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.0.join("agents/claude-code.key")).unwrap(),
+    )
+    .unwrap();
+    let signer: alloy::signers::local::PrivateKeySigner =
+        key_json["secret"].as_str().unwrap().parse().unwrap();
+    let agent_addr = alloy::primitives::hex::encode_prefixed(signer.address().as_slice());
+
+    let mut req = req_created(now_secs());
+    req.id = "precheckoutside1".into();
+    req.kind = crate::policy::KIND_X402.into();
+    req.token = "USDC".into();
+    req.amount = "2".into();
+    req.resource = "https://allowed.example/api?q=1".into();
+    req.chain_id = chain_id;
+    req.from = w.address.clone();
+    req.project = "audit-proj".into();
+    let sig = signer
+        .sign_message_sync(&request_message(&crate::agents::fields(&req)))
+        .unwrap();
+    req.agent_sig = Some(AgentSig {
+        id: "claude-code".into(),
+        address: agent_addr,
+        sig: alloy::primitives::hex::encode_prefixed(sig.as_bytes()),
+    });
+    write_json(request_path().unwrap(), &req).unwrap();
+
+    super::precheck::refuse_outside();
+
+    assert!(live_request().is_none());
+    let rows = crate::history::get_history(None).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, "blocked");
+    assert_eq!(rows[0].agent, "claude-code");
+    assert_eq!(rows[0].project, "audit-proj");
+    assert_eq!(rows[0].mandate, mandate.id);
+    assert_eq!(rows[0].origin, "https://allowed.example");
+}

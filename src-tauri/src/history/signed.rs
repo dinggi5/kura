@@ -12,6 +12,22 @@ pub(crate) struct AgentTag {
     pub(crate) mandate: String,
 }
 
+/// 차단("blocked") 내역을 등록 에이전트 표지와 정규화 대상(origin·해시)과 함께 기록한다.
+pub(crate) fn log_blocked_tagged(
+    token: &str,
+    to: &str,
+    amount: &str,
+    detail: &str,
+    target: Option<(&str, &str)>,
+    tag: Option<&AgentTag>,
+) {
+    let from = crate::wallet::active_account()
+        .map(|a| a.address)
+        .unwrap_or_default();
+    let tag = tag.filter(|t| !t.agent.is_empty());
+    let _ = log_entry_with(&from, token, to, amount, ("blocked", detail), None, target, tag);
+}
+
 /// x402 서명("signed")을 예약 일자와 함께 디스크까지 동기화해 기록한다.
 /// 기록에 실패(`Err`)하면 호출자는 서명을 외부로 내보내지 않는다.
 #[cfg(test)]

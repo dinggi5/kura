@@ -241,7 +241,7 @@ fn project_mode_needs_an_open_covering_project() {
 }
 
 #[test]
-fn auto_path_joins_open_project_and_keyless_needs_no_ledger() {
+fn auto_path_never_bypasses_open_project_and_human_joins_only_x402_usdc() {
     let r = req("port-report", "0.01");
     let c = ctx(registered(), None, 10_000);
     let mut o = OwnerAgentSpend::default();
@@ -252,7 +252,17 @@ fn auto_path_joins_open_project_and_keyless_needs_no_ledger() {
     apply_plan(&mut o, &r, &c, Mode::Human(Some(u(100_000))), env(600)).unwrap();
     let mut next = r.clone();
     next.id = "req-2".into();
-    assert!(apply_plan(&mut o, &next, &c, AUTO, env(600)).unwrap());
+    assert_eq!(
+        apply_plan(&mut o, &next, &c, AUTO, env(600)).unwrap_err(),
+        crate::session::NEEDS_PASSWORD,
+        "열린 프로젝트가 있으면 전역 자율로 합류·초과 차감할 수 없다"
+    );
+    // 사람이 «이 결제만» 승인한 x402 USDC는 열린 프로젝트에 합산되지만 ETH·transfer는 무시된다.
+    assert!(apply_plan(&mut o, &next, &c, Mode::Human(None), env(600)).unwrap());
+    let mut transfer = next.clone();
+    transfer.id = "req-3".into();
+    transfer.kind = "transfer".into();
+    assert!(!apply_plan(&mut o, &transfer, &c, Mode::Human(None), env(600)).unwrap());
     let key = crate::project::project_key("claude-code", FROM, "port-report");
     assert_eq!(o.projects[&key].spent, "20000");
 }

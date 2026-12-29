@@ -96,6 +96,7 @@ pub(super) fn write(
     edit: Edit,
     password: Option<String>,
 ) -> Result<Option<ActiveMandate>, String> {
+    let password = password.map(zeroize::Zeroizing::new);
     if !agent_id_ok(agent) {
         return Err(unknown_agent(agent));
     }

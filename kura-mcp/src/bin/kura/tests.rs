@@ -63,11 +63,14 @@ fn parse_value_opts_both_forms() {
         "--token".into(),
         "ETH".into(),
         "--memo=커피값".into(),
+        "--project".into(),
+        "port-report".into(),
     ];
     match parse(&a) {
         Parsed::Run(c) => {
             assert_eq!(c.opts.get("token").unwrap(), "ETH");
             assert_eq!(c.opts.get("memo").unwrap(), "커피값");
+            assert_eq!(c.opts.get("project").unwrap(), "port-report");
             assert_eq!(c.positionals, vec!["pay", "0xabc", "1"]);
         }
         _ => panic!("Run 이어야 함"),

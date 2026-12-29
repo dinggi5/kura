@@ -50,23 +50,39 @@ async fn auto_work(
         risk::assess_with_policy_epoch(&req, &scope, now_secs(), FINANCE_GATE.policy_epoch());
     let agent = agent_gate::context(&req).map_err(|e| e.message())?;
     // 프로젝트 예산 경로는 자율 하루 한도 대신 프로젝트 예산이 상한이다.
-    let (mode, auto_daily) = if project_route(&req, &agent, &report, idle) {
-        (Mode::Project, None)
-    } else {
-        let registered = matches!(agent.verdict, crate::agents::Verdict::Registered { .. });
-        if !registered && crate::agents::fence_active(agent.chain_id, &agent.owner) {
-            return Err(NEEDS_PASSWORD.into());
+    // 열린 프로젝트 예산이 있는데 조건을 못 맞추면 전역 자율로 우회하지 않고 사람 승인을 요구한다.
+    let (mode, auto_daily) = match project_route(&req, &agent, &report, idle) {
+        ProjectRoute::Covered => (Mode::Project, None),
+        ProjectRoute::HoldForHuman => return Err(NEEDS_PASSWORD.into()),
+        ProjectRoute::None => {
+            let registered = matches!(agent.verdict, crate::agents::Verdict::Registered { .. });
+            if !registered && crate::agents::fence_active(agent.chain_id, &agent.owner) {
+                return Err(NEEDS_PASSWORD.into());
+            }
+            let auto_daily = auto_route(&req, &report, &policy, &agent)?;
+            (Mode::Auto { auto_daily }, Some(auto_daily))
         }
-        let auto_daily = auto_route(&req, &report, &policy, &agent)?;
-        (Mode::Auto { auto_daily }, Some(auto_daily))
     };
 
     let guard = ipc::begin_approval(&permit, &req)?;
+    let tag = agent.tag(&req);
     let hold = match agent_gate::reserve(&req, &agent, mode).await {
         Ok(hold) => hold,
-        Err(e) => return ipc::finish_approval(&permit, &req, Err(e)),
+        Err(e) => {
+            let target = (req.kind == KIND_X402)
+                .then(|| normalize_resource_url(&req.resource).ok())
+                .flatten();
+            crate::x402::log_blocked_tagged(
+                req.token.trim(),
+                req.to.trim(),
+                req.amount.trim(),
+                &e,
+                target.as_ref().map(|(o, h)| (o.as_str(), h.as_str())),
+                tag.as_ref(),
+            );
+            return ipc::finish_approval(&permit, &req, Err(e));
+        }
     };
-    let tag = agent.tag(&req);
     let outcome =
         ipc::execute_payment(&permit, &req, &keys, &policy, None, tag.as_ref(), auto_daily).await;
     let link = agent_gate::link_of(&outcome);
@@ -91,29 +107,46 @@ async fn auto_work(
     Ok(result)
 }
 
+enum ProjectRoute {
+    Covered,
+    HoldForHuman,
+    None,
+}
+
 /// 열린 프로젝트 예산이 이 결제를 덮는지 장부 사본으로 미리 본다(예약은 승인 직전에 다시 확인한다).
-/// 같은 판매자 연속 결제(`Rapid`)만 예외로 두고 다른 위험이나 에이전트 신원 모순이 있으면 사람에게 넘긴다.
+/// 같은 판매자 연속 결제(`Rapid`)만 예외로 두고, 열린 프로젝트가 있는데 조건을 못 맞추면 전역 자율로 내리지 않고 사람에게 넘긴다.
 fn project_route(
     req: &PaymentRequest,
     agent: &AgentContext,
     report: &RiskReport,
     idle: u64,
-) -> bool {
+) -> ProjectRoute {
     let Some(facts) = agent.facts(req) else {
-        return false;
+        return ProjectRoute::None;
     };
-    if !crate::project::risks_allow(&report.risks) || ipc::agent_contradicts(req.agent.as_ref()) {
-        return false;
+    if !crate::policy::project_ok(facts.project) {
+        return ProjectRoute::None;
     }
     let Ok(o) = crate::agent_spend::snapshot(&agent.owner, agent.chain_id) else {
-        return false;
+        return ProjectRoute::HoldForHuman;
     };
     let key = crate::project::project_key(facts.agent, facts.from, facts.project);
     let session = crate::project::session_tag();
-    o.projects.get(&key).is_some_and(|p| {
-        crate::project::is_open(p, now_secs(), idle, &session)
-            && crate::project::auto_covers(p, &facts)
-    })
+    let Some(p) = o
+        .projects
+        .get(&key)
+        .filter(|p| crate::project::is_open(p, now_secs(), idle, &session))
+    else {
+        return ProjectRoute::None;
+    };
+    if crate::project::risks_allow(&report.risks)
+        && !ipc::agent_contradicts(req.agent.as_ref())
+        && crate::project::auto_covers(p, &facts)
+    {
+        ProjectRoute::Covered
+    } else {
+        ProjectRoute::HoldForHuman
+    }
 }
 
 /// 전역 자율 한도 경로의 입력. 모두 검증된 봉인 정책과 같은 시점의 장부에서 읽는다.
@@ -190,6 +223,20 @@ pub(super) fn decide_auto_route(f: &AutoFacts<'_>) -> Result<U256, ()> {
     Ok(f.daily)
 }
 
+/// 전역 USDC 한도와 자율 한도를 합쳐 런타임 실효 자율 상한을 계산한다.
+/// 전역 한도가 0(테스트넷 무제한)이거나 자율 한도가 0이면 자율 결제를 허용하지 않는다.
+pub(super) fn effective_auto_caps(
+    single_usdc: U256,
+    daily_usdc: U256,
+    per_tx: U256,
+    daily: U256,
+) -> Option<(U256, U256)> {
+    if single_usdc.is_zero() || daily_usdc.is_zero() || per_tx.is_zero() || daily.is_zero() {
+        return None;
+    }
+    Some((per_tx.min(single_usdc), daily.min(daily_usdc)))
+}
+
 fn auto_route(
     req: &PaymentRequest,
     report: &RiskReport,
@@ -197,11 +244,15 @@ fn auto_route(
     agent: &AgentContext,
 ) -> Result<U256, String> {
     let dec = active_chain().usdc_decimals;
+    let single_usdc = parse_usdc_nonneg(&policy.limits.single_usdc, dec).map_err(|_| BLOCKED)?;
+    let daily_usdc = parse_usdc_nonneg(&policy.limits.daily_usdc, dec).map_err(|_| BLOCKED)?;
     let per_tx = parse_usdc_nonneg(&policy.limits.auto_approve_usdc, dec).map_err(|_| BLOCKED)?;
     let daily = parse_usdc_nonneg(&policy.limits.auto_daily_usdc, dec).map_err(|_| BLOCKED)?;
-    if req.token != "USDC" || per_tx.is_zero() || daily.is_zero() {
+    let Some((per_tx, daily)) =
+        (req.token == "USDC").then(|| effective_auto_caps(single_usdc, daily_usdc, per_tx, daily)).flatten()
+    else {
         return Err(NEEDS_PASSWORD.into());
-    }
+    };
     let facts = AutoFacts {
         req,
         report,

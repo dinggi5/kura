@@ -156,4 +156,29 @@ fn autopay_handoff_is_not_recorded_as_a_blocked_payment() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].status, "blocked");
     assert!(!rows[0].auto);
+
+    let tag = AgentTag {
+        agent: "claude-code".into(),
+        project: "port-report".into(),
+        mandate: "m-1-abcd".into(),
+    };
+    let (origin, hash) = normalize_resource_url("https://api.example/v1/query").unwrap();
+    log_blocked_tagged(
+        "USDC",
+        to,
+        "2",
+        "[AI 예산 밖] 한도 초과",
+        Some((&origin, &hash)),
+        Some(&tag),
+    );
+    let rows = crate::history::get_history(None).unwrap();
+    let tagged = rows
+        .iter()
+        .find(|e| e.agent == "claude-code")
+        .expect("태그된 차단 내역이 기록되어야 한다");
+    assert_eq!(tagged.status, "blocked");
+    assert_eq!(tagged.project, "port-report");
+    assert_eq!(tagged.mandate, "m-1-abcd");
+    assert_eq!(tagged.origin, "https://api.example");
+    assert_eq!(tagged.target_hash, hash);
 }

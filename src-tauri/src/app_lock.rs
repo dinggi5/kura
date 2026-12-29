@@ -43,12 +43,21 @@ pub(crate) fn acquire_app_lock_report() -> LockReport {
     acquire_with_policy(LockPolicy::default())
 }
 
+fn ensure_private_dir(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    true
+}
+
 pub(crate) fn acquire_with_policy(policy: LockPolicy) -> LockReport {
     let start = Instant::now();
-    let Some(dir) = data_dir()
-        .ok()
-        .filter(|dir| fs::create_dir_all(dir).is_ok())
-    else {
+    let Some(dir) = data_dir().ok().filter(|dir| ensure_private_dir(dir)) else {
         return LockReport {
             outcome: AppLockOutcome::Unavailable,
             attempts: 0,
@@ -75,14 +84,21 @@ pub(crate) fn lock_file_at(
         attempts,
         elapsed: start.elapsed(),
     };
-    let Ok(file) = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-    else {
+    let mut opts = OpenOptions::new();
+    opts.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let Ok(file) = opts.open(path) else {
         return (report(AppLockOutcome::Unavailable, 0), None);
     };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
     let waiting = Instant::now();
     let mut attempts = 0u32;
     loop {

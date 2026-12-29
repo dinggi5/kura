@@ -5,8 +5,6 @@ mod antigravity;
 mod claude_code;
 mod codex;
 mod common;
-mod cursor;
-mod desktop;
 mod fsutil;
 mod json_mcp;
 mod process;
@@ -19,21 +17,12 @@ use common::{
     bundle_short_version, classify_installed_mismatch, entry_has_agent, heal_target,
     registerable_mcp_path,
 };
-use desktop::{desktop_ext_status, desktop_installed};
 use serde::Serialize;
 use std::path::Path;
 
 /// AI 연결 화면 상태(로컬 파일 감지 결과).
 #[derive(Serialize)]
 pub(crate) struct ConnectStatus {
-    /// Claude 데스크톱 앱 설치 여부.
-    pub(crate) desktop_installed: bool,
-    /// Claude 데스크톱 내 Kura 확장 설치 여부.
-    pub(crate) desktop_ext_installed: bool,
-    /// 확장이 설치돼 있으나 설정에서 명시적으로 비활성화된 상태.
-    pub(crate) desktop_ext_disabled: bool,
-    /// 설치된 확장 manifest env에 `KURA_AGENT=claude-desktop`이 들어 있는지.
-    pub(crate) desktop_ext_keyed: bool,
     /// Antigravity 설정 폴더(`~/.gemini/config`)가 있다.
     pub(crate) ag_installed: bool,
     /// Antigravity 설정 파일 경로(수동 안내용).
@@ -59,16 +48,6 @@ pub(crate) struct ConnectStatus {
     pub(crate) codex_registered_other: bool,
     /// 그 항목 env에 `KURA_AGENT=codex`가 있다.
     pub(crate) codex_keyed: bool,
-    /// Cursor 설치 여부(`~/.cursor` 또는 Cursor.app 존재).
-    pub(crate) cursor_installed: bool,
-    /// Cursor 설정 파일 경로(`~/.cursor/mcp.json`).
-    pub(crate) cursor_path: Option<String>,
-    /// Cursor kura 항목이 현재 빌드의 kura-mcp를 가리킨다.
-    pub(crate) cursor_registered: bool,
-    /// kura 항목은 있으나 다른 경로를 가리킨다.
-    pub(crate) cursor_registered_other: bool,
-    /// 그 항목 env에 `KURA_AGENT=cursor`가 있다.
-    pub(crate) cursor_registered_keyed: bool,
     /// 등록·안내에 사용할 kura-mcp 절대 경로(임시 위치 실행 시 설치본 경로로 해석).
     pub(crate) mcp_path: Option<String>,
     /// App Translocation 또는 읽기 전용 DMG 볼륨 등 임시 위치에서 실행 중인지 여부.
@@ -145,8 +124,6 @@ fn read_connect_status() -> ConnectStatus {
     );
     let mcp_path = mcp.map(|p| p.to_string_lossy().into_owned());
 
-    let desktop_ext = desktop_ext_status();
-
     let ag = antigravity::read_entry();
     let ag_cmd = json_cmd(ag.entry.as_ref());
     let ag_registered = same_cmd(&ag_cmd, &mcp_path);
@@ -159,15 +136,7 @@ fn read_connect_status() -> ConnectStatus {
     let codex_cmd = codex_entry.as_ref().and_then(|e| e.command.clone());
     let codex_registered = same_cmd(&codex_cmd, &mcp_path);
 
-    let cursor_entry = cursor::read_entry();
-    let cursor_cmd = json_cmd(cursor_entry.as_ref());
-    let cursor_registered = same_cmd(&cursor_cmd, &mcp_path);
-
     ConnectStatus {
-        desktop_installed: desktop_installed(),
-        desktop_ext_installed: desktop_ext.installed,
-        desktop_ext_disabled: desktop_ext.disabled,
-        desktop_ext_keyed: desktop_ext.keyed,
         ag_installed: ag.installed,
         ag_config_path: antigravity::config_path().map(|p| p.to_string_lossy().into_owned()),
         ag_registered,
@@ -186,13 +155,6 @@ fn read_connect_status() -> ConnectStatus {
         codex_registered,
         codex_registered_other: codex_cmd.is_some() && !codex_registered,
         codex_keyed: codex_entry.as_ref().is_some_and(|e| e.keyed),
-        cursor_installed: cursor::cursor_installed(),
-        cursor_path: cursor::config_path().map(|p| p.to_string_lossy().into_owned()),
-        cursor_registered,
-        cursor_registered_other: cursor_cmd.is_some() && !cursor_registered,
-        cursor_registered_keyed: cursor_entry
-            .as_ref()
-            .is_some_and(|e| entry_has_agent(e, cursor::ID)),
         mcp_path,
         temp_location,
         app_version,
@@ -225,25 +187,6 @@ pub(crate) async fn connect_claude_code(password: Option<String>) -> Result<(), 
 #[tauri::command]
 pub(crate) async fn connect_codex(password: Option<String>) -> Result<(), ConnectError> {
     register_in_background(codex::ID, password).await
-}
-
-/// Cursor 설정 파일(`~/.cursor/mcp.json`)에 kura를 등록한다(호환 커맨드, 시작 시 자가 복구 대상 아님).
-#[tauri::command]
-pub(crate) async fn connect_cursor(password: Option<String>) -> Result<(), ConnectError> {
-    tauri::async_runtime::spawn_blocking(move || cursor::register(password))
-        .await
-        .unwrap_or_else(|e| Err(common::bare(e.to_string())))
-}
-
-/// `claude-desktop` 키를 준비하고 동봉된 `kura.mcpb` 확장을 Claude 데스크톱으로 열어 설치 창을 표시한다.
-#[tauri::command]
-pub(crate) async fn connect_claude_desktop(
-    app: tauri::AppHandle,
-    password: Option<String>,
-) -> Result<(), ConnectError> {
-    tauri::async_runtime::spawn_blocking(move || desktop::connect_blocking(&app, password))
-        .await
-        .unwrap_or_else(|e| Err(common::bare(e.to_string())))
 }
 
 /// 현재 앱으로 연결되는 기본 AI(Antigravity · Claude Code · Codex) 등록이 하나 이상 준비됐는지 반환한다(폴링용 경량 파일 검사).

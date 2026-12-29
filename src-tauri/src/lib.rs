@@ -169,16 +169,16 @@ pub fn run() {
             }
             tauri::WindowEvent::Focused(false) => {
                 use tauri::Manager;
-                // 자리비움 잠금: 앱 내 다른 창으로 이동한 경우를 제외하기 위해 짧게 대기 후 포커스를 재확인한다.
-                if seal::gate::checked_settings().map_or(true, |s| s.lock_on_blur) {
-                    let app = window.app_handle().clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(BLUR_LOCK_DELAY_MS));
-                        if !appwin::any_focused(&app) {
-                            session::clear();
-                        }
-                    });
-                }
+                // 자리비움 잠금: UI 스레드 I/O를 피하기 위해 지연 스레드에서 포커스 이탈 확정 뒤 설정을 확인한다.
+                let app = window.app_handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(BLUR_LOCK_DELAY_MS));
+                    if !appwin::any_focused(&app)
+                        && seal::gate::checked_settings().map_or(true, |s| s.lock_on_blur)
+                    {
+                        session::clear();
+                    }
+                });
                 // 팝오버만 blur 시 자동 숨김을 적용한다(승인 대기 중에는 tray 측에서 유지).
                 if window.label() == "main" {
                     tray::on_blur(window);
@@ -257,11 +257,9 @@ pub fn run() {
             update::install_update,
             connect::get_connect_status,
             connect::get_connect_ready,
-            connect::connect_claude_desktop,
             connect::connect_antigravity,
             connect::connect_claude_code,
             connect::connect_codex,
-            connect::connect_cursor,
             agents::view::get_agents,
             agents::keys::prepare_agent_key,
             agents::keys::revoke_agent_key,

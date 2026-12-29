@@ -23,10 +23,9 @@ impl<'a> SettlementExpect<'a> {
     fn matches(&self, receipt: &Value) -> bool {
         let network_ok = match receipt.get("network") {
             None => self.protocol_version == 1,
-            Some(Value::String(network)) => [BASE_MAINNET, BASE_SEPOLIA].iter().any(|chain| {
-                chain.chain_id == self.chain_id
-                    && (network == chain.x402_network_caip2 || network == chain.x402_network_v1)
-            }),
+            Some(Value::String(network)) => [BASE_MAINNET, BASE_SEPOLIA]
+                .iter()
+                .any(|chain| chain.chain_id == self.chain_id && super::network_supported(network, chain)),
             Some(_) => false,
         };
         network_ok

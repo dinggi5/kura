@@ -200,7 +200,7 @@ pub(crate) async fn do_send(
         auto_daily,
     )
     .await
-    .inspect_err(|e| crate::x402::log_blocked(token, to, amt, e))?;
+    .inspect_err(|e| crate::x402::log_blocked_tagged(token, to, amt, e, None, tag))?;
     let journal = Journal::new(
         &signer.address().to_string(),
         token,

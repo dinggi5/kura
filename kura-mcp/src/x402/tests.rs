@@ -50,6 +50,37 @@ fn settlement_requires_explicit_boolean_success() {
     }
 }
 
+#[test]
+fn settlement_network_ignores_case_and_whitespace() {
+    let tx = format!("0x{}", "cd".repeat(32));
+    for network in [" BASE ", "EIP155:8453", " eip155:8453 "] {
+        let raw = json!({
+            "success": true,
+            "transaction": tx,
+            "network": network,
+            "payer": V2.payer,
+            "amount": V2.amount
+        });
+        let header = B64.encode(raw.to_string());
+        assert_eq!(
+            classify_settlement(true, &header, &V2),
+            SettlementEvidence::Verified { tx: tx.clone() },
+            "network={network:?}"
+        );
+    }
+    let wrong = json!({
+        "success": true,
+        "transaction": tx,
+        "network": "BASE-SEPOLIA",
+        "payer": V2.payer,
+        "amount": V2.amount
+    });
+    assert_eq!(
+        classify_settlement(true, &B64.encode(wrong.to_string()), &V2),
+        SettlementEvidence::Unverified
+    );
+}
+
 /// V1 402 응답 본문 샘플.
 fn sample_v1_body() -> &'static str {
     r#"{

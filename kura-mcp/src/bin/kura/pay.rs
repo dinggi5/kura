@@ -30,11 +30,12 @@ pub(crate) async fn cmd_pay(cli: &Cli, rest: &[String]) -> Result<bool, String> 
     })?;
     let token = cli.opts.get("token").map(String::as_str).unwrap_or("USDC");
     let memo = cli.opts.get("memo").map(String::as_str).unwrap_or("");
+    let project = cli.opts.get("project").map(String::as_str).unwrap_or("");
     let agent_id = agent_opt(cli)?;
 
     // 요청 파일이 실제로 작성된 뒤 대기 안내를 출력한다.
     let quiet = cli.json;
-    let out = flow::run_payment(token, to, amount, memo, agent_id, || {
+    let out = flow::run_payment_with(token, to, amount, memo, agent_id, project, || {
         if !quiet {
             // 요청 파일 생성 후 호출되므로 파이프 종료 시 패닉으로 취소 가드를 건너뛰어
             // 고아 요청이 남지 않도록 `println!` 대신 오류를 무시하는 `writeln!`을 사용한다.

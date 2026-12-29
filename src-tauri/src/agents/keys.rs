@@ -94,6 +94,7 @@ fn write_key(id: &str, signer: &PrivateKeySigner) -> Result<(), String> {
 /// 키가 없으면 만들고, 키 파일과 등록부가 다르면 봉인 변경으로 등록부를 고친다. 돌려주는 값은 주소다.
 /// 이미 맞으면 바꾸지 않는다. 키를 바꾸면 그 에이전트의 위임장은 stale이 된다.
 pub(crate) fn ensure_key(id: &str, password: Option<String>) -> Result<String, String> {
+    let password = password.map(Zeroizing::new);
     if !agent_id_ok(id) {
         return Err(unknown_agent(id));
     }
@@ -153,6 +154,7 @@ pub(crate) fn ensure_key(id: &str, password: Option<String>) -> Result<String, S
 
 /// 등록부에서 지운 뒤 키 파일을 지운다. 떠 있는 사이드카는 다음 요청부터 키 없는 연결이 된다.
 pub(super) fn revoke(id: &str, password: Option<String>) -> Result<(), String> {
+    let password = password.map(Zeroizing::new);
     if !agent_id_ok(id) {
         return Err(unknown_agent(id));
     }

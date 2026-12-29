@@ -153,6 +153,12 @@ pub(crate) fn open_or_raise(
     Ok(())
 }
 
+/// 같은 `(agent, from, project)`로 열려 있는 프로젝트 예산이 있는지 본다(`close_stale` 이후 호출).
+pub(crate) fn has_open(o: &OwnerAgentSpend, f: &Facts) -> bool {
+    let key = project_key(f.agent, f.from, f.project);
+    o.projects.get(&key).is_some_and(|p| !p.closed)
+}
+
 /// 열린 같은 프로젝트에 이번 결제를 더한다(사람이 «이 결제만» 승인한 경우, 판매자는 더하지 않는다).
 pub(crate) fn join_open(
     o: &mut OwnerAgentSpend,
@@ -160,6 +166,9 @@ pub(crate) fn join_open(
     request_id: &str,
     clock: Clock,
 ) -> Result<bool, String> {
+    if f.kind != KIND_X402 || f.token != "USDC" {
+        return Ok(false);
+    }
     let key = project_key(f.agent, f.from, f.project);
     let Some(p) = o
         .projects

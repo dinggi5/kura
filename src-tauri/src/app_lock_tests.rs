@@ -274,3 +274,21 @@ fn data_dir_stays_pinned_after_app_lock_when_kura_wallet_appears() {
     child.finish();
     assert!(dir.0.join("pinned_legacy.OK").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn lock_file_and_dir_enforce_private_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_dir::use_temp("lock-perms");
+    let nested = dir.0.join("fresh-data");
+    assert!(ensure_private_dir(&nested));
+    let dmode = fs::metadata(&nested).unwrap().permissions().mode() & 0o777;
+    assert_eq!(dmode, 0o700);
+    let lock_path = nested.join("app.lock");
+    let (report, file) = lock_file_at(&lock_path, policy(0), |_| {});
+    assert_eq!(report.outcome, AppLockOutcome::Held);
+    assert!(file.is_some());
+    let fmode = fs::metadata(&lock_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(fmode, 0o600);
+}

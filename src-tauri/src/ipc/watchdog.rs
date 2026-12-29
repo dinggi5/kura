@@ -126,6 +126,18 @@ pub(super) fn set_aside_if_stale_unreadable(slot: &PaymentSlot) {
     }
 }
 
+/// 요청 파일이 실제로 있을 때만 슬롯 잠금을 잡아 유휴 상태의 초당 다중 `flock`을 피한다.
+/// 깨진 심볼릭 링크·권한 오류는 잠금 경로에서 정리·거절하도록 `NotFound`만 부재로 본다.
+fn request_file_present() -> bool {
+    let Ok(dir) = crate::store::data_dir() else {
+        return false;
+    };
+    !matches!(
+        fs::symlink_metadata(dir.join("payment_request.json")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
 /// 하트비트 기록, 고아 요청 정리, 잠든 WebView 깨우기 및 무응답 복구를 수행하는 상주 스레드.
 /// 프론트가 깨어 있으면 창을 건드리지 않아 자율 결제가 창 표시 없이 완료되도록 유지하며,
 /// AppKit 창 조작은 모두 메인 스레드에서 실행한다.
@@ -139,11 +151,15 @@ fn watchdog(app: tauri::AppHandle) {
             last_prune = now;
             prune_attempts();
         }
-        // 프론트 생존 여부와 무관하게 루프 선두에서 고아 요청 파일을 정리해 single-flight 영구 차단을 막는다.
-        clear_dead_request();
-        // 프론트가 잠들어 있어도 창 없이 거절할 요청은 여기서 끝낸다.
-        super::precheck::refuse_outside();
-        let live = live_request();
+        let live = if request_file_present() {
+            // 프론트 생존 여부와 무관하게 루프 선두에서 고아 요청 파일을 정리해 single-flight 영구 차단을 막는다.
+            clear_dead_request();
+            // 프론트가 잠들어 있어도 창 없이 거절할 요청은 여기서 끝낸다.
+            super::precheck::refuse_outside();
+            live_request()
+        } else {
+            None
+        };
         let dismissal = live
             .as_ref()
             .map(|r| crate::tray::dismissal_for(&app, &r.id, secs_left(r, now)))

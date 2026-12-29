@@ -1,39 +1,10 @@
-// AI 연결 로컬 감지·임시 위치 판정·Claude 데스크톱 확장·자가 복구 판정 단위 테스트.
+// AI 연결 로컬 감지·임시 위치 판정·자가 복구 판정 단위 테스트.
 
 use super::claude_code::{claude_json_kura_command, claude_json_kura_entry};
 use super::common::{
     classify_temp_location, is_app_bundle_exe, shell_single_quote, should_heal, volume_is_read_only,
 };
-use super::desktop::{
-    claude_support_dir, desktop_ext_disabled, desktop_ext_installed, ext_settings_disabled,
-    kura_ext_dir, manifest_has_agent, manifest_is_kura,
-};
 use super::*;
-
-// manifest의 name이 정확히 "kura"일 때만 일치한다.
-#[test]
-fn manifest_detection() {
-    assert!(manifest_is_kura(r#"{"name":"kura","version":"0.1.2"}"#));
-    assert!(!manifest_is_kura(r#"{"name":"kura-fake"}"#));
-    assert!(!manifest_is_kura(r#"{"version":"1.0"}"#));
-    assert!(!manifest_is_kura("not json"));
-}
-
-// 확장 manifest env의 KURA_AGENT가 정확히 "claude-desktop"일 때만 키 연결 확장으로 판정한다.
-#[test]
-fn manifest_agent_detection() {
-    assert!(manifest_has_agent(
-        r#"{"name":"kura","server":{"mcp_config":{"env":{"KURA_AGENT":"claude-desktop"}}}}"#
-    ));
-    assert!(!manifest_has_agent(
-        r#"{"name":"kura","server":{"mcp_config":{"env":{}}}}"#
-    ));
-    assert!(!manifest_has_agent(
-        r#"{"name":"kura","server":{"mcp_config":{"env":{"KURA_AGENT":"claude-code"}}}}"#
-    ));
-    assert!(!manifest_has_agent(r#"{"name":"kura"}"#));
-    assert!(!manifest_has_agent("not json"));
-}
 
 // 사용자 범위 mcpServers의 command만 추출하고 프로젝트 범위는 제외한다.
 #[test]
@@ -160,17 +131,6 @@ fn bundle_version_smoke() {
     }
 }
 
-// isEnabled가 명시적 false일 때만 비활성으로 판정한다.
-#[test]
-fn ext_disabled_detection() {
-    assert!(ext_settings_disabled(r#"{"isEnabled": false}"#));
-    assert!(!ext_settings_disabled(r#"{"isEnabled": true}"#));
-    assert!(!ext_settings_disabled(r#"{}"#));
-    assert!(!ext_settings_disabled(r#"{"isEnabled": "false"}"#));
-    assert!(!ext_settings_disabled(""));
-    assert!(!ext_settings_disabled("broken"));
-}
-
 // 사라진 경로·임시 위치·다른 번들의 kura-mcp 등록만 자가 복구 대상으로 판정한다.
 #[test]
 fn heal_only_dead_temp_or_other_bundle() {
@@ -219,25 +179,6 @@ fn heal_only_dead_temp_or_other_bundle() {
         not_temp
     ));
     assert!(!should_heal("", ours, dead, not_temp));
-}
-
-// 로컬 Claude 확장 디렉터리·설정 감지 스모크 테스트.
-#[test]
-fn desktop_ext_smoke() {
-    match kura_ext_dir() {
-        Some(dir) => {
-            assert!(desktop_ext_installed());
-            let id = dir.file_name().unwrap().to_string_lossy().into_owned();
-            let settings = claude_support_dir()
-                .unwrap()
-                .join("Claude Extensions Settings")
-                .join(format!("{id}.json"));
-            if let Ok(json) = std::fs::read_to_string(settings) {
-                assert_eq!(desktop_ext_disabled(), ext_settings_disabled(&json));
-            }
-        }
-        None => assert!(!desktop_ext_disabled()),
-    }
 }
 
 #[test]
