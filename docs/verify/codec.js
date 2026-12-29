@@ -71,7 +71,7 @@ export function normalizeEvmAddress(raw) {
 export function normalizeTxHash(raw) {
   if (typeof raw !== "string") return null;
   const s = raw.trim();
-  if (!/^0x[0-9a-fA-F]{64}$/.test(s)) return null;
+  if (!/^0[xX][0-9a-fA-F]{64}$/.test(s)) return null;
   return s.toLowerCase();
 }
 
@@ -370,6 +370,8 @@ export function parseInput(raw) {
   }
 
   const params = new URLSearchParams(frag);
+  const seen = new Set();
+  for (const [k] of params) { if (seen.has(k)) return null; seen.add(k); }
   const v = params.get("v");
   if (v !== null && v !== "1") return null;
   const tx = normalizeTxHash(params.get("tx") ?? "");

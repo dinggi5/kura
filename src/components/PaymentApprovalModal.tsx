@@ -22,12 +22,14 @@ import { SimulationPreview } from "./SimulationPreview";
 import { SendUnknownView } from "./send/SendResultViews";
 
 export function PaymentApprovalModal({
-  request, locked, balances, accounts, onResolved, onSealBlocked, onHoldUnknown, simulationBlocked, spendRecovered, reviewChanged,
+  request, locked, balances, accounts, activeAccount, activeAddress, onResolved, onSealBlocked, onHoldUnknown, simulationBlocked, spendRecovered, reviewChanged,
 }: {
   request: PaymentRequest;
   locked: boolean;
   balances: Balances | null;
   accounts: Account[];
+  activeAccount: number;
+  activeAddress: string;
   onResolved: () => void;
   onSealBlocked: () => void;
   onHoldUnknown?: () => void;
@@ -56,13 +58,18 @@ export function PaymentApprovalModal({
   const isX402 = request.kind === "x402";
   const isTransfer = !isX402;
   const chainMismatch = !!request.chain_id && request.chain_id !== chain.id;
+  // 백엔드 ensure_request_account 규칙과 동일: 미각인 요청은 계정 0만, 각인 요청은 인덱스·주소 모두 일치해야 한다.
+  const reqFrom = request.from?.trim() ?? "";
+  const accountMismatch = reqFrom
+    ? (request.account ?? 0) !== activeAccount || reqFrom.toLowerCase() !== activeAddress.toLowerCase()
+    : activeAccount !== 0;
   const tokenOk = isX402 ? request.token === "USDC" :
     (!request.kind || request.kind === "transfer") && ["USDC", "ETH"].includes(request.token);
   const decimals = request.token === "ETH" ? 18 : 6;
   const need = parseBaseUnits(request.amount, decimals);
   const have = parseBaseUnits(request.token === "ETH" ? balances?.eth : balances?.usdc, decimals);
-  const insufficient = !chainMismatch && need != null && have != null && need > have;
-  const valid = tokenOk && !chainMismatch && remaining > 0;
+  const insufficient = !chainMismatch && !accountMismatch && need != null && have != null && need > have;
+  const valid = tokenOk && !chainMismatch && !accountMismatch && remaining > 0;
   const data = useApprovalData(request, valid && !unknownTx);
   const { password, setPassword, report, riskReady, needsAddrConfirm, addrConfirmed, preview } = data;
   const [trustSeller, setTrustSeller] = useState(false);
@@ -70,7 +77,7 @@ export function PaymentApprovalModal({
   const showTrust = riskReady && !data.unreadable && !data.risks.some((r) => r.kind === "pay_to_changed");
   const trustedQuery = useReviewQuery<boolean>(
     isX402 ? "is_trusted_seller" : "is_trusted_addr",
-    showTrust && !chainMismatch
+    showTrust && !chainMismatch && !accountMismatch
       ? (isX402 ? { resource: request.resource ?? "", to: request.to } : { to: request.to })
       : null,
     String(chain.id),
@@ -87,7 +94,7 @@ export function PaymentApprovalModal({
   const { who, withProject, open } = useRequestAgent(request, valid && !unknownTx);
   const budget = useProjectBudget(request.amount, open, () => setPassword(""));
   const projectOpening = withProject && budget.mode === "project";
-  const canShowTrustOption = riskReady && valid && !chainMismatch && !data.unreadable &&
+  const canShowTrustOption = riskReady && valid && !chainMismatch && !accountMismatch && !data.unreadable &&
     trustedQuery.data === false && !trustBlockedByRisk && (!isX402 || originInfo !== null);
   const canTrustSubmit = canShowTrustOption && !(isX402 && originInfo?.isIdn) && !projectOpening;
   useEffect(() => {
@@ -208,7 +215,7 @@ export function PaymentApprovalModal({
           <span className="text-md font-medium text-ink-700">{request.token}</span>
         </div>
         <ApprovalFacts request={request} who={who} accounts={accounts} chainMismatch={chainMismatch}
-          showTrust={showTrust} trusted={trustedQuery.data ?? null} originInfo={originInfo} />
+          accountMismatch={accountMismatch} showTrust={showTrust} trusted={trustedQuery.data ?? null} originInfo={originInfo} />
         {locked && <p className="text-sm text-danger">{t("긴급 잠금을 먼저 해제하십시오.", "Turn off emergency lock first.")}</p>}
         {!tokenOk && <p className="text-sm text-danger">{t("지원하지 않는 결제 방식 또는 토큰입니다.", "Unsupported payment type or token.")}</p>}
         {insufficient && <p className="text-sm text-danger">{t(`${request.token} 잔액이 부족합니다.`, `Insufficient ${request.token} balance.`)}</p>}

@@ -28,7 +28,9 @@ export function usePoll<T>(command: string, intervalMs = 3000, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     refresh();
-    const h = setInterval(refresh, intervalMs);
+    const h = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, intervalMs);
     return () => {
       seq.current += 1;
       clearInterval(h);

@@ -39,7 +39,7 @@ export function useFiatRate(key: unknown, chainId: number | undefined): FiatRate
 
 /** USDC 잔액을 보조 통화로 환산한 대략 금액. 계산할 수 없으면 null. */
 export function fmtFiat(usdc: string | undefined, r: FiatRate | null): string | null {
-  if (!r || usdc == null) return null;
+  if (!r || usdc == null || usdc.trim() === "") return null;
   const n = Number(usdc) * r.rate;
   if (!Number.isFinite(n)) return null;
   const digits = r.currency === "KRW" ? 0 : 2;

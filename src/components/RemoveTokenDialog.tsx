@@ -8,11 +8,13 @@ import { modalCard, modalOverlay, secondaryBtn, useDialogFocus } from "@/compone
 export function RemoveTokenDialog({
   symbol,
   busy = false,
+  error,
   onCancel,
   onConfirm,
 }: {
   symbol: string;
   busy?: boolean;
+  error?: string | null;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -44,6 +46,7 @@ export function RemoveTokenDialog({
             `Remove ${symbol} from your token list. Your on-chain balance is unaffected.`,
           )}
         </p>
+        {error && <p role="alert" className="mt-3 text-sm text-danger break-words">{error}</p>}
         <div className="mt-5 grid grid-cols-2 gap-2">
           <button
             type="button"

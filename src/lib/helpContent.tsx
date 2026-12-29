@@ -43,37 +43,32 @@ const WHAT: HelpSection = {
   id: "what",
   group: "start",
   icon: <Bot size={22} />,
-  title: t("Kura는 이런 지갑입니다", "What Kura is"),
+  title: t("Kura 소개", "About Kura"),
   body: t(
     <div className="space-y-2.5">
       <p>
-        Kura는 <b className={em}>AI를 위한 지갑</b>입니다. Claude 같은 AI가 인터넷에서 값을 치러야 할 때
-        직접 결제하지 않고 <b className={em}>요청</b>하며, 당신이 <b className={em}>비밀번호로 승인</b>하면
-        실행됩니다.
+        AI가 결제를 <b className={em}>요청</b>하면 <b className={em}>비밀번호로 승인</b>해 실행하는 로컬
+        지갑입니다.
       </p>
       <p>
-        돈을 움직이는 키는 <b className={em}>이 컴퓨터를 떠나지 않습니다.</b> 클라우드에도, 채팅창에도
-        올라가지 않습니다.
+        개인키는 <b className={em}>이 맥을 떠나지 않습니다.</b> 클라우드나 채팅창에 올라가지 않습니다.
       </p>
       <p>
-        Kura는 <b className={em}>메뉴 막대에 머뭅니다.</b> 열쇠구멍 아이콘을 누르면 열리고, 다른 곳을 누르면
-        닫힙니다. 닫혀 있어도 결제 요청을 기다리다가 필요할 때 앞으로 나옵니다.
+        평소엔 큰 창으로 관리하고, <b className={em}>메뉴 막대</b>에서도 결제 요청이 오면 바로 승인합니다.
       </p>
     </div>,
     <div className="space-y-2.5">
       <p>
-        Kura is <b className={em}>a wallet for AI</b>. When an AI like Claude needs to pay for something
-        online, it <b className={em}>asks</b> instead of paying, and the payment goes through once you{" "}
-        <b className={em}>approve it with your password</b>.
+        A local wallet where your AI <b className={em}>requests</b> payments and you{" "}
+        <b className={em}>approve them with your password</b>.
       </p>
       <p>
-        The key that moves the money <b className={em}>never leaves this computer.</b> It never goes to
-        a cloud or into a chat window.
+        Your private key <b className={em}>never leaves this Mac.</b> It is never sent to a cloud or
+        a chat window.
       </p>
       <p>
-        Kura <b className={em}>lives in the menu bar.</b> Click the keyhole icon to open it and click
-        anywhere else to close it. Even closed, it waits for payment requests and comes forward when
-        it needs you.
+        Manage balances and limits in the main window, and approve incoming payment requests right
+        from the <b className={em}>menu bar</b>.
       </p>
     </div>,
   ),
@@ -83,7 +78,7 @@ const USES: HelpSection = {
   id: "uses",
   group: "start",
   icon: <Compass size={22} />,
-  title: t("Kura로 할 수 있는 일", "What you can do with Kura"),
+  title: t("할 수 있는 일", "What it does"),
   body: t(
     <div className="space-y-2.5">
       <p>

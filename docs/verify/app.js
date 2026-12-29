@@ -13,6 +13,13 @@ let lastState = null;
 let activeRunId = 0;
 let activeAbort = null;
 let loading = false;
+let netOverride = false;
+
+function hashWithNet(frag, chainKey) {
+  const sp = new URLSearchParams(frag);
+  sp.set("net", chainKey);
+  return `#${sp.toString()}`;
+}
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -213,7 +220,7 @@ async function runVerify(rawInput, syncHash = false) {
     renderError("errBadInput");
     return;
   }
-  if (parsed.net) $("net").value = parsed.net;
+  if (parsed.net && !netOverride) $("net").value = parsed.net;
   const chainKey = $("net").value;
   $("rpc").placeholder = CHAINS[chainKey]?.rpc ?? CHAINS.mainnet.rpc;
 
@@ -246,9 +253,11 @@ async function runVerify(rawInput, syncHash = false) {
       renderResult(res.result);
       if (syncHash) {
         const nextHash = parsed.frag
-          ? parsed.net
+          ? parsed.net === chainKey
             ? `#${parsed.frag}`
-            : `#net=${chainKey}&${parsed.frag}`
+            : parsed.net
+              ? hashWithNet(parsed.frag, chainKey)
+              : `#net=${chainKey}&${parsed.frag}`
           : `#v=1&net=${chainKey}&tx=${parsed.tx}`;
         try {
           history.replaceState(null, "", nextHash);
@@ -274,7 +283,12 @@ $("lang").addEventListener("click", () => {
   applyLang();
 });
 
+$("q").addEventListener("input", () => {
+  netOverride = false;
+});
+
 $("net").addEventListener("change", () => {
+  netOverride = true;
   $("rpc").placeholder = CHAINS[$("net").value]?.rpc ?? CHAINS.mainnet.rpc;
 });
 
@@ -285,6 +299,7 @@ $("f").addEventListener("submit", (e) => {
 
 function loadFromHash() {
   if (!location.hash || location.hash.length < 2) return;
+  netOverride = false;
   $("q").value = location.href;
   runVerify(location.hash, false);
 }

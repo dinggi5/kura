@@ -46,7 +46,7 @@ export function isOfficialPresetToken(chainId: number, address: string, symbol: 
 
 /** 흔한 사기 토큰은 아주 큰 수량을 뿌리므로, 자릿수가 잘려 단위를 잘못 읽지 않게 줄여 쓴다. */
 export function fmtTokenAmount(s: string | null | undefined): string {
-  if (s == null) return "—";
+  if (s == null || s.trim() === "") return "—";
   const n = Number(s);
   if (!Number.isFinite(n)) return "—";
   if (n < 1e9) return fmtAmount(s, 4);

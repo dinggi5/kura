@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeft, ArrowRight, Check, Sparkles } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { HELP_SECTIONS, type HelpSection } from "@/lib/helpContent";
-import { cardBase, primaryBtn, secondaryBtn, shell, FlowIcon } from "@/components/ui";
+import { cardBase, primaryBtn, secondaryBtn, shell, useDialogFocus, FlowIcon } from "@/components/ui";
 import { FirstPaymentHint } from "@/components/FirstPaymentHint";
 import { ConnectStep } from "@/screens/welcome/ConnectStep";
 import { t } from "@/lib/i18n";
@@ -40,6 +40,7 @@ export function WelcomeTour({
   onDone: () => void;
   inert?: boolean;
 }) {
+  const dialogRef = useDialogFocus();
   const [i, setI] = useState(0);
   const [dir, setDir] = useState(1);
   const [connectSettled, setConnectSettled] = useState(false);
@@ -54,11 +55,13 @@ export function WelcomeTour({
 
   return (
     <motion.main
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal={inert ? undefined : "true"}
       aria-label={t("Kura 환영 투어", "Welcome tour")}
       inert={inert ? true : undefined}
-      className={cn(shell, "fixed inset-0 z-40 overflow-y-auto gap-4")}
+      className={cn(shell, "fixed inset-0 z-40 overflow-y-auto gap-4 outline-none")}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}

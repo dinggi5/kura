@@ -118,7 +118,7 @@ export function Gauge({
             warn
               ? "text-danger text-md"
               : muted
-                ? cn("text-ink-300", compact ? "text-md" : "text-lg")
+                ? cn("text-ink-500", compact ? "text-md" : "text-lg")
                 : cn("text-ink-900", compact ? "text-md" : "text-lg"),
           )}
         >
@@ -230,12 +230,12 @@ export function Addr({
 /** 빈 상태 — 일러스트 없이 문장 한두 줄로만 표시한다. */
 export function Empty({ title, body }: { title: string; body?: string }) {
   return (
-    <p className="text-md leading-relaxed text-ink-500">
+    <p className="text-md leading-relaxed text-ink-700">
       {title}
       {body && (
         <>
           <br />
-          <span className="text-md text-ink-300">{body}</span>
+          <span className="text-md text-ink-500">{body}</span>
         </>
       )}
     </p>

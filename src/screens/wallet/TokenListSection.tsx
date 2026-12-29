@@ -1,18 +1,13 @@
 // 큰 창 홈 하단 접기/펼치기 토큰 목록 — ETH · USDC 기본 상시 표시 + 추가 ERC-20 토큰 잔액·제거.
 // 검증된 기본/공식 계약은 원형 브랜드 심볼로, 임의 사용자 계약은 모노그램과 축약 주소로 구분해 심볼 사칭을 막는다.
 
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight, Plus, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useChain } from "@/lib/chain";
 import { fmtAmount, shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { isSealBlocked } from "@/lib/seal";
-import { notifySync } from "@/lib/sync";
 import { fmtTokenAmount, isOfficialPresetToken } from "@/lib/tokens";
 import type { TokenBalance } from "@/lib/types";
-import { RemoveTokenDialog } from "@/components/RemoveTokenDialog";
 import { TokenIcon } from "@/components/TokenIcon";
 import { usePref } from "@/components/win";
 
@@ -24,7 +19,7 @@ export function TokenListSection({
   disabled,
   addDisabled,
   onAdd,
-  onChanged,
+  onRequestRemove,
 }: {
   eth: string | undefined;
   usdc: string | undefined;
@@ -33,45 +28,11 @@ export function TokenListSection({
   disabled: boolean;
   addDisabled: boolean;
   onAdd: () => void;
-  onChanged: () => Promise<void> | void;
+  onRequestRemove: (tok: TokenBalance) => void;
 }) {
   const chain = useChain();
   const [openPref, setOpenPref] = usePref<"0" | "1">("tokensOpen", "0");
   const open = openPref === "1";
-  const [confirmRemove, setConfirmRemove] = useState<{
-    tok: TokenBalance;
-    chainId: number;
-  } | null>(null);
-  const [removing, setRemoving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setError(null);
-  }, [chain.id]);
-
-  // 제거 확인창이 열린 사이 체인이 바뀌면 즉시 닫아 다른 체인의 토큰이 지워지지 않게 한다.
-  useEffect(() => {
-    if (confirmRemove && confirmRemove.chainId !== chain.id) {
-      setConfirmRemove(null);
-    }
-  }, [chain.id, confirmRemove]);
-
-  async function removeConfirmed(address: string, expectedChainId: number) {
-    if (removing) return;
-    setRemoving(true);
-    setError(null);
-    setConfirmRemove(null);
-    try {
-      await invoke("remove_token", { address, expectedChainId });
-      notifySync();
-      await onChanged();
-    } catch (e) {
-      if (isSealBlocked(e)) void onChanged();
-      else setError(String(e));
-    } finally {
-      setRemoving(false);
-    }
-  }
 
   return (
     <div className="mt-7">
@@ -115,23 +76,12 @@ export function TokenListSection({
                 addrHint={!official ? shortenAddress(tok.address) : undefined}
                 addrTitle={tok.address}
                 amount={fmtTokenAmount(tok.balance)}
-                removeDisabled={disabled || removing}
-                onRemove={() => setConfirmRemove({ tok, chainId: chain.id })}
+                removeDisabled={disabled}
+                onRemove={() => onRequestRemove(tok)}
               />
             );
           })}
         </div>
-      )}
-
-      {error && <p role="alert" className="mt-2 text-sm text-danger break-words">{error}</p>}
-
-      {confirmRemove && (
-        <RemoveTokenDialog
-          symbol={confirmRemove.tok.symbol}
-          busy={removing}
-          onCancel={() => setConfirmRemove(null)}
-          onConfirm={() => void removeConfirmed(confirmRemove.tok.address, confirmRemove.chainId)}
-        />
       )}
     </div>
   );

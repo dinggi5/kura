@@ -21,7 +21,11 @@ import { Empty, Loading, useWidth } from "@/components/win";
 import { ServiceDetail } from "./services/ServiceDetail";
 import { ServiceLibrary } from "./services/ServiceLibrary";
 
-export function ServicesScreen() {
+export function ServicesScreen({
+  onModalOpenChange,
+}: {
+  onModalOpenChange?: (open: boolean) => void;
+} = {}) {
   const chain = useChain();
   const seal = useSealContext();
   const [pageRef, pageW] = useWidth<HTMLDivElement>();
@@ -36,6 +40,12 @@ export function ServicesScreen() {
   const [removeBusy, setRemoveBusy] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const catalogSeq = useRef(0);
+  const modalOpen = addOpen || Boolean(removeTarget);
+
+  useEffect(() => {
+    onModalOpenChange?.(modalOpen);
+  }, [modalOpen, onModalOpenChange]);
+  useEffect(() => () => onModalOpenChange?.(false), [onModalOpenChange]);
 
   const loadCatalog = useCallback((force = false) => {
     const seq = ++catalogSeq.current;
@@ -128,7 +138,11 @@ export function ServicesScreen() {
 
   return (
     <>
-      <div ref={pageRef} className="flex h-full min-h-0 min-w-0 flex-1 bg-bg">
+      <div
+        ref={pageRef}
+        inert={modalOpen ? true : undefined}
+        className="flex h-full min-h-0 min-w-0 flex-1 bg-bg"
+      >
         {wide && (
           <ServiceLibrary
             chainId={chain.id}

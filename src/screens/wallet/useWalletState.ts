@@ -9,6 +9,7 @@ import type {
 import { chainFromId } from "@/lib/chain";
 import { isSealBlocked } from "@/lib/seal";
 import { useUpdate } from "@/lib/useUpdate";
+import { isWindow } from "@/lib/win";
 import { usePendingPayment } from "./usePendingPayment";
 import { useSealContext } from "./useSeal";
 import { notifySync, useSync } from "@/lib/sync";
@@ -62,9 +63,17 @@ export function useWalletState({
   }, []);
   useEffect(() => {
     loadReady();
-    const h = setInterval(loadReady, 5000);
+    const h = setInterval(() => {
+      if (!document.hidden) loadReady();
+    }, 5000);
     return () => clearInterval(h);
   }, [loadReady]);
+
+  const loadAgent = useCallback(() => {
+    invoke<AgentStatus>("get_agent_status")
+      .then((s) => setAgent((prev) => (prev.connected === s.connected && prev.client === s.client ? prev : s)))
+      .catch(() => {});
+  }, []);
 
   const [session, setSession] = useState<SessionStatus>(lockedSession);
   const canReadSession = seal.check?.state === "unverified" || (!!seal.check && !seal.blocked);
@@ -109,6 +118,7 @@ export function useWalletState({
   // 수동·배경 잔액 조회를 공통 세대 번호로 직렬화해 체인 전환 직후 옛 응답 덮어쓰기를 막는다.
   const balanceReq = useRef(0);
   const manualBusy = useRef(0);
+  const lastBalancePoll = useRef(0);
   const { block: blockSeal } = seal;
   const refreshBalances = useCallback(async () => {
     const req = ++balanceReq.current;
@@ -116,6 +126,7 @@ export function useWalletState({
       setRefreshing(false);
       return;
     }
+    lastBalancePoll.current = Date.now();
     manualBusy.current += 1;
     setRefreshing(true);
     setBalanceError(null);
@@ -138,6 +149,7 @@ export function useWalletState({
   const silentBusy = useRef(false);
   const refreshBalancesSilent = useCallback(async () => {
     if (!address || !canPollBalances || silentBusy.current || manualBusy.current > 0) return;
+    lastBalancePoll.current = Date.now();
     silentBusy.current = true;
     const req = ++balanceReq.current;
     try {
@@ -199,10 +211,9 @@ export function useWalletState({
   }, [reloadSettings, reloadLimitsMeta]);
 
   useEffect(() => {
-    void refreshBalances();
     loadLimits();
     void reloadLock();
-  }, [refreshBalances, loadLimits, reloadLock]);
+  }, [loadLimits, reloadLock]);
 
   // 계정 전환 시 이전 계정의 잔액·내역이 남지 않도록 즉시 초기화한다.
   useEffect(() => {
@@ -241,30 +252,14 @@ export function useWalletState({
     loadHistory();
   }, [chainId, rpcUrl, activeAccount, refreshBalances, loadHistory, resetHistory]);
 
-  // 창이 보이는 동안 30초 주기로 잔액을 갱신하고, 복귀 시 설정 재조회 및 5초 스로틀 잔액 갱신을 수행한다.
+  // 창이 보이는 동안 30초 주기로 잔액을 갱신한다(복귀·다중 창 동기화는 useSync 에서 통합 처리).
   useEffect(() => {
-    let last = 0;
-    const tick = () => {
-      if (document.hidden || !canPollBalances) return;
-      last = Date.now();
-      void refreshBalancesSilent();
-    };
-    const h = canPollBalances ? setInterval(tick, 30_000) : undefined;
-    const onReturn = () => {
-      if (document.hidden) return;
-      loadLimits();
-      if (!canPollBalances || Date.now() - last < 5_000) return;
-      last = Date.now();
-      void refreshBalancesSilent();
-    };
-    document.addEventListener("visibilitychange", onReturn);
-    window.addEventListener("focus", onReturn);
-    return () => {
-      if (h) clearInterval(h);
-      document.removeEventListener("visibilitychange", onReturn);
-      window.removeEventListener("focus", onReturn);
-    };
-  }, [refreshBalancesSilent, loadLimits, canPollBalances]);
+    if (!canPollBalances) return;
+    const h = setInterval(() => {
+      if (!document.hidden) void refreshBalancesSilent();
+    }, 30_000);
+    return () => clearInterval(h);
+  }, [refreshBalancesSilent, canPollBalances]);
 
   useEffect(() => {
     const off = listen<number>("deposits-changed", () => {
@@ -276,24 +271,52 @@ export function useWalletState({
     };
   }, [loadHistory, refreshBalancesSilent]);
 
-  // 다른 창 변경·포커스 복귀 시 로컬 상태와 잔액을 동기화한다.
-  useSync(() => {
+  const fetchSession = useCallback(async (bump: boolean) => {
+    if (!canReadSession) return;
+    const seq = bump ? ++sessionSeq.current : sessionSeq.current;
+    try {
+      const s = await invoke<SessionStatus>("session_status");
+      if (seq !== sessionSeq.current) return;
+      // 숨김 상태에서는 남은 초만 바뀌는 매초 리렌더를 건너뛰고, 가시화 복귀 시 즉시 동기화한다.
+      setSession((prev) =>
+        prev.unlocked === s.unlocked &&
+        prev.verification_required === s.verification_required &&
+        prev.daily_limit_required === s.daily_limit_required &&
+        (document.hidden || prev.remaining_secs === s.remaining_secs) &&
+        prev.auto_limit === s.auto_limit &&
+        prev.auto_daily_limit === s.auto_daily_limit &&
+        prev.auto_spent_today === s.auto_spent_today ? prev : s,
+      );
+    } catch {
+      // 다음 주기에 다시 확인한다.
+    }
+  }, [canReadSession]);
+  const reloadSession = useCallback(() => fetchSession(true), [fetchSession]);
+
+  // 다른 창 변경·포커스 복귀 시 로컬 상태와 잔액을 동기화한다(복귀 잔액 조회는 5초 스로틀).
+  useSync((reason) => {
     loadLimits();
     loadHistory();
+    loadReady();
+    loadAgent();
     void reloadLock();
-    void refreshBalancesSilent();
+    void reloadSession();
+    if (reason === "sync" || Date.now() - lastBalancePoll.current >= 5_000) {
+      void refreshBalancesSilent();
+    }
   });
 
-  // 온체인 확정 결과(되돌려짐·만료 환불 포함)가 기록되면 내역과 한도를 갱신한다.
+  // 온체인 확정 결과(x402 정산·되돌려짐·만료 환불 포함)가 기록되면 내역·한도·가시 창 잔액을 갱신한다.
   useEffect(() => {
     const off = listen<number>("history-changed", () => {
       loadHistory();
       loadLimits();
+      if (!document.hidden) void refreshBalancesSilent();
     });
     return () => {
       void off.then((f) => f());
     };
-  }, [loadHistory, loadLimits]);
+  }, [loadHistory, loadLimits, refreshBalancesSilent]);
 
   const onPaid = useCallback(() => {
     void refreshBalances();
@@ -303,55 +326,29 @@ export function useWalletState({
   }, [refreshBalances, loadLimits, loadHistory]);
   const payment = usePendingPayment(onPaid, JSON.stringify([activeAccount, address, chain.id]));
 
-  // 1초 폴링: AI 연결 상태·세션 상태·x402 정산 반영.
+  // 1초 폴링: AI 연결 상태(가시 창)·세션 상태·x402 정산 수거(팝오버는 유휴 만료·정산 수거를 숨김 중에도 유지).
   useEffect(() => {
-    let active = true;
     let readingSession = false;
-    const readSession = async () => {
-      if (!canReadSession || readingSession) return;
+    const pollSession = async () => {
+      if (readingSession) return;
       readingSession = true;
-      const seq = sessionSeq.current;
       try {
-        const s = await invoke<SessionStatus>("session_status");
-        if (!active || seq !== sessionSeq.current) return;
-        setSession((prev) =>
-          prev.unlocked === s.unlocked &&
-          prev.verification_required === s.verification_required &&
-          prev.daily_limit_required === s.daily_limit_required &&
-          prev.remaining_secs === s.remaining_secs &&
-          prev.auto_limit === s.auto_limit &&
-          prev.auto_daily_limit === s.auto_daily_limit &&
-          prev.auto_spent_today === s.auto_spent_today ? prev : s,
-        );
-      } catch {
-        // 다음 주기에 다시 확인한다.
+        await fetchSession(false);
       } finally {
         readingSession = false;
       }
     };
     const tick = () => {
-      invoke<AgentStatus>("get_agent_status")
-        .then((s) => {
-          if (active) setAgent((prev) => (prev.connected === s.connected && prev.client === s.client ? prev : s));
-        })
-        .catch(() => {});
-      void readSession();
-      invoke<number>("apply_x402_settlements")
-        .then((n) => {
-          if (active && n > 0) {
-            loadHistory();
-            void refreshBalances();
-          }
-        })
-        .catch(() => {});
+      if (!document.hidden) loadAgent();
+      if (!isWindow || !document.hidden) {
+        void pollSession();
+        invoke<number>("apply_x402_settlements").catch(() => {});
+      }
     };
     tick();
     const h = setInterval(tick, 1000);
-    return () => {
-      active = false;
-      clearInterval(h);
-    };
-  }, [refreshBalances, loadHistory, canReadSession, seal.check?.digest, seal.check?.state]);
+    return () => clearInterval(h);
+  }, [loadAgent, fetchSession, seal.check?.digest, seal.check?.state]);
 
   useEffect(() => {
     if (!canReadSession) {
@@ -364,10 +361,8 @@ export function useWalletState({
     await invoke("unlock_session", { password });
     void seal.reload();
     notifySync();
-    const seq = ++sessionSeq.current;
-    const next = await invoke<SessionStatus>("session_status").catch(() => null);
-    if (next && seq === sessionSeq.current) setSession(next);
-  }, [seal.reload]);
+    await reloadSession();
+  }, [seal.reload, reloadSession]);
 
   const lockSession = useCallback(async () => {
     try {
@@ -377,12 +372,13 @@ export function useWalletState({
     }
     sessionSeq.current++;
     setSession((prev) => ({ ...prev, unlocked: false, remaining_secs: 0 }));
+    notifySync();
   }, []);
 
   return {
     balances: address ? balances : null, balanceError: address ? balanceError : null, refreshing, refreshBalances,
     backedUp, setBackedUp,
-    settings, reloadSettings, reloadLimitsMeta, settingsBroken, spend, loadLimits,
+    settings, reloadSettings, reloadLimitsMeta, reloadSession, settingsBroken, spend, loadLimits,
     ...lock,
     history, historyError, historyLimit, loadHistory, retryHistory, setHistoryPage,
     update, ...payment, onPaid, agent, ready, loadReady,
