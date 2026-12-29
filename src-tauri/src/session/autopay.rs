@@ -68,19 +68,16 @@ async fn auto_work(
     let tag = agent.tag(&req);
     let hold = match agent_gate::reserve(&req, &agent, mode).await {
         Ok(hold) => hold,
-        Err(e) => {
-            let target = (req.kind == KIND_X402)
-                .then(|| normalize_resource_url(&req.resource).ok())
-                .flatten();
-            crate::x402::log_blocked_tagged(
-                req.token.trim(),
-                req.to.trim(),
-                req.amount.trim(),
-                &e,
-                target.as_ref().map(|(o, h)| (o.as_str(), h.as_str())),
-                tag.as_ref(),
-            );
-            return ipc::finish_approval(&permit, &req, Err(e));
+        Err(err) => {
+            let blocked_tag = tag.as_ref().map(|t| {
+                if err.outside_mandate {
+                    t.clone()
+                } else {
+                    t.without_mandate()
+                }
+            });
+            crate::x402::log_request_blocked(&req, &err.message, blocked_tag.as_ref());
+            return ipc::finish_approval(&permit, &req, Err(err.message));
         }
     };
     let outcome =
@@ -124,7 +121,7 @@ fn project_route(
     let Some(facts) = agent.facts(req) else {
         return ProjectRoute::None;
     };
-    if !crate::policy::project_ok(facts.project) {
+    if !crate::policy::project_ok(facts.project) || !crate::project::is_project_payment(&facts) {
         return ProjectRoute::None;
     }
     let Ok(o) = crate::agent_spend::snapshot(&agent.owner, agent.chain_id) else {

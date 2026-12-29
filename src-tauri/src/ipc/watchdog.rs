@@ -133,7 +133,7 @@ fn request_file_present() -> bool {
         return false;
     };
     !matches!(
-        fs::symlink_metadata(dir.join("payment_request.json")),
+        fs::symlink_metadata(PaymentSlot::request_path_in(&dir)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound
     )
 }

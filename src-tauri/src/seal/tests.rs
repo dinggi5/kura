@@ -1175,4 +1175,35 @@ fn seal_accept_rejects_invalid_autopay_limits_on_either_chain() {
     let check = seal_check();
     assert!(!check.can_accept);
     assert!(seal_accept("pw".into(), check.digest.unwrap()).is_err());
+
+    // 4) 기존 서명 봉인에 보존된 비활성 체인 레거시 자율 조합은 무관한 변경 수용 시 계속 허용된다.
+    let _legacy_dir = test_dir::use_temp("seal-accept-preserved-legacy");
+    wallet::fixture_legacy_wallet();
+    let legacy = crate::settings::Settings {
+        chain_id: crate::policy::BASE_SEPOLIA_ID,
+        auto_approve_usdc: "1".into(),
+        auto_daily_usdc: "0".into(),
+        ..Default::default()
+    };
+    crate::settings::save_settings(&legacy).unwrap();
+    let init = seal_check();
+    assert_eq!(init.state, SealState::Uninitialized);
+    assert_eq!(
+        seal_initialize("pw".into(), init.digest.unwrap())
+            .unwrap()
+            .state,
+        SealState::Ok
+    );
+    let mut edited = crate::settings::read_settings();
+    edited.notify_auto = !edited.notify_auto;
+    snapshot::write_settings(&edited).unwrap();
+    let check = seal_check();
+    assert_eq!(check.state, SealState::Changed);
+    assert!(check.can_accept);
+    assert_eq!(
+        seal_accept("pw".into(), check.digest.unwrap())
+            .unwrap()
+            .state,
+        SealState::Ok
+    );
 }

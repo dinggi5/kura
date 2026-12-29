@@ -12,6 +12,17 @@ pub(crate) struct AgentTag {
     pub(crate) mandate: String,
 }
 
+impl AgentTag {
+    /// 위임장과 무관한 차단(전역 한도·서명 실패·판매자 빈도 등)에 쓰도록 `mandate` 표지만 비운 사본을 만든다.
+    pub(crate) fn without_mandate(&self) -> Self {
+        Self {
+            agent: self.agent.clone(),
+            project: self.project.clone(),
+            mandate: String::new(),
+        }
+    }
+}
+
 /// 차단("blocked") 내역을 등록 에이전트 표지와 정규화 대상(origin·해시)과 함께 기록한다.
 pub(crate) fn log_blocked_tagged(
     token: &str,

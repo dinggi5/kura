@@ -96,8 +96,12 @@ impl PaymentSlot {
         Self::acquire_timeout(dir, Duration::ZERO)
     }
 
+    pub fn request_path_in(dir: &Path) -> PathBuf {
+        dir.join(REQUEST)
+    }
+
     pub fn request_path(&self) -> PathBuf {
-        self.dir.join(REQUEST)
+        Self::request_path_in(&self.dir)
     }
 
     pub fn claim(&self, prepared_tmp: &Path) -> io::Result<()> {

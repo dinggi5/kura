@@ -4,7 +4,7 @@ use super::{
     gate, invalid,
     model::{Chains, SealSnapshot, SealV1, SealedSettings},
     registry::{self, Registry},
-    snapshot::{write_settings, Disk},
+    snapshot::{write_settings, Current, Disk},
     storage, STALE,
 };
 use crate::{
@@ -173,6 +173,40 @@ pub(super) fn finish(
 type Sellers = Option<Chains<Vec<TrustedSeller>>>;
 type Plan = (Settings, Chains<Vec<String>>, Sellers, Option<Registry>);
 
+/// 체인별 외부 변경 수용 검증에서 레거시 자율 한도를 허용할지 판정한다.
+/// 최초 봉인(`Uninitialized`)이거나 기존 서명 봉인(`record`)과 해당 체인 한도가 동일할 때만 보존을 허용한다.
+fn chain_allows_legacy_auto(
+    state: SealState,
+    record: Option<&SealV1>,
+    current: &Current,
+    chain_id: u64,
+) -> bool {
+    state == SealState::Uninitialized
+        || record.is_some_and(|r| {
+            r.snapshot.settings.limits_by_chain.get(chain_id).ok()
+                == current.snapshot.settings.limits_by_chain.get(chain_id).ok()
+        })
+}
+
+/// 외부 변경 수용(`Accept`)은 바뀐 체인에 현행 한도 불변식을 강제하고, 기존 봉인과 같은 체인은 보존된 레거시 조합을 허용한다.
+pub(super) fn accept_limits_valid(
+    state: SealState,
+    record: Option<&SealV1>,
+    current: Option<&Current>,
+) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    super::CHAINS.into_iter().all(|id| {
+        crate::settings::validate_chain_limits_with(
+            id,
+            &current.settings.limits_for(id),
+            chain_allows_legacy_auto(state, record, current, id),
+        )
+        .is_ok()
+    })
+}
+
 fn plan(review: &Review, action: Action) -> Result<Plan, String> {
     if action != Action::Reset && !review.disk.can_write_trusted() {
         return Err(invalid());
@@ -193,8 +227,13 @@ fn plan(review: &Review, action: Action) -> Result<Plan, String> {
                 return Err(invalid());
             }
             let current = review.current.as_ref().ok_or_else(invalid)?;
-            let allow_legacy_auto = action == Action::Initialize;
             for id in super::CHAINS {
+                let allow_legacy_auto = chain_allows_legacy_auto(
+                    review.check.state,
+                    review.record.as_ref(),
+                    current,
+                    id,
+                );
                 crate::settings::validate_chain_limits_with(
                     id,
                     &current.settings.limits_for(id),

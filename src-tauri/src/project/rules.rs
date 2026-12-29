@@ -69,7 +69,7 @@ pub(crate) fn open_check(f: Option<&Facts>, budget: U256) -> Result<(), String> 
             "This payment has no project name, so a project budget can't be opened."
         )));
     }
-    if f.kind != KIND_X402 || f.token != "USDC" || f.seller.is_empty() {
+    if !is_project_payment(f) || f.seller.is_empty() {
         return Err(nothing_paid(ts!(
             "프로젝트 예산은 USDC로 사는 x402 결제에만 열 수 있습니다.",
             "A project budget only covers x402 payments in USDC."
@@ -153,8 +153,17 @@ pub(crate) fn open_or_raise(
     Ok(())
 }
 
+/// 프로젝트 예산이 적용되는 결제 종류(`x402` + `USDC`).
+pub(crate) fn is_project_payment(f: &Facts) -> bool {
+    f.kind == KIND_X402 && f.token == "USDC"
+}
+
 /// 같은 `(agent, from, project)`로 열려 있는 프로젝트 예산이 있는지 본다(`close_stale` 이후 호출).
+/// 프로젝트 예산은 `x402 + USDC`만 덮으므로 다른 결제 종류·토큰에는 적용하지 않는다.
 pub(crate) fn has_open(o: &OwnerAgentSpend, f: &Facts) -> bool {
+    if !is_project_payment(f) {
+        return false;
+    }
     let key = project_key(f.agent, f.from, f.project);
     o.projects.get(&key).is_some_and(|p| !p.closed)
 }
@@ -166,7 +175,7 @@ pub(crate) fn join_open(
     request_id: &str,
     clock: Clock,
 ) -> Result<bool, String> {
-    if f.kind != KIND_X402 || f.token != "USDC" {
+    if !is_project_payment(f) {
         return Ok(false);
     }
     let key = project_key(f.agent, f.from, f.project);
@@ -187,8 +196,7 @@ pub(crate) fn auto_covers(p: &ProjectBudget, f: &Facts) -> bool {
     !p.closed
         && matches(p, f)
         && crate::policy::project_ok(f.project)
-        && f.kind == KIND_X402
-        && f.token == "USDC"
+        && is_project_payment(f)
         && f.taint_clean
         && !f.seller.is_empty()
         && p.sellers

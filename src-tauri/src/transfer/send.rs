@@ -189,6 +189,7 @@ pub(crate) async fn do_send(
     )
     .await?;
     policy.validate_payment(permit, req)?;
+    let blocked_tag = tag.map(crate::history::AgentTag::without_mandate);
     let reservation = reserve_spend(
         permit,
         &policy.owner,
@@ -200,7 +201,9 @@ pub(crate) async fn do_send(
         auto_daily,
     )
     .await
-    .inspect_err(|e| crate::x402::log_blocked_tagged(token, to, amt, e, None, tag))?;
+    .inspect_err(|e| {
+        crate::x402::log_blocked_unless_handoff(token, to, amt, e, None, blocked_tag.as_ref())
+    })?;
     let journal = Journal::new(
         &signer.address().to_string(),
         token,
