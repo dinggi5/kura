@@ -6,24 +6,42 @@ use super::approval::{approval_in_flight, settled_attempt_result, APPROVAL_ARBIT
 use super::delivery::{record_terminal_attempt, release_slot};
 use super::{acquire_slot, live_locked, PaymentRequest, PaymentResult};
 use crate::agent_spend::{self, Clock};
+use crate::agents::Verdict;
+use crate::history::AgentTag;
 use std::sync::Mutex;
 
 static PRECHECKED: Mutex<String> = Mutex::new(String::new());
 
-/// 창 없이 돌려보낼 사유. 판정 자체를 못 하면 None(승인 단계가 닫힌 쪽으로 막는다).
-pub(crate) fn refusal_for(req: &PaymentRequest) -> Option<String> {
+/// 창 없이 돌려보낼 사유와 내역 표지. 판정 자체를 못 하면 None(승인 단계가 닫힌 쪽으로 막는다).
+pub(crate) fn refusal_for_tagged(req: &PaymentRequest) -> Option<(String, Option<AgentTag>)> {
     let ctx = match agent_gate::context(req) {
         Ok(ctx) => ctx,
-        Err(GateError::Refuse(why)) => return Some(why),
+        Err(GateError::Refuse(why)) => {
+            // 서명 불일치(BadSig)는 위조 가능하므로 에이전트에 귀속하지 않고,
+            // 검증된 등록 에이전트의 판매자 빈도 초과만 위임장 표지 없이 에이전트에 귀속한다.
+            let tag = match crate::agents::verdict(req) {
+                Verdict::Registered { id, .. } => Some(AgentTag {
+                    agent: id,
+                    project: if crate::policy::project_ok(&req.project) {
+                        req.project.clone()
+                    } else {
+                        String::new()
+                    },
+                    mandate: String::new(),
+                }),
+                _ => None,
+            };
+            return Some((why, tag));
+        }
         Err(GateError::Fail(_)) => return None,
     };
     ctx.mandate.as_ref()?;
     let snap = agent_spend::snapshot(&ctx.owner, ctx.chain_id).ok()?;
     let clock = Clock::now();
     let out = ctx.outside(&snap, clock.now, clock.today).ok()??;
-    Some(agent_gate::outside_message(
-        &out,
-        crate::chain::active_chain().usdc_decimals,
+    Some((
+        agent_gate::outside_message(&out, crate::chain::active_chain().usdc_decimals),
+        ctx.tag(req),
     ))
 }
 
@@ -50,7 +68,7 @@ pub(crate) fn refuse_outside() {
     if super::ensure_request_chain(&req).is_err() || super::ensure_request_account(&req).is_err() {
         return;
     }
-    let refusal = refusal_for(&req);
+    let refusal = refusal_for_tagged(&req);
     let Ok(_lock) = APPROVAL_ARBITER.lock() else {
         return;
     };
@@ -62,7 +80,7 @@ pub(crate) fn refuse_outside() {
         return;
     }
     mark_checked(&req.id);
-    let Some(detail) = refusal else { return };
+    let Some((detail, tag)) = refusal else { return };
     if !matches!(settled_attempt_result(&req.id), Ok(None)) {
         return;
     }
@@ -77,12 +95,16 @@ pub(crate) fn refuse_outside() {
     if record_terminal_attempt(&req, &res).is_err() {
         return;
     }
-    crate::history::log_attempt(
+    let target = (req.kind == crate::policy::KIND_X402)
+        .then(|| crate::history::guard::normalize_resource_url(&req.resource).ok())
+        .flatten();
+    crate::history::log_blocked_tagged(
         req.token.trim(),
         req.to.trim(),
         req.amount.trim(),
-        "blocked",
         &detail,
+        target.as_ref().map(|(o, h)| (o.as_str(), h.as_str())),
+        tag.as_ref(),
     );
     if let Err(e) = release_slot(&slot, &req, &res) {
         eprintln!("[ipc] 거절 결과 전달 실패: {e}");

@@ -131,6 +131,12 @@ struct LegacyWallet {
     address: String,
 }
 
+/// 구버전 평문 지갑의 주소만 읽어 상태 조회 중 니모닉을 힙에 복제하지 않는다.
+#[derive(Deserialize)]
+struct LegacyWalletAddress {
+    address: String,
+}
+
 /// 활성 계정 기준 `WalletStatus` 응답을 구성한다.
 fn status_of(w: &EncryptedWallet) -> WalletStatus {
     let active = w.active_account();
@@ -153,13 +159,13 @@ pub(crate) fn get_wallet_status() -> Result<WalletStatus, String> {
         return Ok(status_of(&w));
     }
     if policy::path_present(&legacy_path()?) {
-        let data = fs::read_to_string(legacy_path()?).map_err(|e| {
+        let data = Zeroizing::new(fs::read_to_string(legacy_path()?).map_err(|e| {
             tf!(
                 "지갑 파일을 읽지 못했습니다: {e}",
                 "Couldn't read the wallet file: {e}"
             )
-        })?;
-        let lw: LegacyWallet = serde_json::from_str(&data).map_err(|e| {
+        })?);
+        let lw: LegacyWalletAddress = serde_json::from_str(&data).map_err(|e| {
             tf!(
                 "지갑 파일을 해석하지 못했습니다: {e}",
                 "Couldn't parse the wallet file: {e}"

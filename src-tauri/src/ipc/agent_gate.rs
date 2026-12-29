@@ -258,8 +258,14 @@ pub(crate) fn apply_plan(
             charged = true;
         }
         (Mode::Project, None) => return Err(crate::session::NEEDS_PASSWORD.into()),
-        (Mode::Human(None) | Mode::Auto { .. }, Some(f)) if crate::policy::project_ok(f.project) => {
+        (Mode::Human(None), Some(f)) if crate::policy::project_ok(f.project) => {
             charged |= project::join_open(o, f, &req.id, clock)?;
+        }
+        (Mode::Auto { .. }, Some(f))
+            if crate::policy::project_ok(f.project) && project::has_open(o, f) =>
+        {
+            // 열린 프로젝트 예산이 있는 요청은 전역 자율 결제로 우회하지 않는다.
+            return Err(crate::session::NEEDS_PASSWORD.into());
         }
         _ => {}
     }

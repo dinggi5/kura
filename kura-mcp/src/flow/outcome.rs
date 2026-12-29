@@ -191,6 +191,20 @@ impl X402Outcome {
         v
     }
 
+    /// MCP·CLI 공통 JSON 표현에 서명된 영수증 본문 해시(`receipt_sha256`)를 함께 싣는다(1회 소비).
+    pub fn to_json_with_receipt(&self) -> serde_json::Value {
+        let mut v = self.to_json();
+        if let Self::Paid { settlement_tx, .. } = self {
+            if let Some(sha) = (!settlement_tx.is_empty())
+                .then(|| crate::payment::take_receipt_sha256(settlement_tx))
+                .flatten()
+            {
+                v["receipt_sha256"] = serde_json::json!(sha);
+            }
+        }
+        v
+    }
+
     /// 본문이 포함된 결과에서 `FetchedBody`를 반환한다.
     pub fn body(&self) -> Option<&FetchedBody> {
         match self {

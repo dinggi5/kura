@@ -48,6 +48,7 @@ fn restart() {
 fn enable_autopay() {
     let mut s = crate::settings::read_settings();
     s.auto_approve_usdc = "1".into();
+    s.auto_daily_usdc = "1".into();
     s.limits_by_chain
         .insert(s.chain_id.to_string(), s.top_limits());
     snapshot::write_settings(&s).unwrap();
@@ -524,7 +525,9 @@ fn transient_keychain_backoff_does_not_rotate_existing_checkpoint_key_on_record(
     let mut s = change.source().clone();
     s.notify_auto = !s.notify_auto;
     change.settings(&s).unwrap();
-    let keys = change.signing_keys(Some("pw".into())).unwrap();
+    let keys = change
+        .signing_keys(Some(zeroize::Zeroizing::new("pw".into())))
+        .unwrap();
     change
         .commit(&permit, keys.as_ref(), || snapshot::write_settings(&s))
         .unwrap();

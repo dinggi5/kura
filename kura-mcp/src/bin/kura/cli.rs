@@ -20,6 +20,7 @@ Kura — AI 에이전트 전용 로컬 지갑 CLI
        --token USDC|ETH        토큰 (기본 USDC)
        --memo \"사유\"            승인 창에 보일 결제 사유
        --agent N               받는 쪽 ERC-8004 번호 (등록 지갑과 대조)
+       --project 이름           결제를 묶을 프로젝트 이름
   kura fetch <URL> [옵션]       x402 유료 리소스 결제 후 가져오기
        --method POST           HTTP method (기본 GET — GET·POST·PUT·PATCH·DELETE)
        --data '{\"q\":\"…\"}'      보낼 JSON 객체 (결제 재요청에도 같은 값을 보냅니다)
@@ -50,6 +51,7 @@ Usage:
        --token USDC|ETH           token (USDC by default)
        --memo \"reason\"            what the payment is for, shown in the approval window
        --agent N                  recipient's ERC-8004 number (compared with the registered wallet)
+       --project name             project name to group this payment under
   kura fetch <URL> [options]      pay for an x402 resource and fetch it
        --method POST              HTTP method (GET by default — GET, POST, PUT, PATCH, DELETE)
        --data '{\"q\":\"…\"}'         JSON object to send (the paid retry sends the same)

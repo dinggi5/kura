@@ -23,12 +23,10 @@ export const AGENT_NAME: Record<OfficialAgentId, string> = {
   cursor: "Cursor",
 };
 
-export const CONNECT_COMMAND: Record<OfficialAgentId, string> = {
+export const CONNECT_COMMAND: Record<PrimaryAgentId, string> = {
   antigravity: "connect_antigravity",
   "claude-code": "connect_claude_code",
   codex: "connect_codex",
-  "claude-desktop": "connect_claude_desktop",
-  cursor: "connect_cursor",
 };
 
 export function isPrimaryAgent(id: string): id is PrimaryAgentId {
@@ -76,7 +74,7 @@ export type Registration = {
 
 /** 클라이언트별 설정 파일 감지 결과. tool 은 원클릭 등록을 대신할 길(앱·CLI)이 있는지다. */
 export function registration(status: ConnectStatus | null, id: AgentId): Registration {
-  if (!status || !isOfficialAgent(id)) {
+  if (!status || !isPrimaryAgent(id)) {
     return { on: false, other: false, keyed: false, tool: false };
   }
   if (id === "antigravity") {
@@ -85,24 +83,7 @@ export function registration(status: ConnectStatus | null, id: AgentId): Registr
   if (id === "claude-code") {
     return { on: status.cli_registered, other: status.cli_registered_other, keyed: status.cli_keyed, tool: !!status.cli_path };
   }
-  if (id === "codex") {
-    return { on: status.codex_registered, other: status.codex_registered_other, keyed: status.codex_keyed, tool: !!status.codex_path };
-  }
-  if (id === "claude-desktop") {
-    return {
-      on: status.desktop_ext_installed && !status.desktop_ext_disabled,
-      other: false,
-      keyed: status.desktop_ext_keyed,
-      tool: status.desktop_installed,
-      disabled: status.desktop_ext_installed && status.desktop_ext_disabled,
-    };
-  }
-  return {
-    on: status.cursor_registered,
-    other: status.cursor_registered_other,
-    keyed: status.cursor_registered_keyed,
-    tool: status.cursor_installed,
-  };
+  return { on: status.codex_registered, other: status.codex_registered_other, keyed: status.codex_keyed, tool: !!status.codex_path };
 }
 
 export type AgentState = "live" | "set" | "stale" | "keyless" | "off";

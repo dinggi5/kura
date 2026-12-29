@@ -193,6 +193,14 @@ fn plan(review: &Review, action: Action) -> Result<Plan, String> {
                 return Err(invalid());
             }
             let current = review.current.as_ref().ok_or_else(invalid)?;
+            let allow_legacy_auto = action == Action::Initialize;
+            for id in super::CHAINS {
+                crate::settings::validate_chain_limits_with(
+                    id,
+                    &current.settings.limits_for(id),
+                    allow_legacy_auto,
+                )?;
+            }
             let s = &current.snapshot;
             Ok((
                 current.settings.clone(),
