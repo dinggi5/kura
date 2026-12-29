@@ -170,22 +170,18 @@ export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCh
   return (
     <Section icon={<Info size={15} className="text-ok" />} title={t("정보", "About")} delay={0.15}>
       <p className="text-md font-medium text-ink-900">Kura</p>
-      <p className="mt-0.5 num text-sm text-ink-300">{version ? `v${version}` : "—"}</p>
+      <p className="mt-0.5 num text-sm text-ink-500">{version ? `v${version}` : "—"}</p>
 
       <UpdateBlock update={update} autoCheckOn={autoCheckOn} onToggleAutoCheck={toggleAutoCheck} />
 
-      <p className="mt-5 text-md leading-relaxed text-ink-500">
-        {t("Kura는 코드가 오픈 소스로 공개되어 있습니다.", "Kura's code is open source.")}
-      </p>
-
-      <div className="mt-4 flex flex-col items-start gap-1.5 text-sm">
+      <div className="mt-5 flex flex-col items-start gap-2 text-sm">
         <button
           type="button"
           onClick={() => openUrl(GITHUB_URL).catch(() => {})}
           className="inline-flex items-center gap-1.5 text-ink-700 hover:underline"
         >
           <ExternalLink size={12} />
-          {t("소스 코드 보기", "View source code")}
+          {t("소스 코드", "Source code")}
         </button>
         <button
           type="button"
@@ -201,16 +197,10 @@ export function AboutSection({ update, autoCheck }: { update: UpdateHook; autoCh
           className="inline-flex items-center gap-1.5 text-ink-700 hover:underline"
         >
           <ExternalLink size={12} />
-          {t("오픈소스 라이선스", "Open Source License")}
+          {t("라이선스", "License")}
         </button>
         {/* Pretendard OFL 1.1 라이선스 고지(전문은 public/fonts/LICENSE-Pretendard.txt 동봉) */}
-        <span className="mt-1 text-ink-300">
-          {t(
-            "글꼴 Pretendard(한글, SIL OFL 1.1) · Helvetica Neue(macOS 시스템)",
-            "Fonts Pretendard (Hangul, SIL OFL 1.1) · Helvetica Neue (macOS system)",
-          )}
-        </span>
-        <span className="text-ink-300">{t("MIT 라이선스", "MIT License")}</span>
+        <span className="mt-2 text-ink-500">MIT · Pretendard (OFL 1.1)</span>
       </div>
     </Section>
   );

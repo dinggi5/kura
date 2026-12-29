@@ -96,7 +96,7 @@ export function AgentList({
       <ul className="flex flex-col gap-1">{official.map(renderItem)}</ul>
       {custom.length > 0 && (
         <div className="mt-3 flex flex-col gap-1">
-          <p className="px-3 mb-0.5 text-sm text-ink-300">{t("사용자 지정", "Custom")}</p>
+          <p className="px-3 mb-0.5 text-sm text-ink-500">{t("사용자 지정", "Custom")}</p>
           <ul className="flex flex-col gap-1">{custom.map(renderItem)}</ul>
         </div>
       )}

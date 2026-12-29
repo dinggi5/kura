@@ -8,11 +8,12 @@ import { t } from "@/lib/i18n";
 import type { Account, PaymentRequest } from "@/lib/types";
 import { AgentTrustLines } from "./AgentTrustLines";
 
-export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, trusted, originInfo, who }: {
+export function ApprovalFacts({ request, accounts, chainMismatch, accountMismatch, showTrust, trusted, originInfo, who }: {
   request: PaymentRequest;
   who: RequestAgentView | null;
   accounts: Account[];
   chainMismatch: boolean;
+  accountMismatch: boolean;
   showTrust: boolean;
   trusted: boolean | null;
   originInfo: ResourceOriginInfo | null;
@@ -37,7 +38,23 @@ export function ApprovalFacts({ request, accounts, chainMismatch, showTrust, tru
           </span>
         ) : <>{chain.name}{!chain.testnet && t(" · 실제 자금", " · real funds")}</>}</dd>
         <dt className="text-ink-500">{t("보내는 계정", "From")}</dt>
-        <dd>{from ? accountName(from) : request.from || t("알 수 없는 계정", "Unknown account")}</dd>
+        <dd>
+          {accountMismatch ? (
+            <span className="text-danger">
+              {!request.from?.trim()
+                ? t(
+                    "계정 정보가 없는 옛 요청입니다. 계정 1로 바꾸거나 AI 연결을 다시 하십시오.",
+                    "This request carries no account (older AI connection). Switch to Account 1 or reconnect.",
+                  )
+                : t(
+                    `${from ? accountName(from) : request.from} · 현재 계정과 다릅니다.`,
+                    `${from ? accountName(from) : request.from} · Different from the active account.`,
+                  )}
+            </span>
+          ) : (
+            from ? accountName(from) : request.from || t("알 수 없는 계정", "Unknown account")
+          )}
+        </dd>
         {isX402 && request.resource && <>
           <dt className="text-ink-500">{t("결제 대상", "Resource")}</dt>
           <dd className="space-y-1">

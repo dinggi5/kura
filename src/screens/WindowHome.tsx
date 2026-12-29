@@ -18,6 +18,7 @@ import type {
   SessionStatus,
   Settings,
   SpendView,
+  TokenBalance,
   WalletStatus,
 } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
@@ -69,6 +70,8 @@ interface WindowHomeProps {
   onReceive: () => void;
   onSend: () => void;
   onAddToken: () => void;
+  onRequestRemoveToken: (tok: TokenBalance) => void;
+  hasTopBanner?: boolean;
   history: HistoryEntry[] | null;
   historyError: string | null;
   onRetryHistory: () => void;
@@ -82,14 +85,14 @@ export function WindowHome(props: WindowHomeProps) {
     spend, project, onEndProject, projectEndBusy, projectEndError, locked, blocked,
     sending, backedUp, update, onAccounts, onNetwork, onConnect, onBackup,
     onOpenSettings, onToggleLock, onOpenUnlock, onLockSession, onReceive, onSend,
-    onAddToken, history, historyError, onRetryHistory, onOpenHistory,
+    onAddToken, onRequestRemoveToken, hasTopBanner, history, historyError, onRetryHistory, onOpenHistory,
   } = props;
   const chain = useChain();
   const balanceLoading = address != null && balances == null && !balanceError;
   const balanceLate = useDelayed(balanceLoading, 150);
   const formatted = balanceError ? "—" : fmtAmount(balances?.usdc, 2, 2);
   const amountSize = formatted.length > 12 ? "text-lg break-all" : "text-hero";
-  const rate = useFiatRate(balances, settings?.chain_id);
+  const rate = useFiatRate(balances?.usdc, settings?.chain_id);
   const fiat = fmtFiat(balanceError ? undefined : balances?.usdc, rate);
 
   const spent = spend?.usdc;
@@ -103,15 +106,16 @@ export function WindowHome(props: WindowHomeProps) {
   return (
     <div
       className={cn(
-        "min-h-0 min-w-0 flex-1 bg-bg",
-        "grid grid-cols-1 grid-rows-[auto_1fr] overflow-y-auto",
-        "min-[960px]:grid-cols-[minmax(0,1.618fr)_minmax(320px,1fr)] min-[960px]:grid-rows-[minmax(0,1fr)] min-[960px]:overflow-hidden",
+        "min-w-0 flex-1 bg-bg",
+        "grid grid-cols-1 grid-rows-[auto_1fr]",
+        "min-[960px]:min-h-0 min-[960px]:grid-cols-[minmax(0,1.618fr)_minmax(320px,1fr)] min-[960px]:grid-rows-[minmax(0,1fr)] min-[960px]:overflow-hidden",
       )}
     >
       {/* 다른 큰 창 화면과 같은 좌측 여백(40px)에 600px 메인 축을 두고, 상단 기준선(pt-[60px])을 레일·보조 패널과 맞춘다. */}
       <section
         className={cn(
-          "min-w-0 flex flex-col pt-[60px] pb-10",
+          "min-w-0 flex flex-col pb-10",
+          hasTopBanner ? "pt-6" : "pt-[60px]",
           "min-[960px]:min-h-0 min-[960px]:overflow-y-auto",
           HOME_PAD_X,
         )}
@@ -321,7 +325,7 @@ export function WindowHome(props: WindowHomeProps) {
               disabled={refreshing || sending}
               addDisabled={!balances || Boolean(balanceError) || blocked || sending}
               onAdd={onAddToken}
-              onChanged={onRefresh}
+              onRequestRemove={onRequestRemoveToken}
             />
           )}
         </div>
@@ -333,7 +337,8 @@ export function WindowHome(props: WindowHomeProps) {
         className={cn(
           "min-w-0 bg-surface py-8",
           HOME_PAD_X,
-          "min-[960px]:min-h-0 min-[960px]:overflow-y-auto min-[960px]:px-7 min-[1100px]:px-8 min-[960px]:pt-[60px] min-[960px]:pb-10",
+          "min-[960px]:min-h-0 min-[960px]:overflow-y-auto min-[960px]:px-7 min-[1100px]:px-8 min-[960px]:pb-10",
+          hasTopBanner ? "min-[960px]:pt-6" : "min-[960px]:pt-[60px]",
         )}
       >
         <div className={cn("min-w-0", HOME_W)}>

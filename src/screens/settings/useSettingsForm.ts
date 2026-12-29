@@ -204,6 +204,14 @@ export function useSettingsForm({
     const curLimits = limitsForChain(s, s.chain_id);
     const mode = autopayRef.current[cid] ?? deriveAutopayMode(curLimits);
     if (!mode.enabled) return;
+    // 전역 한도가 무제한(0)이거나 유효하지 않으면 별도 소액 상한 전환을 차단한다.
+    if (
+      isGlobalUsdcUnlimited(curLimits.single_usdc, curLimits.daily_usdc) ||
+      !isPositiveUsdc(curLimits.single_usdc) ||
+      !isPositiveUsdc(curLimits.daily_usdc)
+    ) {
+      return;
+    }
 
     if (!mode.custom) {
       setModes({ ...autopayRef.current, [cid]: { enabled: true, custom: true } });
@@ -212,14 +220,6 @@ export function useSettingsForm({
       return;
     }
 
-    // 별도 소액 상한을 끄면 전역 한도와 동기화한다. 전역이 무제한(0)이면 전환을 막는다.
-    if (
-      isGlobalUsdcUnlimited(curLimits.single_usdc, curLimits.daily_usdc) ||
-      !isPositiveUsdc(curLimits.single_usdc) ||
-      !isPositiveUsdc(curLimits.daily_usdc)
-    ) {
-      return;
-    }
     const nextSingle = curLimits.single_usdc.trim();
     const nextDaily = curLimits.daily_usdc.trim();
     const changed =

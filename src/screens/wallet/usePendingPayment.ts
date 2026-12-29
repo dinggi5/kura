@@ -47,8 +47,8 @@ export function usePendingPayment(onPaid: () => void, contextKey = "") {
     if (wasBlocked.current && !seal.blocked) afterRecovery.current = Math.floor(Date.now() / 1000);
     wasBlocked.current = seal.blocked;
     let active = true;
-    const show = (next: PaymentRequest | null, changed = false) => {
-      if (!active || held.current) return;
+    const show = (next: PaymentRequest | null, ticket: number, changed = false) => {
+      if (!active || held.current || ticket !== revision.current) return;
       // 수동 검토에 들어간 요청은 다음 폴링에서도 자율 승인하지 않는다.
       if (next && !isWindow) autoTried.current.add(next.id);
       setReview((prev) => {
@@ -65,32 +65,32 @@ export function usePendingPayment(onPaid: () => void, contextKey = "") {
       try {
         const req = await readPending();
         if (!active || ticket !== revision.current || held.current) return;
-        if (!req || isWindow) return show(req);
+        if (!req || isWindow) return show(req, ticket);
         if (!autoAllowed || req.created <= afterRecovery.current || autoTried.current.has(req.id)) {
-          return show(req);
+          return show(req, ticket);
         }
         autoTried.current.add(req.id);
-        show(null);
+        show(null, ticket);
         try {
           await invoke("auto_approve_payment", { id: req.id });
           if (active) onPaid();
         } catch (e) {
           if (isSealBlocked(e)) seal.block();
-          if (!active) return;
+          if (!active || ticket !== revision.current) return;
           const code = String(e);
           if (code.includes("REVIEW_CHANGED")) {
-            show(await readPending(), true);
+            show(await readPending(), ticket, true);
           } else if (code.includes("SIMULATION_BLOCKED")) {
             setBlockedKey(paymentKey(req));
-            show(req);
+            show(req, ticket);
           } else if (code.includes("SPEND_RECOVERED")) {
             setRecoveredKey(paymentKey(req));
-            show(req);
+            show(req, ticket);
           } else if (code.includes("NEEDS_PASSWORD") || isSealBlocked(e)) {
-            show(req);
+            show(req, ticket);
           } else {
             // 알 수 없는 오류는 현재 대기 요청부터 다시 확인한다.
-            show(await readPending());
+            show(await readPending(), ticket);
           }
         }
       } catch {

@@ -4,7 +4,7 @@ import { Check, Copy, Fuel, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmtFiat, useFiatRate } from "@/lib/fiat";
 import { fmtAmount, shortenAddress } from "@/lib/format";
-import type { Balances } from "@/lib/types";
+import type { Balances, TokenBalance } from "@/lib/types";
 import { cardBase } from "@/components/ui";
 import { TokenList } from "@/components/TokenList";
 import { t } from "@/lib/i18n";
@@ -18,7 +18,9 @@ export function BalanceCard({
   chainId,
   balanceError,
   refreshing,
+  sending = false,
   onRefresh,
+  onRequestRemoveToken,
 }: {
   address: string | null;
   copied: boolean;
@@ -28,10 +30,12 @@ export function BalanceCard({
   chainId: number | undefined;
   balanceError: string | null;
   refreshing: boolean;
+  sending?: boolean;
   onRefresh: () => void;
+  onRequestRemoveToken: (tok: TokenBalance) => void;
 }) {
   const formatted = balanceError ? "—" : fmtAmount(balances?.usdc, 2, 2);
-  const rate = useFiatRate(balances, chainId);
+  const rate = useFiatRate(balances?.usdc, chainId);
   const fiat = fmtFiat(balanceError ? undefined : balances?.usdc, rate);
   const amountSize =
     formatted.length > 12
@@ -79,7 +83,12 @@ export function BalanceCard({
       </p>
 
       {address && balances && !balanceError && (
-        <TokenList tokens={balances.tokens} disabled={refreshing} onChanged={onRefresh} />
+        <TokenList
+          tokens={balances.tokens}
+          disabled={refreshing || sending}
+          onChanged={onRefresh}
+          onRequestRemove={onRequestRemoveToken}
+        />
       )}
 
       {address ? <div className="mt-8">

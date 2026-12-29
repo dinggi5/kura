@@ -1,16 +1,12 @@
 // 지갑 메인 화면 — 큰 창(80px 아이콘 레일 + 스위스 홈/2단 하위 화면 + 받기·보내기 모달)과 팝오버(420px 카드) 전환.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AnimatePresence } from "framer-motion";
-import type { Account, WalletStatus } from "@/lib/types";
+import type { Account, TokenBalance, WalletStatus } from "@/lib/types";
 import { isAutopayActive } from "@/lib/autopay";
 import { ChainProvider } from "@/lib/chain";
 import { useCopy } from "@/lib/useCopy";
 import { clearWelcomePending, isWelcomePending } from "@/lib/welcome";
 import { WindowShell, type AppTab } from "@/components/WindowShell";
-import { AccountSheet } from "@/components/AccountSheet";
-import { PaymentApprovalModal } from "@/components/PaymentApprovalModal";
-import { UnlockSessionModal } from "@/components/SessionBar";
 import { SealBanner } from "@/components/SealDialogs";
 import { BackupFlow } from "@/screens/BackupFlow";
 import { ConnectScreen } from "@/screens/ConnectScreen";
@@ -18,12 +14,11 @@ import { HelpScreen } from "@/screens/HelpScreen";
 import { HistoryScreen } from "@/screens/HistoryScreen";
 import { ServicesScreen } from "@/screens/ServicesScreen";
 import { SettingsScreen, type SettingsGroupId } from "@/screens/SettingsScreen";
-import { WelcomeTour } from "@/screens/WelcomeTour";
 import { HOME_PAD_X, WindowHome } from "@/screens/WindowHome";
-import { HomeModals } from "@/screens/wallet/HomeActionModal";
+import type { RemoveTokenTarget } from "@/screens/wallet/HomeActionModal";
 import { LockErrorAlert } from "@/screens/wallet/HomeNotices";
 import { PopoverHome } from "@/screens/wallet/PopoverHome";
-import { UnsavedLeaveDialog } from "@/screens/wallet/UnsavedLeaveDialog";
+import { WalletOverlays } from "@/screens/wallet/WalletOverlays";
 import { useProjectStatus } from "@/screens/wallet/useProjectStatus";
 import { useWalletNav } from "@/screens/wallet/useWalletNav";
 import { HISTORY_PAGE, useWalletState } from "@/screens/wallet/useWalletState";
@@ -51,8 +46,9 @@ export function WalletScreen({
   const [mode, setMode] = useState<Mode>("balance");
   const [showAccounts, setShowAccounts] = useState(false);
   const [showAddToken, setShowAddToken] = useState(false);
+  const [removeToken, setRemoveToken] = useState<RemoveTokenTarget | null>(null);
   const [showUnlock, setShowUnlock] = useState(false);
-  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [childModalOpen, setChildModalOpen] = useState(false);
   // 환영 투어를 메인 화면 위 오버레이로 띄워 투어 중에도 결제 폴링·하트비트·승인 모달을 유지한다.
   const [showTour, setShowTour] = useState(() => isWelcomePending(address));
   useSync(() => {
@@ -84,7 +80,7 @@ export function WalletScreen({
   });
   const handleSent = useCallback(() => { setMode("balance"); state.onPaid(); }, [state.onPaid]);
 
-  const project = useProjectStatus(state.chain.id, address, isWindow);
+  const project = useProjectStatus(state.chain.id, address, true);
 
   const nav = useWalletNav({
     sendBusy,
@@ -97,6 +93,7 @@ export function WalletScreen({
   const closeOverlays = useCallback(() => {
     setShowAccounts(false);
     setShowAddToken(false);
+    setRemoveToken(null);
     setShowUnlock(false);
   }, []);
 
@@ -118,90 +115,75 @@ export function WalletScreen({
   const canUnlock = !state.locked && !state.session.unlocked && (!blocked || seal.check?.state === "unverified")
     && (state.session.verification_required === true || autopayReady);
   useEffect(() => { if (!canUnlock) setShowUnlock(false); }, [canUnlock]);
+  const requestRemoveToken = useCallback(
+    (tok: TokenBalance) => {
+      if (!sendBusy.current) setRemoveToken({ tok, chainId: state.chain.id });
+    },
+    [state.chain.id],
+  );
   const approvalOpen = Boolean(state.pending && !isWindow && (state.holding || !blocked) && !seal.dialogOpen);
   const homeActionOpen = isWindow && nav.tab === "home" && mode !== "balance";
   const addTokenOpen = isWindow && nav.tab === "home" && showAddToken && Boolean(receivingAddress) && !blocked;
   const anyModalOpen =
-    showTour || showAccounts || (showUnlock && canUnlock) || approvalOpen || Boolean(nav.leaveTo) || homeActionOpen || addTokenOpen;
+    showTour || showAccounts || (showUnlock && canUnlock) || approvalOpen ||
+    Boolean(nav.leaveTo) || homeActionOpen || addTokenOpen || Boolean(removeToken);
   useEffect(() => { if (!receivingAddress || blocked) setShowAddToken(false); }, [receivingAddress, blocked]);
+  useEffect(() => {
+    if (removeToken && (removeToken.chainId !== state.chain.id || !receivingAddress || blocked)) {
+      setRemoveToken(null);
+    }
+  }, [state.chain.id, receivingAddress, blocked, removeToken]);
 
   // 모든 하위 화면 위로 모달·투어 오버레이를 공통 배치하고, 열려 있는 동안 배경·하위 모달 포커스를 차단한다.
   const withModal = (node: React.ReactNode) => (
     <ChainProvider value={state.chain}>
       <div inert={anyModalOpen ? true : undefined}>{node}</div>
-      <div inert={approvalOpen ? true : undefined}>
-        <HomeModals
-          actionMode={homeActionOpen && (mode === "receive" || mode === "send") ? mode : null}
-          addTokenOpen={addTokenOpen}
-          sending={sending}
-          receivingAddress={receivingAddress}
-          address={address}
-          activeAccount={active}
-          accountsVerified={accountsVerified}
-          balances={state.balances}
-          settings={state.settings}
-          spend={state.spend}
-          locked={state.locked || blocked}
-          onSealBlocked={seal.block}
-          onVerified={updateWallet}
-          onSendBusy={onSendBusy}
-          onCloseAction={closeSend}
-          onCloseAddToken={() => setShowAddToken(false)}
-          onSent={handleSent}
-          onTokensChanged={state.refreshBalances}
-        />
-        <AnimatePresence>
-          {showUnlock && canUnlock && (
-            <UnlockSessionModal
-              session={state.session}
-              onUnlock={state.unlockSession}
-              onClose={() => setShowUnlock(false)}
-            />
-          )}
-        </AnimatePresence>
-        <AnimatePresence>
-          {showAccounts && (
-            <AccountSheet
-              accounts={accounts}
-              accountsVerified={accountsVerified}
-              active={active}
-              onChange={updateWallet}
-              onClose={() => setShowAccounts(false)}
-            />
-          )}
-        </AnimatePresence>
-        <AnimatePresence>
-          {showTour && (
-            <WelcomeTour
-              inert={approvalOpen}
-              onDone={() => { clearWelcomePending(address); setShowTour(false); state.loadReady(); notifySync(); }}
-            />
-          )}
-        </AnimatePresence>
-        <UnsavedLeaveDialog
-          leaveTo={nav.leaveTo}
-          onCancel={() => nav.setLeaveTo(null)}
-          onDiscard={(target) => nav.discardAndLeave(target, closeOverlays)}
-        />
-      </div>
-      {approvalOpen && state.pending && (
-        <PaymentApprovalModal
-          key={state.approvalKey}
-          reviewChanged={state.reviewChanged}
-          simulationBlocked={state.simulationBlocked}
-          spendRecovered={state.spendRecovered}
-          onSealBlocked={seal.block}
-          onHoldUnknown={state.holdPending}
-          request={state.pending}
-          locked={state.locked}
-          balances={state.balances}
-          accounts={accounts}
-          onResolved={() => {
-            state.clearPending();
-            state.onPaid();
-          }}
-        />
-      )}
+      <WalletOverlays
+        actionMode={homeActionOpen && (mode === "receive" || mode === "send") ? mode : null}
+        addTokenOpen={addTokenOpen}
+        removeToken={removeToken}
+        showUnlock={showUnlock && canUnlock}
+        showAccounts={showAccounts}
+        showTour={showTour}
+        approvalOpen={approvalOpen}
+        leaveTo={nav.leaveTo}
+        sending={sending}
+        receivingAddress={receivingAddress}
+        address={address}
+        activeAccount={active}
+        accounts={accounts}
+        accountsVerified={accountsVerified}
+        balances={state.balances}
+        settings={state.settings}
+        spend={state.spend}
+        session={state.session}
+        pending={state.pending}
+        approvalKey={state.approvalKey}
+        reviewChanged={state.reviewChanged}
+        simulationBlocked={state.simulationBlocked}
+        spendRecovered={state.spendRecovered}
+        locked={state.locked}
+        blocked={blocked}
+        onSealBlocked={seal.block}
+        onVerified={updateWallet}
+        onSendBusy={onSendBusy}
+        onCloseAction={closeSend}
+        onCloseAddToken={() => setShowAddToken(false)}
+        onCloseRemoveToken={() => setRemoveToken(null)}
+        onSent={handleSent}
+        onTokensChanged={state.refreshBalances}
+        onUnlockSession={state.unlockSession}
+        onCloseUnlock={() => setShowUnlock(false)}
+        onCloseAccounts={() => setShowAccounts(false)}
+        onDoneTour={() => { clearWelcomePending(address); setShowTour(false); state.loadReady(); notifySync(); }}
+        onCancelLeave={() => nav.setLeaveTo(null)}
+        onDiscardLeave={(target) => nav.discardAndLeave(target, closeOverlays)}
+        onHoldUnknown={state.holdPending}
+        onResolveApproval={() => {
+          state.clearPending();
+          state.onPaid();
+        }}
+      />
     </ChainProvider>
   );
 
@@ -216,7 +198,7 @@ export function WalletScreen({
       return (
         <BackupFlow
           mode="review"
-          onComplete={() => { state.setBackedUp(true); nav.setTab("home"); notifySync(); }}
+          onComplete={() => { state.setBackedUp(true); navigate("home"); notifySync(); }}
           onExit={() => navigate("home")}
         />
       );
@@ -230,10 +212,11 @@ export function WalletScreen({
           suspended={approvalOpen || seal.dialogOpen}
           initialGroup={nav.settingsGroup}
           onGuard={nav.onSettingsGuard}
-          onModalOpenChange={setSettingsModalOpen}
+          onModalOpenChange={setChildModalOpen}
           onSaved={async () => {
             const fresh = await state.reloadSettings();
             state.reloadLimitsMeta();
+            void state.reloadSession();
             notifySync();
             return fresh;
           }}
@@ -258,7 +241,7 @@ export function WalletScreen({
         />
       );
     }
-    if (nav.tab === "services" && isWindow) return <ServicesScreen />;
+    if (nav.tab === "services" && isWindow) return <ServicesScreen onModalOpenChange={setChildModalOpen} />;
     if (nav.tab === "help") return <HelpScreen onClose={() => navigate("home")} />;
     if (nav.tab === "connect") return <ConnectScreen entries={state.history} onClose={() => navigate("home")} />;
     return null;
@@ -270,8 +253,12 @@ export function WalletScreen({
 
   if (isWindow) {
     const subContent = renderTabContent();
+    const hasTopBanner = seal.blocked || Boolean(state.lockError);
     const wrapHomeBand = (node: React.ReactNode, sticky = false) => (
-      <div className={sticky ? `sticky top-0 z-10 bg-bg ${HOME_PAD_X} pt-6` : `${HOME_PAD_X} pt-6`}>
+      <div
+        inert={childModalOpen ? true : undefined}
+        className={sticky ? `sticky top-0 z-10 bg-bg ${HOME_PAD_X} pt-6` : `${HOME_PAD_X} pt-6`}
+      >
         {node}
       </div>
     );
@@ -283,7 +270,7 @@ export function WalletScreen({
         agentConnected={state.agent.connected}
         hasUpdate={Boolean(state.update.info && !state.update.bannerHidden)}
         sending={sending || nav.settingsBusy}
-        railInert={settingsModalOpen}
+        railInert={childModalOpen}
         onSelectTab={navigate}
         onToggleLock={state.toggleLock}
       >
@@ -321,11 +308,13 @@ export function WalletScreen({
             onBackup={unlessSending(() => navigate("backup"))}
             onOpenSettings={(g) => unlessSending(() => openSettings(g))()}
             onToggleLock={state.toggleLock}
-            onOpenUnlock={() => setShowUnlock(true)}
+            onOpenUnlock={unlessSending(() => setShowUnlock(true))}
             onLockSession={state.lockSession}
             onReceive={() => setMode("receive")}
             onSend={() => setMode("send")}
             onAddToken={unlessSending(() => setShowAddToken(true))}
+            onRequestRemoveToken={requestRemoveToken}
+            hasTopBanner={hasTopBanner}
             history={state.history}
             historyError={state.historyError}
             onRetryHistory={state.retryHistory}
@@ -364,10 +353,15 @@ export function WalletScreen({
       settings={state.settings}
       settingsBroken={state.settingsBroken}
       spend={state.spend}
+      project={project.active}
+      onEndProject={() => void project.end()}
+      projectEndBusy={project.busy}
+      projectEndError={project.error}
       balances={state.balances}
       balanceError={state.balanceError}
       refreshing={state.refreshing}
       onRefreshBalances={state.refreshBalances}
+      onRequestRemoveToken={requestRemoveToken}
       update={state.update}
       lockAlert={lockAlert}
       unlessSending={unlessSending}
@@ -375,14 +369,14 @@ export function WalletScreen({
       onSendBusy={onSendBusy}
       onCloseSend={closeSend}
       onSent={handleSent}
-      onOpenAccounts={() => setShowAccounts(true)}
+      onOpenAccounts={unlessSending(() => setShowAccounts(true))}
       onOpenHelp={() => navigate("help")}
       onToggleLock={state.toggleLock}
       onOpenHistory={() => navigate("history")}
       onOpenBackup={() => navigate("backup")}
       onOpenSettings={() => navigate("settings")}
       onOpenConnect={() => navigate("connect")}
-      onOpenUnlock={() => setShowUnlock(true)}
+      onOpenUnlock={unlessSending(() => setShowUnlock(true))}
       onLockSession={state.lockSession}
     />,
   );

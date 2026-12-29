@@ -3,6 +3,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { cn } from "@/lib/cn";
+import type { ProjectView } from "@/lib/agentTypes";
 import type { ChainConfig } from "@/lib/chain";
 import type {
   Account,
@@ -12,6 +13,7 @@ import type {
   SessionStatus,
   Settings,
   SpendView,
+  TokenBalance,
   WalletStatus,
 } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
@@ -49,10 +51,15 @@ export function PopoverHome({
   settings,
   settingsBroken,
   spend,
+  project,
+  onEndProject,
+  projectEndBusy,
+  projectEndError,
   balances,
   balanceError,
   refreshing,
   onRefreshBalances,
+  onRequestRemoveToken,
   update,
   lockAlert,
   unlessSending,
@@ -93,10 +100,15 @@ export function PopoverHome({
   settings: Settings | null;
   settingsBroken: boolean;
   spend: SpendView | null;
+  project: ProjectView | null;
+  onEndProject: () => void;
+  projectEndBusy: boolean;
+  projectEndError: string | null;
   balances: Balances | null;
   balanceError: string | null;
   refreshing: boolean;
   onRefreshBalances: () => void;
+  onRequestRemoveToken: (tok: TokenBalance) => void;
   update: UpdateHook;
   lockAlert: React.ReactNode;
   unlessSending: (fn: () => void) => () => void;
@@ -127,6 +139,10 @@ export function PopoverHome({
         session={session}
         settings={settings}
         settingsBroken={settingsBroken}
+        project={project}
+        onEndProject={onEndProject}
+        projectEndBusy={projectEndBusy}
+        projectEndError={projectEndError}
         update={update}
         unlessSending={unlessSending}
         onOpenAccounts={onOpenAccounts}
@@ -155,7 +171,9 @@ export function PopoverHome({
                 chainId={settings?.chain_id}
                 balanceError={balanceError}
                 refreshing={refreshing}
+                sending={sending}
                 onRefresh={onRefreshBalances}
+                onRequestRemoveToken={onRequestRemoveToken}
               />
               <section className={cn(cardBase, "mt-3 px-5 py-4")}>
                 <DailyLimitGauge

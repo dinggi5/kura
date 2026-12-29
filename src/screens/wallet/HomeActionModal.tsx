@@ -1,16 +1,24 @@
-// 큰 창 홈의 모달 호스트(받기 · 보내기 · 토큰 추가) — 기존 ReceiveCard·SendCard·AddTokenSheet 안전 가드를 유지한다.
+// 홈 모달 호스트(받기 · 보내기 · 토큰 추가 · 토큰 제거) — 기존 ReceiveCard·SendCard·AddTokenSheet 안전 가드를 유지한다.
 
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { AnimatePresence, motion } from "framer-motion";
 import { AddTokenSheet } from "@/components/AddTokenSheet";
 import { ReceiveCard } from "@/components/ReceiveCard";
+import { RemoveTokenDialog } from "@/components/RemoveTokenDialog";
 import { SendCard } from "@/components/SendCard";
 import { modalOverlay, useDialogFocus } from "@/components/ui";
 import { t } from "@/lib/i18n";
-import type { Balances, Settings, SpendView, WalletStatus } from "@/lib/types";
+import { isSealBlocked } from "@/lib/seal";
+import { notifySync } from "@/lib/sync";
+import type { Balances, Settings, SpendView, TokenBalance, WalletStatus } from "@/lib/types";
+
+export type RemoveTokenTarget = { tok: TokenBalance; chainId: number };
 
 export function HomeModals({
   actionMode,
   addTokenOpen,
+  removeToken,
   sending,
   receivingAddress,
   address,
@@ -25,11 +33,13 @@ export function HomeModals({
   onSendBusy,
   onCloseAction,
   onCloseAddToken,
+  onCloseRemoveToken,
   onSent,
   onTokensChanged,
 }: {
   actionMode: "receive" | "send" | null;
   addTokenOpen: boolean;
+  removeToken: RemoveTokenTarget | null;
   sending: boolean;
   receivingAddress: string | null;
   address: string;
@@ -44,9 +54,48 @@ export function HomeModals({
   onSendBusy: (busy: boolean) => void;
   onCloseAction: () => void;
   onCloseAddToken: () => void;
+  onCloseRemoveToken: () => void;
   onSent: () => void;
   onTokensChanged: () => Promise<void>;
 }) {
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const removingRef = useRef(false);
+  const targetKey = removeToken ? `${removeToken.chainId}:${removeToken.tok.address.toLowerCase()}` : "";
+  const targetKeyRef = useRef(targetKey);
+  targetKeyRef.current = targetKey;
+
+  useEffect(() => {
+    setRemoveError(null);
+  }, [targetKey]);
+
+  async function confirmRemove() {
+    if (!removeToken || removingRef.current) return;
+    const reqKey = targetKey;
+    removingRef.current = true;
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      await invoke("remove_token", {
+        address: removeToken.tok.address,
+        expectedChainId: removeToken.chainId,
+      });
+      notifySync();
+      onCloseRemoveToken();
+      await onTokensChanged();
+    } catch (e) {
+      if (isSealBlocked(e)) {
+        onSealBlocked();
+        onCloseRemoveToken();
+        return;
+      }
+      if (targetKeyRef.current === reqKey) setRemoveError(String(e));
+    } finally {
+      removingRef.current = false;
+      setRemoving(false);
+    }
+  }
+
   return (
     <>
       <AnimatePresence>
@@ -80,6 +129,15 @@ export function HomeModals({
           />
         )}
       </AnimatePresence>
+      {removeToken && (
+        <RemoveTokenDialog
+          symbol={removeToken.tok.symbol}
+          busy={removing}
+          error={removeError}
+          onCancel={() => { if (!removingRef.current) onCloseRemoveToken(); }}
+          onConfirm={() => void confirmRemove()}
+        />
+      )}
     </>
   );
 }

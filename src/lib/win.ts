@@ -12,7 +12,8 @@ function label(): string {
   }
 }
 
-export const isWindow = label() === "window";
+export const windowLabel = label();
+export const isWindow = windowLabel === "window";
 
 export function markWindowKind(): void {
   if (isWindow) document.documentElement.dataset.win = "window";

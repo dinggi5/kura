@@ -102,7 +102,7 @@ export function BackupWordsStep({
                 flat ? "bg-surface" : "bg-bg border border-line",
               )}
             >
-              <span className="w-4 text-right num text-sm text-ink-300">{i + 1}</span>
+              <span className="w-4 text-right num text-sm text-ink-500">{i + 1}</span>
               {/* 가린 상태에서는 복구 문구 원문을 DOM에 올리지 않는다. */}
               <span className="font-mono text-md text-ink-900">{revealed ? w : "••••••"}</span>
             </div>
