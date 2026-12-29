@@ -91,7 +91,7 @@ pub(super) async fn await_result_with(
     late_wait: Duration,
     cancel_fn: impl FnOnce(&Path, &str) -> crate::policy::RemoveOutcome,
 ) -> Option<PaymentResult> {
-    let req_path = dir.join("payment_request.json");
+    let req_path = PaymentSlot::request_path_in(dir);
     let mut guard = CancelOnDrop {
         id,
         path: &req_path,

@@ -131,19 +131,16 @@ pub(crate) async fn approve_with_budget(
             let tag = agent.tag(&req);
             let hold = match agent_gate::reserve(&req, &agent, mode).await {
                 Ok(hold) => hold,
-                Err(e) => {
-                    let target = (req.kind == crate::policy::KIND_X402)
-                        .then(|| crate::history::guard::normalize_resource_url(&req.resource).ok())
-                        .flatten();
-                    crate::x402::log_blocked_tagged(
-                        req.token.trim(),
-                        req.to.trim(),
-                        req.amount.trim(),
-                        &e,
-                        target.as_ref().map(|(o, h)| (o.as_str(), h.as_str())),
-                        tag.as_ref(),
-                    );
-                    return finish_approval(&permit, &req, Err(e));
+                Err(err) => {
+                    let blocked_tag = tag.as_ref().map(|t| {
+                        if err.outside_mandate {
+                            t.clone()
+                        } else {
+                            t.without_mandate()
+                        }
+                    });
+                    crate::x402::log_request_blocked(&req, &err.message, blocked_tag.as_ref());
+                    return finish_approval(&permit, &req, Err(err.message));
                 }
             };
             let outcome =

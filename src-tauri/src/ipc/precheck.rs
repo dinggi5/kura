@@ -16,10 +16,10 @@ static PRECHECKED: Mutex<String> = Mutex::new(String::new());
 pub(crate) fn refusal_for_tagged(req: &PaymentRequest) -> Option<(String, Option<AgentTag>)> {
     let ctx = match agent_gate::context(req) {
         Ok(ctx) => ctx,
-        Err(GateError::Refuse(why)) => {
+        Err(GateError::Refuse { reason, verdict }) => {
             // 서명 불일치(BadSig)는 위조 가능하므로 에이전트에 귀속하지 않고,
             // 검증된 등록 에이전트의 판매자 빈도 초과만 위임장 표지 없이 에이전트에 귀속한다.
-            let tag = match crate::agents::verdict(req) {
+            let tag = match verdict {
                 Verdict::Registered { id, .. } => Some(AgentTag {
                     agent: id,
                     project: if crate::policy::project_ok(&req.project) {
@@ -31,7 +31,7 @@ pub(crate) fn refusal_for_tagged(req: &PaymentRequest) -> Option<(String, Option
                 }),
                 _ => None,
             };
-            return Some((why, tag));
+            return Some((reason, tag));
         }
         Err(GateError::Fail(_)) => return None,
     };
@@ -95,17 +95,7 @@ pub(crate) fn refuse_outside() {
     if record_terminal_attempt(&req, &res).is_err() {
         return;
     }
-    let target = (req.kind == crate::policy::KIND_X402)
-        .then(|| crate::history::guard::normalize_resource_url(&req.resource).ok())
-        .flatten();
-    crate::history::log_blocked_tagged(
-        req.token.trim(),
-        req.to.trim(),
-        req.amount.trim(),
-        &detail,
-        target.as_ref().map(|(o, h)| (o.as_str(), h.as_str())),
-        tag.as_ref(),
-    );
+    crate::x402::log_request_blocked(&req, &detail, tag.as_ref());
     if let Err(e) = release_slot(&slot, &req, &res) {
         eprintln!("[ipc] 거절 결과 전달 실패: {e}");
     }

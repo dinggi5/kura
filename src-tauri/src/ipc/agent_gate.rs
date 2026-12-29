@@ -27,16 +27,23 @@ pub(crate) struct AgentContext {
 /// 창 없이 돌려보낼 거절(`Refuse`)과 판정 자체를 못 한 실패(`Fail`)를 나눈다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GateError {
-    Refuse(String),
+    Refuse { reason: String, verdict: Verdict },
     Fail(String),
 }
 
 impl GateError {
     pub(crate) fn message(self) -> String {
         match self {
-            Self::Refuse(m) | Self::Fail(m) => m,
+            Self::Refuse { reason, .. } | Self::Fail(reason) => reason,
         }
     }
+}
+
+/// 예약 단계 거절 사유(위임장 범위 밖 차단인지 구분해 차단 집계 정확도를 유지한다).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReserveError {
+    pub(crate) message: String,
+    pub(crate) outside_mandate: bool,
 }
 
 pub(crate) use super::budget::{mandate_outside, outside_message, Outside};
@@ -87,11 +94,17 @@ fn seller_rate_exceeded(req: &PaymentRequest, origin: &str) -> bool {
 pub(crate) fn context(req: &PaymentRequest) -> Result<AgentContext, GateError> {
     let verdict = crate::agents::verdict(req);
     if verdict == Verdict::BadSig {
-        return Err(GateError::Refuse(bad_sig_message()));
+        return Err(GateError::Refuse {
+            reason: bad_sig_message(),
+            verdict,
+        });
     }
     let seller = seller_of(req);
     if seller_rate_exceeded(req, &seller) {
-        return Err(GateError::Refuse(rate_message(&seller)));
+        return Err(GateError::Refuse {
+            reason: rate_message(&seller),
+            verdict,
+        });
     }
     let owner = crate::wallet::identity::current_root_owner().map_err(GateError::Fail)?;
     let chain = crate::chain::active_chain();
@@ -226,12 +239,25 @@ fn not_registered(budget: U256) -> String {
 }
 
 /// 장부 사본 위에서 검사와 예약을 한다(순수, 잠금 안에서 호출).
+#[cfg(test)]
 pub(crate) fn apply_plan(
     o: &mut OwnerAgentSpend,
     req: &PaymentRequest,
     ctx: &AgentContext,
     mode: Mode,
     env: Env,
+) -> Result<bool, String> {
+    let mut ignored = false;
+    apply_plan_flagged(o, req, ctx, mode, env, &mut ignored)
+}
+
+fn apply_plan_flagged(
+    o: &mut OwnerAgentSpend,
+    req: &PaymentRequest,
+    ctx: &AgentContext,
+    mode: Mode,
+    env: Env,
+    outside_mandate: &mut bool,
 ) -> Result<bool, String> {
     let Env {
         clock,
@@ -241,6 +267,7 @@ pub(crate) fn apply_plan(
     } = env;
     project::close_stale(o, clock.now, idle, session);
     if let Some(out) = ctx.outside(o, clock.now, clock.today)? {
+        *outside_mandate = true;
         return Err(outside_message(&out, decimals));
     }
     let facts = ctx.facts(req);
@@ -286,17 +313,24 @@ pub(crate) async fn reserve(
     req: &PaymentRequest,
     ctx: &AgentContext,
     mode: Mode,
-) -> Result<Option<Hold>, String> {
+) -> Result<Option<Hold>, ReserveError> {
     let registered = matches!(ctx.verdict, Verdict::Registered { .. });
     if ctx.mandate.is_none() && !registered && mode != Mode::Project {
         if let Mode::Human(Some(budget)) = mode {
-            return Err(not_registered(budget));
+            return Err(ReserveError {
+                message: not_registered(budget),
+                outside_mandate: false,
+            });
         }
         return Ok(None);
     }
-    let idle = project::idle_secs()?;
+    let idle = project::idle_secs().map_err(|message| ReserveError {
+        message,
+        outside_mandate: false,
+    })?;
     let session = project::session_tag();
     let decimals = crate::chain::active_chain().usdc_decimals;
+    let mut outside_mandate = false;
     let charged = agent_spend::update(&ctx.owner, ctx.chain_id, |o, clock| {
         let env = Env {
             clock,
@@ -304,9 +338,13 @@ pub(crate) async fn reserve(
             session: &session,
             decimals,
         };
-        apply_plan(o, req, ctx, mode, env)
+        apply_plan_flagged(o, req, ctx, mode, env, &mut outside_mandate)
     })
-    .await?;
+    .await
+    .map_err(|message| ReserveError {
+        message,
+        outside_mandate,
+    })?;
     Ok(charged.then(|| Hold {
         owner: ctx.owner.clone(),
         chain_id: ctx.chain_id,

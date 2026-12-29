@@ -163,7 +163,7 @@ fn autopay_handoff_is_not_recorded_as_a_blocked_payment() {
         mandate: "m-1-abcd".into(),
     };
     let (origin, hash) = normalize_resource_url("https://api.example/v1/query").unwrap();
-    log_blocked_tagged(
+    log_blocked_unless_handoff(
         "USDC",
         to,
         "2",
@@ -171,14 +171,35 @@ fn autopay_handoff_is_not_recorded_as_a_blocked_payment() {
         Some((&origin, &hash)),
         Some(&tag),
     );
+    let no_mandate = tag.without_mandate();
+    log_blocked_unless_handoff(
+        "USDC",
+        to,
+        "3",
+        "전역 하루 한도 초과",
+        Some((&origin, &hash)),
+        Some(&no_mandate),
+    );
     let rows = crate::history::get_history(None).unwrap();
-    let tagged = rows
+    let mandate_blocked = rows
         .iter()
-        .find(|e| e.agent == "claude-code")
-        .expect("태그된 차단 내역이 기록되어야 한다");
-    assert_eq!(tagged.status, "blocked");
-    assert_eq!(tagged.project, "port-report");
-    assert_eq!(tagged.mandate, "m-1-abcd");
-    assert_eq!(tagged.origin, "https://api.example");
-    assert_eq!(tagged.target_hash, hash);
+        .find(|e| e.agent == "claude-code" && e.amount == "2")
+        .expect("위임장 차단 내역이 기록되어야 한다");
+    assert_eq!(mandate_blocked.status, "blocked");
+    assert_eq!(mandate_blocked.project, "port-report");
+    assert_eq!(mandate_blocked.mandate, "m-1-abcd");
+    assert_eq!(mandate_blocked.origin, "https://api.example");
+    assert_eq!(mandate_blocked.target_hash, hash);
+
+    let global_blocked = rows
+        .iter()
+        .find(|e| e.agent == "claude-code" && e.amount == "3")
+        .expect("전역 한도 차단 내역이 기록되어야 한다");
+    assert_eq!(global_blocked.status, "blocked");
+    assert_eq!(global_blocked.project, "port-report");
+    assert_eq!(
+        global_blocked.mandate, "",
+        "위임장과 무관한 전역 차단은 mandate 표지를 비워야 한다"
+    );
+    assert_eq!(global_blocked.origin, "https://api.example");
 }
