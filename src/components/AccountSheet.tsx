@@ -1,7 +1,7 @@
 // 계정 시트 — HD 파생 계정(m/44'/60'/0'/0/n) 전환·추가·이름 변경.
 // 승인 대기 중인 요청이 있을 때 계정 전환·추가는 백엔드가 거절한다.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { motion } from "framer-motion";
 import { Check, Loader2, Pencil, Plus } from "lucide-react";
@@ -33,19 +33,30 @@ export function AccountSheet({
   onChange: (status: WalletStatus) => void;
   onClose: () => void;
 }) {
+  const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [pw, setPw] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
+  const editingRef = useRef<number | null>(null);
+  const editDoneRef = useRef(false);
+  const renameBtnRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const [draft, setDraft] = useState("");
+  useEffect(() => {
+    editingRef.current = editing;
+  }, [editing]);
+  const requestClose = () => {
+    if (!busyRef.current) onClose();
+  };
   const dialogRef = useDialogFocus(() => {
-    if (busy || editing !== null) return;
+    if (busyRef.current || editingRef.current !== null) return;
     onClose();
   });
 
   async function run(cmd: string, args: Record<string, unknown>, close = false) {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -55,11 +66,13 @@ export function AccountSheet({
     } catch (e) {
       setError(String(e));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   const switchTo = (index: number) => {
+    if (busyRef.current) return;
     if (index === active) {
       onClose();
       return;
@@ -68,20 +81,42 @@ export function AccountSheet({
   };
 
   const add = async () => {
-    if (!pw) return;
-    await run("add_account", { password: pw }, true);
+    if (!pw || busyRef.current) return;
+    const password = pw;
     setPw("");
+    await run("add_account", { password }, true);
+  };
+
+  const restoreEditFocus = (index: number) => {
+    requestAnimationFrame(() => {
+      const btn = renameBtnRefs.current[index];
+      if (btn?.isConnected && !btn.disabled) btn.focus();
+      else dialogRef.current?.focus();
+    });
   };
 
   const startEdit = (a: Account) => {
+    if (busyRef.current) return;
+    editDoneRef.current = false;
+    editingRef.current = a.index;
     setEditing(a.index);
     setDraft(a.label);
   };
-  const saveEdit = () => {
-    if (editing === null) return;
-    const index = editing;
+  const cancelEdit = (index: number) => {
+    if (editDoneRef.current) return;
+    editDoneRef.current = true;
     setEditing(null);
-    void run("rename_account", { index, label: draft });
+    restoreEditFocus(index);
+  };
+  const saveEdit = (index: number) => {
+    if (editDoneRef.current || editing !== index) return;
+    editDoneRef.current = true;
+    const label = draft;
+    const prev = accounts.find((a) => a.index === index)?.label ?? "";
+    setEditing(null);
+    restoreEditFocus(index);
+    if (label.trim() === prev.trim()) return;
+    void run("rename_account", { index, label });
   };
 
   return (
@@ -91,7 +126,7 @@ export function AccountSheet({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
       className={modalOverlay}
-      onClick={onClose}
+      onClick={requestClose}
     >
       <motion.section
         ref={dialogRef}
@@ -106,7 +141,7 @@ export function AccountSheet({
         aria-modal="true"
         aria-label={t("계정", "Accounts")}
       >
-        <CloseButton onClose={onClose} />
+        <CloseButton onClose={requestClose} disabled={busy} />
         <p className="text-sm font-medium text-ink-500">{t("계정", "Accounts")}</p>
 
         <ul className="mt-4 flex flex-col gap-1">
@@ -129,10 +164,15 @@ export function AccountSheet({
                     placeholder={t(`계정 ${a.index + 1}`, `Account ${a.index + 1}`)}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") saveEdit();
-                      if (e.key === "Escape") setEditing(null);
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        saveEdit(a.index);
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        cancelEdit(a.index);
+                      }
                     }}
-                    onBlur={saveEdit}
+                    onBlur={() => saveEdit(a.index)}
                     className={cn(inputBase, "h-9 text-md flex-1 min-w-0")}
                   />
                 ) : (
@@ -172,6 +212,9 @@ export function AccountSheet({
                 )}
                 {!isEditing && (
                   <button
+                    ref={(el) => {
+                      renameBtnRefs.current[a.index] = el;
+                    }}
                     type="button"
                     onClick={() => startEdit(a)}
                     disabled={busy}
@@ -204,6 +247,7 @@ export function AccountSheet({
                 onChange={setPw}
                 placeholder={t("비밀번호로 계정 추가", "Password to add an account")}
                 autoFocus
+                disabled={busy}
                 onEnter={add}
               />
             </div>

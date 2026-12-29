@@ -92,6 +92,7 @@ export function PwInput({
   onChange,
   placeholder,
   autoFocus,
+  disabled,
   onEnter,
 }: {
   id?: string;
@@ -99,6 +100,7 @@ export function PwInput({
   onChange: (v: string) => void;
   placeholder: string;
   autoFocus?: boolean;
+  disabled?: boolean;
   onEnter?: () => void;
 }) {
   // 창이 숨겨진 채 입력한 비밀번호가 메모리와 화면에 남지 않게 비운다.
@@ -111,23 +113,26 @@ export function PwInput({
       type="password"
       value={value}
       autoFocus={autoFocus}
+      disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
-      onKeyDown={(e) => e.key === "Enter" && onEnter?.()}
+      onKeyDown={(e) => e.key === "Enter" && !disabled && onEnter?.()}
       placeholder={placeholder}
-      className={cn(inputBase, "text-md tracking-wide")}
+      className={cn(inputBase, "text-md tracking-wide disabled:opacity-50")}
     />
   );
 }
 
-export function CloseButton({ onClose }: { onClose: () => void }) {
+export function CloseButton({ onClose, disabled }: { onClose: () => void; disabled?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClose}
+      disabled={disabled}
       className={cn(
         "absolute top-4 right-4 p-1.5 rounded-full",
         "text-ink-500 hover:text-ink-900 hover:bg-surface-hover",
         "transition-colors duration-[var(--duration-base)]",
+        "disabled:opacity-40 disabled:pointer-events-none",
       )}
       aria-label={t("닫기", "Close")}
     >

@@ -142,7 +142,7 @@ function MandateFacts({
           ))}
         </ul>
       )}
-      <p className="mt-4 text-sm text-ink-300">{t(`${day(m.issued_at)} 서명`, `Signed ${day(m.issued_at)}`)}</p>
+      <p className="mt-4 text-sm text-ink-500">{t(`${day(m.issued_at)} 서명`, `Signed ${day(m.issued_at)}`)}</p>
       <div className="mt-4 flex items-center gap-2">
         <button type="button" onClick={onEdit} className={pill}>{t("수정", "Edit")}</button>
         <button type="button" onClick={onEnd} className={pill}>{t("종료", "End")}</button>

@@ -3,14 +3,14 @@
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { notifySync } from "@/lib/sync";
+import { notifySync, subscribeSync } from "@/lib/sync";
 
 type Names = Record<string, string>;
 type Book = { names: Names };
 
 let names: Names = {};
 let loading: Promise<void> | null = null;
+let gen = 0;
 let loaded = false;
 let stopWatching: (() => void) | null = null;
 const listeners = new Set<() => void>();
@@ -22,28 +22,22 @@ function publish(next: Names) {
 }
 
 export function reloadAddressBook(): Promise<void> {
-  loading ??= invoke<Book>("get_address_book")
-    .then((book) => publish(book.names))
+  const seq = ++gen;
+  const req = invoke<Book>("get_address_book")
+    .then((book) => {
+      if (seq === gen) publish(book.names);
+    })
     .catch(() => {})
     .finally(() => {
-      loading = null;
+      if (loading === req) loading = null;
     });
-  return loading;
+  loading = req;
+  return req;
 }
 
 // 행마다 훅을 써도 창 하나에 리스너는 한 벌만 둔다.
 function watch(): () => void {
-  const off = listen("kura-sync", () => void reloadAddressBook());
-  const onReturn = () => {
-    if (!document.hidden) void reloadAddressBook();
-  };
-  window.addEventListener("focus", onReturn);
-  document.addEventListener("visibilitychange", onReturn);
-  return () => {
-    void off.then((f) => f());
-    window.removeEventListener("focus", onReturn);
-    document.removeEventListener("visibilitychange", onReturn);
-  };
+  return subscribeSync(() => void reloadAddressBook());
 }
 
 function subscribe(fn: () => void) {
@@ -71,6 +65,7 @@ function uniqueNames(book: Names): Names {
 
 export async function saveAddressName(addr: string, name: string): Promise<void> {
   const book = await invoke<Book>("set_address_name", { addr, name });
+  gen += 1;
   publish(book.names);
   notifySync();
 }
@@ -85,7 +80,7 @@ function unique(book: Names): Names {
 export function useAddressBook() {
   const book = useSyncExternalStore(subscribe, () => names);
   useEffect(() => {
-    if (!loaded) void reloadAddressBook();
+    if (!loaded && !loading) void reloadAddressBook();
   }, []);
   const shown = unique(book);
   const nameOf = useCallback(

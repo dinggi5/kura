@@ -208,7 +208,7 @@ export function readTx({ tx, receipt, block, latestBlock }, chain, hint = null) 
   // 3) 직접 ETH 송금: 데이터 없는 EOA 송금(0x) 또는 Kura ERC-8021 접미사만 있는 로그 없는 EOA 송금에 value > 0.
   const input = typeof tx?.input === "string" ? tx.input.toLowerCase() : "";
   const val = parseHexBigInt(tx?.value);
-  const ethInputOk = input === "0x" || (input === KURA_ERC8021_SUFFIX && logs.length === 0);
+  const ethInputOk = (input === "0x" || input === KURA_ERC8021_SUFFIX) && logs.length === 0;
   if (txFrom && txTo && ethInputOk && val !== null && val > 0n) {
     if (txFrom === txTo) {
       out.shape = "self";

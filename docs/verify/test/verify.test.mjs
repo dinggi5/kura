@@ -16,6 +16,7 @@ import {
   normalizeEvmAddress,
   normalizeOriginParts,
   normalizeSeller,
+  normalizeTxHash,
   originOfUrl,
   parseDecimalUnits,
   parseInput,
@@ -669,4 +670,69 @@ test("normalizeSeller and normalizeOriginParts enforce strict ASCII/IPv6 host ru
   assert.equal(normalizeSeller("https://api.example.com."), "https://api.example.com");
   assert.equal(normalizeOriginParts("http", "::1", 8080, false), "http://[::1]:8080");
   assert.equal(normalizeOriginParts("https", "2001:0db8::1", null, false), "https://[2001:db8::1]");
+});
+
+test("readTx rejects 0x-input ETH calls with logs (e.g. WETH receive deposit)", () => {
+  const wethDepositTopic = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
+  const baseTx = {
+    hash: VEC.tx,
+    from: VEC.owner,
+    to: "0x4200000000000000000000000000000000000006",
+    input: "0x",
+    value: "0xde0b6b3a7640000",
+  };
+  const withLogs = readTx(
+    {
+      tx: baseTx,
+      receipt: {
+        transactionHash: VEC.tx,
+        status: "0x1",
+        blockNumber: "0x10",
+        logs: [
+          {
+            address: baseTx.to,
+            topics: [wethDepositTopic, padAddr(VEC.owner)],
+            data: padUint(10n ** 18n),
+          },
+        ],
+      },
+      block: { timestamp: "0x6553f100" },
+      latestBlock: 20,
+    },
+    CHAINS.mainnet,
+  );
+  assert.equal(withLogs.shape, "unsupported");
+  assert.equal(withLogs.kind, null);
+
+  const plainEoa = readTx(
+    {
+      tx: baseTx,
+      receipt: { transactionHash: VEC.tx, status: "0x1", blockNumber: "0x10", logs: [] },
+      block: { timestamp: "0x6553f100" },
+      latestBlock: 20,
+    },
+    CHAINS.mainnet,
+  );
+  assert.equal(plainEoa.shape, "");
+  assert.equal(plainEoa.kind, "eth");
+  assert.equal(plainEoa.amount, 10n ** 18n);
+});
+
+test("normalizeTxHash accepts uppercase 0X prefix and parseInput rejects duplicate query keys", () => {
+  const upperHash = "0X" + VEC.tx.slice(2).toUpperCase();
+  assert.equal(normalizeTxHash(upperHash), VEC.tx);
+
+  const direct = parseInput(upperHash);
+  assert.equal(direct?.tx, VEC.tx);
+
+  const viaFrag = parseInput(`#v=1&net=mainnet&tx=${upperHash}`);
+  assert.equal(viaFrag?.tx, VEC.tx);
+  assert.equal(viaFrag?.net, "mainnet");
+
+  // 중복 쿼리 키(v · tx · net · m · r) 모두 거부
+  assert.equal(parseInput(`#v=1&v=1&tx=${VEC.tx}`), null);
+  assert.equal(parseInput(`#v=1&tx=${VEC.tx}&tx=${VEC.tx}`), null);
+  assert.equal(parseInput(`#v=1&net=mainnet&net=sepolia&tx=${VEC.tx}`), null);
+  assert.equal(parseInput(`#v=1&tx=${VEC.tx}&m=abc&m=def`), null);
+  assert.equal(parseInput(`#v=1&tx=${VEC.tx}&r=abc&r=def`), null);
 });

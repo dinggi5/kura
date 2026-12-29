@@ -8,7 +8,6 @@ import {
   type AutopayErrors,
   type AutopayMode,
 } from "@/lib/autopay";
-import { cn } from "@/lib/cn";
 import { fmtExact } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { Settings, SpendView } from "@/lib/types";
@@ -45,9 +44,9 @@ export function AutopayControls({
 }) {
   const globalUnlimited = isGlobalUsdcUnlimited(s.single_usdc, s.daily_usdc);
   const globalReady = isPositiveUsdc(s.single_usdc) && isPositiveUsdc(s.daily_usdc);
-  // 전역 한도가 0(무제한)이거나 유효하지 않을 때는 자율 결제 활성화를 차단한다(켜진 상태 끄기는 허용).
+  // 전역 한도가 0(무제한)이거나 유효하지 않을 때는 자율 결제·별도 소액 상한 전환을 차단한다(켜진 자율 결제 끄기는 허용).
   const autopaySwitchDisabled = !autopay.enabled && (globalUnlimited || !globalReady);
-  const customSwitchDisabled = autopay.custom && (globalUnlimited || !globalReady);
+  const customSwitchDisabled = globalUnlimited || !globalReady;
 
   // 전역 한도 초과·구버전 누락 오류는 즉시 알리고, 빈 값/0 입력 오류는 포커스 이탈·저장 시점에 표시한다.
   const gSingle = parseUsdc(s.single_usdc);
@@ -165,7 +164,7 @@ export function AutopayControls({
           </div>
         )}
 
-        <div className={cn("mt-1 transition-opacity duration-[var(--duration-base)]", !autopay.enabled && "opacity-40")}>
+        <div className="mt-1">
           <ToggleRow
             title={t("허용 판매자·주소에만 자율 결제", "Allowed sellers & addresses only")}
             desc={t(
@@ -238,17 +237,15 @@ export function AutopayControls({
           )}
         </>
       )}
-      <div className={cn("transition-opacity duration-[var(--duration-base)]", !autopay.enabled && "opacity-40")}>
-        <ToggleRow
-          title={t("허용 판매자·주소에만 자율 결제", "Allowed sellers & addresses only")}
-          desc={t(
-            "승인 창에서 허용한 판매자와 주소에만 자율 결제를 적용합니다.",
-            "Applies autopay only to sellers and addresses you allowed in the approval window.",
-          )}
-          checked={s.auto_trusted_only}
-          onToggle={() => onToggle("auto_trusted_only")}
-        />
-      </div>
+      <ToggleRow
+        title={t("허용 판매자·주소에만 자율 결제", "Allowed sellers & addresses only")}
+        desc={t(
+          "승인 창에서 허용한 판매자와 주소에만 자율 결제를 적용합니다.",
+          "Applies autopay only to sellers and addresses you allowed in the approval window.",
+        )}
+        checked={s.auto_trusted_only}
+        onToggle={() => onToggle("auto_trusted_only")}
+      />
     </RowGroup>
   );
 }

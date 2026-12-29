@@ -24,7 +24,7 @@ export function shortenAddress(addr: string): string {
 }
 
 export function fmtAmount(s: string | undefined, maxFrac: number, minFrac = 0): string {
-  if (s == null) return "—";
+  if (s == null || s.trim() === "") return "—";
   const n = Number(s);
   if (!Number.isFinite(n)) return "—";
   return n.toLocaleString("en-US", {

@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import type { ProjectView } from "@/lib/agentTypes";
 import type { Account, AgentStatus, PaymentRequest, SessionStatus, Settings } from "@/lib/types";
 import type { ChainConfig } from "@/lib/chain";
 import type { UpdateHook } from "@/lib/useUpdate";
@@ -44,6 +45,10 @@ export function WalletHeader({
   session,
   settings,
   settingsBroken,
+  project,
+  onEndProject,
+  projectEndBusy,
+  projectEndError,
   update,
   unlessSending,
   onOpenAccounts,
@@ -66,6 +71,10 @@ export function WalletHeader({
   session: SessionStatus;
   settings: Settings | null;
   settingsBroken: boolean;
+  project: ProjectView | null;
+  onEndProject: () => void;
+  projectEndBusy: boolean;
+  projectEndError: string | null;
   update: UpdateHook;
   unlessSending: (fn: () => void) => () => void;
   onOpenAccounts: () => void;
@@ -83,7 +92,7 @@ export function WalletHeader({
       <header className="flex items-center justify-between gap-3 text-sm">
         <button
           type="button"
-          onClick={onOpenAccounts}
+          onClick={unlessSending(onOpenAccounts)}
           aria-label={t("계정 바꾸기", "Switch account")}
           className={cn(
             // 긴 계정 이름이 헤더 우측 요소를 밀어내지 않도록 min-w-0 으로 말줄임을 허용한다.
@@ -176,12 +185,12 @@ export function WalletHeader({
         <SessionBar
           session={session}
           settings={settings}
-          onUnlock={onOpenUnlock}
+          onUnlock={unlessSending(onOpenUnlock)}
           onLock={onLockSession}
           onOpenSettings={unlessSending(onOpenSettings)}
         />
       )}
-      <ProjectBar chainId={chain.id} />
+      <ProjectBar project={project} onEnd={onEndProject} busy={projectEndBusy} error={projectEndError} />
       {!backedUp && <BackupNag onBackup={unlessSending(onOpenBackup)} />}
       {isLegacyArcChain(settings?.chain_id) && (
         <LegacyArcBanner onOpenSettings={unlessSending(onOpenSettings)} />

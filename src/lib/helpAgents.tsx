@@ -173,7 +173,7 @@ export const BACKUP_HELP: HelpSection = {
   id: "backup",
   group: "safety",
   icon: <KeyRound size={22} />,
-  title: t("복구 문구 백업 (가장 중요)", "Back up your recovery phrase (most important)"),
+  title: t("복구 문구 백업", "Recovery phrase backup"),
   body: t(
     <div className="space-y-2.5">
       <p>

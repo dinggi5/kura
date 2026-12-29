@@ -1,9 +1,10 @@
 // 홈에 더한 ERC-20 토큰 — 잔액만 보여 주고, 계약 주소로 추가 · 삭제한다. 결제 · 보내기는 USDC 그대로다.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Plus, X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { useChain } from "@/lib/chain";
 import { shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { isSealBlocked } from "@/lib/seal";
@@ -16,15 +17,29 @@ export function TokenList({
   tokens,
   disabled,
   onChanged,
+  onRequestRemove,
 }: {
   tokens: TokenBalance[];
   disabled: boolean;
   onChanged: () => void;
+  onRequestRemove: (tok: TokenBalance) => void;
 }) {
+  const chain = useChain();
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
+  const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const chainRef = useRef(chain.id);
+
+  useEffect(() => {
+    if (chainRef.current !== chain.id) {
+      chainRef.current = chain.id;
+      setDraft("");
+      setError(null);
+      setAdding(false);
+    }
+  }, [chain.id]);
 
   const done = () => {
     onChanged();
@@ -32,9 +47,9 @@ export function TokenList({
   };
 
   // 봉인 차단은 잔액을 다시 읽으면 확인 흐름이 열리므로 문구 대신 그쪽으로 넘긴다.
-  const fail = (e: unknown) => {
+  const fail = (e: unknown, reqChain: number) => {
     if (isSealBlocked(e)) onChanged();
-    else setError(String(e));
+    else if (chainRef.current === reqChain) setError(String(e));
   };
 
   const close = () => {
@@ -44,28 +59,23 @@ export function TokenList({
   };
 
   const add = async () => {
-    if (busy || !draft.trim()) return;
+    if (busyRef.current || !draft.trim()) return;
+    const reqChain = chain.id;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      await invoke("add_token", { address: draft.trim() });
-      setDraft("");
-      setAdding(false);
+      await invoke("add_token", { address: draft.trim(), expectedChainId: reqChain });
+      if (chainRef.current === reqChain) {
+        setDraft("");
+        setAdding(false);
+      }
       done();
     } catch (e) {
-      fail(e);
+      fail(e, reqChain);
     } finally {
+      busyRef.current = false;
       setBusy(false);
-    }
-  };
-
-  const remove = async (address: string) => {
-    setError(null);
-    try {
-      await invoke("remove_token", { address });
-      done();
-    } catch (e) {
-      fail(e);
     }
   };
 
@@ -78,7 +88,7 @@ export function TokenList({
               <span className="font-medium text-ink-700 tracking-tight" title={tok.address}>
                 {tok.symbol}
               </span>
-              <span className="text-ink-300 font-mono tracking-tight">
+              <span className="text-ink-500 font-mono tracking-tight">
                 {shortenAddress(tok.address)}
               </span>
               <span className="ml-auto num text-ink-700 truncate">
@@ -86,8 +96,8 @@ export function TokenList({
               </span>
               <button
                 type="button"
-                onClick={() => void remove(tok.address)}
-                disabled={disabled}
+                onClick={() => onRequestRemove(tok)}
+                disabled={disabled || busy}
                 aria-label={t(`${tok.symbol} 빼기`, `Remove ${tok.symbol}`)}
                 className={cn(
                   "shrink-0 -mr-1 p-1 rounded-full text-ink-300",
