@@ -52,11 +52,11 @@ pub(crate) const DEFAULT_VALID_SECS: u64 = 600;
 /// 자율 하루 한도에 걸린 요청은 사람 승인으로 넘기므로 차단 내역을 남기지 않는다.
 #[cfg(test)]
 pub(crate) fn log_blocked(token: &str, to: &str, amount: &str, e: &str) {
-    log_blocked_tagged(token, to, amount, e, None, None);
+    log_blocked_unless_handoff(token, to, amount, e, None, None);
 }
 
 /// 자율 전환(`NEEDS_PASSWORD`)이 아닌 차단만 에이전트·대상 표지와 함께 기록한다.
-pub(crate) fn log_blocked_tagged(
+pub(crate) fn log_blocked_unless_handoff(
     token: &str,
     to: &str,
     amount: &str,
@@ -67,6 +67,21 @@ pub(crate) fn log_blocked_tagged(
     if e != crate::session::NEEDS_PASSWORD {
         record_blocked_tagged(token, to, amount, e, target, tag);
     }
+}
+
+/// 결제 요청(`PaymentRequest`) 기준 차단 내역을 정규화 origin과 에이전트 표지까지 묶어 기록한다.
+pub(crate) fn log_request_blocked(req: &PaymentRequest, e: &str, tag: Option<&AgentTag>) {
+    let target = (req.kind == crate::policy::KIND_X402)
+        .then(|| normalize_resource_url(&req.resource).ok())
+        .flatten();
+    log_blocked_unless_handoff(
+        req.token.trim(),
+        req.to.trim(),
+        req.amount.trim(),
+        e,
+        target.as_ref().map(|(o, h)| (o.as_str(), h.as_str())),
+        tag,
+    );
 }
 
 fn random_nonce() -> B256 {
@@ -133,6 +148,7 @@ pub(crate) async fn do_sign_x402_tagged(
         .await
         .map_err(|e| e.to_string())?;
     policy.validate_payment(permit, Some(req))?;
+    let blocked_tag = tag.map(AgentTag::without_mandate);
     let reservation = reserve_spend(
         permit,
         &policy.owner,
@@ -144,7 +160,16 @@ pub(crate) async fn do_sign_x402_tagged(
         auto_daily,
     )
     .await
-    .inspect_err(|e| log_blocked_tagged("USDC", to, amt, e, Some((&origin, &target_hash)), tag))?;
+    .inspect_err(|e| {
+        log_blocked_unless_handoff(
+            "USDC",
+            to,
+            amt,
+            e,
+            Some((&origin, &target_hash)),
+            blocked_tag.as_ref(),
+        )
+    })?;
     let signed = (|| {
         policy.validate_payment(permit, Some(req))?;
         let bytes = sign::sign(signer, &draft)?;
@@ -161,7 +186,7 @@ pub(crate) async fn do_sign_x402_tagged(
                     amt,
                     &e,
                     Some((&origin, &target_hash)),
-                    tag,
+                    blocked_tag.as_ref(),
                 ),
                 Err(_) => crate::history::log_refund_pending_tagged(
                     &draft.from.to_string(),

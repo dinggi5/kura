@@ -257,11 +257,13 @@ fn auto_path_never_bypasses_open_project_and_human_joins_only_x402_usdc() {
         crate::session::NEEDS_PASSWORD,
         "열린 프로젝트가 있으면 전역 자율로 합류·초과 차감할 수 없다"
     );
-    // 사람이 «이 결제만» 승인한 x402 USDC는 열린 프로젝트에 합산되지만 ETH·transfer는 무시된다.
-    assert!(apply_plan(&mut o, &next, &c, Mode::Human(None), env(600)).unwrap());
+    // 같은 프로젝트 이름이 붙은 직접 송금(transfer)은 프로젝트 예산 대상이 아니므로 전역 자율 경로를 막지 않는다.
     let mut transfer = next.clone();
     transfer.id = "req-3".into();
     transfer.kind = "transfer".into();
+    assert!(!apply_plan(&mut o, &transfer, &c, AUTO, env(600)).unwrap());
+    // 사람이 «이 결제만» 승인한 x402 USDC는 열린 프로젝트에 합산되지만 transfer는 무시된다.
+    assert!(apply_plan(&mut o, &next, &c, Mode::Human(None), env(600)).unwrap());
     assert!(!apply_plan(&mut o, &transfer, &c, Mode::Human(None), env(600)).unwrap());
     let key = crate::project::project_key("claude-code", FROM, "port-report");
     assert_eq!(o.projects[&key].spent, "20000");

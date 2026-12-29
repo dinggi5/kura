@@ -144,7 +144,7 @@ impl PaymentResult {
 }
 
 fn request_path() -> Result<PathBuf, String> {
-    Ok(data_dir()?.join("payment_request.json"))
+    Ok(crate::policy::PaymentSlot::request_path_in(&data_dir()?))
 }
 
 fn heartbeat_path() -> Result<PathBuf, String> {

@@ -236,8 +236,11 @@ impl Review {
                 && state != SealState::Unanchored
                 && disk.can_write_trusted()
                 && !matches!(state, SealState::Unreadable),
-            can_accept: accept_limits_valid(state, current.as_ref())
-                && !matches!(state, SealState::Unreadable),
+            can_accept: super::recovery::accept_limits_valid(
+                state,
+                record.as_ref(),
+                current.as_ref(),
+            ) && !matches!(state, SealState::Unreadable),
             reset_chain_id: reset_chain,
         };
         Ok(Self {
@@ -249,23 +252,6 @@ impl Review {
             check,
         })
     }
-}
-
-/// 외부 변경 수용(`Accept`)은 두 체인 모두 현행 한도 불변식을 통과해야 한다.
-/// 레거시 최초 봉인(`Uninitialized`)은 기존 자율 한도 조합 보존 계약을 유지한다.
-fn accept_limits_valid(state: SealState, current: Option<&Current>) -> bool {
-    let Some(current) = current else {
-        return false;
-    };
-    let allow_legacy_auto = state == SealState::Uninitialized;
-    CHAINS.into_iter().all(|id| {
-        crate::settings::validate_chain_limits_with(
-            id,
-            &current.settings.limits_for(id),
-            allow_legacy_auto,
-        )
-        .is_ok()
-    })
 }
 
 fn items(before: Option<&SealSnapshot>, after: Option<&SealSnapshot>) -> Vec<SealItem> {
