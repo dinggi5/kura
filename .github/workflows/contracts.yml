@@ -1,0 +1,48 @@
+# contracts/ Foundry 포맷 · 빌드 · 단위 · 10,000+ Fuzz · Stateful Invariant 테스트를 실행한다.
+name: contracts
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'contracts/**'
+      - '.github/workflows/contracts.yml'
+      - '.gitmodules'
+  pull_request:
+
+concurrency:
+  group: contracts-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  forge-test:
+    name: contracts (forge test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.11.0
+
+      - name: Format check
+        run: forge fmt --check
+
+      - name: Lint check
+        run: forge lint --deny warnings
+
+      - name: Build & size check
+        run: forge build --sizes --deny warnings
+
+      - name: Run unit, 10,000+ fuzz, and invariant tests
+        run: forge test -vv

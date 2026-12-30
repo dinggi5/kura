@@ -16,6 +16,12 @@ src-tauri/target/
 src-tauri/gen/schemas/
 **/*.rs.bk
 
+# --- Foundry / Solidity ---
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/lcov.info
+
 # --- 환경 / 비밀 ---
 .env
 .env.*
