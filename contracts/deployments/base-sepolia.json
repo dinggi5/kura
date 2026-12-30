@@ -1,0 +1,60 @@
+{
+  "network": "base-sepolia",
+  "chainId": 84532,
+  "solc": "0.8.28",
+  "evmVersion": "cancun",
+  "optimizerRuns": 200,
+  "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+  "deploySalt": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "contracts": {
+    "KuraVaultFactory": {
+      "address": "0xABbE4EbA2c42ea0D75219EFd20E4ba283904e3f8",
+      "deployTx": "0x6099a975928254f80dff5e813d6d5706a8ec0369385cb1e27745e3e9ce085434",
+      "blockNumber": 78576688,
+      "gasUsed": 1545394,
+      "verified": {
+        "basescan": "https://sepolia.basescan.org/address/0xABbE4EbA2c42ea0D75219EFd20E4ba283904e3f8#code",
+        "sourcify": true
+      }
+    },
+    "KuraVault": {
+      "address": "0x5e1383f0e913797A9E1097250f1A3Dffc5b302C8",
+      "verified": {
+        "basescan": "https://sepolia.basescan.org/address/0x5e1383f0e913797A9E1097250f1A3Dffc5b302C8#code",
+        "sourcify": true
+      }
+    }
+  },
+  "smoke": {
+    "vault": "0x55471989F654ec3170B7960F387f4Dad597f71A0",
+    "erc8021BuilderCode": "bc_gdvtjrbf",
+    "erc8021Suffix": "0x62635f676476746a7262660b0080218021802180218021802180218021",
+    "transactions": {
+      "createVault": {
+        "hash": "0xfff071a01d8e9256b47b51cc921e3563b39f19597387f1d3514bcecfae7733a4",
+        "blockNumber": 78576893,
+        "gasUsed": 214990
+      },
+      "depositUsdc": {
+        "hash": "0x95bcef1bac46c76594675eb3dee0e8c7d9645ffdb87ee1101fd5ea7f3996e9f9",
+        "blockNumber": 78576898,
+        "gasUsed": 62617
+      },
+      "pull": {
+        "hash": "0xe1619fcd80baaf785b10f4627b424be0dfeb93f4429b64caa449598be2ef719b",
+        "blockNumber": 78576902,
+        "gasUsed": 85515
+      },
+      "pause": {
+        "hash": "0x1b118581eabe63aa83a114932118f1c69b312b8abff16c2f4d4667f6c0673cee",
+        "blockNumber": 78576906,
+        "gasUsed": 32810
+      },
+      "emergencyWithdraw": {
+        "hash": "0x2738302420c19d8d720c471a48f0dceec7a64f49216bf16ea777482fc969e845",
+        "blockNumber": 78576910,
+        "gasUsed": 54227
+      }
+    }
+  }
+}

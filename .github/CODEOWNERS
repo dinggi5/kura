@@ -1,6 +1,8 @@
 # 릴리스(서명·공증)·빌드·CI에 닿는 파일은 저장소 주인 승인 없이 바뀌지 않는다.
 /.github/workflows/           @dinggi5
 /.github/CODEOWNERS           @dinggi5
+/.gitmodules                  @dinggi5
+/contracts/                   @dinggi5
 /package.json                 @dinggi5
 /package-lock.json            @dinggi5
 /packages/kura-shared/        @dinggi5
