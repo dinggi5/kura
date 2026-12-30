@@ -27,7 +27,7 @@ pub(super) async fn require_false(
     }
 }
 
-pub(super) async fn usdc_state(
+pub(crate) async fn usdc_state(
     at: &Snapshot,
     chain: ChainConfig,
     intent: Intent,

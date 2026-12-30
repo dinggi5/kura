@@ -13,9 +13,13 @@ import {
   fmtHistoryWhen,
   historyAmountText,
   historyCounterparty,
+  historyCounterpartyAddress,
+  historyEntryStatusInfo,
   historySettledTx,
-  historyStatusInfo,
   historyTxHash,
+  isConfirmedIncomingEntry,
+  isIncomingHistoryEntry,
+  isVaultAdminAction,
 } from "@/lib/historyFormat";
 import { historyEntryKey } from "@/lib/historyGroups";
 import { locale, t } from "@/lib/i18n";
@@ -58,6 +62,8 @@ function HistoryDetailPanel({ entry }: { entry: HistoryEntry }) {
   const showReason = (entry.status === "blocked" || entry.status === "failed") && Boolean(entry.detail);
   const showVerify = Boolean(verifyTx && (entry.agent || entry.project || sha || entry.mandate));
 
+  const counterpartyAddr = historyCounterpartyAddress(entry);
+
   async function fetchVerifyLink(): Promise<string | null> {
     if (!verifyTx) return null;
     setVerifyErr(null);
@@ -81,9 +87,9 @@ function HistoryDetailPanel({ entry }: { entry: HistoryEntry }) {
           <span className="num text-sm text-ink-900">{fmtFullTime(entry.ts)}</span>
         </FactRow>
 
-        <FactRow name={entry.status === "received" ? t("보낸 주소", "From") : t("받는 주소", "Recipient")}>
-          {entry.to ? (
-            <Addr value={entry.to} explorer={explorerAddrUrl(chain, entry.to)} />
+        <FactRow name={isIncomingHistoryEntry(entry) ? t("보낸 주소", "From") : t("받는 주소", "Recipient")}>
+          {counterpartyAddr ? (
+            <Addr value={counterpartyAddr} explorer={explorerAddrUrl(chain, counterpartyAddr)} />
           ) : (
             <span className="text-sm text-ink-500">{t("컨트랙트 내부 전송", "Contract internal transfer")}</span>
           )}
@@ -216,8 +222,11 @@ export function HistoryList({
         {entries.map((entry, idx) => {
           const key = historyEntryKey(entry, idx);
           const expanded = openKey === key;
-          const info = historyStatusInfo(entry.status);
-          const received = entry.status === "received";
+          const info = historyEntryStatusInfo(entry);
+          const received = isIncomingHistoryEntry(entry);
+          const plusSign = isConfirmedIncomingEntry(entry);
+          const adminVault = isVaultAdminAction(entry);
+          const counterpartyAddr = historyCounterpartyAddress(entry);
           const { label: counterparty, mono: isMonoAddr } = historyCounterparty(entry, nameOf);
 
           return (
@@ -246,7 +255,7 @@ export function HistoryList({
                             "truncate text-md text-ink-900",
                             isMonoAddr && "font-mono text-sm text-ink-700",
                           )}
-                          title={entry.origin || entry.to || undefined}
+                          title={entry.origin || counterpartyAddr || undefined}
                         >
                           {counterparty}
                         </span>
@@ -262,9 +271,15 @@ export function HistoryList({
                             : "text-ink-900",
                       )}
                     >
-                      {received ? "+" : ""}
-                      {historyAmountText(entry)}{" "}
-                      <span className="text-sm font-normal text-ink-500">{entry.token}</span>
+                      {adminVault ? (
+                        <span className="text-sm font-normal text-ink-500">—</span>
+                      ) : (
+                        <>
+                          {plusSign ? "+" : ""}
+                          {historyAmountText(entry)}{" "}
+                          <span className="text-sm font-normal text-ink-500">{entry.token}</span>
+                        </>
+                      )}
                     </span>
                     <span className="min-w-0 truncate">
                       <Tag tone={info.tone}>{info.label}</Tag>
@@ -291,9 +306,15 @@ export function HistoryList({
                               : "text-ink-900",
                         )}
                       >
-                        {received ? "+" : ""}
-                        {historyAmountText(entry)}{" "}
-                        <span className="text-sm font-normal text-ink-500">{entry.token}</span>
+                        {adminVault ? (
+                          <span className="text-sm font-normal text-ink-500">—</span>
+                        ) : (
+                          <>
+                            {plusSign ? "+" : ""}
+                            {historyAmountText(entry)}{" "}
+                            <span className="text-sm font-normal text-ink-500">{entry.token}</span>
+                          </>
+                        )}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">

@@ -1,11 +1,11 @@
 #[derive(Debug, PartialEq)]
-pub(super) enum SendFault {
+pub(crate) enum SendFault {
     Rejected,
     Unknown,
 }
 
 // 중계 서버가 제출 뒤 오류를 반환할 수 있으므로 모호한 문구를 먼저 걸러내고 명시적인 거절만 환불한다.
-pub(super) fn classify_send_error(e: &alloy::providers::transport::TransportError) -> SendFault {
+pub(crate) fn classify_send_error(e: &alloy::providers::transport::TransportError) -> SendFault {
     use alloy::providers::transport::RpcError;
     let RpcError::ErrorResp(p) = e else {
         return SendFault::Unknown;

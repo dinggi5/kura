@@ -16,6 +16,7 @@ pub(crate) mod savings;
 mod settle;
 mod signed;
 pub(crate) mod verify;
+mod vault_log;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,7 @@ pub(crate) use crate::policy::HistoryEntry;
 pub(crate) use repeat::*;
 pub(crate) use settle::*;
 pub(crate) use signed::*;
+pub(crate) use vault_log::{finish_vault_pending, log_vault_attempt, log_vault_pending};
 
 use archive::{
     append_archive, read_archive_rows, read_history_at, read_history_checked, with_entry,

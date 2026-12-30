@@ -155,6 +155,7 @@ mod tests {
             AutoApproval,
             WalletMutation,
             Install,
+            Vault,
         ] {
             let gate = FinanceGate::new();
             let permit = gate.try_enter(op).unwrap();

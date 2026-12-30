@@ -13,6 +13,87 @@ export type HistoryStatusInfo = {
   struck: boolean;
 };
 
+const VAULT_ADMIN_ACTIONS = new Set([
+  "vault_create",
+  "vault_policy",
+  "vault_pause",
+  "vault_unpause",
+]);
+
+const VAULT_INFLOW_ACTIONS = new Set(["vault_pull", "vault_withdraw"]);
+
+/** 돈이 오가지 않는 금고 관리 작업인지 판별한다. */
+export function isVaultAdminAction(entry: Pick<HistoryEntry, "vault_action">): boolean {
+  return Boolean(entry.vault_action && VAULT_ADMIN_ACTIONS.has(entry.vault_action));
+}
+
+/** 금고 충전·회수 작업인지 판별한다. */
+export function isVaultInflowAction(entry: Pick<HistoryEntry, "vault_action">): boolean {
+  return Boolean(entry.vault_action && VAULT_INFLOW_ACTIONS.has(entry.vault_action));
+}
+
+/** 금고에서 내 계정으로 돈이 들어온 항목인지 판별한다. */
+export function isVaultIncoming(entry: Pick<HistoryEntry, "vault_action" | "from" | "to">): boolean {
+  if (!isVaultInflowAction(entry)) return false;
+  const from = (entry.from ?? "").trim().toLowerCase();
+  const to = entry.to.trim().toLowerCase();
+  return Boolean(from && to && from === to);
+}
+
+/** 화면에서 입금 방향(`↙`)으로 표시할 항목인지 판별한다. */
+export function isIncomingHistoryEntry(
+  entry: Pick<HistoryEntry, "status" | "vault_action" | "from" | "to">,
+): boolean {
+  return entry.status === "received" || isVaultIncoming(entry);
+}
+
+/** 실제 유입 완료 상태(녹색 수신 아이콘 · `+` 금액 접두사)인지 판별한다. */
+export function isConfirmedIncomingEntry(
+  entry: Pick<HistoryEntry, "status" | "vault_action" | "from" | "to">,
+): boolean {
+  return entry.status === "received" || (isVaultIncoming(entry) && entry.status === "sent");
+}
+
+/** 거래 상대의 실제 표시·링크·툴팁 대상 주소를 반환한다. */
+export function historyCounterpartyAddress(
+  entry: Pick<HistoryEntry, "to" | "from" | "vault_action" | "vault_address">,
+): string {
+  return isVaultIncoming(entry) && entry.vault_address ? entry.vault_address : entry.to;
+}
+
+function vaultActionLabel(action: string | undefined): string | null {
+  switch (action) {
+    case "vault_create":
+      return t("금고 생성", "Vault created");
+    case "vault_deposit":
+      return t("금고 입금", "Vault deposit");
+    case "vault_pull":
+      return t("금고 충전", "Vault pull");
+    case "vault_policy":
+      return t("금고 정책", "Vault policy");
+    case "vault_pause":
+      return t("금고 정지", "Vault paused");
+    case "vault_unpause":
+      return t("금고 재개", "Vault resumed");
+    case "vault_withdraw":
+      return t("금고 회수", "Vault withdraw");
+    default:
+      return null;
+  }
+}
+
+/** 항목 단위 상태 표기(금고 작업 완료는 작업명을, 실패·미확인은 상태 문구를 쓴다). */
+export function historyEntryStatusInfo(
+  entry: Pick<HistoryEntry, "status" | "vault_action">,
+): HistoryStatusInfo {
+  const base = historyStatusInfo(entry.status);
+  const vaultLabel = vaultActionLabel(entry.vault_action);
+  if (vaultLabel && entry.status === "sent") {
+    return { ...base, label: vaultLabel };
+  }
+  return base;
+}
+
 /** 거래 상태별 한국어·영어 문구 및 의미 톤(자금 미출금 안내 포함). */
 export function historyStatusInfo(status: HistoryEntry["status"]): HistoryStatusInfo {
   switch (status) {
@@ -101,13 +182,14 @@ export function historyOriginHost(origin: string | undefined): string {
 
 /** 거래 상대 표시 문구와 고정폭 주소 여부(판매자 호스트 → 주소록 이름 → 축약 주소 → 컨트랙트). */
 export function historyCounterparty(
-  entry: Pick<HistoryEntry, "origin" | "to">,
+  entry: Pick<HistoryEntry, "origin" | "to" | "from" | "vault_action" | "vault_address">,
   nameOf: (addr: string | null | undefined) => string | null,
 ): { label: string; mono: boolean } {
   const originHost = historyOriginHost(entry.origin);
-  const named = nameOf(entry.to);
+  const addr = historyCounterpartyAddress(entry);
+  const named = nameOf(addr);
   if (originHost) return { label: originHost, mono: false };
   if (named) return { label: named, mono: false };
-  if (entry.to) return { label: shortenAddress(entry.to), mono: true };
+  if (addr) return { label: shortenAddress(addr), mono: true };
   return { label: t("컨트랙트에서", "From a contract"), mono: false };
 }

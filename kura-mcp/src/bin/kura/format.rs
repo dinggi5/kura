@@ -6,7 +6,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use kura_mcp::erc8004::AgentTrust;
 use kura_mcp::flow::X402Outcome;
 use kura_mcp::i18n::Lang;
-use kura_mcp::wallet::HistoryEntry;
 use kura_mcp::x402::SettlementEvidence;
 use kura_mcp::{tf, ts};
 
@@ -354,46 +353,8 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
     lines
 }
 
-/// 거래 내역 항목에서 표시할 유효한 온체인 tx 해시를 선택한다(GUI `HistoryScreen.tsx`의 `rowFacts`와 동일 규칙).
-/// `signed`·`expired`·`settled` 등의 `detail`은 인가 nonce이므로 tx 해시로 폴백하지 않으며,
-/// 66자 `0x` 16진수 형식이 아닌 문자열도 해시로 출력하지 않는다.
-pub(crate) fn history_tx_hash(e: &HistoryEntry) -> Option<&str> {
-    let raw = match e.status.as_str() {
-        "sent" | "unknown" | "reverted" | "received" => e.detail.trim(),
-        "settled" => e.settle_tx.trim(),
-        _ => "",
-    };
-    kura_mcp::x402::is_tx_hash(raw).then_some(raw)
-}
-
-/// 거래 내역 1건을 사람 읽기용 한 줄 문자열로 포맷한다(테스트 결정성을 위해 언어를 인자로 받음).
-pub(crate) fn format_history_line(e: &HistoryEntry, now: u64, lang: Lang) -> String {
-    // 입금(`received`)은 보낸 주소를 역방향 화살표로 표시한다.
-    let counterpart = if e.status == "received" {
-        if e.to.is_empty() {
-            format!(
-                "← {}",
-                match lang {
-                    Lang::Ko => "컨트랙트",
-                    Lang::En => "a contract",
-                }
-            )
-        } else {
-            format!("← {}", shorten(&e.to))
-        }
-    } else {
-        format!("→ {}", shorten(&e.to))
-    };
-    let mut line = format!(
-        "{}  ·  {} {}  ·  {}  ·  {}",
-        status_label(&e.status, lang),
-        e.token,
-        e.amount,
-        rel_time(now, e.ts, lang),
-        counterpart,
-    );
-    if let Some(hash) = history_tx_hash(e) {
-        line.push_str(&format!("  ·  tx {}", shorten(hash)));
-    }
-    line
-}
+#[path = "format_history.rs"]
+mod history;
+pub(crate) use history::format_history_line;
+#[cfg(test)]
+pub(crate) use history::history_tx_hash;

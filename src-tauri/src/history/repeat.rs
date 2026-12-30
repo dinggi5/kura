@@ -148,6 +148,7 @@ pub(super) fn last_same_payment(
     let want = parse(amount)?;
     list.iter()
         .filter(|e| counts_as_paid(&e.status))
+        .filter(|e| e.vault_action.is_empty())
         .filter(|e| e.token == token && e.to.trim().eq_ignore_ascii_case(to.trim()))
         .filter(|e| in_window(e.ts, now, window))
         .filter(|e| parse(&e.amount).is_none_or(|a| a == want))
