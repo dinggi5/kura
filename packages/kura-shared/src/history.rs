@@ -65,6 +65,22 @@ pub struct HistoryEntry {
     /// 세션 자율 승인으로 예약한 결제. 환불·복구 시 자율 일일 사용액에도 반영한다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
+    /// 온체인 금고 작업 종류("vault_create" | "vault_deposit" | "vault_pull" | "vault_policy" | "vault_pause" | "vault_unpause" | "vault_withdraw"). 일반 송금·x402·입금은 빈 문자열.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vault_action: String,
+    /// 온체인 금고 컨트랙트 주소(금고 작업 시 상대·표시·내보내기 정본).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vault_address: String,
+}
+
+/// 금고에서 지갑으로 돈이 들어오는 작업(충전·회수)인지 판별한다.
+pub fn is_vault_inflow_action(action: &str) -> bool {
+    matches!(action, "vault_pull" | "vault_withdraw")
+}
+
+fn is_tx_hash(s: &str) -> bool {
+    let s = s.trim();
+    s.len() == 66 && s.starts_with("0x") && s.bytes().skip(2).all(|b| b.is_ascii_hexdigit())
 }
 
 fn is_zero_u64(v: &u64) -> bool {
@@ -208,8 +224,23 @@ pub fn deposit_as_history(d: &Deposit) -> HistoryEntry {
 }
 
 /// 보낸 기록과 입금을 시각 최신순으로 안정 정렬해 합친다.
+/// 금고 충전·회수는 같은 tx 가 입금 스캔에도 잡히므로 금고 기록 쪽만 남긴다.
 pub fn merge_received(mut list: Vec<HistoryEntry>, deposits: &[Deposit]) -> Vec<HistoryEntry> {
-    list.extend(deposits.iter().map(deposit_as_history));
+    let vault_txs: std::collections::HashSet<String> = list
+        .iter()
+        .filter(|e| {
+            is_vault_inflow_action(&e.vault_action)
+                && matches!(e.status.as_str(), "sent" | "unknown")
+                && is_tx_hash(&e.detail)
+        })
+        .map(|e| e.detail.trim().to_ascii_lowercase())
+        .collect();
+    list.extend(
+        deposits
+            .iter()
+            .filter(|d| d.tx.is_empty() || !vault_txs.contains(&d.tx.trim().to_ascii_lowercase()))
+            .map(deposit_as_history),
+    );
     list.sort_by_key(|e| std::cmp::Reverse(e.ts));
     list
 }

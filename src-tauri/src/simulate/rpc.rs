@@ -30,7 +30,7 @@ pub(crate) struct BlockHead {
 
 #[derive(Clone)]
 pub(crate) struct Snapshot {
-    pub(super) provider: Rpc,
+    pub(crate) provider: Rpc,
     pub head: BlockHead,
     policy_epoch: u64,
     #[cfg(test)]
@@ -82,24 +82,36 @@ async fn request(
     timeout(CALL_WAIT, provider.raw_request(method.into(), params))
         .await
         .map_err(|_| TIMEOUT)?
-        .map_err(|e| {
-            if let RpcError::ErrorResp(p) = e {
-                let msg = p.message.to_ascii_lowercase();
-                if p.code == 3
-                    || msg.contains("execution reverted")
-                    || msg.contains("insufficient funds")
-                {
-                    return SimError::failed("EXECUTION_FAILED");
-                }
-                if msg.contains("header not found")
-                    || msg.contains("missing trie node")
-                    || msg.contains("block not found")
-                {
-                    return STALE;
-                }
-            }
-            SimError::unavailable("RPC_ERROR")
-        })
+        .map_err(request_error)
+}
+
+fn request_error(e: alloy::providers::transport::TransportError) -> SimError {
+    if let RpcError::ErrorResp(p) = e {
+        let msg = p.message.to_ascii_lowercase();
+        if p.code == 3 || msg.contains("execution reverted") || msg.contains("insufficient funds") {
+            return SimError::failed("EXECUTION_FAILED");
+        }
+        if msg.contains("header not found")
+            || msg.contains("missing trie node")
+            || msg.contains("block not found")
+        {
+            return STALE;
+        }
+    }
+    SimError::unavailable("RPC_ERROR")
+}
+
+// 노드마다 리버트 데이터를 문자열 또는 `{ data }` 객체로 싣는다.
+fn revert_data(raw: Option<&str>) -> Bytes {
+    let Some(value) = raw.and_then(|r| serde_json::from_str::<Value>(r).ok()) else {
+        return Bytes::new();
+    };
+    let hex = match &value {
+        Value::String(_) => value,
+        Value::Object(map) => map.get("data").cloned().unwrap_or(Value::Null),
+        _ => Value::Null,
+    };
+    bytes(hex).unwrap_or_default()
 }
 
 async fn block(provider: &Rpc, policy_epoch: u64, tag: &str) -> Result<BlockHead, SimError> {
@@ -130,7 +142,7 @@ async fn block(provider: &Rpc, policy_epoch: u64, tag: &str) -> Result<BlockHead
     })
 }
 
-pub(super) async fn pinned<T, F: Future<Output = Result<T, SimError>>>(
+pub(crate) async fn pinned<T, F: Future<Output = Result<T, SimError>>>(
     url: &str,
     chain: ChainConfig,
     run: impl Fn(Snapshot) -> F,
@@ -199,19 +211,45 @@ impl Snapshot {
         .await
     }
 
-    pub(super) async fn balance(&self, address: Address) -> Result<U256, SimError> {
+    pub(crate) async fn balance(&self, address: Address) -> Result<U256, SimError> {
         quantity(&self.state("eth_getBalance", address).await?)
     }
 
-    pub(super) async fn has_code(&self, address: Address) -> Result<bool, SimError> {
+    pub(crate) async fn has_code(&self, address: Address) -> Result<bool, SimError> {
         Ok(!bytes(self.state("eth_getCode", address).await?)?.is_empty())
     }
 
-    pub(super) async fn call(&self, tx: &TransactionRequest) -> Result<Bytes, SimError> {
+    pub(crate) async fn call(&self, tx: &TransactionRequest) -> Result<Bytes, SimError> {
         bytes(self.state("eth_call", tx).await?)
     }
 
-    pub(super) async fn word(&self, address: Address, input: Vec<u8>) -> Result<U256, SimError> {
+    /// 리버트를 `Ok(Err(data))`로 돌려 호출자가 커스텀 오류를 해석하게 한다.
+    /// 리버트 데이터를 읽지 못하면 빈 바이트로 돌려 일반 실패로 처리하게 한다.
+    pub(crate) async fn call_or_revert(
+        &self,
+        tx: &TransactionRequest,
+    ) -> Result<Result<Bytes, Bytes>, SimError> {
+        check_seal(self.policy_epoch)?;
+        let params = json!([tx, format!("{:#x}", self.head.number)]);
+        let reply = timeout(
+            CALL_WAIT,
+            self.provider.raw_request("eth_call".into(), params),
+        )
+        .await
+        .map_err(|_| TIMEOUT)?;
+        match reply {
+            Ok(v) => bytes(v).map(Ok),
+            Err(RpcError::ErrorResp(p))
+                if p.code == 3
+                    || p.message.to_ascii_lowercase().contains("execution reverted") =>
+            {
+                Ok(Err(revert_data(p.data.as_deref().map(|d| d.get()))))
+            }
+            Err(e) => Err(request_error(e)),
+        }
+    }
+
+    pub(crate) async fn word(&self, address: Address, input: Vec<u8>) -> Result<U256, SimError> {
         let output = self
             .call(
                 &TransactionRequest::default()
@@ -251,5 +289,29 @@ impl Snapshot {
             )
             .await?,
         )
+    }
+
+    /// 트랜잭션 영수증의 실행 성공 여부(`None` = 미채굴, `Some(true)` = 성공, `Some(false)` = 리버트).
+    pub(crate) async fn receipt_status(&self, hash: B256) -> Result<Option<bool>, SimError> {
+        let v = request(
+            &self.provider,
+            self.policy_epoch,
+            "eth_getTransactionReceipt",
+            json!([hash]),
+        )
+        .await?;
+        if v.is_null() {
+            return Ok(None);
+        }
+        let got = B256::try_from(bytes(v["transactionHash"].clone())?.as_ref()).map_err(|_| MALFORMED)?;
+        if got != hash {
+            return Err(MALFORMED);
+        }
+        let status = quantity(&v["status"])?;
+        match status {
+            U256::ONE => Ok(Some(true)),
+            U256::ZERO => Ok(Some(false)),
+            _ => Err(MALFORMED),
+        }
     }
 }

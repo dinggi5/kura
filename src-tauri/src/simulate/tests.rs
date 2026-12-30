@@ -23,6 +23,8 @@ pub(crate) enum Reply {
     Drop,
     Broken,
     Delay(Duration, Value),
+    /// `eth_call` 리버트(code 3)와 hex 리버트 데이터.
+    Revert(String),
 }
 
 #[derive(Clone)]
@@ -102,6 +104,13 @@ async fn response(handler: &Handler, req: &Value) -> Option<(u16, String)> {
             return Some((
                 200,
                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":msg}}).to_string(),
+            ))
+        }
+        Reply::Revert(hex) => {
+            return Some((
+                200,
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":3,"message":"execution reverted","data":hex}})
+                    .to_string(),
             ))
         }
         Reply::Http(status) => return Some((status, "{}".into())),

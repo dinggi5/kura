@@ -37,6 +37,7 @@ mod transfer;
 mod tray;
 mod trusted;
 mod update;
+mod vault;
 mod wallet;
 mod x402;
 
@@ -209,6 +210,13 @@ pub fn run() {
             transfer::get_balances,
             transfer::send_eth,
             transfer::send_usdc,
+            vault::get_vault_status,
+            vault::connect_vault,
+            vault::disconnect_vault,
+            vault::predict_vault_address,
+            vault::preview_vault_action,
+            vault::execute_vault_action,
+            vault::build_vault_owner_calldata,
             tokens::add_token,
             tokens::remove_token,
             settings::get_settings,

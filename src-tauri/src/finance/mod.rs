@@ -12,11 +12,12 @@ pub(crate) enum FinanceOp {
     AutoApproval,
     WalletMutation,
     Install,
+    Vault,
 }
 
 impl FinanceOp {
     fn requires_unlocked(self) -> bool {
-        matches!(self, ManualSend | ManualApproval | AutoApproval)
+        matches!(self, ManualSend | ManualApproval | AutoApproval | Vault)
     }
 }
 

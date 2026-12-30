@@ -37,7 +37,10 @@ impl Corpus {
         for rows in &history.rows {
             for payment in [true, false] {
                 let mut count = 0;
-                for e in rows.iter().filter(|e| is_payment(e) == payment) {
+                for e in rows
+                    .iter()
+                    .filter(|e| e.vault_action.is_empty() && is_payment(e) == payment)
+                {
                     let (source, label) = if payment {
                         let host = if e.origin.is_empty() {
                             ""

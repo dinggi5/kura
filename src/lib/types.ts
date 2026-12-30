@@ -97,6 +97,8 @@ export type HistoryEntry = {
   id?: string;
   ts: number;
   token: string;
+  /** 보낸 계정 주소(소유자 식별·금고 수령 방향 판별). */
+  from?: string;
   to: string;
   amount: string;
   /** settled는 판매자 성공 보고 또는 온체인 인가 사용, canceled는 온체인 인가 취소를 뜻한다. */
@@ -120,6 +122,10 @@ export type HistoryEntry = {
   receipt?: SignedNote | null;
   /** 세션 자율 승인으로 예약한 결제 여부. */
   auto?: boolean;
+  /** 온체인 금고 작업 종류(vault_create·vault_deposit·vault_pull·vault_policy·vault_pause·vault_unpause·vault_withdraw). */
+  vault_action?: string;
+  /** 온체인 금고 컨트랙트 주소. */
+  vault_address?: string;
 };
 
 /** 서명된 문서(AI 예산·영수증). `message`는 서명 원문 JSON이다. */

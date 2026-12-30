@@ -24,6 +24,8 @@ pub(crate) struct ChainConfig {
     /// USDC(FiatToken) EIP-712 도메인 이름·버전(컨트랙트와 일치해야 정산된다).
     pub(crate) usdc_eip712_name: &'static str,
     pub(crate) usdc_eip712_version: &'static str,
+    /// 공식 KuraVaultFactory 주소. 미배포 체인은 None 으로 두어 금고 기능을 닫는다.
+    pub(crate) vault_factory: Option<Address>,
 }
 
 /// Base Sepolia 테스트넷(기존 파일명 호환을 위해 데이터 파일 접미사 생략).
@@ -35,6 +37,7 @@ pub(crate) const BASE_SEPOLIA: ChainConfig = ChainConfig {
     usdc_decimals: 6,
     usdc_eip712_name: "USDC",
     usdc_eip712_version: "2",
+    vault_factory: Some(address!("0xABbE4EbA2c42ea0D75219EFd20E4ba283904e3f8")),
 };
 
 /// Base 메인넷. USDC EIP-712 도메인 name은 Sepolia("USDC")와 달리 "USD Coin"이며,
@@ -47,6 +50,7 @@ pub(crate) const BASE_MAINNET: ChainConfig = ChainConfig {
     usdc_decimals: 6,
     usdc_eip712_name: "USD Coin",
     usdc_eip712_version: "2",
+    vault_factory: None,
 };
 
 tokio::task_local! {
@@ -139,6 +143,12 @@ mod tests {
             address!("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913")
         );
         assert_eq!(BASE_SEPOLIA.chain_id, 84_532);
+        // 메인넷 금고 팩토리는 미배포라 금고 기능이 닫혀 있어야 한다.
+        assert_eq!(BASE_MAINNET.vault_factory, None);
+        assert_eq!(
+            BASE_SEPOLIA.vault_factory,
+            Some(address!("0xABbE4EbA2c42ea0D75219EFd20E4ba283904e3f8"))
+        );
         // 미지원 체인 ID는 None을 반환한다.
         assert!(chain_by_id(1).is_none());
         assert!(chain_by_id(5042).is_none());

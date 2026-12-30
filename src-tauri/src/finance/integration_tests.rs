@@ -145,6 +145,7 @@ async fn operations_exclude_commands_and_exit_but_allow_managed_preferences() {
         ManualSend,
         ManualApproval,
         AutoApproval,
+        Vault,
         WalletMutation,
         Install,
     ] {
@@ -157,6 +158,7 @@ async fn operations_exclude_commands_and_exit_but_allow_managed_preferences() {
             ManualSend,
             ManualApproval,
             AutoApproval,
+            Vault,
             WalletMutation,
             Install,
         ] {

@@ -77,7 +77,10 @@ fn evaluate(rows: &[HistoryEntry], req: &RequestInfo<'_>, now: u64) -> Result<Bu
     let mut rapid_ids = Vec::new();
     let to = policy::normalize_evm_address(req.to).map_err(|_| ())?;
     let want = units(req.token, req.amount).ok_or(())?;
-    for e in rows.iter().filter(|e| e.token == req.token) {
+    for e in rows
+        .iter()
+        .filter(|e| e.vault_action.is_empty() && e.token == req.token)
+    {
         let recipient = e.to.trim().eq_ignore_ascii_case(&to);
         let origin = is_payment(e) && req.target.is_some_and(|(origin, _)| *origin == e.origin);
         let same_target = match req.kind {

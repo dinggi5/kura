@@ -104,6 +104,61 @@ fn received_merges_by_time() {
     assert_eq!(out[2].to, "0xFrom");
 }
 
+// 금고 충전·회수 tx 와 같은 해시의 입금은 한 번만 보인다.
+#[test]
+fn merge_received_drops_vault_inflow_duplicates() {
+    let hash = format!("0x{}", "ab".repeat(32));
+    let other = format!("0x{}", "cd".repeat(32));
+    let vault = |action: &str, status: &str, detail: &str| HistoryEntry {
+        ts: 10,
+        token: "USDC".into(),
+        amount: "1".into(),
+        status: status.into(),
+        detail: detail.into(),
+        vault_action: action.into(),
+        ..Default::default()
+    };
+    let deposit = |tx: &str| Deposit {
+        tx: tx.into(),
+        ..dep("k", 10)
+    };
+    let upper = hash.to_ascii_uppercase().replacen("0X", "0x", 1);
+    let out = merge_received(
+        vec![vault("vault_pull", "sent", &hash)],
+        &[deposit(&upper), deposit(&other), deposit("")],
+    );
+    assert_eq!(out.len(), 3);
+    assert_eq!(out.iter().filter(|e| e.status == "received").count(), 2);
+    for (action, status) in [
+        ("vault_withdraw", "unknown"),
+        ("vault_deposit", "sent"),
+        ("vault_pull", "failed"),
+        ("", "sent"),
+    ] {
+        let out = merge_received(vec![vault(action, status, &hash)], &[deposit(&hash)]);
+        let dropped = action == "vault_withdraw";
+        assert_eq!(out.len(), if dropped { 1 } else { 2 }, "{action} {status}");
+    }
+    let out = merge_received(vec![vault("vault_pull", "sent", "bad")], &[deposit(&hash)]);
+    assert_eq!(out.len(), 2);
+}
+
+// vault_action 이 없는 구버전 기록도 읽히고, 빈 값은 다시 쓸 때 생략한다.
+#[test]
+fn history_entry_vault_action_is_backward_compatible() {
+    let old = r#"{"ts":1,"token":"USDC","to":"0x0","amount":"1","status":"sent","detail":"x"}"#;
+    let e: HistoryEntry = serde_json::from_str(old).unwrap();
+    assert!(e.vault_action.is_empty());
+    assert!(!serde_json::to_string(&e).unwrap().contains("vault_action"));
+    let tagged = HistoryEntry {
+        vault_action: "vault_pull".into(),
+        ..e
+    };
+    let json = serde_json::to_string(&tagged).unwrap();
+    assert!(json.contains(r#""vault_action":"vault_pull""#));
+    assert_eq!(serde_json::from_str::<HistoryEntry>(&json).unwrap(), tagged);
+}
+
 // 입금 기록 읽기는 없음과 손상을 구분하고 소유자가 다르면 제외한다.
 #[test]
 fn deposit_log_missing_broken_and_foreign() {

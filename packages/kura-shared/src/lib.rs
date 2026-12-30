@@ -64,7 +64,8 @@ pub use guard::{
 };
 pub use history::{
     deposit_as_history, deposits_of, history_archive_path, history_owned_by,
-    history_strictly_owned_by, is_active_payment_status, merge_received, read_deposit_log,
+    history_strictly_owned_by, is_active_payment_status, is_vault_inflow_action, merge_received,
+    read_deposit_log,
     read_history_archive, read_sent_history, redact_urls, Deposit, DepositLog, HistoryEntry,
     HISTORY_HOT_CAP,
 };

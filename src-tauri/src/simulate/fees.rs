@@ -12,7 +12,7 @@ alloy::sol! {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Fees {
+pub(crate) struct Fees {
     pub gas_estimate: u64,
     pub estimated: U256,
     pub ceiling: U256,
@@ -48,7 +48,7 @@ async fn l1_fee(at: &Snapshot, unsigned: Vec<u8>) -> Result<U256, SimError> {
 }
 
 // L1 비용은 해당 블록의 견적이다. L2는 서명할 gas limit과 단가 상한을 그대로 쓴다.
-pub(super) async fn quote(
+pub(crate) async fn quote(
     at: &Snapshot,
     request: &TransactionRequest,
     estimate: u64,

@@ -250,6 +250,7 @@ pub(crate) mod test_dir {
             crate::session::clear_test_dir(&self.0);
             crate::history::clear_recent_test_dir(&self.0);
             crate::finance::FINANCE_GATE.clear_test_dir(&self.0);
+            crate::vault::clear_preview_tokens_for_dir(&self.0);
             DIR.with(|d| {
                 let mut cur = d.borrow_mut();
                 if cur.as_ref() == Some(&self.0) {

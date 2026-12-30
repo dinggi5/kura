@@ -29,7 +29,8 @@ export function groupByProject(entries: HistoryEntry[]): {
   let paidNoProjectUsdc = 0n;
 
   for (const e of entries) {
-    const isPaid = PAID_STATUSES.has(e.status);
+    // 금고 자금 이동·관리는 한도(`spend.json`) 대상 AI 결제·외부 송금이 아니므로 결제 합계에서 제외한다.
+    const isPaid = PAID_STATUSES.has(e.status) && !e.vault_action;
     const usdc = isPaid && e.token === "USDC" ? (parseBaseUnits(e.amount, 6) ?? 0n) : 0n;
     const eth = isPaid && e.token === "ETH" ? (parseBaseUnits(e.amount, 18) ?? 0n) : 0n;
     paidAllUsdc += usdc;
@@ -60,7 +61,7 @@ export function paidTodayCount(entries: HistoryEntry[] | null): number {
   if (!entries) return 0;
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
-  return entries.filter((e) => e.ts >= start && PAID_STATUSES.has(e.status)).length;
+  return entries.filter((e) => e.ts >= start && PAID_STATUSES.has(e.status) && !e.vault_action).length;
 }
 
 /** 날짜 머리글 표기(올해는 연도 생략). */

@@ -9,7 +9,11 @@ import {
   fmtHistoryWhen,
   historyAmountText,
   historyCounterparty,
-  historyStatusInfo,
+  historyCounterpartyAddress,
+  historyEntryStatusInfo,
+  isConfirmedIncomingEntry,
+  isIncomingHistoryEntry,
+  isVaultAdminAction,
 } from "@/lib/historyFormat";
 import { historyEntryKey } from "@/lib/historyGroups";
 import { t } from "@/lib/i18n";
@@ -98,8 +102,11 @@ export function RecentActivityBlock({
             <ul className="flex flex-col gap-4">
               {recent.map((entry, idx) => {
                 const key = historyEntryKey(entry, idx);
-                const info = historyStatusInfo(entry.status);
-                const received = entry.status === "received";
+                const info = historyEntryStatusInfo(entry);
+                const received = isIncomingHistoryEntry(entry);
+                const plusSign = isConfirmedIncomingEntry(entry);
+                const adminVault = isVaultAdminAction(entry);
+                const counterpartyAddr = historyCounterpartyAddress(entry);
                 const { label: counterparty, mono: isMonoAddr } = historyCounterparty(entry, nameOf);
                 const dt = new Date(entry.ts * 1000);
                 const isoTime = Number.isNaN(dt.getTime()) ? undefined : dt.toISOString();
@@ -116,7 +123,7 @@ export function RecentActivityBlock({
                             "truncate text-md font-medium text-ink-900",
                             isMonoAddr && "font-mono text-sm font-normal text-ink-700",
                           )}
-                          title={entry.origin || entry.to || undefined}
+                          title={entry.origin || counterpartyAddr || undefined}
                         >
                           {counterparty}
                         </span>
@@ -131,9 +138,15 @@ export function RecentActivityBlock({
                               : "text-ink-900",
                         )}
                       >
-                        {received ? "+" : ""}
-                        {historyAmountText(entry)}{" "}
-                        <span className="text-sm font-normal text-ink-500">{entry.token}</span>
+                        {adminVault ? (
+                          <span className="text-sm font-normal text-ink-500">—</span>
+                        ) : (
+                          <>
+                            {plusSign ? "+" : ""}
+                            {historyAmountText(entry)}{" "}
+                            <span className="text-sm font-normal text-ink-500">{entry.token}</span>
+                          </>
+                        )}
                       </span>
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-3 min-w-0 pl-5">

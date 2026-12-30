@@ -96,7 +96,7 @@ function hostOfOrigin(origin: string): string {
 }
 
 function sellerKeyOf(entry: HistoryEntry): { key: string; origin: string; host: string } | null {
-  if (entry.status === "received") return null;
+  if (entry.status === "received" || entry.vault_action) return null;
   const rawOrigin = (entry.origin ?? "").trim();
   if (rawOrigin) {
     const norm = normalizeSellerOrigin(rawOrigin);

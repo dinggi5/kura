@@ -128,7 +128,7 @@ impl SimError {
     pub(crate) const OVERFLOW: Self = Self::failed("OVERFLOW");
     pub(crate) const INVALID_TX: Self = Self::mismatch("INVALID_TRANSACTION");
 
-    fn detail(self) -> &'static str {
+    pub(crate) fn detail(self) -> &'static str {
         match self.code {
             "CHAIN_ID" => ts!(
                 "RPC와 선택한 네트워크가 다릅니다.",
@@ -182,6 +182,7 @@ fn validate_chain(chain: ChainConfig) -> Result<(), SimError> {
         || chain.usdc_decimals != official.usdc_decimals
         || chain.usdc_eip712_name != official.usdc_eip712_name
         || chain.usdc_eip712_version != official.usdc_eip712_version
+        || chain.vault_factory != official.vault_factory
     {
         return Err(SimError::mismatch("USDC_CONFIG"));
     }

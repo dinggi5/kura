@@ -105,6 +105,8 @@ pub(super) fn merge(
                     || !prev.to.eq_ignore_ascii_case(&e.to)
                     || prev.origin != e.origin
                     || prev.target_hash != e.target_hash
+                    || prev.vault_action != e.vault_action
+                    || prev.vault_address != e.vault_address
                     || (prev.status != e.status && prev.checked == e.checked)
                 {
                     return Err(());

@@ -4,10 +4,11 @@ use std::sync::{mpsc, Barrier};
 use std::thread;
 use std::time::Duration;
 
-const OPS: [FinanceOp; 5] = [
+const OPS: [FinanceOp; 6] = [
     ManualSend,
     ManualApproval,
     AutoApproval,
+    Vault,
     WalletMutation,
     Install,
 ];
@@ -238,7 +239,7 @@ fn emergency_lock_blocks_only_payments_and_invalidates_each_time() {
     let gate = FinanceGate::new();
     let epoch = gate.set_emergency_locked(true);
     assert_eq!(gate.set_emergency_locked(true), epoch + 1);
-    for op in [ManualSend, ManualApproval, AutoApproval] {
+    for op in [ManualSend, ManualApproval, AutoApproval, Vault] {
         assert_eq!(gate.try_enter(op).err(), Some(GateError::EmergencyLocked));
     }
     for op in [WalletMutation, Install] {
@@ -286,7 +287,7 @@ fn missing_app_lock_blocks_every_operation() {
 #[test]
 fn quarantine_and_recovery_do_not_resurrect_permits() {
     let gate = FinanceGate::new();
-    for op in [AutoApproval, ManualApproval, ManualSend] {
+    for op in [AutoApproval, ManualApproval, ManualSend, Vault] {
         let permit = gate.try_enter(op).unwrap();
         let epoch = gate.policy_epoch();
         gate.set_seal_blocked(true);

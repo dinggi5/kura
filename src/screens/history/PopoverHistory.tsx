@@ -21,7 +21,15 @@ import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
 import { useChain } from "@/lib/chain";
 import { fmtRelTime, shortenAddress } from "@/lib/format";
-import { historyAmountText, historyStatusInfo, historyTxHash } from "@/lib/historyFormat";
+import {
+  historyAmountText,
+  historyCounterpartyAddress,
+  historyEntryStatusInfo,
+  historyTxHash,
+  isConfirmedIncomingEntry,
+  isIncomingHistoryEntry,
+  isVaultAdminAction,
+} from "@/lib/historyFormat";
 import type { HistoryEntry } from "@/lib/types";
 import { cardBase, enter } from "@/components/ui";
 import { SubPageShell } from "@/components/WindowShell";
@@ -136,12 +144,17 @@ export function PopoverHistory({
 
 function PopoverRow({ entry }: { entry: HistoryEntry }) {
   const chain = useChain();
-  const visual = POPOVER_ICON[entry.status] ?? POPOVER_ICON.failed;
-  const info = historyStatusInfo(entry.status);
-  const received = entry.status === "received";
+  const received = isIncomingHistoryEntry(entry);
+  const confirmedIn = isConfirmedIncomingEntry(entry);
+  const adminVault = isVaultAdminAction(entry);
+  const visual = confirmedIn
+    ? POPOVER_ICON.received
+    : (POPOVER_ICON[entry.status] ?? POPOVER_ICON.failed);
+  const info = historyEntryStatusInfo(entry);
   const linkTx = historyTxHash(entry);
   const showReason = (entry.status === "blocked" || entry.status === "failed") && Boolean(entry.detail);
-  const name = useAddressBook().nameOf(entry.to);
+  const addr = historyCounterpartyAddress(entry);
+  const name = useAddressBook().nameOf(addr);
   const labelColor = info.tone === "bad" ? "text-danger" : "text-ink-500";
 
   return (
@@ -151,12 +164,21 @@ function PopoverRow({ entry }: { entry: HistoryEntry }) {
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-baseline gap-1.5">
-          <span className="num text-md font-medium tracking-tight text-ink-900">{historyAmountText(entry)}</span>
-          <span className="text-sm text-ink-500">{entry.token}</span>
+          {adminVault ? (
+            <span className="text-md font-medium tracking-tight text-ink-900">{info.label}</span>
+          ) : (
+            <>
+              <span className="num text-md font-medium tracking-tight text-ink-900">
+                {confirmedIn ? "+" : ""}
+                {historyAmountText(entry)}
+              </span>
+              <span className="text-sm text-ink-500">{entry.token}</span>
+            </>
+          )}
         </div>
-        <p className={cn("mt-0.5 flex items-center gap-1 text-sm text-ink-500 truncate", !name && "font-mono")} title={entry.to || undefined}>
+        <p className={cn("mt-0.5 flex items-center gap-1 text-sm text-ink-500 truncate", !name && "font-mono")} title={addr || undefined}>
           {received ? <ArrowDownLeft size={11} className="shrink-0 text-ink-300" /> : <ArrowUpRight size={11} className="shrink-0 text-ink-300" />}
-          {name ? <bdi className="truncate">{name}</bdi> : entry.to ? shortenAddress(entry.to) : t("컨트랙트에서", "From a contract")}
+          {name ? <bdi className="truncate">{name}</bdi> : addr ? shortenAddress(addr) : t("컨트랙트에서", "From a contract")}
         </p>
         {showReason && <p className="mt-0.5 text-sm text-ink-500 truncate">{entry.detail}</p>}
         <EntryMeta entry={entry} />

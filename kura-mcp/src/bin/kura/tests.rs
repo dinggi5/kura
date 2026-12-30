@@ -343,6 +343,22 @@ fn history_tx_hash_and_line_match_gui_rules() {
     assert!(!line.contains("·  tx "), "{line}");
     assert!(!line.contains("0xaaaa"), "{line}");
 
+    // 금고 충전(본인 수령)·입금·관리 작업 표시 규칙을 검증한다.
+    let mut pull = sample_history("sent", tx, "");
+    pull.from = pull.to.clone();
+    pull.vault_action = "vault_pull".into();
+    pull.vault_address = "0x5555555555555555555555555555555555555555".into();
+    let pull_line = format_history_line(&pull, 1_000, Lang::Ko);
+    assert!(pull_line.contains("금고 충전") && pull_line.contains("← 0x5555…5555"), "{pull_line}");
+
+    let mut pause = sample_history("sent", tx, "");
+    pause.token = "VAULT".into();
+    pause.amount = "0".into();
+    pause.vault_action = "vault_pause".into();
+    pause.vault_address = "0x5555555555555555555555555555555555555555".into();
+    let pause_line = format_history_line(&pause, 1_000, Lang::Ko);
+    assert!(pause_line.contains("금고 정지") && !pause_line.contains("VAULT 0"), "{pause_line}");
+
     // 서명 대기·만료·차단·실패·정산 실패는 nonce나 부가 문자열을 tx로 표시하지 않는다.
     for st in [
         "signed",

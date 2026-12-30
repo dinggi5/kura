@@ -56,6 +56,55 @@ fn rows_keep_only_moved_money() {
     assert_eq!(rows[2].seller, "https://api.example");
 }
 
+/// 금고 관리·타 주소 이동·임의 ERC-20 raw 회수는 빠지고, 본인 수령 충전·회수는 금고를 상대로 들어온 돈이다.
+#[test]
+fn rows_classify_vault_actions() {
+    const ME: &str = "0x3333333333333333333333333333333333333333";
+    const VAULT: &str = "0x5555555555555555555555555555555555555555";
+    let vault = |ts: u64, action: &str, status: &str, to: &str| {
+        let mut e = entry(ts, status, "1", TX);
+        e.vault_action = action.into();
+        e.vault_address = VAULT.into();
+        e.from = ME.into();
+        e.to = to.into();
+        e
+    };
+    let other = "0x2222222222222222222222222222222222222222";
+    let mut raw_erc20 = vault(10, "vault_withdraw", "sent", ME);
+    raw_erc20.token = "0x8888888888888888888888888888888888888888".into();
+    raw_erc20.amount = "1000000000000000000".into();
+    let list = vec![
+        vault(1, "vault_create", "sent", VAULT),
+        vault(2, "vault_policy", "sent", VAULT),
+        vault(3, "vault_pause", "unknown", VAULT),
+        vault(4, "vault_unpause", "unknown", VAULT),
+        vault(5, "vault_deposit", "sent", VAULT),
+        vault(6, "vault_pull", "sent", &ME.to_ascii_uppercase().replacen("0X", "0x", 1)),
+        vault(7, "vault_pull", "sent", other),
+        vault(8, "vault_withdraw", "sent", ME),
+        vault(9, "vault_withdraw", "unknown", ME),
+        raw_erc20,
+        vault(11, "vault_withdraw", "unknown", other),
+    ];
+    let rows = export_rows(&list, &ExportFilter::default());
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.ts, r.incoming, r.counterparty.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(5, false, VAULT), (6, true, VAULT), (8, true, VAULT)]
+    );
+    assert_eq!(export_pending(&list, &ExportFilter::default()), 1);
+    let mut orphan = vault(12, "vault_pull", "sent", ME);
+    orphan.from.clear();
+    assert!(export_rows(&[orphan], &ExportFilter::default()).is_empty());
+    for action in ["vault_create", "vault_policy", "vault_pause", "vault_unpause"] {
+        assert!(is_vault_admin_action(action));
+    }
+    for action in ["", "vault_deposit", "vault_pull", "vault_withdraw"] {
+        assert!(!is_vault_admin_action(action));
+    }
+}
+
 /// 기간은 반열린 구간이고 프로젝트를 고르면 그 프로젝트만 남는다.
 #[test]
 fn rows_follow_period_and_project() {

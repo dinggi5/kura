@@ -90,15 +90,54 @@ fn in_range<'a>(
         .filter(|e| filter.project.is_empty() || e.project == filter.project)
 }
 
+/// 돈이 오가지 않는 금고 관리 작업(생성·정책 변경·정지·재개).
+pub fn is_vault_admin_action(action: &str) -> bool {
+    matches!(
+        action,
+        "vault_create" | "vault_policy" | "vault_pause" | "vault_unpause"
+    )
+}
+
+/// 금고 충전·회수는 받는 주소가 내 계정일 때만 들어온 돈이다.
+fn is_incoming(e: &HistoryEntry) -> bool {
+    if e.status == "received" {
+        return true;
+    }
+    if crate::is_vault_inflow_action(&e.vault_action) {
+        return !e.from.is_empty() && e.to.trim().eq_ignore_ascii_case(e.from.trim());
+    }
+    false
+}
+
+/// 회계 CSV·정산서에 포함할 항목인지 판별한다.
+/// 금고 관리 작업, 타 주소로의 금고 이동(내 계정 지출이 아님), 소수 자릿수가 없는 임의 ERC-20 raw 회수는 제외한다.
+fn is_exportable_vault_row(e: &HistoryEntry) -> bool {
+    if is_vault_admin_action(&e.vault_action) {
+        return false;
+    }
+    if crate::is_vault_inflow_action(&e.vault_action) {
+        if !is_incoming(e) {
+            return false;
+        }
+        let tok = e.token.trim();
+        if tok.starts_with("0x") || tok.starts_with("0X") {
+            return false;
+        }
+    }
+    true
+}
+
 /// 돈이 나갔는지 아직 모르는 항목 수(확인 필요·정산 대기·정산 미확인). 내보내기에서 빠진다.
 pub fn export_pending(list: &[HistoryEntry], filter: &ExportFilter) -> usize {
     in_range(list, filter)
+        .filter(|e| is_exportable_vault_row(e))
         .filter(|e| matches!(e.status.as_str(), "unknown" | "signed" | "settle_failed"))
         .count()
 }
 
 pub fn export_rows(list: &[HistoryEntry], filter: &ExportFilter) -> Vec<ExportRow> {
     let mut rows: Vec<ExportRow> = in_range(list, filter)
+        .filter(|e| is_exportable_vault_row(e))
         .filter_map(|e| {
             let tx = match e.status.as_str() {
                 "received" | "sent" => e.detail.trim(),
@@ -109,10 +148,19 @@ pub fn export_rows(list: &[HistoryEntry], filter: &ExportFilter) -> Vec<ExportRo
             if !is_decimal(amount) {
                 return None;
             }
+            let incoming = is_incoming(e);
+            let counterparty = if crate::is_vault_inflow_action(&e.vault_action)
+                && incoming
+                && !e.vault_address.trim().is_empty()
+            {
+                e.vault_address.trim().to_string()
+            } else {
+                e.to.trim().to_string()
+            };
             Some(ExportRow {
                 ts: e.ts,
-                incoming: e.status == "received",
-                counterparty: e.to.trim().to_string(),
+                incoming,
+                counterparty,
                 amount: amount.to_string(),
                 token: e.token.trim().to_string(),
                 tx: if is_tx_hash(tx) {
