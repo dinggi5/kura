@@ -23,6 +23,12 @@ pub(crate) fn data_dir() -> Result<PathBuf, String> {
     if let Some(dir) = PINNED_DIR.get() {
         return Ok(dir.clone());
     }
+    #[cfg(test)]
+    if let Some(home) = std::env::var_os("KURA_TEST_HOME") {
+        if !home.is_empty() {
+            return Ok(policy::data_dir_in(Path::new(&home)));
+        }
+    }
     let home = dirs::home_dir().ok_or(ts!(
         "홈 폴더를 찾지 못했습니다",
         "Couldn't find your home folder"
@@ -95,9 +101,33 @@ impl Drop for TmpGuard {
     }
 }
 
+/// 디렉터리 엔트리 변경을 디스크에 동기화한다.
+/// Windows는 일반 사용자 권한의 디렉터리 핸들 fsync(`File::open(dir)`)가 `ERROR_ACCESS_DENIED`로 실패하므로
+/// 선행 파일 `sync_all()`에 의존하고 디렉터리 존재 여부만 검증한다.
+pub(crate) fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(dir).and_then(|d| d.sync_all())
+    }
+    #[cfg(not(unix))]
+    {
+        if dir.is_dir() {
+            Ok(())
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "directory not found",
+            ))
+        }
+    }
+}
+
+/// 파일을 원자적으로 교체한다(단일 정본: `kura_shared::rename_atomic`).
+pub(crate) use crate::policy::rename_atomic;
+
 /// 임시 파일에 0600 권한으로 기록한 뒤 rename으로 원자 교체한다(디렉터리는 0700).
 /// 쓰기 전에 권한을 좁혀 임시 파일이 느슨한 umask로 노출되는 창을 없앤다.
-pub(crate) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or(ts!(
         "경로에 상위 폴더가 없습니다",
         "That path has no parent folder"
@@ -115,8 +145,8 @@ pub(crate) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
         return Err("주입된 원자 쓰기 실패".into());
     }
     let mut tmp = TmpGuard::new(unique_tmp(path));
-    write_file_private(tmp.path(), bytes)?;
-    fs::rename(tmp.path(), path)
+    write_file_private(tmp.path(), bytes, false)?;
+    rename_atomic(tmp.path(), path)
         .map_err(|e| tf!("파일을 바꾸지 못했습니다: {e}", "Couldn't replace the file: {e}"))?;
     tmp.disarm();
     Ok(())
@@ -170,12 +200,10 @@ fn write_durable(path: &PathBuf, bytes: &[u8], replace: bool) -> Result<(), Dura
         return Err(not("주입된 실패".into()));
     }
     let mut tmp = TmpGuard::new(unique_tmp(path));
-    write_file_private(tmp.path(), bytes).map_err(not)?;
-    fs::File::open(tmp.path())
-        .and_then(|f| f.sync_all())
-        .map_err(|e| not(tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}")))?;
+    // Windows FlushFileBuffers는 쓰기 권한 핸들이 필요하므로 열린 쓰기 핸들에서 바로 sync_all한다.
+    write_file_private(tmp.path(), bytes, true).map_err(not)?;
     if replace {
-        fs::rename(tmp.path(), path)
+        rename_atomic(tmp.path(), path)
             .map_err(|e| not(tf!("파일을 바꾸지 못했습니다: {e}", "Couldn't replace the file: {e}")))?;
         tmp.disarm();
     } else {
@@ -193,7 +221,7 @@ fn write_durable(path: &PathBuf, bytes: &[u8], replace: bool) -> Result<(), Dura
     if fault == fault::Fail::NotDurable {
         return Err(DurableError::NotDurable("주입된 실패".into()));
     }
-    fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| {
+    sync_dir(dir).map_err(|e| {
         DurableError::NotDurable(tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))
     })
 }
@@ -278,27 +306,33 @@ pub(crate) mod fault {
     }
 }
 
-/// 임시 파일을 0600 권한으로 생성해 기록한다(생성 후 chmod 사이의 노출 창 제거).
-#[cfg(unix)]
-fn write_file_private(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
+/// 임시 파일을 0600 권한(Unix)으로 생성해 기록하고 필요 시 디스크 동기화까지 마친다.
+/// 생성 시점에 권한을 좁혀 노출 창을 없애고, 쓰기 핸들을 유지한 채 `sync_all`해 Windows 권한 오류를 막는다.
+fn write_file_private(path: &Path, bytes: &[u8], sync: bool) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts
         .open(path)
         .map_err(|e| tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))?;
-    // 기존 파일이 남아 있어 create 시 mode가 무시된 경우에도 0600을 보장한다.
-    let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // 기존 파일이 남아 있어 create 시 mode가 무시된 경우에도 0600을 보장한다.
+        let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+    }
     f.write_all(bytes)
-        .map_err(|e| tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))
-}
-
-#[cfg(not(unix))]
-fn write_file_private(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
-    fs::write(path, bytes).map_err(|e| tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))
+        .map_err(|e| tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))?;
+    if sync {
+        f.sync_all()
+            .map_err(|e| tf!("파일을 저장하지 못했습니다: {e}", "Couldn't save the file: {e}"))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn write_json<T: Serialize>(path: PathBuf, value: &T) -> Result<(), String> {

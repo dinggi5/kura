@@ -85,15 +85,17 @@ fn exclusive(path: &Path) -> io::Result<File> {
 
 fn replace(path: &Path, store: &TaintStoreFile) -> io::Result<()> {
     let tmp = path.with_extension(format!("{}.tmp", crate::payment::new_id()));
-    let mut file = private_file(&tmp, true)?;
     let saved = (|| {
         let bytes = serde_json::to_vec(store)?;
         if bytes.len() > TAINT_MAX_SCAN_BYTES {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        fs::rename(&tmp, path)
+        {
+            let mut file = private_file(&tmp, true)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+        }
+        kura_shared::rename_atomic(&tmp, path)
     })();
     if saved.is_err() {
         let _ = fs::remove_file(tmp);

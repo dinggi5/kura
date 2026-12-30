@@ -23,8 +23,9 @@ pub(super) fn read_to_string_limited(path: &Path, max: u64) -> std::io::Result<S
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
-/// 외부 CLI 실행 전 안전성 검사 — 절대 경로의 일반 파일이고 실행 비트가 있으며,
-/// 파일과 부모 디렉터리(심볼릭 링크면 실제 위치까지)가 누구나 쓸 수 있는 상태가 아니어야 한다.
+/// 외부 CLI 실행 전 안전성 검사 — 절대 경로의 일반 파일이고 실행 가능해야 한다.
+/// Unix에서는 실행 비트와 파일·부모 디렉터리(심볼릭 링크 실경로 포함)의 전역 쓰기 금지까지 검증한다.
+#[cfg(unix)]
 pub(super) fn is_trusted_executable(p: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     if !p.is_absolute() {
@@ -54,6 +55,32 @@ pub(super) fn is_trusted_executable(p: &Path) -> bool {
     }
 }
 
+/// 외부 CLI 실행 전 안전성 검사(Windows) — 절대 경로·일반 파일·실행 확장자(`.exe`/`.cmd`/`.bat`/`.com`) 및 경로 해석 가능 여부를 확인한다.
+#[cfg(windows)]
+pub(super) fn is_trusted_executable(p: &Path) -> bool {
+    if !p.is_absolute() {
+        return false;
+    }
+    let Ok(meta) = std::fs::metadata(p) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let ext_ok = p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        e.eq_ignore_ascii_case("exe")
+            || e.eq_ignore_ascii_case("cmd")
+            || e.eq_ignore_ascii_case("bat")
+            || e.eq_ignore_ascii_case("com")
+    });
+    ext_ok && std::fs::canonicalize(p).is_ok()
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn is_trusted_executable(_p: &Path) -> bool {
+    false
+}
+
 /// 심볼릭 링크(dotfiles 관리 등)면 링크 끝의 실제 파일 경로를 돌려준다.
 /// 끊어진 링크는 canonicalize가 실패하므로 링크가 가리키는 자리를 돌려준다.
 pub(super) fn resolve_target_path(path: &Path) -> PathBuf {
@@ -73,7 +100,6 @@ pub(super) fn write_replace_checked(
     text: &str,
 ) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let dir = real.parent().ok_or_else(|| "no parent".to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let name = real
@@ -83,11 +109,15 @@ pub(super) fn write_replace_checked(
     let r: u64 = rand::random();
     let tmp = dir.join(format!(".{name}.kura.{}.{r:016x}.tmp", std::process::id()));
     let write_tmp = (|| -> std::io::Result<()> {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
+        #[cfg(unix)]
         if let Ok(meta) = std::fs::metadata(real) {
             f.set_permissions(meta.permissions())?;
         }
@@ -107,7 +137,7 @@ pub(super) fn write_replace_checked(
     };
     let res = match expected_old {
         Some(exp) => match std::fs::read(real) {
-            Ok(cur) if cur == exp => std::fs::rename(&tmp, real).map_err(|e| e.to_string()),
+            Ok(cur) if cur == exp => crate::store::rename_atomic(&tmp, real).map_err(|e| e.to_string()),
             _ => Err(conflict()),
         },
         None => match std::fs::hard_link(&tmp, real) {

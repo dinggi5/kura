@@ -11,7 +11,6 @@ use super::*;
 
 mod cache;
 mod contract;
-#[cfg(unix)]
 mod resilience;
 mod settlement;
 
@@ -205,7 +204,6 @@ fn seller_settlement_link_tracks_verified_and_pending_only() {
 /// 결제 재요청이 첫 요청과 동일한 method·headers·body를 전송하는지 검증한다.
 #[tokio::test]
 async fn paid_retry_repeats_method_headers_and_body() {
-    #[cfg(unix)]
     if resilience::isolated_home(&[crate::chain::BASE_SEPOLIA]).is_none() {
         return;
     }
@@ -272,7 +270,6 @@ async fn paid_retry_repeats_method_headers_and_body() {
 /// 결제 재요청은 리다이렉트를 따라가지 않아 결제 헤더가 타 호스트로 유출되지 않는다.
 #[tokio::test]
 async fn paid_retry_does_not_follow_redirects() {
-    #[cfg(unix)]
     if resilience::isolated_home(&[crate::chain::BASE_SEPOLIA]).is_none() {
         return;
     }
@@ -322,7 +319,6 @@ async fn paid_retry_does_not_follow_redirects() {
 /// 결제 후 응답 본문이 중간에 끊기면 부분 본문을 보존하고 재결제 경고 `notice`를 포함한다.
 #[tokio::test]
 async fn paid_response_cut_short_is_not_plain_success() {
-    #[cfg(unix)]
     if resilience::isolated_home(&[crate::chain::BASE_SEPOLIA]).is_none() {
         return;
     }
@@ -382,7 +378,6 @@ async fn paid_response_cut_short_is_not_plain_success() {
 /// 상대 경로 Location을 절대 URL로 안내하고 304는 리다이렉트로 차단하지 않는다.
 #[tokio::test]
 async fn probe_redirect_location_is_resolved() {
-    #[cfg(unix)]
     if resilience::isolated_home(&[crate::chain::BASE_SEPOLIA]).is_none() {
         return;
     }
@@ -413,7 +408,6 @@ async fn probe_redirect_location_is_resolved() {
 /// method·headers·body가 있는 첫 요청은 리다이렉트에서 중단하고 결제하지 않는다.
 #[tokio::test]
 async fn probe_with_body_stops_at_redirect() {
-    #[cfg(unix)]
     if resilience::isolated_home(&[crate::chain::BASE_SEPOLIA]).is_none() {
         return;
     }

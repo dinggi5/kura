@@ -9,6 +9,7 @@ pub mod custom_services;
 mod custom_services_url;
 pub mod erc8021;
 pub mod export;
+pub mod fsutil;
 pub mod guard;
 mod history;
 pub mod owner;
@@ -52,6 +53,7 @@ pub use erc8021::{
     ERC8021_MAX_CODES_BYTES, ERC8021_SCHEMA_0, KURA_BUILDER_CODE, KURA_DATA_SUFFIX,
     KURA_DATA_SUFFIX_LEN,
 };
+pub use fsutil::rename_atomic;
 pub use guard::{
     has_unsafe_control_chars, host_is_idn_or_punycode, is_valid_evm_address,
     normalize_evm_address, normalize_origin_parts, normalize_target_parts, origin_host,

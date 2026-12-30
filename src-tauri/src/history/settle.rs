@@ -193,7 +193,7 @@ fn retain_unmatched(pending: &mut Vec<Settlement>, keep: Vec<bool>) {
 }
 
 pub(super) fn settle_in_archive(
-    path: &PathBuf,
+    path: &Path,
     pending: &mut Vec<Settlement>,
     scope: Scope<'_>,
 ) -> Result<u32, String> {

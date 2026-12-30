@@ -123,9 +123,7 @@ impl Disk {
                             return Err(STALE.into());
                         }
                         std::fs::hard_link(&path, &backup).map_err(|_| invalid())?;
-                        std::fs::File::open(data_dir()?)
-                            .and_then(|f| f.sync_all())
-                            .map_err(|_| invalid())?;
+                        crate::store::sync_dir(&data_dir()?).map_err(|_| invalid())?;
                         TrustedFileV2::default()
                     } else {
                         let bytes = raw.bytes()?;

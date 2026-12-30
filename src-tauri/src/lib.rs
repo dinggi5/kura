@@ -289,6 +289,7 @@ pub fn run() {
                 session::clear();
             }
             // Dock · 앱 아이콘 클릭 시 큰 창을 열고 앞으로 가져온다(승인 대기 중이면 승인 팝오버 표시).
+            #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 if ipc::live_request().is_some() {
                     tray::show(app);
@@ -296,6 +297,8 @@ pub fn run() {
                     appwin::open(app);
                 }
             }
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
         });
 }
 

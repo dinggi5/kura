@@ -337,6 +337,7 @@ async fn account_flow_in_temp_home() {
     let _ = fs::remove_dir_all(&home);
     fs::create_dir_all(&home).unwrap();
     std::env::set_var("HOME", &home);
+    std::env::set_var("KURA_TEST_HOME", &home);
     assert_eq!(data_dir().unwrap(), home.join(".kura"));
 
     // 가져오기 -> 계정 0 활성.

@@ -33,13 +33,21 @@ fn save_failed() -> String {
 
 /// 키 파일을 읽는다. 없으면 None, 링크·일반 파일 아님·형식 오류는 Err다.
 pub(super) fn read_key(id: &str) -> Result<Option<PrivateKeySigner>, String> {
-    use std::os::unix::fs::OpenOptionsExt;
     let path = key_path(id)?;
-    let file = match fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&path)
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
     {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(not(unix))]
+    match fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        _ => return Err(save_failed()),
+    }
+    let file = match opts.open(&path) {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(save_failed()),
@@ -76,6 +84,7 @@ fn write_key(id: &str, signer: &PrivateKeySigner) -> Result<(), String> {
     if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
         return Err(save_failed());
     }
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|_| save_failed())?;

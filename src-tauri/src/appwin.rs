@@ -32,16 +32,18 @@ pub(crate) fn open<R: Runtime>(app: &AppHandle<R>) {
         let _ = w.set_focus();
         return;
     }
-    let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
         .title("Kura")
         .inner_size(OPEN_W, OPEN_H)
         .min_inner_size(MIN_W, MIN_H)
         .resizable(true)
-        .center()
-        // 오버레이 제목 표시줄로 신호등만 남기고 상단 끌기 영역은 프론트엔드가 제공한다.
+        .center();
+    // 오버레이 제목 표시줄로 신호등만 남기고 상단 끌기 영역은 프론트엔드가 제공한다.
+    #[cfg(target_os = "macos")]
+    let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .build();
+        .hidden_title(true);
+    let built = builder.build();
     match built {
         Ok(w) => {
             let _ = w.set_focus();

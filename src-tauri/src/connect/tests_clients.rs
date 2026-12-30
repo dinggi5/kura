@@ -3,20 +3,28 @@
 
 use super::antigravity::{config_with_command, config_with_kura};
 use super::claude_code::{
-    claude_candidates, claude_entry_json, redact_entry_secrets, restore_command as claude_restore,
-    strict_entry_from,
+    claude_entry_json, redact_entry_secrets, restore_command as claude_restore, strict_entry_from,
 };
+#[cfg(not(windows))]
+use super::claude_code::claude_candidates;
+#[cfg(not(windows))]
+use super::codex::codex_candidates;
 use super::codex::{
-    add_args, codex_candidates, parse_codex_entry, parse_shell_codex_home,
-    restore_command as codex_restore,
+    add_args, parse_codex_entry, parse_shell_codex_home, restore_command as codex_restore,
 };
-use super::common::{dirs_by_version_desc, entry_has_agent, is_mcp_bin_name, version_key};
-use super::fsutil::{
-    is_trusted_executable, read_limited, resolve_target_path, write_replace_checked,
-};
-use super::process::{augmented_path, cli_cmd_head, output_within, CHATGPT_BUNDLED_CODEX};
+#[cfg(not(windows))]
+use super::common::is_mcp_bin_name;
+use super::common::{dirs_by_version_desc, entry_has_agent, version_key};
+#[cfg(unix)]
+use super::fsutil::is_trusted_executable;
+use super::fsutil::{read_limited, resolve_target_path, write_replace_checked};
+#[cfg(unix)]
+use super::process::{augmented_path, output_within};
+#[cfg(not(windows))]
+use super::process::{cli_cmd_head, CHATGPT_BUNDLED_CODEX};
 use super::CLIENTS;
 use serde_json::{json, Value};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -37,10 +45,12 @@ impl Drop for TempDir {
     }
 }
 
+#[cfg(unix)]
 fn mode(p: &Path) -> u32 {
     std::fs::metadata(p).unwrap().permissions().mode() & 0o777
 }
 
+#[cfg(unix)]
 fn set_mode(p: &Path, m: u32) {
     std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
 }
@@ -118,9 +128,11 @@ fn write_replace_checked_cas() {
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "one");
     // 이미 있는 파일은 신규 생성으로 덮지 않는다.
     assert!(write_replace_checked(&f, None, "x").is_err());
+    #[cfg(unix)]
     set_mode(&f, 0o640);
     write_replace_checked(&f, Some(b"one"), "two").unwrap();
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "two");
+    #[cfg(unix)]
     assert_eq!(mode(&f), 0o640);
     // 기대한 옛 내용과 다르면 거절한다.
     assert!(write_replace_checked(&f, Some(b"one"), "three").is_err());
@@ -143,6 +155,7 @@ fn read_limited_caps_size() {
 }
 
 // 실행 비트·전역 쓰기·부모 폴더 권한·절대 경로를 모두 본다.
+#[cfg(unix)]
 #[test]
 fn trusted_executable_rules() {
     let dir = TempDir::new("trust");
@@ -177,19 +190,22 @@ fn trusted_executable_rules() {
 #[test]
 fn resolve_target_follows_links() {
     let dir = TempDir::new("link");
-    let real = dir.0.join("real.json");
-    std::fs::write(&real, b"{}").unwrap();
-    let link = dir.0.join("mcp_config.json");
-    std::os::unix::fs::symlink(&real, &link).unwrap();
-    assert_eq!(
-        resolve_target_path(&link),
-        std::fs::canonicalize(&real).unwrap()
-    );
-    let broken = dir.0.join("broken.json");
-    std::os::unix::fs::symlink("missing.json", &broken).unwrap();
-    assert_eq!(resolve_target_path(&broken), dir.0.join("missing.json"));
     let plain = dir.0.join("plain.json");
     assert_eq!(resolve_target_path(&plain), plain);
+    #[cfg(unix)]
+    {
+        let real = dir.0.join("real.json");
+        std::fs::write(&real, b"{}").unwrap();
+        let link = dir.0.join("mcp_config.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(
+            resolve_target_path(&link),
+            std::fs::canonicalize(&real).unwrap()
+        );
+        let broken = dir.0.join("broken.json");
+        std::os::unix::fs::symlink("missing.json", &broken).unwrap();
+        assert_eq!(resolve_target_path(&broken), dir.0.join("missing.json"));
+    }
 }
 
 // 버전 폴더는 숫자 기준 내림차순이며 앞의 v를 무시한다.
@@ -210,6 +226,7 @@ fn version_dirs_sorted_numerically() {
 }
 
 // 따로 설치한 CLI(로컬 · nvm 최신 버전 · Homebrew · PATH)가 먼저, 데스크톱 내장본은 최신 버전부터 맨 끝에 온다.
+#[cfg(not(windows))]
 #[test]
 fn claude_candidate_order() {
     let home = TempDir::new("claude-home");
@@ -247,6 +264,7 @@ fn claude_candidate_order() {
 }
 
 // nvm 최신 버전 → Homebrew → PATH → ChatGPT 내장본 순서.
+#[cfg(not(windows))]
 #[test]
 fn codex_candidate_order() {
     let home = TempDir::new("codex-home");
@@ -488,6 +506,7 @@ fn claude_restore_redacts_secrets() {
 }
 
 // 앱 내장 CLI는 터미널 PATH에 없어 절대 경로로 안내한다.
+#[cfg(not(windows))]
 #[test]
 fn bundled_cli_head_uses_path() {
     let bundled =
@@ -504,6 +523,7 @@ fn bundled_cli_head_uses_path() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn augmented_path_puts_cli_dir_first() {
     let rest = std::env::join_paths(["/usr/bin", "rel"]).unwrap();
@@ -520,6 +540,7 @@ fn augmented_path_puts_cli_dir_first() {
     assert!(!p.iter().any(|d| d == Path::new("rel")));
 }
 
+#[cfg(not(windows))]
 #[test]
 fn mcp_bin_name_detection() {
     assert!(is_mcp_bin_name(Path::new("/a/kura-mcp")));
@@ -528,6 +549,7 @@ fn mcp_bin_name_detection() {
 }
 
 // 시간 제한을 넘긴 프로세스는 그룹째 끝내고 TimedOut을 돌려준다.
+#[cfg(unix)]
 #[test]
 fn output_within_times_out() {
     let mut echo = std::process::Command::new("/bin/echo");
@@ -543,6 +565,7 @@ fn output_within_times_out() {
     assert!(started.elapsed() < std::time::Duration::from_millis(2200));
 }
 
+#[cfg(unix)]
 #[test]
 fn build_cli_command_augments_path_for_wrapper_scripts() {
     let dir = TempDir::new("claude-path");

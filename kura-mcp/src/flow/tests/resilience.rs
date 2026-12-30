@@ -34,6 +34,7 @@ pub(super) fn isolated_home(chains: &[ChainConfig]) -> Option<PathBuf> {
             .args(["--exact", test.name().unwrap()])
             .env(MARKER, &home)
             .env("HOME", &home)
+            .env("KURA_TEST_HOME", &home)
             .env("KURA_LANG", "en")
             .env("KURA_CHAIN_ID", chain.chain_id.to_string())
             .env("NO_PROXY", "127.0.0.1")

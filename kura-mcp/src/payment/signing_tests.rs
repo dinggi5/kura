@@ -84,7 +84,6 @@ fn handoff_moves_the_signer_from_request_to_nonce_only_on_approval() {
     assert_eq!(take_receipt_sha256("0xtx"), None);
 }
 
-#[cfg(unix)]
 #[test]
 fn request_carries_project_and_an_agent_signature_over_the_final_fields() {
     let Some(dir) = isolated_home("KURA_PAYMENT_AGENT_HOME", "claude-code") else {

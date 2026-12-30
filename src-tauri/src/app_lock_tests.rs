@@ -38,6 +38,7 @@ fn spawn(dir: &Path, role: &str) -> Child {
         .env(ROLE, role)
         .env(ROOT, dir)
         .env("HOME", dir)
+        .env("KURA_TEST_HOME", dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .spawn()
@@ -164,9 +165,12 @@ fn l01_l02_waiter_acquires_in_one_call_after_clean_exit() {
 #[test]
 fn l03_abrupt_exit_releases_the_same_lock_file() {
     let dir = test_dir::use_temp("killed");
-    let mut old = Worker::start(&dir.0, "old");
-    let path = dir.0.join(".kura/app.lock");
+    let wallet = dir.0.join(".kura");
+    let path = wallet.join("app.lock");
+    fs::create_dir_all(&wallet).unwrap();
+    // 잠금 보유 중 타 프로세스 쓰기는 Windows mandatory locking에 막히므로 획득 전 표식을 남긴다.
     fs::write(&path, b"keep").unwrap();
+    let mut old = Worker::start(&dir.0, "old");
     let mut new = Worker::start(&dir.0, "new");
     old.0.kill().unwrap();
     wait_until("강제 종료", || old.0.try_wait().unwrap().is_some());
@@ -242,6 +246,7 @@ fn l09_stale_file_is_held_on_first_attempt() {
     assert_eq!(report.outcome, AppLockOutcome::Held);
     assert_eq!(report.attempts, 1);
     assert!(file.is_some());
+    drop(file);
     assert_eq!(fs::read(&path).unwrap(), b"stale");
 }
 

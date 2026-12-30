@@ -121,7 +121,6 @@ fn matching_receipts_link_to_the_paid_chain() {
     }
 }
 
-#[cfg(unix)]
 mod isolated {
     use super::super::contract::{challenge, Contract};
     use super::super::resilience::{isolated_home, read_entries, run_approved, settlements};

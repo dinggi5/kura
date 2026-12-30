@@ -32,6 +32,19 @@ function run(cmd, cmdArgs, opts = {}) {
   }
 }
 
+function runNpm(npmArgs) {
+  const execPath = process.env.npm_execpath;
+  if (execPath && /\.(?:[cm]?js)$/i.test(execPath) && isFile(execPath)) {
+    run(process.execPath, [execPath, ...npmArgs]);
+    return;
+  }
+  if (process.platform === "win32") {
+    run("cmd.exe", ["/d", "/s", "/c", "npm", ...npmArgs]);
+    return;
+  }
+  run("npm", npmArgs);
+}
+
 function isFile(p) {
   try {
     return statSync(p).isFile();
@@ -154,7 +167,7 @@ if (!testOnly) {
   checkDesign(root);
 
   step("프런트엔드 타입 검사 및 빌드 (tsc · vite build)");
-  run("npm", ["run", "build"]);
+  runNpm(["run", "build"]);
 
   step("kura-shared: clippy (--locked)");
   run("cargo", ["clippy", "--locked", "--all-targets", "--quiet", "--", "-D", "warnings"], { cwd: sharedDir });
@@ -174,10 +187,12 @@ if (!lintOnly) {
   run("cargo", ["test", "--locked", "--quiet"], { cwd: mcpDir });
 }
 
-// build-sidecars.sh · build-mcpb.sh 가 신선도 검사를 수행하므로 최신이면 재컴파일을 생략한다.
+// build-sidecars.mjs(크로스 플랫폼) · build-mcpb.sh(macOS 전용)가 신선도 검사를 수행하므로 최신이면 재컴파일을 생략한다.
 step("사이드카 및 .mcpb 확장 검증");
-run("bash", [path.join(root, "scripts", "build-sidecars.sh")]);
-run("bash", [path.join(root, "scripts", "build-mcpb.sh")]);
+run(process.execPath, [path.join(root, "scripts", "build-sidecars.mjs")]);
+if (process.platform === "darwin") {
+  run("bash", [path.join(root, "scripts", "build-mcpb.sh")]);
+}
 
 if (!testOnly) {
   step("src-tauri: clippy (--locked)");

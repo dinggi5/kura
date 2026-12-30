@@ -12,6 +12,8 @@ mod process;
 mod tests;
 #[cfg(test)]
 mod tests_clients;
+#[cfg(all(test, windows))]
+mod tests_windows;
 
 use common::{
     bundle_short_version, classify_installed_mismatch, entry_has_agent, heal_target,

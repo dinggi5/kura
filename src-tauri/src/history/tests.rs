@@ -1969,7 +1969,11 @@ mod ipc_guards {
         let unverified = Risk::Unverified {
             what: UnverifiedField::Taint,
         };
-        let guard = fs::File::open(lock).unwrap();
+        let guard = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(lock)
+            .unwrap();
         guard.try_lock().unwrap();
         assert!(assess(&req, &scope, NOW).risks.contains(&unverified));
         drop(guard);

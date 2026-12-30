@@ -3,6 +3,7 @@
 use super::ConnectError;
 use crate::i18n::{tf, ts};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
 /// 현재 사용자 홈 폴더(테스트에서는 스레드 로컬 임시 홈으로 오버라이드한다).
@@ -15,6 +16,9 @@ pub(super) fn home_dir() -> Option<PathBuf> {
 }
 
 /// 실행 파일 옆 MCP 사이드카 이름.
+#[cfg(windows)]
+pub(super) const MCP_BIN_NAME: &str = "kura-mcp.exe";
+#[cfg(not(windows))]
 pub(super) const MCP_BIN_NAME: &str = "kura-mcp";
 
 /// 복구 명령에 값을 그대로 보여도 되는 환경변수(비밀이 아닌 설정).
@@ -26,7 +30,16 @@ pub(super) fn env_is_public(key: &str) -> bool {
 
 /// 경로의 파일 이름이 우리 사이드카인지 확인한다(래퍼 스크립트는 우리 것인지 알 수 없어 제외).
 pub(super) fn is_mcp_bin_name(path: &Path) -> bool {
-    path.file_name().is_some_and(|n| n == MCP_BIN_NAME)
+    #[cfg(windows)]
+    {
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(MCP_BIN_NAME))
+    }
+    #[cfg(not(windows))]
+    {
+        path.file_name().is_some_and(|n| n == MCP_BIN_NAME)
+    }
 }
 
 /// 임시 실행 위치(App Translocation 또는 읽기 전용 /Volumes 마운트)인지 판정한다.
@@ -44,6 +57,7 @@ pub(super) fn classify_temp_location(
 }
 
 /// 경로가 속한 파일시스템이 읽기 전용 마운트(MNT_RDONLY)인지 확인한다(조회 실패 시 false).
+#[cfg(target_os = "macos")]
 pub(super) fn volume_is_read_only(p: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
@@ -54,11 +68,17 @@ pub(super) fn volume_is_read_only(p: &Path) -> bool {
     rc == 0 && (fs.f_flags & libc::MNT_RDONLY as u32) != 0
 }
 
+#[cfg(not(target_os = "macos"))]
+pub(super) fn volume_is_read_only(_p: &Path) -> bool {
+    false
+}
+
 pub(super) fn path_is_temp_location(p: &Path) -> bool {
     classify_temp_location(p, volume_is_read_only)
 }
 
 /// 설치된 Kura.app 내 kura-mcp 경로를 `/Applications` → `~/Applications` 순으로 찾는다.
+#[cfg(target_os = "macos")]
 fn installed_mcp_path() -> Option<PathBuf> {
     let mut apps = vec![PathBuf::from("/Applications/Kura.app")];
     if let Some(h) = dirs::home_dir() {
@@ -67,6 +87,11 @@ fn installed_mcp_path() -> Option<PathBuf> {
     apps.into_iter()
         .map(|a| a.join("Contents/MacOS").join(MCP_BIN_NAME))
         .find(|p| p.is_file())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn installed_mcp_path() -> Option<PathBuf> {
+    None
 }
 
 /// 등록 가능한 kura-mcp 절대 경로와 임시 위치 실행 여부를 반환한다.
@@ -83,6 +108,7 @@ pub(super) fn registerable_mcp_path() -> (Option<PathBuf>, bool) {
 }
 
 /// `/usr/bin/plutil`로 앱 번들의 `CFBundleShortVersionString`을 읽는다(PATH 오염 방지 및 바이너리 plist 지원).
+#[cfg(target_os = "macos")]
 pub(super) fn bundle_short_version(app: &Path) -> Option<String> {
     let out = Command::new("/usr/bin/plutil")
         .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
@@ -94,6 +120,11 @@ pub(super) fn bundle_short_version(app: &Path) -> Option<String> {
     }
     let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (!v.is_empty()).then_some(v)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn bundle_short_version(_app: &Path) -> Option<String> {
+    None
 }
 
 /// 임시 위치 실행 중 해석된 설치본의 버전이 현재 실행 버전과 다르면 설치본 버전을 반환한다.
@@ -127,8 +158,22 @@ pub(super) fn is_app_bundle_exe(exe: &Path) -> bool {
         && app.extension().is_some_and(|e| e == "app")
 }
 
+/// Windows 정식 설치 폴더(`%LOCALAPPDATA%\Kura` · `%ProgramFiles%\Kura`) 아래 실행 파일인지 확인한다.
+#[cfg(windows)]
+fn is_windows_installed_exe(exe: &Path) -> bool {
+    let Some(parent) = exe.parent() else {
+        return false;
+    };
+    let parent_str = parent.to_string_lossy();
+    ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|root| PathBuf::from(root).join("Kura"))
+        .any(|dir| parent_str.eq_ignore_ascii_case(&dir.to_string_lossy()))
+}
+
 /// 기존 등록을 현재 설치본으로 자가 복구할지 판정한다.
-/// 파일명이 `kura-mcp`이면서 존재하지 않거나, 임시 위치이거나, 다른 `.app` 번들을 가리킬 때만 복구한다
+/// 파일명이 `kura-mcp`이면서 존재하지 않거나, 임시 위치이거나, 다른 설치 번들을 가리킬 때만 복구한다
 /// (살아 있는 번들 외 개발 경로·래퍼 스크립트는 사람이 고른 것이라 건드리지 않는다).
 pub(super) fn should_heal(
     old: &str,
@@ -140,14 +185,24 @@ pub(super) fn should_heal(
     if old == ours || !is_mcp_bin_name(old) {
         return false;
     }
-    !exists(old) || is_temp(old) || is_app_bundle_exe(old)
+    #[cfg(windows)]
+    let other_install = is_windows_installed_exe(old);
+    #[cfg(not(windows))]
+    let other_install = false;
+    !exists(old) || is_temp(old) || is_app_bundle_exe(old) || other_install
 }
 
-/// 자가 복구가 고칠 현재 번들의 kura-mcp 경로(정식 `.app` 번들·비임시 위치에서만).
+/// 자가 복구가 고칠 현재 설치본의 kura-mcp 경로(정식 설치본·비임시 위치에서만).
 /// 개발 빌드가 켜질 때마다 사용자의 등록을 `target/debug`로 끌고 가지 않게 한다.
 pub(super) fn heal_target() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    if !is_app_bundle_exe(&exe) || path_is_temp_location(&exe) {
+    #[cfg(target_os = "macos")]
+    let installed = is_app_bundle_exe(&exe) && !path_is_temp_location(&exe);
+    #[cfg(target_os = "windows")]
+    let installed = is_windows_installed_exe(&exe);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let installed = false;
+    if !installed {
         return None;
     }
     Some(exe.parent()?.join(MCP_BIN_NAME)).filter(|p| p.is_file())
@@ -155,6 +210,7 @@ pub(super) fn heal_target() -> Option<PathBuf> {
 
 /// `dir` 바로 아래 폴더를 버전 숫자 내림차순으로 정렬한다(글자 순이면 2.1.9가 2.1.334보다 앞선다).
 /// 앞의 `v`는 떼고 보며(nvm의 `v22.1.0`), 숫자가 아닌 조각은 0으로 본다.
+#[cfg(any(not(windows), test))]
 pub(super) fn dirs_by_version_desc(dir: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -167,6 +223,7 @@ pub(super) fn dirs_by_version_desc(dir: &Path) -> Vec<PathBuf> {
     vers
 }
 
+#[cfg(any(not(windows), test))]
 pub(super) fn version_key(p: &Path) -> Vec<u64> {
     p.file_name()
         .and_then(|n| n.to_str())

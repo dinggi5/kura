@@ -1,4 +1,3 @@
-#![cfg(unix)]
 // 응답 캐시 적중·우회와 판매자 빈도 한도를 실제 x402 흐름으로 확인한다.
 
 use super::contract::{challenge, requirement, Contract};
