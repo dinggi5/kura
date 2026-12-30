@@ -30,7 +30,7 @@ pub(super) fn restore_attempt(id: &str, previous: Option<&AttemptRecord>) -> Res
         "That payment request id isn't valid."
     ))?;
     fs::remove_file(path)
-        .and_then(|()| fs::File::open(dir.join(policy::APPROVALS_DIR))?.sync_all())
+        .and_then(|()| crate::store::sync_dir(&dir.join(policy::APPROVALS_DIR)))
         .map_err(|e| e.to_string())
 }
 

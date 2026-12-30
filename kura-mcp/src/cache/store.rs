@@ -166,7 +166,7 @@ pub(super) fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<
     let written = opts
         .open(&tmp)
         .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_data()))
-        .and_then(|()| fs::rename(&tmp, dir.join(name)));
+        .and_then(|()| kura_shared::rename_atomic(&tmp, &dir.join(name)));
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
     }

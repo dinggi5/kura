@@ -303,6 +303,7 @@ async fn deposits_scan_live_end_to_end() {
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     std::env::set_var("HOME", &home);
+    std::env::set_var("KURA_TEST_HOME", &home);
     assert!(data_dir().unwrap().starts_with(&home));
 
     use crate::chain::BASE_MAINNET;

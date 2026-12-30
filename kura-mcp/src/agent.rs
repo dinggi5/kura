@@ -82,6 +82,17 @@ fn open_nofollow(path: &Path) -> std::io::Result<fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(O_NOFOLLOW);
     }
+    #[cfg(not(unix))]
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(e),
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "not a regular file",
+            ))
+        }
+    }
     opts.open(path)
 }
 
@@ -307,7 +318,7 @@ fn write_alive_in(dir: &Path, raw: Option<&str>, now: u64) -> std::io::Result<bo
         use std::io::Write;
         f.write_all(body.as_bytes())
     });
-    match written.and_then(|()| fs::rename(&tmp, alive_path(dir, id))) {
+    match written.and_then(|()| kura_shared::rename_atomic(&tmp, &alive_path(dir, id))) {
         Ok(()) => Ok(true),
         Err(e) => {
             let _ = fs::remove_file(&tmp);

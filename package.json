@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "sidecars": "bash scripts/build-sidecars.sh",
+    "sidecars": "node scripts/build-sidecars.mjs",
     "mcpb": "bash scripts/build-mcpb.sh",
     "tauri": "tauri",
     "lint": "node scripts/check.mjs --lint",

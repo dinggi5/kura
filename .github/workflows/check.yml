@@ -1,5 +1,5 @@
 # PR · main 푸시마다 `npm run check` 를 실행한다 — 로컬과 같은 한 줄(scripts/check.mjs).
-# macOS 러너에서 문서 검사 · tsc · Rust clippy(-D warnings) · 전체 단위 테스트를 확인한다.
+# macOS · Windows 2-OS 러너에서 문서 검사 · tsc · Rust clippy(-D warnings) · 전체 단위 테스트를 확인한다.
 name: check
 
 on:
@@ -17,9 +17,17 @@ permissions:
 
 jobs:
   check:
-    name: check (macOS)
-    runs-on: macos-latest
+    name: check (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+          - name: Windows
+            os: windows-latest
     steps:
       - uses: actions/checkout@v4
 

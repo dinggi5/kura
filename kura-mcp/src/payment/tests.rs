@@ -818,7 +818,6 @@ fn cancellation_leaves_the_lease_when_the_slot_is_busy() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
     use serde_json::json;
@@ -828,6 +827,7 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap()])
             .env("HOME", &home)
+            .env("KURA_TEST_HOME", &home)
             .env(MARKER, &home)
             .output()
             .unwrap();
@@ -883,7 +883,6 @@ fn settlement_keeps_the_original_root_when_the_active_signer_is_a_subaccount() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn in_flight_payment_and_heartbeats_handle_mid_flight_folder_switch() {
     use serde_json::json;
@@ -898,6 +897,7 @@ fn in_flight_payment_and_heartbeats_handle_mid_flight_folder_switch() {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap()])
             .env("HOME", &home)
+            .env("KURA_TEST_HOME", &home)
             .env(MARKER, &home)
             .env(crate::policy::AGENT_ENV, "codex")
             .output()

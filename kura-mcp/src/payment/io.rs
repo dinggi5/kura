@@ -49,11 +49,11 @@ fn unique_tmp(path: &Path) -> PathBuf {
 
 /// 임시 파일에 쓴 뒤 rename으로 원자 교체한다(별도 프로세스의 부분 읽기 방지).
 /// 디렉터리 0700 / 파일 0600 권한으로 GUI의 `store::write_atomic`과 일치시킨다.
-pub(super) fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     replace_file(path, bytes, false)
 }
 
-fn replace_file(path: &PathBuf, bytes: &[u8], sync: bool) -> Result<(), String> {
+fn replace_file(path: &Path, bytes: &[u8], sync: bool) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)
             .map_err(|e| tf!("폴더를 만들지 못했습니다: {e}", "Couldn't create the folder: {e}"))?;
@@ -65,7 +65,8 @@ fn replace_file(path: &PathBuf, bytes: &[u8], sync: bool) -> Result<(), String> 
     }
     let tmp = unique_tmp(path);
     write_file_private(&tmp, bytes, sync)?;
-    fs::rename(&tmp, path).map_err(|e| tf!("파일을 교체하지 못했습니다: {e}", "Couldn't replace the file: {e}"))
+    kura_shared::rename_atomic(&tmp, path)
+        .map_err(|e| tf!("파일을 교체하지 못했습니다: {e}", "Couldn't replace the file: {e}"))
 }
 
 fn write_file_private(path: &Path, bytes: &[u8], sync: bool) -> Result<(), String> {

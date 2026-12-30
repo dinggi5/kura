@@ -39,6 +39,7 @@ pub(crate) fn isolated_home(marker: &str, agent: &str) -> Option<PathBuf> {
         .args(["--exact", std::thread::current().name().unwrap()])
         .env(marker, &home)
         .env("HOME", &home)
+        .env("KURA_TEST_HOME", &home)
         .env(AGENT_ENV, agent)
         .env("KURA_LANG", "en")
         .env("NO_PROXY", "127.0.0.1")

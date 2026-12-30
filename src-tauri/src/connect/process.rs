@@ -34,8 +34,11 @@ pub(super) fn cli_cmd_head(cli: &Path, name: &str) -> String {
 /// 보강 PATH 목록 — CLI가 든 폴더(nvm·Homebrew는 node가 같은 폴더에 있다)를 앞에 붙인다.
 pub(super) fn augmented_path(cli: &Path, rest: Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = cli.parent().map(Path::to_path_buf).into_iter().collect();
-    paths.push(PathBuf::from("/opt/homebrew/bin"));
-    paths.push(PathBuf::from("/usr/local/bin"));
+    #[cfg(unix)]
+    {
+        paths.push(PathBuf::from("/opt/homebrew/bin"));
+        paths.push(PathBuf::from("/usr/local/bin"));
+    }
     if let Some(rest) = rest {
         paths.extend(std::env::split_paths(&rest).filter(|d| d.is_absolute()));
     }
@@ -54,6 +57,7 @@ pub(super) fn build_cli_command(cli: &Path, augment_path: bool) -> Command {
 }
 
 /// 자식 프로세스를 최대 `secs`초 기다린다. 넘기면 프로세스 그룹째 종료하고 TimedOut을 돌려준다.
+#[cfg(unix)]
 pub(super) fn output_within(mut cmd: Command, secs: u64) -> std::io::Result<std::process::Output> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
@@ -92,4 +96,49 @@ pub(super) fn output_within(mut cmd: Command, secs: u64) -> std::io::Result<std:
             ))
         }
     }
+}
+
+/// 자식 프로세스를 최대 `secs`초 기다린다(Windows). 콘솔 창을 띄우지 않고, 초과 시 프로세스 트리 전체를 종료한다.
+#[cfg(windows)]
+pub(super) fn output_within(mut cmd: Command, secs: u64) -> std::io::Result<std::process::Output> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()?;
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(secs)) {
+        Ok(out) => out,
+        Err(_) => {
+            let taskkill = std::env::var_os("SystemRoot")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+                .join("System32")
+                .join("taskkill.exe");
+            let _ = Command::new(taskkill)
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "timed out",
+            ))
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn output_within(mut cmd: Command, _secs: u64) -> std::io::Result<std::process::Output> {
+    cmd.stdin(std::process::Stdio::null()).output()
 }

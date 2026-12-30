@@ -132,6 +132,7 @@ fn bundle_version_smoke() {
 }
 
 // 사라진 경로·임시 위치·다른 번들의 kura-mcp 등록만 자가 복구 대상으로 판정한다.
+#[cfg(not(windows))]
 #[test]
 fn heal_only_dead_temp_or_other_bundle() {
     use std::path::Path;
@@ -181,6 +182,43 @@ fn heal_only_dead_temp_or_other_bundle() {
     assert!(!should_heal("", ours, dead, not_temp));
 }
 
+#[cfg(windows)]
+#[test]
+fn heal_only_dead_or_other_install_windows() {
+    use std::path::Path;
+    let ours = Path::new(r"C:\Program Files\Kura\kura-mcp.exe");
+    let alive = |_: &Path| true;
+    let dead = |_: &Path| false;
+    let not_temp = |_: &Path| false;
+
+    assert!(!should_heal(ours.to_str().unwrap(), ours, alive, not_temp));
+    assert!(should_heal(
+        r"C:\Users\a\old\kura-mcp.exe",
+        ours,
+        dead,
+        not_temp
+    ));
+    assert!(should_heal(
+        r"C:\Users\a\old\KURA-MCP.EXE",
+        ours,
+        dead,
+        not_temp
+    ));
+    assert!(!should_heal(
+        r"C:\Users\a\src\kura\target\debug\kura-mcp.exe",
+        ours,
+        alive,
+        not_temp
+    ));
+    assert!(!should_heal(
+        r"C:\Users\a\bin\my-kura-wrapper.cmd",
+        ours,
+        dead,
+        not_temp
+    ));
+    assert!(!should_heal("", ours, dead, not_temp));
+}
+
 #[test]
 fn app_bundle_exe_detection() {
     use std::path::Path;
@@ -222,12 +260,19 @@ fn spawn_heal_leaves_cursor_mcp_json_untouched() {
     use serde_json::Value;
     use std::path::Path;
 
+    #[cfg(windows)]
+    const MCP: &str = r"C:\Program Files\Kura\kura-mcp.exe";
+    #[cfg(not(windows))]
     const MCP: &str = "/Applications/Kura.app/Contents/MacOS/kura-mcp";
+    #[cfg(windows)]
+    const GONE_MCP: &str = r"C:\gone\Kura\kura-mcp.exe";
+    #[cfg(not(windows))]
+    const GONE_MCP: &str = "/gone/Kura.app/Contents/MacOS/kura-mcp";
     let home = test_home::use_temp("heal-no-cursor");
     let stale_json = serde_json::json!({
         "mcpServers": {
             "kura": {
-                "command": "/gone/Kura.app/Contents/MacOS/kura-mcp",
+                "command": GONE_MCP,
                 "args": [],
                 "env": { "KURA_AGENT": "cursor" }
             }
@@ -242,11 +287,17 @@ fn spawn_heal_leaves_cursor_mcp_json_untouched() {
     let ag_dir = home.path.join(".gemini/config");
     std::fs::create_dir_all(&ag_dir).unwrap();
     let ag_cfg = ag_dir.join("mcp_config.json");
-    std::fs::write(
-        &ag_cfg,
-        r#"{"mcpServers":{"kura":{"command":"/gone/Kura.app/Contents/MacOS/kura-mcp","args":[],"env":{"KURA_AGENT":"antigravity"}}}}"#,
-    )
-    .unwrap();
+    let ag_stale = serde_json::json!({
+        "mcpServers": {
+            "kura": {
+                "command": GONE_MCP,
+                "args": [],
+                "env": { "KURA_AGENT": "antigravity" }
+            }
+        }
+    })
+    .to_string();
+    std::fs::write(&ag_cfg, ag_stale).unwrap();
 
     let logs = super::heal_clients(Path::new(MCP));
     assert_eq!(logs.len(), 1);

@@ -69,16 +69,22 @@ struct Alive {
 }
 
 fn alive(id: &str) -> Option<Alive> {
-    use std::os::unix::fs::OpenOptionsExt;
     let path = data_dir()
         .ok()?
         .join(AGENTS_DIR)
         .join(format!("{id}.alive.json"));
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(not(unix))]
+    if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let file = opts.open(path).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }

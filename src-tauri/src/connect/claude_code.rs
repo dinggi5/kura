@@ -9,12 +9,16 @@ pub(super) use config::{
 };
 pub(super) use config::{registered_cli_command, registered_cli_entry};
 
+#[cfg(not(windows))]
+use super::common::dirs_by_version_desc;
 use super::common::{
-    bare, dirs_by_version_desc, missing_cli_message, path_is_temp_location, require_mcp,
-    shell_single_quote, should_heal, try_guard,
+    bare, missing_cli_message, path_is_temp_location, require_mcp, shell_single_quote, should_heal,
+    try_guard,
 };
 use super::fsutil::is_trusted_executable;
-use super::process::{build_cli_command, cli_cmd_head, output_within, CLAUDE_DESKTOP_CODE_DIR};
+#[cfg(not(windows))]
+use super::process::CLAUDE_DESKTOP_CODE_DIR;
+use super::process::{build_cli_command, cli_cmd_head, output_within};
 use super::{AiClient, ConnectError};
 use crate::i18n::{tf, ts};
 use config::{
@@ -38,6 +42,7 @@ pub(super) fn find_claude_cli() -> Option<PathBuf> {
 
 /// 찾는 순서: 따로 설치한 CLI(`~/.local/bin` · 구 로컬 · nvm 최신 버전 · Homebrew · PATH)가 먼저, Claude 데스크톱 내장본은 맨 끝.
 /// 내장본은 업데이트 때 옛 폴더가 지워지기도 해 최신 버전 폴더부터 본다.
+#[cfg(not(windows))]
 pub(super) fn claude_candidates(
     home: Option<&Path>,
     path: Option<std::ffi::OsString>,
@@ -76,6 +81,39 @@ pub(super) fn claude_candidates(
             }
             // 옛 모양: <버전>/claude
             out.push(ver.join("claude"));
+        }
+    }
+    out
+}
+
+/// Windows Claude Code CLI 후보 순서(사용자 로컬 · npm 전역 · PATH).
+#[cfg(windows)]
+pub(super) fn claude_candidates(
+    home: Option<&Path>,
+    path: Option<std::ffi::OsString>,
+) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(home) = home {
+        out.push(home.join(".local").join("bin").join("claude.exe"));
+        out.push(home.join(".claude").join("local").join("claude.exe"));
+        out.push(
+            home.join("AppData")
+                .join("Roaming")
+                .join("npm")
+                .join("claude.cmd"),
+        );
+        out.push(
+            home.join("AppData")
+                .join("Local")
+                .join("Programs")
+                .join("claude")
+                .join("claude.exe"),
+        );
+    }
+    if let Some(path) = path {
+        for dir in std::env::split_paths(&path).filter(|d| d.is_absolute()) {
+            out.push(dir.join("claude.exe"));
+            out.push(dir.join("claude.cmd"));
         }
     }
     out

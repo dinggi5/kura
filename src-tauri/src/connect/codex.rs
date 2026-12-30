@@ -7,14 +7,16 @@ mod config;
 pub(super) use config::parse_codex_entry;
 pub(super) use config::{codex_entry_lenient, CodexEntry};
 
+#[cfg(not(windows))]
+use super::common::dirs_by_version_desc;
 use super::common::{
-    bare, dirs_by_version_desc, env_is_public, missing_cli_message, path_is_temp_location,
-    require_mcp, shell_single_quote, should_heal, try_guard,
+    bare, env_is_public, missing_cli_message, path_is_temp_location, require_mcp,
+    shell_single_quote, should_heal, try_guard,
 };
 use super::fsutil::{is_trusted_executable, read_to_string_limited};
-use super::process::{
-    build_cli_command, cli_cmd_head, is_chatgpt_bundled, output_within, CHATGPT_BUNDLED_CODEX,
-};
+#[cfg(not(windows))]
+use super::process::CHATGPT_BUNDLED_CODEX;
+use super::process::{build_cli_command, cli_cmd_head, is_chatgpt_bundled, output_within};
 use super::{AiClient, ConnectError};
 use crate::i18n::{tf, ts};
 use config::{parse_codex_entry as parse_entry, CODEX_TOML_MAX_BYTES};
@@ -24,7 +26,9 @@ use std::process::Command;
 
 pub(super) const ID: &str = "codex";
 const CLI_TIMEOUT_SECS: u64 = 30;
+#[cfg(unix)]
 const SHELL_TIMEOUT_SECS: u64 = 5;
+#[cfg(any(unix, test))]
 const SHELL_MARK: &str = "__KURA_CODEX_HOME__";
 
 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -33,6 +37,7 @@ static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static SHELL_CODEX_HOME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
 /// 셸 출력에서 표지 사이 값을 꺼낸다(`-i` 셸은 rc 파일이 찍는 글자가 섞일 수 있다).
+#[cfg(any(unix, test))]
 pub(super) fn parse_shell_codex_home(out: &str) -> Option<String> {
     let start = out.find(SHELL_MARK)? + SHELL_MARK.len();
     let end = start + out[start..].find(SHELL_MARK)?;
@@ -40,6 +45,7 @@ pub(super) fn parse_shell_codex_home(out: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
+#[cfg(unix)]
 fn probe_shell_codex_home() -> Option<String> {
     // 앱 자신의 환경에 있으면 그게 답이다(터미널에서 띄운 경우).
     if std::env::var("CODEX_HOME").is_ok_and(|v| !v.trim().is_empty()) {
@@ -56,6 +62,11 @@ fn probe_shell_codex_home() -> Option<String> {
     ]);
     let out = output_within(cmd, SHELL_TIMEOUT_SECS).ok()?;
     parse_shell_codex_home(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(not(unix))]
+fn probe_shell_codex_home() -> Option<String> {
+    None
 }
 
 fn shell_codex_home_blocking() -> Option<String> {
@@ -94,6 +105,7 @@ pub(super) fn find_codex_cli() -> Option<PathBuf> {
 }
 
 /// 찾는 순서: 사용자가 따로 설치한 CLI(`~/.local/bin` · nvm 최신 버전 · Homebrew · PATH)가 먼저, ChatGPT 앱 내장본은 맨 끝.
+#[cfg(not(windows))]
 pub(super) fn codex_candidates(
     home: Option<&Path>,
     path: Option<std::ffi::OsString>,
@@ -119,6 +131,31 @@ pub(super) fn codex_candidates(
     out.push(PathBuf::from("/Applications").join(CHATGPT_BUNDLED_CODEX));
     if let Some(home) = home {
         out.push(home.join("Applications").join(CHATGPT_BUNDLED_CODEX));
+    }
+    out
+}
+
+/// Windows Codex CLI 후보 순서(사용자 로컬 · npm 전역 · PATH).
+#[cfg(windows)]
+pub(super) fn codex_candidates(
+    home: Option<&Path>,
+    path: Option<std::ffi::OsString>,
+) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(home) = home {
+        out.push(home.join(".local").join("bin").join("codex.exe"));
+        out.push(
+            home.join("AppData")
+                .join("Roaming")
+                .join("npm")
+                .join("codex.cmd"),
+        );
+    }
+    if let Some(path) = path {
+        for dir in std::env::split_paths(&path).filter(|d| d.is_absolute()) {
+            out.push(dir.join("codex.exe"));
+            out.push(dir.join("codex.cmd"));
+        }
     }
     out
 }

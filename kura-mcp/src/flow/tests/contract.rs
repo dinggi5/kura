@@ -62,7 +62,6 @@ fn parse(required: &Value) -> x402::PaymentRequired {
     }
 }
 
-#[cfg(unix)]
 pub(super) fn challenge(required: &Value) -> String {
     let body = required.to_string();
     if required["x402Version"] == 1 {

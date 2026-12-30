@@ -36,7 +36,7 @@ pub(super) fn write_encrypted(w: &EncryptedWallet) -> Result<(), String> {
             let again = enc_path()
                 .ok()
                 .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-                .map(|d| fs::File::open(d).and_then(|f| f.sync_all()).is_ok())
+                .map(|d| crate::store::sync_dir(&d).is_ok())
                 .unwrap_or(false);
             if !again {
                 eprintln!("[wallet] wallet.enc 디렉터리 동기화 실패(파일은 제자리): {e}");
@@ -62,9 +62,9 @@ pub(super) fn create_encrypted_strict(
 pub(super) fn create_encrypted(w: &EncryptedWallet) -> Result<(), String> {
     match create_encrypted_strict(w) {
         Ok(()) => Ok(()),
-        Err(crate::store::DurableError::NotDurable(e)) => fs::File::open(data_dir()?)
-            .and_then(|f| f.sync_all())
-            .map_err(|_| e),
+        Err(crate::store::DurableError::NotDurable(e)) => {
+            crate::store::sync_dir(&data_dir()?).map_err(|_| e)
+        }
         Err(crate::store::DurableError::NotWritten(e)) => Err(e),
     }
 }

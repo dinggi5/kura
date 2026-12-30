@@ -5,6 +5,7 @@ use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
 use super::io::write_atomic;
@@ -16,6 +17,7 @@ static LAST_MCP_ALIVE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 const ALIVE_SECS: u64 = 10;
 
 /// 앱 번들 실행 후 하트비트 수신 대기 상한.
+#[cfg(target_os = "macos")]
 const WAKE_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Deserialize)]
@@ -116,6 +118,7 @@ pub fn ui_stalled() -> bool {
 }
 
 /// 현재 실행 파일이 macOS `.app` 번들 내부에 있으면 해당 번들 경로를 반환한다.
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
@@ -128,6 +131,7 @@ pub(super) fn bundle_of(exe: &Path) -> Option<PathBuf> {
 
 /// GUI 앱이 꺼져 있으면 현재 바이너리가 속한 `.app` 번들을 백그라운드(`open -g`)로 실행하고 하트비트를 기다린다.
 /// 이미 실행 중이거나 WebView 무응답, 지갑 미생성·평문 상태, 번들 외부 실행이면 실행하지 않는다.
+#[cfg(target_os = "macos")]
 pub async fn ensure_app_alive() -> bool {
     if app_alive() {
         return true;
@@ -161,5 +165,11 @@ pub async fn ensure_app_alive() -> bool {
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
+    app_alive()
+}
+
+/// 비-macOS 플랫폼은 GUI 자동 깨우기 없이 현재 하트비트만 확인한다.
+#[cfg(not(target_os = "macos"))]
+pub async fn ensure_app_alive() -> bool {
     app_alive()
 }

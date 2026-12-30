@@ -74,7 +74,7 @@ pub(crate) fn durable(result: Result<(), DurableError>) -> Result<(), String> {
         Err(DurableError::NotWritten(e)) => Err(e),
         Err(DurableError::NotDurable(e)) => {
             // 재동기화는 시도하되, 실패가 발생한 작업을 성공으로 보고하지 않는다.
-            let _ = fs::File::open(data_dir()?).and_then(|f| f.sync_all());
+            let _ = crate::store::sync_dir(&data_dir()?);
             Err(e)
         }
     }

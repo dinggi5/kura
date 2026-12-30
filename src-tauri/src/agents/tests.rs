@@ -197,6 +197,7 @@ fn registry_seal_round_trip_tamper_restore_and_reset() {
     let seq = sealed["seq"].as_u64().unwrap();
     assert_eq!(ensure_key("codex", None).unwrap(), address);
     assert_eq!(seal_json()["seq"].as_u64().unwrap(), seq);
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = |p: &str| fs::metadata(dir.0.join(p)).unwrap().permissions().mode() & 0o777;
@@ -640,14 +641,19 @@ fn official_and_custom_agents_ordering_cap_and_reset_discard() {
     // 봉인 초기화 시 일반 `.key` 파일은 모두 삭제하되 심볼릭 링크는 건드리지 않는다.
     let outside = dir.0.join("outside.txt");
     fs::write(&outside, b"keep").unwrap();
-    let link = dir.0.join("agents/custom-link.key");
-    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    #[cfg(unix)]
+    let link = {
+        let link = dir.0.join("agents/custom-link.key");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        link
+    };
 
     seal_reset("pw".into(), digest()).unwrap();
     assert!(!dir.0.join("agents/claude-desktop.key").exists());
     assert!(!dir.0.join("agents/cursor.key").exists());
     assert!(!dir.0.join("agents/custom-alpha.key").exists());
     assert!(!dir.0.join("agents/custom-zebra.key").exists());
+    #[cfg(unix)]
     assert!(fs::symlink_metadata(&link).is_ok(), "심볼릭 링크는 유지");
     assert_eq!(fs::read(&outside).unwrap(), b"keep");
 }

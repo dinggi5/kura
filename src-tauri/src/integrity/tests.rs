@@ -13,7 +13,7 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         path,
         bytes,
         || {
-            crate::store::write_atomic(&path.to_path_buf(), bytes)
+            crate::store::write_atomic(path, bytes)
                 .map_err(WriteErr::Uncertain)
         },
         |e| e,
@@ -76,7 +76,7 @@ fn commit_replace_never_includes_preplanted_unanchored_file() {
         &path,
         b"clean",
         || {
-            crate::store::write_atomic(&path.to_path_buf(), b"clean")
+            crate::store::write_atomic(&path, b"clean")
                 .map_err(WriteErr::NotWritten)
         },
         |e| e,

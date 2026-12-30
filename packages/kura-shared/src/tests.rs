@@ -847,7 +847,8 @@ fn slot_preserves_lock_and_only_refreshes_its_own_request() {
     assert_eq!(modified(), file.metadata().unwrap().modified().unwrap());
     drop(slot);
     fs::write(&lock, "marker").unwrap();
-    let _next = PaymentSlot::acquire_timeout(dir, Duration::ZERO).unwrap();
+    let next = PaymentSlot::acquire_timeout(dir, Duration::ZERO).unwrap();
+    drop(next);
     assert_eq!(fs::read_to_string(lock).unwrap(), "marker");
 }
 

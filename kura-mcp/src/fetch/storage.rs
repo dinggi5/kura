@@ -181,9 +181,11 @@ fn write_new(dir: &Path, path: &Path, bytes: &[u8]) -> Result<PathBuf, WriteErr>
         Err(e) => return Err(WriteErr::Other(e.to_string())),
     };
     if let Err(e) = f.write_all(bytes) {
+        drop(f);
         let _ = std::fs::remove_file(path);
         return Err(WriteErr::Other(e.to_string()));
     }
+    drop(f);
     mark_quarantine(path);
     Ok(path.to_path_buf())
 }

@@ -52,6 +52,7 @@ pub(crate) fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String>
 
 /// 기존 LaunchAgent plist가 현재 실행 파일과 같은 경로를 가리키면서 `--background` 인자만 빠져 있는지 확인한다.
 /// 개발 빌드·DMG 임시 실행이 정식 앱의 자동 시작 경로를 덮어쓰지 않도록 경로 일치 시에만 갱신한다.
+#[cfg(any(target_os = "macos", test))]
 fn plist_needs_background_refresh(xml: &str, current_exe: &str) -> bool {
     !current_exe.is_empty()
         && xml.contains(&format!("<string>{current_exe}</string>"))

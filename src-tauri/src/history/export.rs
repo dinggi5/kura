@@ -44,6 +44,7 @@ pub(super) fn full_history() -> Result<(crate::wallet::Account, Vec<HistoryEntry
 }
 
 /// 그 시각의 지역 UTC 오프셋(초). 서머타임이 바뀌는 날짜도 항목마다 맞게 적는다.
+#[cfg(unix)]
 fn local_offset(ts: u64) -> i64 {
     let t = ts as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -54,6 +55,51 @@ fn local_offset(ts: u64) -> i64 {
     } else {
         0
     }
+}
+
+/// 그 시각의 지역 UTC 오프셋(초). Windows 시간대·서머타임 규칙을 적용한다.
+#[cfg(windows)]
+fn local_offset(ts: u64) -> i64 {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{
+        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
+    };
+
+    const WINDOWS_EPOCH_DIFF_SECS: u64 = 11_644_473_600;
+    const TICKS_PER_SEC: u64 = 10_000_000;
+
+    let Some(ticks) = ts
+        .checked_add(WINDOWS_EPOCH_DIFF_SECS)
+        .and_then(|s| s.checked_mul(TICKS_PER_SEC))
+    else {
+        return 0;
+    };
+    let utc_ft = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    // SAFETY: FILETIME·SYSTEMTIME은 단순 POD 구조체이며 NULL 시간대 인자는 현재 시스템 시간대를 의미한다.
+    let (ok, local_ft) = unsafe {
+        let mut utc_st: SYSTEMTIME = std::mem::zeroed();
+        let mut local_st: SYSTEMTIME = std::mem::zeroed();
+        let mut local_ft: FILETIME = std::mem::zeroed();
+        let ok = FileTimeToSystemTime(&utc_ft, &mut utc_st) != 0
+            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc_st, &mut local_st) != 0
+            && SystemTimeToFileTime(&local_st, &mut local_ft) != 0;
+        (ok, local_ft)
+    };
+    if !ok {
+        return 0;
+    }
+    let local_ticks =
+        (u64::from(local_ft.dwHighDateTime) << 32) | u64::from(local_ft.dwLowDateTime);
+    let diff = i128::from(local_ticks) - i128::from(ticks);
+    (diff / i128::from(TICKS_PER_SEC)) as i64
+}
+
+#[cfg(not(any(unix, windows)))]
+fn local_offset(_ts: u64) -> i64 {
+    0
 }
 
 fn address_names() -> BTreeMap<String, String> {

@@ -50,6 +50,7 @@ fn stale_unreadable_request_is_set_aside() {
         .unwrap();
     set_aside_if_stale_unreadable(&slot);
     assert!(!p.exists(), "깨진 UTF-8 도 치운다");
+    drop(slot);
     let _ = fs::remove_dir_all(&dir);
 }
 

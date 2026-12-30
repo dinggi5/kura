@@ -80,9 +80,7 @@ pub(super) fn write(agents: Option<&Registry>) -> Result<(), String> {
             storage::write(&path, &file)
         }
         None => match fs::remove_file(&path) {
-            Ok(()) => fs::File::open(data_dir()?)
-                .and_then(|d| d.sync_all())
-                .map_err(|_| invalid()),
+            Ok(()) => crate::store::sync_dir(&data_dir()?).map_err(|_| invalid()),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
             Err(_) => Err(invalid()),
         },

@@ -196,7 +196,6 @@ fn entries(dir: &std::path::Path) -> Vec<Value> {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
-#[cfg(unix)]
 #[test]
 fn settled_full_response_gets_a_receipt_signed_by_the_request_key() {
     let Some(dir) = crate::agent::tests::isolated_home("KURA_RECEIPT_TEST_HOME", "codex") else {

@@ -29,6 +29,12 @@ sol! {
 }
 
 pub fn data_dir() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    if let Some(home) = std::env::var_os("KURA_TEST_HOME") {
+        if !home.is_empty() {
+            return Ok(policy::data_dir_in(Path::new(&home)));
+        }
+    }
     let home = dirs::home_dir().ok_or(ts!(
         "홈 디렉터리를 찾지 못했습니다.",
         "Couldn't find the home folder"

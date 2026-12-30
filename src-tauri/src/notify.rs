@@ -2,8 +2,9 @@
 
 use crate::i18n::{tf, ts};
 
-/// macOS 알림을 표시한다.
-/// 구형 NSUserNotificationCenter는 최신 macOS에서 무시되므로 osascript를 사용한다.
+/// OS 알림을 표시한다.
+/// macOS는 구형 NSUserNotificationCenter가 최신 버전에서 무시되므로 osascript를 사용한다.
+#[cfg(target_os = "macos")]
 pub(crate) fn show_notification(title: &str, body: &str) {
     let script = format!(
         "display notification \"{}\" with title \"{}\"",
@@ -25,7 +26,11 @@ pub(crate) fn show_notification(title: &str, body: &str) {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn show_notification(_title: &str, _body: &str) {}
+
 /// AppleScript 문자열 이스케이프. 외부 입력(x402 리소스 URL)의 스크립트 주입을 차단한다.
+#[cfg(any(target_os = "macos", test))]
 fn applescript_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }

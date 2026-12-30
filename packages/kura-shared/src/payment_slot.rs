@@ -170,7 +170,7 @@ impl PaymentSlot {
             Err(e) => return Err(e),
             Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
         }
-        fs::rename(self.request_path(), dest)?;
+        crate::rename_atomic(self.request_path().as_path(), &dest)?;
         Ok(true)
     }
 }
