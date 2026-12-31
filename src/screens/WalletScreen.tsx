@@ -20,6 +20,7 @@ import { LockErrorAlert } from "@/screens/wallet/HomeNotices";
 import { PopoverHome } from "@/screens/wallet/PopoverHome";
 import { WalletOverlays } from "@/screens/wallet/WalletOverlays";
 import { useProjectStatus } from "@/screens/wallet/useProjectStatus";
+import { useVaultController } from "@/screens/wallet/useVaultController";
 import { useWalletNav } from "@/screens/wallet/useWalletNav";
 import { HISTORY_PAGE, useWalletState } from "@/screens/wallet/useWalletState";
 import { isWindow } from "@/lib/win";
@@ -90,12 +91,25 @@ export function WalletScreen({
     setHistoryPage: state.setHistoryPage,
   });
 
+  const seal = useSealContext();
+  const blocked = !seal.check || seal.blocked;
+  const vault = useVaultController({
+    chainId: state.settings?.chain_id,
+    rpcUrl: state.settings?.rpc_url,
+    activeAccount: active,
+    enabled: !blocked,
+    sendBusy,
+    onSealBlocked: seal.block,
+    onMutated: state.onPaid,
+  });
+
   const closeOverlays = useCallback(() => {
     setShowAccounts(false);
     setShowAddToken(false);
     setRemoveToken(null);
     setShowUnlock(false);
-  }, []);
+    vault.closeSheet();
+  }, [vault.closeSheet]);
 
   const navigate = useCallback(
     (next: AppTab) => nav.navigate(next, closeOverlays),
@@ -109,8 +123,6 @@ export function WalletScreen({
   const account: Account =
     accounts.find((a) => a.index === active) ?? { index: active, address, label: "" };
 
-  const seal = useSealContext();
-  const blocked = !seal.check || seal.blocked;
   const autopayReady = isAutopayActive(state.session.auto_limit, state.session.auto_daily_limit);
   const canUnlock = !state.locked && !state.session.unlocked && (!blocked || seal.check?.state === "unverified")
     && (state.session.verification_required === true || autopayReady);
@@ -125,7 +137,7 @@ export function WalletScreen({
   const homeActionOpen = isWindow && nav.tab === "home" && mode !== "balance";
   const addTokenOpen = isWindow && nav.tab === "home" && showAddToken && Boolean(receivingAddress) && !blocked;
   const anyModalOpen =
-    showTour || showAccounts || (showUnlock && canUnlock) || approvalOpen ||
+    showTour || showAccounts || vault.sheetOpen || (showUnlock && canUnlock) || approvalOpen ||
     Boolean(nav.leaveTo) || homeActionOpen || addTokenOpen || Boolean(removeToken);
   useEffect(() => { if (!receivingAddress || blocked) setShowAddToken(false); }, [receivingAddress, blocked]);
   useEffect(() => {
@@ -179,10 +191,8 @@ export function WalletScreen({
         onCancelLeave={() => nav.setLeaveTo(null)}
         onDiscardLeave={(target) => nav.discardAndLeave(target, closeOverlays)}
         onHoldUnknown={state.holdPending}
-        onResolveApproval={() => {
-          state.clearPending();
-          state.onPaid();
-        }}
+        onResolveApproval={() => { state.clearPending(); state.onPaid(); }}
+        vault={vault}
       />
     </ChainProvider>
   );
@@ -220,6 +230,8 @@ export function WalletScreen({
             notifySync();
             return fresh;
           }}
+          vaultState={vault.state}
+          onOpenVault={() => vault.openSheet("overview")}
           onClose={() => navigate("home")}
         />
       );
@@ -285,7 +297,7 @@ export function WalletScreen({
             balances={state.balances}
             balanceError={state.balanceError}
             refreshing={state.refreshing}
-            onRefresh={state.refreshBalances}
+            onRefresh={() => { void state.refreshBalances(); vault.refresh(); }}
             agent={state.agent}
             ready={state.ready}
             pending={blocked ? null : state.pending}
@@ -319,6 +331,8 @@ export function WalletScreen({
             historyError={state.historyError}
             onRetryHistory={state.retryHistory}
             onOpenHistory={unlessSending(() => navigate("history"))}
+            vaultState={vault.state}
+            onOpenVault={vault.openSheet}
           />
         )}
       </WindowShell>,
@@ -360,7 +374,7 @@ export function WalletScreen({
       balances={state.balances}
       balanceError={state.balanceError}
       refreshing={state.refreshing}
-      onRefreshBalances={state.refreshBalances}
+      onRefreshBalances={() => { void state.refreshBalances(); vault.refresh(); }}
       onRequestRemoveToken={requestRemoveToken}
       update={state.update}
       lockAlert={lockAlert}
@@ -378,6 +392,8 @@ export function WalletScreen({
       onOpenConnect={() => navigate("connect")}
       onOpenUnlock={unlessSending(() => setShowUnlock(true))}
       onLockSession={state.lockSession}
+      vaultState={vault.state}
+      onOpenVault={vault.openSheet}
     />,
   );
 }

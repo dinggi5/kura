@@ -4,8 +4,10 @@ import { Bell, ChevronDown, Network, Power, ShieldCheck } from "lucide-react";
 import { isAutopayActive } from "@/lib/autopay";
 import { cn } from "@/lib/cn";
 import { BASE_MAINNET, BASE_SEPOLIA, isLegacyArcChain, type ChainConfig } from "@/lib/chain";
+import { fmtAmount } from "@/lib/format";
 import type { Settings } from "@/lib/types";
-import { inputBase } from "@/components/ui";
+import type { VaultLoadState } from "@/lib/vaultTypes";
+import { inputBase, secondaryBtn } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { FiatRow } from "./FiatRow";
 import { LanguageRow, LockRow, Segmented } from "./Rows";
@@ -124,26 +126,75 @@ export function NotifySection({ s, onToggle }: { s: Settings; onToggle: (key: Bo
 
 export function SecuritySection({
   s,
+  currentChainId,
   chain,
   rpcCustom,
   onSetRpcCustom,
   onField,
   onToggle,
+  vaultState,
+  onOpenVault,
 }: {
   s: Settings;
+  currentChainId: number | undefined;
   chain: ChainConfig;
   rpcCustom: boolean;
   onSetRpcCustom: (v: boolean) => void;
   onField: (key: keyof Settings, value: string) => void;
   onToggle: (key: BoolSettingKey) => void;
+  vaultState?: VaultLoadState;
+  onOpenVault?: () => void;
 }) {
   // 잠금은 자율 결제 세션에만 의미가 있어 자율 결제가 꺼져 있으면 흐리게 둔다.
   const autopayOff = !isAutopayActive(s.auto_approve_usdc, s.auto_daily_usdc);
   const presets = rpcPresets(chain);
+  const chainUnsaved = currentChainId !== undefined && s.chain_id !== currentChainId;
+  const vaultDesc = chainUnsaved
+    ? t("네트워크 변경을 먼저 저장하십시오.", "Save the network change first.")
+    : !vaultState || vaultState.kind === "idle" || vaultState.kind === "loading"
+      ? t("큰 자금을 비수탁 온체인 금고에 분리 보관합니다.", "Separate larger funds in a non-custodial on-chain vault.")
+      : vaultState.kind === "unavailable"
+        ? t("이 네트워크에서는 아직 준비 중입니다.", "Not available on this network yet.")
+        : vaultState.kind === "disconnected"
+          ? t("새 금고를 만들거나 기존 금고를 연결합니다.", "Create a new vault or connect an existing one.")
+          : vaultState.kind === "pending_deploy"
+            ? vaultState.pending.failed
+              ? t("금고 배포 실패 · 확인 필요", "Vault deployment failed")
+              : t("금고 배포 확인 중", "Confirming vault deployment")
+            : vaultState.kind === "error"
+              ? t("금고 상태 확인 필요", "Vault needs attention")
+              : t(
+                  `연결됨 · ${fmtAmount(vaultState.vault.balanceUsdc, 2, 2)} USDC${vaultState.vault.paused ? " · 정지됨" : ""}`,
+                  `Connected · ${fmtAmount(vaultState.vault.balanceUsdc, 2, 2)} USDC${vaultState.vault.paused ? " · Paused" : ""}`,
+                );
+  const vaultActionLabel =
+    vaultState?.kind === "connected" || vaultState?.kind === "pending_deploy" || vaultState?.kind === "error"
+      ? t("관리", "Manage")
+      : vaultState?.kind === "unavailable"
+        ? t("보기", "View")
+        : t("설정", "Set up");
   return (
     <Section icon={<ShieldCheck size={15} className="text-ok" />} title={t("보안", "Security")}>
-      <div className={cn("transition-opacity duration-[var(--duration-base)]", autopayOff && "opacity-40")}>
+      {onOpenVault && (
         <RowGroup first>
+          <Row
+            title={t("온체인 금고", "On-chain vault")}
+            desc={vaultDesc}
+            tone={vaultState?.kind === "error" || (vaultState?.kind === "pending_deploy" && vaultState.pending.failed) ? "danger" : undefined}
+          >
+            <button
+              type="button"
+              disabled={chainUnsaved}
+              onClick={onOpenVault}
+              className={cn(secondaryBtn, "h-9 px-3.5 text-sm shrink-0")}
+            >
+              {vaultActionLabel}
+            </button>
+          </Row>
+        </RowGroup>
+      )}
+      <div className={cn("transition-opacity duration-[var(--duration-base)]", autopayOff && "opacity-40")}>
+        <RowGroup first={!onOpenVault}>
           <LockRow value={s.auto_lock_mins} onChange={(v) => onField("auto_lock_mins", v)} />
           <ToggleRow
             title={t("자리 비우면 자동 잠금", "Lock when you step away")}

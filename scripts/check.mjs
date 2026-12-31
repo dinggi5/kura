@@ -180,6 +180,9 @@ if (!lintOnly) {
   step("무서버 결제 검증기 단위 테스트 (docs/verify)");
   run("node", ["--test", "docs/verify/test/verify.test.mjs"]);
 
+  step("온체인 금고 코어 단위 테스트 (vaultCore)");
+  run("node", ["--test", "scripts/test-vault-core.mjs"]);
+
   step("kura-shared: test (--locked)");
   run("cargo", ["test", "--locked", "--quiet"], { cwd: sharedDir });
 
