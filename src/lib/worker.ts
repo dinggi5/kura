@@ -155,7 +155,9 @@ export function isRunFailure(s: WorkerRunStatus): boolean {
 /** 실패 요약은 고정 문구라 원인은 detail 에만 있다. 내부 접두사는 떼고 보여 준다. */
 export function runReason(r: WorkerRunRecord): string {
   const detail = r.detail.replace(/^HEADLESS_[A-Z_]+:\s*/, "").trim();
-  return isRunFailure(r.status) && r.status !== "uncertain" && detail ? detail : r.summary;
+  // 결제된 뒤의 실패는 «결제했다»는 요약이 더 중요하다.
+  const cause = isRunFailure(r.status) && r.status !== "uncertain" && !r.paid_usdc && detail;
+  return cause || r.summary;
 }
 
 export function intervalLabel(secs: number): string {
