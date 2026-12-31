@@ -5,12 +5,15 @@ import { AccountSheet } from "@/components/AccountSheet";
 import { PaymentApprovalModal } from "@/components/PaymentApprovalModal";
 import { UnlockSessionModal } from "@/components/SessionBar";
 import { VaultSheet } from "@/components/vault/VaultSheet";
+import { WorkerSheets } from "@/components/worker/WorkerSheets";
 import type { AppTab } from "@/components/WindowShell";
 import { WelcomeTour } from "@/screens/WelcomeTour";
 import type { Account, Balances, PaymentRequest, SessionStatus, Settings, SpendView, WalletStatus } from "@/lib/types";
 import { HomeModals, type RemoveTokenTarget } from "./HomeActionModal";
 import { UnsavedLeaveDialog } from "./UnsavedLeaveDialog";
+import type { HomeCommandController } from "./useHomeCommand";
 import type { VaultController } from "./useVaultController";
+import type { WorkerController } from "./useWorker";
 
 export function WalletOverlays({
   actionMode,
@@ -56,6 +59,9 @@ export function WalletOverlays({
   onResolveApproval,
   vault,
   onVaultCreated,
+  command,
+  worker,
+  chainId,
 }: {
   actionMode: "receive" | "send" | null;
   addTokenOpen: boolean;
@@ -100,6 +106,9 @@ export function WalletOverlays({
   onResolveApproval: () => void;
   vault: VaultController;
   onVaultCreated?: () => void;
+  command: HomeCommandController;
+  worker: WorkerController;
+  chainId: number;
 }) {
   return (
     <>
@@ -125,7 +134,9 @@ export function WalletOverlays({
           onCloseRemoveToken={onCloseRemoveToken}
           onSent={onSent}
           onTokensChanged={onTokensChanged}
+          sendPrefill={command.prefill}
         />
+        <WorkerSheets command={command} worker={worker} chainId={chainId} />
         <AnimatePresence>
           {showUnlock && (
             <UnlockSessionModal

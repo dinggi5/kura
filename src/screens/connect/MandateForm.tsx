@@ -11,6 +11,7 @@ import { useChain } from "@/lib/chain";
 import { hasWildcardSeller } from "@/lib/domain";
 import { parseBaseUnits } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { WORKER_AGENT, workerApi } from "@/lib/worker";
 import { inputBase } from "@/components/ui";
 import { WalletPasswordAction } from "@/components/WalletPasswordAction";
 import { useSealContext } from "@/screens/wallet/useSeal";
@@ -87,12 +88,12 @@ export function MandateForm({
   async function sign(password: string) {
     try {
       if (ending) {
-        await invoke("end_mandate", { agent: id, password });
+        if (id === WORKER_AGENT) await workerApi.endMandate(password);
+        else await invoke("end_mandate", { agent: id, password });
       } else {
         if (invalid) throw invalid;
         const live = !!m && m.expires_at > 0 && m.expires_at * 1000 > Date.now();
-        await invoke("set_mandate", {
-          agent: id,
+        const input = {
           password,
           budget: f.budget.trim(),
           daily: f.daily.trim() || "0",
@@ -100,7 +101,9 @@ export function MandateForm({
           expiresDays: Number(f.days.trim()),
           preserveExpiresAt: live && !daysEdited,
           autoPerTx: f.autoPerTx.trim() || "0",
-        });
+        };
+        if (id === WORKER_AGENT) await workerApi.setMandate(input);
+        else await invoke("set_mandate", { agent: id, ...input });
       }
     } catch (e) {
       throw friendlyError(e, seal.block);

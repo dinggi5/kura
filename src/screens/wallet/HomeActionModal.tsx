@@ -12,6 +12,7 @@ import { t } from "@/lib/i18n";
 import { isSealBlocked } from "@/lib/seal";
 import { notifySync } from "@/lib/sync";
 import type { Balances, Settings, SpendView, TokenBalance, WalletStatus } from "@/lib/types";
+import type { SendPrefill } from "./useHomeCommand";
 
 export type RemoveTokenTarget = { tok: TokenBalance; chainId: number };
 
@@ -36,6 +37,7 @@ export function HomeModals({
   onCloseRemoveToken,
   onSent,
   onTokensChanged,
+  sendPrefill,
 }: {
   actionMode: "receive" | "send" | null;
   addTokenOpen: boolean;
@@ -57,6 +59,7 @@ export function HomeModals({
   onCloseRemoveToken: () => void;
   onSent: () => void;
   onTokensChanged: () => Promise<void>;
+  sendPrefill: SendPrefill | null;
 }) {
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
@@ -116,6 +119,7 @@ export function HomeModals({
             onSendBusy={onSendBusy}
             onClose={onCloseAction}
             onSent={onSent}
+            sendPrefill={sendPrefill}
           />
         )}
       </AnimatePresence>
@@ -158,6 +162,7 @@ export function HomeActionModal({
   onSendBusy,
   onClose,
   onSent,
+  sendPrefill,
 }: {
   mode: "receive" | "send";
   sending: boolean;
@@ -174,6 +179,7 @@ export function HomeActionModal({
   onSendBusy: (busy: boolean) => void;
   onClose: () => void;
   onSent: () => void;
+  sendPrefill: SendPrefill | null;
 }) {
   const dialogRef = useDialogFocus(() => {
     if (!sending) onClose();
@@ -219,6 +225,7 @@ export function HomeActionModal({
             onBusy={onSendBusy}
             onClose={onClose}
             onSent={onSent}
+            prefill={sendPrefill}
           />
         )}
       </section>
