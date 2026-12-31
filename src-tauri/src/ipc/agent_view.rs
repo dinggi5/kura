@@ -132,6 +132,11 @@ pub(crate) async fn get_request_agent(id: String) -> Result<RequestAgentView, St
 /// 봉인과 `mandates.json`을 호출당 1회만 읽어 폴링 비용을 일정하게 유지한다.
 #[tauri::command]
 pub(crate) async fn get_agent_usage() -> Result<Vec<AgentUsage>, String> {
+    agent_usages()
+}
+
+/// `get_agent_usage`의 동기 본체(워커 상태 화면이 함께 쓴다).
+pub(crate) fn agent_usages() -> Result<Vec<AgentUsage>, String> {
     let owner = crate::wallet::identity::current_root_owner()?;
     let chain = crate::chain::active_chain();
     let o = agent_spend::snapshot(&owner, chain.chain_id)?;

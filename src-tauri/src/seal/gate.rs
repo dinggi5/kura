@@ -39,6 +39,9 @@ pub(crate) fn apply_change(change: Change) {
     crate::rpc_pool::invalidate_all();
     if blocked {
         crate::session::clear();
+        crate::worker::stop_for_seal();
+    } else {
+        crate::worker::reconcile();
     }
 }
 

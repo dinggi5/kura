@@ -72,10 +72,13 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = { version = "3", features = ["OSX_10_15"] }
 
-# Windows Credential Manager(보안 저장소) 및 지역 UTC 오프셋(DST 반영).
+# Windows Credential Manager(보안 저장소), 지역 UTC 오프셋(DST 반영), 워커 자식 프로세스 Job Object 정리.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_Security_Credentials",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
     "Win32_System_Time",
 ] }

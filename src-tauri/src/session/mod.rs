@@ -332,6 +332,29 @@ pub(crate) fn session_status() -> SessionStatus {
     }
 }
 
+/// 무인 결제가 지금 진행될 수 있는지: 세션 열림 · 전역/자율 4종 한도 유효 · 지출 기록 복구일 아님.
+pub(crate) fn is_autopay_ready(chain_id: u64) -> bool {
+    let s = session_status();
+    if !s.unlocked || crate::lock::is_locked() || FINANCE_GATE.seal_blocked() {
+        return false;
+    }
+    let Ok(settings) = session_settings() else {
+        return false;
+    };
+    let limits = settings.limits_for(chain_id);
+    let dec = crate::chain::chain_by_id(chain_id).map_or(6, |c| c.usdc_decimals);
+    let (Ok(single), Ok(daily), Ok(per_tx), Ok(auto_daily)) = (
+        crate::limits::parse_usdc_nonneg(&limits.single_usdc, dec),
+        crate::limits::parse_usdc_nonneg(&limits.daily_usdc, dec),
+        crate::limits::parse_usdc_nonneg(&limits.auto_approve_usdc, dec),
+        crate::limits::parse_usdc_nonneg(&limits.auto_daily_usdc, dec),
+    ) else {
+        return false;
+    };
+    autopay::effective_auto_caps(single, daily, per_tx, auto_daily).is_some()
+        && crate::limits::is_autopay_recovered(chain_id) == Ok(false)
+}
+
 mod autopay;
 mod headless;
 pub(crate) use autopay::*;

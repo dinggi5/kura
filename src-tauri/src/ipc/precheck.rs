@@ -35,6 +35,12 @@ pub(crate) fn refusal_for_tagged(req: &PaymentRequest) -> Option<(String, Option
         }
         Err(GateError::Fail(_)) => return None,
     };
+    if matches!(&ctx.verdict, Verdict::Registered { id, .. } if id == crate::policy::WORKER_AGENT_ID)
+    {
+        if let crate::worker::WorkerRulesGate::Blocked(reason) = crate::worker::check_rules_gate() {
+            return Some((reason, ctx.tag(req).map(|t| t.without_mandate())));
+        }
+    }
     ctx.mandate.as_ref()?;
     let snap = agent_spend::snapshot(&ctx.owner, ctx.chain_id).ok()?;
     let clock = Clock::now();

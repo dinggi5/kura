@@ -32,7 +32,7 @@ fn save_failed() -> String {
 }
 
 /// 키 파일을 읽는다. 없으면 None, 링크·일반 파일 아님·형식 오류는 Err다.
-pub(super) fn read_key(id: &str) -> Result<Option<PrivateKeySigner>, String> {
+pub(crate) fn read_key(id: &str) -> Result<Option<PrivateKeySigner>, String> {
     let path = key_path(id)?;
     let mut opts = fs::OpenOptions::new();
     opts.read(true);
@@ -162,7 +162,7 @@ pub(crate) fn ensure_key(id: &str, password: Option<String>) -> Result<String, S
 }
 
 /// 등록부에서 지운 뒤 키 파일을 지운다. 떠 있는 사이드카는 다음 요청부터 키 없는 연결이 된다.
-pub(super) fn revoke(id: &str, password: Option<String>) -> Result<(), String> {
+pub(crate) fn revoke(id: &str, password: Option<String>) -> Result<(), String> {
     let password = password.map(Zeroizing::new);
     if !agent_id_ok(id) {
         return Err(unknown_agent(id));
@@ -195,10 +195,17 @@ pub(super) fn revoke(id: &str, password: Option<String>) -> Result<(), String> {
 /// 연결 전에 키를 준비하고 주소를 돌려준다. 잠금 상태면 `SEAL_NEEDS_UNLOCK`.
 #[tauri::command]
 pub(crate) fn prepare_agent_key(id: String, password: Option<String>) -> Result<String, String> {
-    ensure_key(&id, password)
+    let address = ensure_key(&id, password)?;
+    if id == crate::policy::WORKER_AGENT_ID {
+        crate::worker::on_worker_key_ensured();
+    }
+    Ok(address)
 }
 
 #[tauri::command]
 pub(crate) fn revoke_agent_key(id: String, password: Option<String>) -> Result<(), String> {
+    if id == crate::policy::WORKER_AGENT_ID {
+        return crate::worker::revoke_key_with_hold(password);
+    }
     revoke(&id, password)
 }

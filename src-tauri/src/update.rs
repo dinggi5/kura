@@ -242,7 +242,9 @@ async fn install_and_restart(
     bytes: Vec<u8>,
     permit: FinancePermit<'static>,
 ) -> Result<(), String> {
-    let permit = blocking_install(permit, move || {
+    // 설치 중 워커가 옛 바이너리로 결제를 이어 가지 않도록 먼저 내린다.
+    let _ = tokio::task::spawn_blocking(crate::worker::stop_for_update).await;
+    let installed = blocking_install(permit, move || {
         let result = download
             .update
             .as_ref()
@@ -261,7 +263,8 @@ async fn install_and_restart(
         drop(download);
         result
     })
-    .await?;
+    .await;
+    let permit = installed.inspect_err(|_| crate::worker::resume_after_failed_update())?;
     FINANCE_GATE
         .commit_restart(permit)
         .map_err(|e| e.user_message())?;

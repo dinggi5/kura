@@ -409,3 +409,77 @@ async fn precheck_does_not_intercept_headless_requests() {
     assert!(rec.detail.starts_with(HEADLESS_BLOCKED_PREFIX), "{}", rec.detail);
     assert!(slot_gone(&env));
 }
+
+#[tokio::test]
+async fn injected_worker_rules_block_even_a_payable_request() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let env = setup("headless-rules");
+    let _rpc = crate::simulate::tests::payment_rpc(|r| {
+        assert_ne!(r["method"], "eth_sendRawTransaction");
+        None
+    });
+    mandate("0.5");
+    let req = worker_req(&env, "7601", "x402", "0.3");
+    trust_seller(&req);
+    crate::session::unlock_for_test().unwrap();
+    post(&env, &req);
+    // 앱이 쓴 적 없는(기준점 없는) 규칙 파일은 위임장·자율 한도 안이어도 결제를 막는다.
+    std::fs::write(
+        env.dir.0.join("worker_rules.json"),
+        br#"{"v":1,"paused":false,"rules":[]}"#,
+    )
+    .unwrap();
+    match try_headless_auto(req.clone()).await {
+        HeadlessOutcome::Blocked { reason, .. } => {
+            assert!(reason.contains("규칙") || reason.contains("rules"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(read_attempt_at(&env.dir.0, "7601").unwrap().is_none());
+    crate::session::clear();
+}
+
+#[tokio::test]
+async fn non_headless_worker_request_cannot_bypass_tampered_or_paused_rules() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let env = setup("headless-nonheadless-rules");
+    let _rpc = crate::simulate::tests::payment_rpc(|r| {
+        assert_ne!(r["method"], "eth_sendRawTransaction");
+        None
+    });
+    mandate("0.5");
+    let mut req = unsigned(&env, "7602", "x402", "0.3");
+    req.headless_auto_only = false;
+    let req = sign(req, &env.worker, WORKER_AGENT_ID);
+    trust_seller(&req);
+    crate::session::unlock_for_test().unwrap();
+
+    // 1. 기준점 없이 외부 주입된 규칙 파일: 사전 거절과 일반 자율 승인 모두 즉시 차단한다.
+    std::fs::write(
+        env.dir.0.join("worker_rules.json"),
+        br#"{"v":1,"paused":false,"rules":[]}"#,
+    )
+    .unwrap();
+    post(&env, &req);
+    assert!(
+        super::precheck::refusal_for_tagged(&req).is_some(),
+        "변조 규칙은 승인 창 전에 거절되어야 한다"
+    );
+    let err = crate::session::auto_approve_payment(req.id.clone())
+        .await
+        .err()
+        .expect("변조 규칙은 자율 승인 차단");
+    assert_ne!(err, crate::session::NEEDS_PASSWORD);
+    assert!(read_attempt_at(&env.dir.0, "7602").unwrap().is_none());
+
+    // 2. 정상 고정된 규칙이 일시정지 상태면 사전 거절은 하지 않되 일반 자율 승인은 비밀번호로 넘긴다.
+    std::fs::remove_file(env.dir.0.join("worker_rules.json")).unwrap();
+    crate::worker::commands::save_rule_for_test_paused();
+    assert!(super::precheck::refusal_for_tagged(&req).is_none());
+    let err = crate::session::auto_approve_payment(req.id.clone())
+        .await
+        .err()
+        .expect("일시정지 규칙은 비밀번호 승인 필요");
+    assert_eq!(err, crate::session::NEEDS_PASSWORD);
+    crate::session::clear();
+}
