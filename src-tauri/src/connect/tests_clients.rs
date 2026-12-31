@@ -4,7 +4,7 @@
 use super::antigravity::{config_with_command, config_with_kura};
 use super::claude_code::{
     claude_entry_json, redact_entry_secrets, restore_command as claude_restore, strict_entry_from,
-    windows_add_command,
+    has_extra_fields, windows_add_command,
 };
 #[cfg(not(windows))]
 use super::claude_code::claude_candidates;
@@ -530,6 +530,8 @@ fn claude_windows_add_command() {
     );
     assert!(windows_add_command("claude", &json!({"type":"http","url":"https://x"})).is_none());
     assert!(windows_add_command("claude", &json!({"env":{}})).is_none());
+    assert!(!has_extra_fields(&entry));
+    assert!(has_extra_fields(&json!({"command":"a","timeout":5})));
 }
 
 // 앱 내장 CLI는 터미널 PATH에 없어 절대 경로로 안내한다.

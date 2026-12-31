@@ -192,6 +192,11 @@ pub fn statement_html(
             meta.pending
         )
     };
+    let print_hint = if cfg!(target_os = "macos") {
+        ("⌘P 를 눌러 PDF 로 저장할 수 있습니다.", "Press ⌘P to save as PDF.")
+    } else {
+        ("Ctrl+P 를 눌러 PDF 로 저장할 수 있습니다.", "Press Ctrl+P to save as PDF.")
+    };
     h.push_str(&format!(
         "<footer>{pending}<p>{}</p><p class=\"hint\">{}</p></footer></main></body></html>",
         t(
@@ -199,8 +204,8 @@ pub fn statement_html(
             "Built from what Kura recorded. Received money covers only the span Kura scanned on chain. Gas fees and tax aren't included. “Not yet confirmed” marks a sent transaction not yet confirmed on chain, and “Seller-reported” marks a settlement the seller reported that hasn't been confirmed on chain yet.",
         ),
         t(
-            "⌘P 를 눌러 PDF 로 저장할 수 있습니다.",
-            "Press ⌘P to save as PDF.",
+            print_hint.0,
+            print_hint.1,
         ),
     ));
     h

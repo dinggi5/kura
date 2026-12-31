@@ -139,6 +139,14 @@ pub(in crate::connect) fn windows_add_command(head: &str, entry: &Value) -> Opti
     Some(cmd)
 }
 
+/// `mcp add`로 옮길 수 없는 칸이 항목에 있는지 확인한다(있으면 원본을 따로 저장해야 한다).
+#[cfg(any(windows, test))]
+pub(in crate::connect) fn has_extra_fields(entry: &Value) -> bool {
+    entry
+        .as_object()
+        .is_some_and(|o| o.keys().any(|k| !matches!(k.as_str(), "type" | "command" | "args" | "env")))
+}
+
 /// Claude Code 등록 JSON — 옛 항목의 env(사용자가 붙인 값)는 두고 `KURA_AGENT`만 넣는다.
 pub(in crate::connect) fn claude_entry_json(mcp: &Path, old: Option<&Value>) -> String {
     let mut env = old

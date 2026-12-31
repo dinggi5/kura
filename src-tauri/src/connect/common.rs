@@ -179,7 +179,7 @@ fn is_windows_installed_exe(exe: &Path) -> bool {
         .into_iter()
         .filter_map(std::env::var_os)
         .map(|root| PathBuf::from(root).join("Kura"))
-        .any(|dir| parent_str.eq_ignore_ascii_case(&dir.to_string_lossy()))
+        .any(|dir| super::windows::same_path(&parent_str, &dir.to_string_lossy()))
 }
 
 /// 기존 등록을 현재 설치본으로 자가 복구할지 판정한다.
@@ -191,11 +191,9 @@ pub(super) fn should_heal(
     exists: impl Fn(&Path) -> bool,
     is_temp: impl Fn(&Path) -> bool,
 ) -> bool {
-    if same_exe_path(old, &ours.to_string_lossy()) {
-        return false;
-    }
+    let same = same_exe_path(old, &ours.to_string_lossy());
     let old = Path::new(old);
-    if !is_mcp_bin_name(old) {
+    if same || old == ours || !is_mcp_bin_name(old) {
         return false;
     }
     #[cfg(windows)]
