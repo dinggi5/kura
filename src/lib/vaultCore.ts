@@ -16,7 +16,7 @@ export const PENDING_DEPLOY_STALE_SECS = 600;
 const MAX_U128 = (1n << 128n) - 1n;
 const MAX_U256 = (1n << 256n) - 1n;
 
-/** 백엔드 금고 고정 오류 코드 단일 진실 공급원(src-tauri/src/vault/abi.rs·execute.rs 와 동기화). */
+/** 화면에서 고정 문구로 해석하는 백엔드 금고 오류 코드 목록(`abi.rs`·`prepare.rs`·`query.rs`·`execute.rs`). */
 export const VAULT_ERROR_CODES = [
   "VAULT_UNAVAILABLE",
   "FACTORY_MISMATCH",
@@ -41,6 +41,7 @@ export const VAULT_ERROR_CODES = [
   "USDC_BALANCE",
   "VAULT_ETH_BALANCE",
   "USDC_TRANSFER",
+  "ZERO_ADDRESS",
   "INVALID_DESTINATION",
   "INVALID_LIMITS",
   "INVALID_PERIOD_DURATION",
@@ -52,6 +53,8 @@ export const VAULT_ERROR_CODES = [
   "TOKEN_CODE",
   "INVALID_SALT",
   "VAULT_PREDICTION",
+  "ABI_DECODE",
+  "FEE_CEILING",
   "GAS_LIMIT",
   "EXECUTION_FAILED",
   "SIGNING",
