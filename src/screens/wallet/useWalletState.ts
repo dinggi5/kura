@@ -386,3 +386,5 @@ export function useWalletState({
     unlockSession, lockSession, chain,
   };
 }
+
+export type WalletState = ReturnType<typeof useWalletState>;

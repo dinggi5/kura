@@ -183,6 +183,9 @@ if (!lintOnly) {
   step("온체인 금고 코어 단위 테스트 (vaultCore)");
   run("node", ["--test", "scripts/test-vault-core.mjs"]);
 
+  step("홈 명령 바 파서·워커 규칙 초안 단위 테스트 (commandBar)");
+  run("node", ["--test", "scripts/test-command-bar.mjs"]);
+
   step("kura-shared: test (--locked)");
   run("cargo", ["test", "--locked", "--quiet"], { cwd: sharedDir });
 

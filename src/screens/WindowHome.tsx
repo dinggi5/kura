@@ -1,6 +1,7 @@
 // 큰 창 홈 — 스위스 미니멀 황금비 듀얼 레이아웃(≥ 960px 61.8% bg-bg 메인 축 : 38.2% bg-surface 상시 보조 패널, < 960px 단일 수직 스택).
 // 좌측: 눈썹(계정 · 네트워크 · AI 연결) → 56px 히어로 USDC 잔액 → 받기·보내기 → 오늘 한도(·진행 중 프로젝트) → 주소·토큰.
 
+import type { ReactNode } from "react";
 import { ChevronDown, Loader2, QrCode, RotateCw, Send } from "lucide-react";
 import type { ProjectView } from "@/lib/agentTypes";
 import { cn } from "@/lib/cn";
@@ -80,6 +81,8 @@ interface WindowHomeProps {
   onOpenHistory: () => void;
   vaultState: VaultLoadState;
   onOpenVault: (entry?: VaultSheetEntry) => void;
+  /** 보조 패널 상단의 명령 바·자동화 영역. */
+  commandPanel: ReactNode;
 }
 
 export function WindowHome(props: WindowHomeProps) {
@@ -90,7 +93,7 @@ export function WindowHome(props: WindowHomeProps) {
     sending, backedUp, update, onAccounts, onNetwork, onConnect, onBackup,
     onOpenSettings, onToggleLock, onOpenUnlock, onLockSession, onReceive, onSend,
     onAddToken, onRequestRemoveToken, hasTopBanner, history, historyError, onRetryHistory, onOpenHistory,
-    vaultState, onOpenVault,
+    vaultState, onOpenVault, commandPanel,
   } = props;
   const chain = useChain();
   const balanceLoading = address != null && balances == null && !balanceError;
@@ -372,6 +375,7 @@ export function WindowHome(props: WindowHomeProps) {
       >
         <div className={cn("min-w-0", HOME_W)}>
           <HomeSidePanel
+            topSlot={commandPanel}
             entries={history}
             historyError={historyError}
             onRetryHistory={onRetryHistory}

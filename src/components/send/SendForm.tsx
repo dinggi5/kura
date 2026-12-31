@@ -11,7 +11,7 @@ import { FieldHint, inputBase, primaryBtn } from "../ui";
 type SendToken = "USDC" | "ETH";
 
 export function SendForm({
-  usdcBalance, ethBalance, settings, spend, token, setToken, to, setTo, amount, setAmount, similar, onNext,
+  usdcBalance, ethBalance, settings, spend, token, setToken, to, setTo, amount, setAmount, similar, prefilled = false, onNext,
 }: {
   usdcBalance?: string;
   ethBalance?: string;
@@ -24,13 +24,15 @@ export function SendForm({
   amount: string;
   setAmount: (value: string) => void;
   similar: ReturnType<typeof useSimilarAddress>;
+  /** 채워 온 값은 손대지 않아도 잘못된 이유를 바로 보여 준다. */
+  prefilled?: boolean;
   onNext: () => void;
 }) {
   const chain = useChain();
   const book = useAddressBook();
   const toName = book.nameOf(to);
-  const [toTouched, setToTouched] = useState(false);
-  const [amountTouched, setAmountTouched] = useState(false);
+  const [toTouched, setToTouched] = useState(prefilled);
+  const [amountTouched, setAmountTouched] = useState(prefilled);
 
   const cfg =
     token === "USDC"

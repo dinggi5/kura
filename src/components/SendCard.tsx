@@ -38,6 +38,7 @@ export function SendCard({
   onBusy,
   onClose,
   onSent,
+  prefill,
 }: {
   usdcBalance: string | undefined;
   ethBalance: string | undefined;
@@ -50,6 +51,8 @@ export function SendCard({
   onBusy: (busy: boolean) => void;
   onClose: () => void;
   onSent: () => void;
+  /** 명령 바에서 채워 온 값. 검증·확인·비밀번호 단계는 그대로 거친다. */
+  prefill?: { token: SendToken; to: string; amount: string } | null;
 }) {
   const chain = useChain();
   // 카드가 열린 시점의 체인·계정을 고정해 다른 창 전환 시 엉뚱한 체인으로 송금되는 것을 방지한다.
@@ -70,9 +73,9 @@ export function SendCard({
     if (busy) return;
     if (changed || locked) onClose();
   }, [changed, locked, busy, onClose]);
-  const [token, setToken] = useState<SendToken>("USDC");
-  const [to, setTo] = useState("");
-  const [amount, setAmount] = useState("");
+  const [token, setToken] = useState<SendToken>(prefill?.token ?? "USDC");
+  const [to, setTo] = useState(prefill?.to ?? "");
+  const [amount, setAmount] = useState(prefill?.amount ?? "");
   const [error, setError] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const [confirmSeq, setConfirmSeq] = useState(0);
@@ -158,7 +161,7 @@ export function SendCard({
 
       {step === "form" && (
         <SendForm {...{ usdcBalance, ethBalance, settings, spend, token, setToken, to, setTo, amount, setAmount, similar }}
-          onNext={() => setStep("confirm")} />
+          prefilled={Boolean(prefill)} onNext={() => setStep("confirm")} />
       )}
 
       {step === "confirm" && (
