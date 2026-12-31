@@ -192,8 +192,9 @@ pub(super) fn heal(spec: &JsonMcpSpec, path: &Path, ours: &Path) -> Option<Strin
 }
 
 pub(super) fn missing_app_error(name: &str) -> ConnectError {
+    let (ko, en) = if cfg!(windows) { ("PC", "PC") } else { ("맥", "Mac") };
     bare(tf!(
-        "이 맥에서 {name} 를 찾지 못했습니다.",
-        "Couldn't find {name} on this Mac."
+        "이 {ko}에서 {name} 를 찾지 못했습니다.",
+        "Couldn't find {name} on this {en}."
     ))
 }

@@ -4,7 +4,8 @@ use super::claude_code::claude_candidates;
 use super::codex::codex_candidates;
 use super::common::is_mcp_bin_name;
 use super::fsutil::is_trusted_executable;
-use super::process::{augmented_path, output_within};
+use super::process::{augmented_path, build_cli_command, output_within};
+use super::windows::UserDirs;
 use std::path::{Path, PathBuf};
 
 struct TempDir(PathBuf);
@@ -45,19 +46,32 @@ fn trusted_executable_rules_windows() {
     assert!(!is_trusted_executable(&dir.0.join("none.exe")));
 }
 
+fn user_dirs(home: &Path) -> UserDirs {
+    UserDirs {
+        home: Some(home.into()),
+        roaming: Some(home.join(r"AppData\Roaming")),
+        local: Some(home.join(r"AppData\Local")),
+    }
+}
+
 #[test]
 fn claude_candidate_order_windows() {
     let home = TempDir::new("claude-home");
     let custom = home.0.join("custom-bin");
     let path = std::env::join_paths([custom.as_path(), Path::new(r"rel\bin")]).unwrap();
-    let c = claude_candidates(Some(&home.0), Some(path));
-    assert_eq!(c[0], home.0.join(r".local\bin\claude.exe"));
-    assert_eq!(c[1], home.0.join(r".claude\local\claude.exe"));
-    assert_eq!(c[2], home.0.join(r"AppData\Roaming\npm\claude.cmd"));
-    assert_eq!(c[3], home.0.join(r"AppData\Local\Programs\claude\claude.exe"));
-    assert_eq!(c[4], custom.join("claude.exe"));
-    assert_eq!(c[5], custom.join("claude.cmd"));
-    assert_eq!(c.len(), 6);
+    let c = claude_candidates(&user_dirs(&home.0), Some(path));
+    assert_eq!(
+        c,
+        [
+            home.0.join(r".local\bin\claude.exe"),
+            home.0.join(r".claude\local\claude.exe"),
+            home.0.join(r"AppData\Local\Programs\claude\claude.exe"),
+            home.0.join(r"AppData\Roaming\npm\claude.cmd"),
+            home.0.join(r"AppData\Local\Microsoft\WinGet\Links\claude.exe"),
+            custom.join("claude.exe"),
+            custom.join("claude.cmd"),
+        ]
+    );
 }
 
 #[test]
@@ -65,12 +79,41 @@ fn codex_candidate_order_windows() {
     let home = TempDir::new("codex-home");
     let custom = home.0.join("p-bin");
     let path = std::env::join_paths([custom.as_path(), Path::new(r".\rel")]).unwrap();
-    let c = codex_candidates(Some(&home.0), Some(path));
-    assert_eq!(c[0], home.0.join(r".local\bin\codex.exe"));
-    assert_eq!(c[1], home.0.join(r"AppData\Roaming\npm\codex.cmd"));
-    assert_eq!(c[2], custom.join("codex.exe"));
-    assert_eq!(c[3], custom.join("codex.cmd"));
-    assert_eq!(c.len(), 4);
+    let c = codex_candidates(&user_dirs(&home.0), Some(path));
+    assert_eq!(
+        c,
+        [
+            home.0.join(r".local\bin\codex.exe"),
+            home.0.join(r"AppData\Local\Programs\OpenAI\Codex\bin\codex.exe"),
+            home.0.join(r"AppData\Roaming\npm\codex.cmd"),
+            home.0.join(r"AppData\Local\Microsoft\WinGet\Links\codex.exe"),
+            custom.join("codex.exe"),
+            custom.join("codex.cmd"),
+        ]
+    );
+}
+
+// 옮겨진 로밍 폴더를 따라가고, 데스크톱 앱 별칭이 든 스토어 폴더는 CLI 후보에서 뺀다.
+#[test]
+fn redirected_roaming_and_store_alias_windows() {
+    let dirs = UserDirs {
+        roaming: Some(PathBuf::from(r"\\corp\profiles\a\Roaming")),
+        ..Default::default()
+    };
+    let path = std::env::join_paths([
+        r"C:\Users\a\AppData\Local\Microsoft\WindowsApps",
+        r"C:\Users\a\AppData\Local\microsoft\windowsapps\",
+        r"C:\tools",
+    ])
+    .unwrap();
+    assert_eq!(
+        claude_candidates(&dirs, Some(path)),
+        [
+            PathBuf::from(r"\\corp\profiles\a\Roaming\npm\claude.cmd"),
+            PathBuf::from(r"C:\tools\claude.exe"),
+            PathBuf::from(r"C:\tools\claude.cmd"),
+        ]
+    );
 }
 
 #[test]
@@ -79,7 +122,24 @@ fn augmented_path_puts_cli_dir_first_windows() {
     let p = augmented_path(Path::new(r"C:\Users\a\npm\codex.cmd"), Some(rest));
     assert_eq!(p[0], PathBuf::from(r"C:\Users\a\npm"));
     assert_eq!(p[1], PathBuf::from(r"C:\Windows\System32"));
+    assert!(p.last().unwrap().ends_with("nodejs"));
     assert!(!p.iter().any(|d| d == Path::new("rel")));
+}
+
+// npm이 만드는 `.cmd` 실행기에도 공백·따옴표가 든 인자가 그대로 닿는다.
+#[test]
+fn cmd_shim_receives_json_argument_windows() {
+    let dir = TempDir::new("shim dir");
+    let shim = dir.0.join("claude.cmd");
+    std::fs::write(&shim, "@echo off\r\necho %*\r\n").unwrap();
+    let mut cmd = build_cli_command(&shim, true);
+    cmd.arg(r#"{"command":"C:\\Program Files\\Kura\\kura-mcp.exe"}"#);
+    let out = output_within(cmd, 10).unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        r#""{""command"":""C:\\Program Files\\Kura\\kura-mcp.exe""}""#
+    );
 }
 
 #[test]

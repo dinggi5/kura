@@ -1,5 +1,5 @@
 // AI 연결 — Antigravity · Claude Code · Codex 사용자 범위 MCP 등록 대행과 자가 복구.
-// 감지는 모두 이 맥의 로컬 파일만 읽으며, 실제 실행 상태 표시는 `ipc::get_agent_status`가 담당한다.
+// 감지는 모두 이 기기의 로컬 파일만 읽으며, 실제 실행 상태 표시는 `ipc::get_agent_status`가 담당한다.
 
 mod antigravity;
 mod claude_code;
@@ -8,16 +8,19 @@ mod common;
 mod fsutil;
 mod json_mcp;
 mod process;
+mod quote;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_clients;
 #[cfg(all(test, windows))]
 mod tests_windows;
+#[cfg(any(windows, test))]
+mod windows;
 
 use common::{
     bundle_short_version, classify_installed_mismatch, entry_has_agent, heal_target,
-    registerable_mcp_path,
+    registerable_mcp_path, same_exe_path,
 };
 use serde::Serialize;
 use std::path::Path;
@@ -105,7 +108,7 @@ async fn register_in_background(
 }
 
 fn same_cmd(cmd: &Option<String>, ours: &Option<String>) -> bool {
-    matches!((cmd, ours), (Some(c), Some(o)) if c == o)
+    matches!((cmd, ours), (Some(c), Some(o)) if same_exe_path(c, o))
 }
 
 fn json_cmd(entry: Option<&serde_json::Value>) -> Option<String> {

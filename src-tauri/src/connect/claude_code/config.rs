@@ -114,6 +114,31 @@ pub(in crate::connect) fn registered_cli_entry() -> Option<Value> {
     read_claude_json().and_then(|s| claude_json_kura_entry(&s))
 }
 
+/// Windows 터미널용 복구 명령. JSON 인자의 따옴표는 PowerShell과 명령 프롬프트가 서로 다르게 벗기므로
+/// stdio 항목은 `mcp add`로 풀어 쓴다. 풀어 쓸 수 없는 모양(http 등)이면 None.
+#[cfg(any(windows, test))]
+pub(in crate::connect) fn windows_add_command(head: &str, entry: &Value) -> Option<String> {
+    use super::super::quote::windows_quote;
+    if !matches!(entry.get("type").and_then(Value::as_str), None | Some("stdio")) {
+        return None;
+    }
+    let mut cmd = format!("{head} mcp add");
+    if let Some(env) = entry.get("env").and_then(Value::as_object) {
+        for (k, v) in env {
+            cmd.push_str(&format!(" -e {}", windows_quote(&format!("{k}={}", v.as_str()?))));
+        }
+    }
+    // 여러 값을 받는 `-e` 뒤에 다른 옵션을 두어야 `--`를 넘기지 않는 실행기에서도 이름과 경로가 섞이지 않는다.
+    cmd.push_str(" --scope user kura -- ");
+    cmd.push_str(&windows_quote(entry.get("command")?.as_str()?));
+    if let Some(args) = entry.get("args").and_then(Value::as_array) {
+        for arg in args {
+            cmd.push_str(&format!(" {}", windows_quote(arg.as_str()?)));
+        }
+    }
+    Some(cmd)
+}
+
 /// Claude Code 등록 JSON — 옛 항목의 env(사용자가 붙인 값)는 두고 `KURA_AGENT`만 넣는다.
 pub(in crate::connect) fn claude_entry_json(mcp: &Path, old: Option<&Value>) -> String {
     let mut env = old

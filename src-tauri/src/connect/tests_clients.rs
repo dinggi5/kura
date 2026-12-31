@@ -4,6 +4,7 @@
 use super::antigravity::{config_with_command, config_with_kura};
 use super::claude_code::{
     claude_entry_json, redact_entry_secrets, restore_command as claude_restore, strict_entry_from,
+    windows_add_command,
 };
 #[cfg(not(windows))]
 use super::claude_code::claude_candidates;
@@ -424,11 +425,18 @@ fn codex_restore_command_redacts() {
         ("API_TOKEN".to_string(), "s3cret".to_string()),
     ];
     let cmd = codex_restore("codex", true, &env, "/it's/kura-mcp");
+    #[cfg(windows)]
+    assert_eq!(
+        cmd,
+        r#"codex mcp add kura --env KURA_AGENT=codex --env "KURA_CHAIN_ID=84532" --env "API_TOKEN=<VALUE>" -- "/it's/kura-mcp""#
+    );
+    #[cfg(not(windows))]
     assert_eq!(
         cmd,
         r#"codex mcp add kura --env KURA_AGENT=codex --env 'KURA_CHAIN_ID=84532' --env 'API_TOKEN=<VALUE>' -- '/it'\''s/kura-mcp'"#
     );
     assert!(!cmd.contains("s3cret"));
+    #[cfg(not(windows))]
     assert_eq!(
         codex_restore("codex", false, &[], "/a"),
         "codex mcp add kura -- '/a'"
@@ -501,8 +509,27 @@ fn claude_restore_redacts_secrets() {
 
     let (cmd, redacted) = claude_restore(Path::new("/usr/local/bin/claude"), &entry);
     assert!(redacted);
+    #[cfg(windows)]
+    assert!(cmd.starts_with("claude mcp add -e "));
+    #[cfg(not(windows))]
     assert!(cmd.starts_with("claude mcp add-json --scope user kura '"));
     assert!(!cmd.contains("abc"));
+}
+
+// Windows 복구 명령은 stdio 항목을 `mcp add`로 풀고, 풀 수 없는 모양은 넘긴다.
+#[test]
+fn claude_windows_add_command() {
+    let entry = json!({"type":"stdio","command":r"C:\Program Files\Kura\kura-mcp.exe","args":["--x"],"env":{"KURA_AGENT":"claude-code"}});
+    assert_eq!(
+        windows_add_command("claude", &entry).unwrap(),
+        r#"claude mcp add -e "KURA_AGENT=claude-code" --scope user kura -- "C:\Program Files\Kura\kura-mcp.exe" "--x""#
+    );
+    assert_eq!(
+        windows_add_command("claude", &json!({"command":r"C:\a.exe"})).unwrap(),
+        r#"claude mcp add --scope user kura -- "C:\a.exe""#
+    );
+    assert!(windows_add_command("claude", &json!({"type":"http","url":"https://x"})).is_none());
+    assert!(windows_add_command("claude", &json!({"env":{}})).is_none());
 }
 
 // 앱 내장 CLI는 터미널 PATH에 없어 절대 경로로 안내한다.

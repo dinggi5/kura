@@ -14,6 +14,7 @@ import {
 import type { ConnectError, ConnectStatus } from "./types";
 import { isSealBlocked, isSealNeedsUnlock } from "./seal";
 import { locale, t } from "./i18n";
+import { byOs, isWindows } from "./platform";
 
 export const AGENT_NAME: Record<OfficialAgentId, string> = {
   antigravity: "Antigravity",
@@ -162,14 +163,19 @@ export function friendlyError(e: unknown, onBlocked: () => void): string {
   return text;
 }
 
-export const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+/** 터미널에 붙여 넣을 인자 인용. Windows는 PowerShell과 명령 프롬프트가 함께 알아듣는 큰따옴표를 쓴다. */
+const shellQuote = (s: string) => (isWindows ? `"${s}"` : `'${s.replace(/'/g, `'\\''`)}'`);
 
-export const FALLBACK_MCP_PATH = "/Applications/Kura.app/Contents/MacOS/kura-mcp";
+export const FALLBACK_MCP_PATH = byOs(
+  "/Applications/Kura.app/Contents/MacOS/kura-mcp",
+  "%LOCALAPPDATA%\\Kura\\kura-mcp.exe",
+);
 
 /** 직접 등록 명령(Antigravity · Cursor · 사용자 지정은 mcpServers 에 넣을 항목). */
 export function manualEntry(id: AgentId, mcpPath: string): string {
   const q = shellQuote(mcpPath);
-  if (id === "claude-code") return `claude mcp add --scope user kura -e KURA_AGENT=claude-code -- ${q}`;
+  // PowerShell용 npm 실행기는 `--`를 넘기지 않으므로, 여러 값을 받는 `-e` 뒤에 다른 옵션을 두어 경로가 섞이지 않게 한다.
+  if (id === "claude-code") return `claude mcp add -e KURA_AGENT=claude-code --scope user kura -- ${q}`;
   if (id === "codex") return `codex mcp add kura --env KURA_AGENT=codex -- ${q}`;
   return JSON.stringify({ kura: { command: mcpPath, args: [], env: { KURA_AGENT: id } } }, null, 2);
 }
