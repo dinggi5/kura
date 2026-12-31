@@ -34,16 +34,17 @@ pub(super) async fn verify_factory(
     chain: ChainConfig,
     factory: Address,
 ) -> Result<(), SimError> {
-    if !at.has_code(factory).await?
-        || view(at, factory, IKuraVaultFactory::usdcCall {}).await? != chain.usdc_address
-    {
+    let (has_code, usdc) = tokio::join!(
+        at.has_code(factory),
+        view(at, factory, IKuraVaultFactory::usdcCall {}),
+    );
+    if !has_code? || usdc? != chain.usdc_address {
         return Err(SimError::mismatch("FACTORY_MISMATCH"));
     }
     Ok(())
 }
 
-/// 공식 팩토리가 만든 USDC 금고인지 확인하고 팩토리 주소를 돌려준다.
-pub(super) async fn verify_factory_and_vault(
+async fn verify_vault_registered(
     at: &Snapshot,
     chain: ChainConfig,
     vault: Address,
@@ -51,14 +52,28 @@ pub(super) async fn verify_factory_and_vault(
     let factory = chain
         .vault_factory
         .ok_or(SimError::failed("VAULT_UNAVAILABLE"))?;
-    verify_factory(at, chain, factory).await?;
-    let (code, registered) = tokio::try_join!(
+    let (f_code, f_usdc, v_code, registered) = tokio::join!(
+        at.has_code(factory),
+        view(at, factory, IKuraVaultFactory::usdcCall {}),
         at.has_code(vault),
         view(at, factory, IKuraVaultFactory::isVaultCall { vault }),
-    )?;
-    if !code || !registered {
+    );
+    if !f_code? || f_usdc? != chain.usdc_address {
+        return Err(SimError::mismatch("FACTORY_MISMATCH"));
+    }
+    if !v_code? || !registered? {
         return Err(SimError::mismatch("NOT_KURA_VAULT"));
     }
+    Ok(factory)
+}
+
+#[cfg(test)]
+pub(super) async fn verify_factory_and_vault(
+    at: &Snapshot,
+    chain: ChainConfig,
+    vault: Address,
+) -> Result<Address, SimError> {
+    let factory = verify_vault_registered(at, chain, vault).await?;
     if view(at, vault, IKuraVault::tokenCall {}).await? != chain.usdc_address {
         return Err(SimError::mismatch("VAULT_TOKEN_MISMATCH"));
     }
@@ -70,8 +85,15 @@ pub(super) async fn vault_owner(
     chain: ChainConfig,
     vault: Address,
 ) -> Result<Address, SimError> {
-    verify_factory_and_vault(at, chain, vault).await?;
-    view(at, vault, IKuraVault::ownerCall {}).await
+    verify_vault_registered(at, chain, vault).await?;
+    let (token, owner) = tokio::join!(
+        view(at, vault, IKuraVault::tokenCall {}),
+        view(at, vault, IKuraVault::ownerCall {}),
+    );
+    if token? != chain.usdc_address {
+        return Err(SimError::mismatch("VAULT_TOKEN_MISMATCH"));
+    }
+    owner
 }
 
 pub(super) async fn owned_by(
@@ -102,8 +124,9 @@ pub(super) async fn read_onchain_state(
     active_addr: Address,
     wallet_accounts: &[Account],
 ) -> Result<VaultOnchainState, SimError> {
-    let factory = verify_factory_and_vault(at, chain, vault).await?;
-    let (owner, pending, paused, policy, period, spent, remaining, max_pull, balance) = tokio::try_join!(
+    let factory = verify_vault_registered(at, chain, vault).await?;
+    let (token, owner, pending, paused, policy, period, spent, remaining, max_pull, balance) = tokio::join!(
+        view(at, vault, IKuraVault::tokenCall {}),
         view(at, vault, IKuraVault::ownerCall {}),
         view(at, vault, IKuraVault::pendingOwnerCall {}),
         view(at, vault, IKuraVault::pausedCall {}),
@@ -113,7 +136,13 @@ pub(super) async fn read_onchain_state(
         view(at, vault, IKuraVault::remainingInPeriodCall {}),
         view(at, vault, IKuraVault::maxPullableCall {}),
         view(at, chain.usdc_address, IERC20::balanceOfCall { owner: vault }),
-    )?;
+    );
+    if token? != chain.usdc_address {
+        return Err(SimError::mismatch("VAULT_TOKEN_MISMATCH"));
+    }
+    let (owner, pending, paused, policy, period, spent, remaining, max_pull, balance) = (
+        owner?, pending?, paused?, policy?, period?, spent?, remaining?, max_pull?, balance?,
+    );
     let dec = chain.usdc_decimals;
     let usdc = |v: U256| (units_text(v, dec), v.to_string());
     let owner_account_index = account_index(wallet_accounts, owner);

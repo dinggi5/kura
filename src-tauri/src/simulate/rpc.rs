@@ -72,16 +72,49 @@ fn bytes(v: Value) -> Result<Bytes, SimError> {
     alloy::hex::decode(s).map(Into::into).map_err(|_| MALFORMED)
 }
 
+fn is_rate_limited(e: &alloy::providers::transport::TransportError) -> bool {
+    match e {
+        RpcError::Transport(t) => {
+            let s = t.to_string().to_ascii_lowercase();
+            s.contains("429") || s.contains("too many requests") || s.contains("rate limit")
+        }
+        RpcError::ErrorResp(p) => {
+            let msg = p.message.to_ascii_lowercase();
+            p.code == 429 || msg.contains("rate limit") || msg.contains("too many requests")
+        }
+        _ => false,
+    }
+}
+
+async fn raw_with_retry(
+    provider: &Rpc,
+    policy_epoch: u64,
+    method: &'static str,
+    params: Value,
+) -> Result<Result<Value, alloy::providers::transport::TransportError>, SimError> {
+    for wait_ms in [Some(250u64), Some(650), None] {
+        check_seal(policy_epoch)?;
+        let res = timeout(CALL_WAIT, provider.raw_request(method.into(), params.clone()))
+            .await
+            .map_err(|_| TIMEOUT)?;
+        match (res, wait_ms) {
+            (Err(ref e), Some(ms)) if is_rate_limited(e) => {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+            }
+            (other, _) => return Ok(other),
+        }
+    }
+    unreachable!()
+}
+
 async fn request(
     provider: &Rpc,
     policy_epoch: u64,
     method: &'static str,
     params: Value,
 ) -> Result<Value, SimError> {
-    check_seal(policy_epoch)?;
-    timeout(CALL_WAIT, provider.raw_request(method.into(), params))
-        .await
-        .map_err(|_| TIMEOUT)?
+    raw_with_retry(provider, policy_epoch, method, params)
+        .await?
         .map_err(request_error)
 }
 
@@ -229,14 +262,8 @@ impl Snapshot {
         &self,
         tx: &TransactionRequest,
     ) -> Result<Result<Bytes, Bytes>, SimError> {
-        check_seal(self.policy_epoch)?;
         let params = json!([tx, format!("{:#x}", self.head.number)]);
-        let reply = timeout(
-            CALL_WAIT,
-            self.provider.raw_request("eth_call".into(), params),
-        )
-        .await
-        .map_err(|_| TIMEOUT)?;
+        let reply = raw_with_retry(&self.provider, self.policy_epoch, "eth_call", params).await?;
         match reply {
             Ok(v) => bytes(v).map(Ok),
             Err(RpcError::ErrorResp(p))
