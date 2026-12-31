@@ -16,7 +16,7 @@ export function WorkerSheets({ command, worker, chainId }: {
     <AnimatePresence>
       {sheet?.kind === "rule" && (
         <WorkerRuleSheet
-          key="rule"
+          key={`rule:${sheet.rule?.id ?? ""}:${sheet.serviceId ?? ""}`}
           rule={sheet.rule}
           serviceId={sheet.serviceId}
           runAfterSave={sheet.runAfterSave}
@@ -25,7 +25,7 @@ export function WorkerSheets({ command, worker, chainId }: {
           lastRule={Boolean(sheet.rule) && worker.rules?.rules.length === 1}
           onSaved={(saved) => {
             void worker.reload();
-            if (saved && sheet.runAfterSave) void worker.run(saved);
+            if (saved?.trigger.kind === "manual" && sheet.runAfterSave) void worker.run(saved);
           }}
           onClose={closeSheet}
         />

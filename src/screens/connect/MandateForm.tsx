@@ -59,12 +59,15 @@ export function MandateForm({
   ending,
   onCancel,
   onDone,
+  onBusyChange,
 }: {
   id: AgentId;
   view: AgentView;
   ending: boolean;
   onCancel: () => void;
   onDone: () => void;
+  /** 서명 중에는 폼을 담은 시트가 닫히지 않게 한다. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const seal = useSealContext();
   const chain = useChain();
@@ -86,6 +89,7 @@ export function MandateForm({
   const set = (k: keyof Fields) => (v: string) => setF((x) => ({ ...x, [k]: v }));
 
   async function sign(password: string) {
+    onBusyChange?.(true);
     try {
       if (ending) {
         if (id === WORKER_AGENT) await workerApi.endMandate(password);
@@ -107,6 +111,8 @@ export function MandateForm({
       }
     } catch (e) {
       throw friendlyError(e, seal.block);
+    } finally {
+      onBusyChange?.(false);
     }
     onDone();
   }

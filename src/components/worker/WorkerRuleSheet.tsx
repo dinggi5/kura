@@ -136,7 +136,8 @@ export function WorkerRuleSheet({
             {hint("name")}
           </label>
 
-          <Field label={t("주기", "Schedule")}>
+          {/* 저장과 동시에 실행할 때 주기까지 정하면 데몬의 첫 예약 실행과 겹쳐 두 번 결제할 수 있다. */}
+          {!runAfterSave && <Field label={t("주기", "Schedule")}>
             <Chips
               label={t("주기", "Schedule")}
               value={d.manual ? "manual" : custom ? "custom" : d.minutes}
@@ -149,7 +150,7 @@ export function WorkerRuleSheet({
               ]}
               onChange={(v) => {
                 setCustom(v === "custom");
-                set(v === "manual" ? { manual: true, enabled: true } : { manual: false, ...(v === "custom" ? {} : { minutes: v }) });
+                set(v === "manual" ? { manual: true } : { manual: false, ...(v === "custom" ? {} : { minutes: v }) });
               }}
             />
             {!d.manual && custom && (
@@ -158,7 +159,7 @@ export function WorkerRuleSheet({
                 onBlur={() => touch("minutes")} className={cn(inputBase, "mt-2 text-md num")} />
             )}
             {!d.manual && hint("minutes")}
-          </Field>
+          </Field>}
 
           <label className="block">
             <Label>{t("1회 가격 상한 (USDC)", "Price limit per run (USDC)")}</Label>

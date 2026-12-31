@@ -152,29 +152,32 @@ function readSlash(input: string): Slash | null {
 const AMOUNT_RE = /^(\d{1,12}(?:\.\d{1,18})?)(usdc|eth)?$/i;
 const TOKEN_RE = /^(usdc|eth)$/i;
 
-function resolveSend(args: string, ctx: CommandContext): ResolvedCommand {
-  const invalid = (reason: InvalidReason): ResolvedCommand => ({ kind: "invalid", reason });
+type SendResult = Extract<ResolvedCommand, { kind: "send" | "invalid" }>;
+const invalid = (reason: InvalidReason): SendResult => ({ kind: "invalid", reason });
+
+/** 이름을 뺀 나머지는 금액·토큰·주소가 각각 최대 한 번만 나와야 한다. */
+function readSendParts(parts: string[], contact: string): SendResult {
   let token: SendToken | null = null;
   let amount = "";
-  let to = "";
-  const rest: string[] = [];
-  for (const part of args ? args.split(" ") : []) {
+  let to = contact;
+  for (const part of parts) {
     const asAmount = AMOUNT_RE.exec(part);
     const unit = asAmount?.[2] ?? (TOKEN_RE.test(part) ? part : null);
-    if (asAmount && !amount) amount = asAmount[1];
-    else if (/^[\d.,+-]+$/.test(part)) return invalid("bad_amount");
-    else if (/^0x/i.test(part)) {
+    if (asAmount) {
+      if (amount) return invalid("bad_amount");
+      amount = asAmount[1];
+    } else if (/^[\d.,+-]+$/.test(part)) {
+      return invalid("bad_amount");
+    } else if (/^0x/i.test(part)) {
+      if (contact) return invalid("unexpected_args");
       if (to || !/^0x[0-9a-f]{40}$/i.test(part) || /^0x0{40}$/i.test(part)) return invalid("bad_address");
       to = part;
-      continue;
-    } else if (!unit || asAmount) {
-      rest.push(part);
-      continue;
+    } else if (!unit) {
+      return invalid(to ? "unexpected_args" : "unknown_contact");
     }
     if (unit) {
-      const next = unit.toUpperCase() as SendToken;
-      if (token && token !== next) return invalid("bad_amount");
-      token = next;
+      if (token) return invalid("bad_amount");
+      token = unit.toUpperCase() as SendToken;
     }
   }
   token ??= "USDC";
@@ -182,16 +185,27 @@ function resolveSend(args: string, ctx: CommandContext): ResolvedCommand {
     const frac = amount.split(".")[1]?.replace(/0+$/, "") ?? "";
     if (!/[1-9]/.test(amount) || frac.length > (token === "USDC" ? 6 : 18)) return invalid("bad_amount");
   }
-  if (rest.length > 0) {
-    if (to) return invalid("unexpected_args");
-    // 주소록 이름은 완전히 같을 때만 주소로 바꾼다. 비슷한 이름으로 받는 사람을 정하지 않는다.
-    const wanted = foldName(rest.join(" "));
-    const hits = ctx.contacts.filter((c) => foldName(c.name) === wanted);
-    if (hits.length === 0) return invalid("unknown_contact");
-    if (hits.length > 1) return invalid("ambiguous_contact");
-    to = hits[0].address;
-  }
   return { kind: "send", token, to, amount };
+}
+
+/**
+ * 주소록 이름은 완전히 같을 때만 주소로 바꾼다. 이름에 숫자나 토큰 단어가 들어갈 수 있으므로
+ * («Kim 2», «ETH 금고») 가능한 해석을 모두 따져 하나로 정해지지 않으면 고르지 않는다.
+ */
+function resolveSend(args: string, ctx: CommandContext): ResolvedCommand {
+  const parts = args ? args.split(" ") : [];
+  const plain = readSendParts(parts, "");
+  const named: SendResult[] = [];
+  for (let from = 0; from < parts.length; from++) {
+    for (let end = from + 1; end <= parts.length; end++) {
+      const wanted = foldName(parts.slice(from, end).join(" "));
+      const rest = [...parts.slice(0, from), ...parts.slice(end)];
+      for (const c of ctx.contacts) if (foldName(c.name) === wanted) named.push(readSendParts(rest, c.address));
+    }
+  }
+  const valid = [plain, ...named].filter((r) => r.kind === "send");
+  if (valid.length > 1) return invalid("ambiguous_contact");
+  return valid[0] ?? named[0] ?? plain;
 }
 
 /** 입력 한 줄을 명령 하나로 정한다. 같은 입력과 문맥이면 늘 같은 결과다. */

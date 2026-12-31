@@ -79,6 +79,13 @@ test("/send: 주소록 이름은 완전히 같고 하나뿐일 때만 주소로 
   assert.deepEqual(resolve("/send 5 bob"), { kind: "invalid", reason: "unknown_contact" });
   const twins = { contacts: [{ address: MOM, name: "Kim" }, { address: BOB, name: "kim" }] };
   assert.deepEqual(resolve("/send 5 kim", twins), { kind: "invalid", reason: "ambiguous_contact" });
+  const near = { contacts: [{ address: MOM, name: "Kim" }, { address: BOB, name: "Kim 2" }] };
+  assert.deepEqual(resolve("/send Kim 2", near), { kind: "invalid", reason: "ambiguous_contact" });
+  assert.deepEqual(resolve("/send 5 Kim 2", near), { kind: "send", token: "USDC", to: BOB, amount: "5" });
+  assert.deepEqual(resolve("/send 5 Kim", near), { kind: "send", token: "USDC", to: MOM, amount: "5" });
+  const vaults = { contacts: [{ address: MOM, name: "금고" }, { address: BOB, name: "ETH 금고" }] };
+  assert.deepEqual(resolve("/send 5 ETH 금고", vaults), { kind: "invalid", reason: "ambiguous_contact" });
+  assert.deepEqual(resolve("/send 0 엄마"), { kind: "invalid", reason: "bad_amount" });
   assert.deepEqual(resolve(`/send 5 ${MOM} 엄마`), { kind: "invalid", reason: "unexpected_args" });
 });
 
@@ -143,6 +150,8 @@ test("규칙 초안: 서비스 값으로 채우고 저장 입력으로 바꾼다
     target: { kind: "service", service_id: "exa-search", method: "POST", body: { query: "x" } },
     max_price_usdc: "0.007", notify: "on_change",
   });
+  assert.deepEqual(draft.draftToInput({ ...d, enabled: false }, 8453).enabled, true);
+  assert.deepEqual(draft.draftToInput({ ...d, manual: false, enabled: false }, 8453).enabled, false);
   const other = { id: "w", name: "Weather", method: "", approx_usdc: "", sample_body: null };
   assert.equal(draft.applyService(d, other, exa).name, "Weather");
   assert.equal(draft.applyService({ ...d, name: "내 규칙" }, other, exa).name, "내 규칙");

@@ -95,14 +95,16 @@ export function useWorker({ enabled, chainId, sessionUnlocked, seal }: {
   }, [ask, block, reload]);
 
   const act = useCallback(async (fn: () => Promise<unknown>) => {
-    if (busyRef.current) return;
+    if (busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
     setNotice(null);
     try {
       await fn();
+      return true;
     } catch (e) {
       if (e !== cancelled) setNotice({ kind: "error", text: friendlyError(e, block) });
+      return false;
     } finally {
       busyRef.current = false;
       setBusy(false);
