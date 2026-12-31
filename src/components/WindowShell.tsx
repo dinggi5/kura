@@ -142,7 +142,7 @@ export function WindowShell({
       <nav
         aria-label={t("주요 탐색", "Main navigation")}
         inert={railInert ? true : undefined}
-        className="relative z-20 h-screen w-20 shrink-0 bg-bg flex flex-col items-center gap-1.5 pt-[60px] pb-4"
+        className="relative z-20 h-screen w-20 shrink-0 bg-bg flex flex-col items-center gap-1.5 pt-[var(--window-top)] pb-4"
       >
         <span aria-hidden className="absolute right-0 top-0 bottom-0 w-px bg-line" />
         <RailButton
@@ -263,7 +263,7 @@ export function SubPageShell({
     return (
       <div
         className={cn(
-          "mx-auto w-full px-5 min-[640px]:px-10 pt-14 pb-14",
+          "mx-auto w-full px-5 min-[640px]:px-10 pt-[calc(var(--window-top)-4px)] pb-14",
           wide ? "max-w-[860px]" : "max-w-[680px]",
         )}
       >

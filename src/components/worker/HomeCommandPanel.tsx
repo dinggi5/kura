@@ -10,7 +10,8 @@ import { t } from "@/lib/i18n";
 import { isVaultPolicyExpired } from "@/lib/vaultCore";
 import type { VaultLoadState } from "@/lib/vaultTypes";
 import { isRunFailure, runReason, runStatusLabel, type WorkerRunRecord } from "@/lib/worker";
-import { isMac, type HomeCommandController } from "@/screens/wallet/useHomeCommand";
+import { shortcutLabel } from "@/lib/platform";
+import type { HomeCommandController } from "@/screens/wallet/useHomeCommand";
 import type { VaultController } from "@/screens/wallet/useVaultController";
 import type { WalletState } from "@/screens/wallet/useWalletState";
 import type { WorkerController } from "@/screens/wallet/useWorker";
@@ -162,7 +163,7 @@ export function HomeCommandPanel({
           disabled={sending}
           running={running}
           inputRef={command.inputRef}
-          shortcut={isMac ? "⌘K" : "Ctrl K"}
+          shortcut={shortcutLabel("K")}
           onExecute={execute}
           onEdit={() => { setMessage(null); worker.clearNotice(); }}
         />

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SendToken } from "@/lib/commandBar";
 import type { WorkerRule } from "@/lib/worker";
+import { hasModKey, isLetterKey } from "@/lib/platform";
 import { isWindow } from "@/lib/win";
 
 export type SendPrefill = { token: SendToken; to: string; amount: string };
@@ -11,13 +12,8 @@ export type WorkerSheet =
   | { kind: "rule"; rule?: WorkerRule; serviceId?: string; runAfterSave?: boolean }
   | { kind: "budget" };
 
-export const isMac = /mac/i.test(navigator.userAgent);
-
-/** 한글 자판에서는 key 가 «ㅏ»로 오므로, 라틴 문자가 아닐 때만 물리 키로 판정한다. */
 function isCommandK(e: KeyboardEvent): boolean {
-  const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-  if (!mod || e.shiftKey || e.altKey) return false;
-  return /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() === "k" : e.code === "KeyK";
+  return hasModKey(e) && !e.shiftKey && isLetterKey(e, "k");
 }
 
 export function useHomeCommand({ blocked, sendOpen, onHome }: { blocked: boolean; sendOpen: boolean; onHome: () => void }) {

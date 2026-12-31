@@ -4,7 +4,7 @@
 @custom-variant win (&:where([data-win="window"], [data-win="window"] *));
 
 /* Pretendard Variable 로컬 번들(외부 CDN 차단 · SIL OFL 1.1 원본 유지).
-   한글 구간만 바인딩해 영문·숫자는 macOS 내장 Helvetica Neue(기본 Tabular 숫자)로 혼식 렌더링한다. */
+   한글 구간만 바인딩해 영문·숫자는 OS 내장 서체(macOS Helvetica Neue · Windows Segoe UI, 기본 Tabular 숫자)로 혼식 렌더링한다. */
 @font-face {
   font-family: "Pretendard Variable";
   font-style: normal;
@@ -58,8 +58,8 @@
   --text-hero--line-height: 1;
 
   --font-sans: "Pretendard Variable", "Helvetica Neue", -apple-system, BlinkMacSystemFont,
-    "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    "Apple SD Gothic Neo", "Segoe UI", "Noto Sans KR", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
 
   /* 떠 있는 레이어(모달) 전용 그림자 */
   --shadow-lift: 0 4px 16px rgba(29, 29, 31, 0.08),
@@ -99,8 +99,18 @@
   letter-spacing: -0.01em;
 
   color: var(--color-ink-900);
+  /* 큰 창 상단 기준선 — macOS는 신호등 아래에서 시작한다. */
+  --window-top: 60px;
+
   /* 메뉴바 팝오버는 투명 창이며 둥근 모서리 배경은 shell 이 칠한다. */
   background: transparent;
+}
+
+/* Windows는 네이티브 제목 표시줄이 웹뷰 밖에 있어 신호등 자리를 비우지 않고,
+   팝오버 모서리는 OS가 창 그림자와 함께 깎으므로 웹뷰는 각진 면을 채운다. */
+:root[data-os="windows"] {
+  --window-top: 24px;
+  --radius-window: 0px;
 }
 
 @media (prefers-color-scheme: dark) {

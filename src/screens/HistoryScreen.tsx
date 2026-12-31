@@ -238,7 +238,7 @@ function WindowHistory({
         />
       )}
 
-      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-14 pb-12">
+      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-[calc(var(--window-top)-4px)] pb-12">
         <div className="max-w-[840px]">
           {scopeSwitcher}
 

@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
 import { cardBase, enter, secondaryBtn } from "@/components/ui";
 import { t } from "@/lib/i18n";
+import { shortcutLabel } from "@/lib/platform";
 import { isWindow } from "@/lib/win";
 import { Segmented } from "@/screens/settings/Rows";
 
@@ -118,7 +119,7 @@ export function ExportPanel({ initialProject = "" }: { initialProject?: string }
         <p role="status" className="mt-3 text-sm text-ink-500">
           {done.kind === "csv"
             ? t(`${done.rows}건을 저장했습니다.`, `Saved ${done.rows} rows.`)
-            : t(`${done.rows}건으로 정산서를 열었습니다. ⌘P 를 눌러 PDF 로 저장할 수 있습니다.`, `Opened a statement with ${done.rows} rows. Press ⌘P to save as PDF.`)}
+            : t(`${done.rows}건으로 정산서를 열었습니다. ${shortcutLabel("P")} 를 눌러 PDF 로 저장할 수 있습니다.`, `Opened a statement with ${done.rows} rows. Press ${shortcutLabel("P")} to save as PDF.`)}
           {done.pending > 0 &&
             t(
               ` 결과를 아직 모르는 ${done.pending}건은 빠졌습니다. 내역에서 확인하십시오.`,

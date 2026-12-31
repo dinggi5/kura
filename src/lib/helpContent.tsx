@@ -13,6 +13,7 @@ import {
 } from "./helpAgents";
 import { ConnectFlowDiagram, VAULT_HELP } from "./helpVault";
 import { t } from "./i18n";
+import { byOs } from "./platform";
 import { isWindow } from "./win";
 
 export const GITHUB_URL = "https://github.com/dinggi5/kura";
@@ -52,10 +53,10 @@ const WHAT: HelpSection = {
         지갑입니다.
       </p>
       <p>
-        개인키는 <b className={em}>이 맥을 떠나지 않습니다.</b> 클라우드나 채팅창에 올라가지 않습니다.
+        개인키는 <b className={em}>{byOs("이 맥을", "이 PC를")} 떠나지 않습니다.</b> 클라우드나 채팅창에 올라가지 않습니다.
       </p>
       <p>
-        평소엔 큰 창으로 관리하고, <b className={em}>메뉴 막대</b>에서도 결제 요청이 오면 바로 승인합니다.
+        평소엔 큰 창으로 관리하고, <b className={em}>{byOs("메뉴 막대", "작업 표시줄")}</b>에서도 결제 요청이 오면 바로 승인합니다.
       </p>
     </div>,
     <div className="space-y-2.5">
@@ -64,12 +65,12 @@ const WHAT: HelpSection = {
         <b className={em}>approve them with your password</b>.
       </p>
       <p>
-        Your private key <b className={em}>never leaves this Mac.</b> It is never sent to a cloud or
+        Your private key <b className={em}>never leaves this {byOs("Mac", "PC")}.</b> It is never sent to a cloud or
         a chat window.
       </p>
       <p>
         Manage balances and limits in the main window, and approve incoming payment requests right
-        from the <b className={em}>menu bar</b>.
+        from the <b className={em}>{byOs("menu bar", "system tray")}</b>.
       </p>
     </div>,
   ),

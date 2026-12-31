@@ -270,7 +270,7 @@ function WindowConnectBoard({
       {wide && (
         <nav
           aria-label={t("AI 목록", "AI list")}
-          className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-14 pb-6 flex flex-col"
+          className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-[calc(var(--window-top)-4px)] pb-6 flex flex-col"
         >
           <div className="px-3 mb-1.5 flex items-center justify-between gap-2">
             <Eyebrow>{t("AI 연결", "Connect AI")}</Eyebrow>
@@ -305,7 +305,7 @@ function WindowConnectBoard({
         </nav>
       )}
 
-      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-14 pb-12">
+      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-[calc(var(--window-top)-4px)] pb-12">
         <div className="max-w-[760px]">
           {!wide && (
             <div className="mb-6 flex items-center gap-2">

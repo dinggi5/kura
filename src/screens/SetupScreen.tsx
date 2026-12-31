@@ -10,6 +10,7 @@ import { markWelcomePending } from "@/lib/welcome";
 import { cardBase, enter, inputBase, primaryBtn, shell, FieldHint, FlowIcon, PwInput } from "@/components/ui";
 import { BackupFlow } from "@/screens/BackupFlow";
 import { t } from "@/lib/i18n";
+import { byOs } from "@/lib/platform";
 
 // BIP-39 표준 단어 수. 실제 체크섬 검증은 백엔드에서 수행한다.
 const VALID_WORD_COUNTS = [12, 15, 18, 21, 24];
@@ -124,7 +125,7 @@ export function SetupScreen({
               </>,
               <>
                 Enter another wallet's recovery phrase (12–24 words)
-                <br />to bring that wallet into Kura. It's encrypted on this Mac with a new password.
+                <br />to bring that wallet into Kura. It's encrypted on this {byOs("Mac", "PC")} with a new password.
               </>,
             )
           ) : isLegacy ? (
