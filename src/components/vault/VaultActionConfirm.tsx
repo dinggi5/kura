@@ -12,7 +12,7 @@ import { fmtExact, formatBaseUnits, shortenAddress } from "@/lib/format";
 import { holdLangReload, t } from "@/lib/i18n";
 import { isSealBlocked } from "@/lib/seal";
 import { useVaultPreview } from "@/lib/useVault";
-import { asVaultExecFail, parseVaultErrorCode } from "@/lib/vaultCore";
+import { asVaultExecFail, extractVaultErrorDetail, parseVaultErrorCode } from "@/lib/vaultCore";
 import { vaultActionTitle, vaultActionVerb, vaultErrorMessage } from "@/lib/vaultFormat";
 import type { VaultAction, VaultExecResult } from "@/lib/vaultTypes";
 import { primaryBtn, PwInput, secondaryBtn } from "@/components/ui";
@@ -49,7 +49,8 @@ export function VaultActionConfirm({
   onDone: () => void;
 }) {
   const chain = useChain();
-  const seenChain = useRef(chain);
+  // 진입 시점의 체인·계정을 고정해 다른 창 전환 시에도 전송·완료·불명 화면이 흔들리지 않게 보호한다.
+  const seen = useRef({ chain, chainId, account });
   const [step, setStep] = useState<ExecStep>("confirm");
   const [confirmSeq, setConfirmSeq] = useState(0);
   const [password, setPassword] = useState("");
@@ -58,16 +59,18 @@ export function VaultActionConfirm({
   const [txHash, setTxHash] = useState<string | null>(null);
   const [resultVault, setResultVault] = useState<string | null>(null);
   const busyRef = useRef(false);
+  const onBusyRef = useRef(onBusy);
+  onBusyRef.current = onBusy;
 
   const busy = step === "submitting" || step === "done" || step === "unknown";
   useEffect(() => {
-    onBusy(busy);
-  }, [busy, onBusy]);
-  useEffect(() => () => onBusy(false), [onBusy]);
+    onBusyRef.current(busy);
+  }, [busy]);
+  useEffect(() => () => onBusyRef.current(false), []);
   useEffect(() => holdLangReload(), []);
 
   const previewQuery = useVaultPreview(
-    step === "confirm" ? { action, chainId, account } : null,
+    step === "confirm" ? { action, chainId: seen.current.chainId, account: seen.current.account } : null,
     JSON.stringify([confirmSeq]),
   );
   const { preview, expired, loading, error: previewError, refresh } = previewQuery;
@@ -105,8 +108,8 @@ export function VaultActionConfirm({
       const res = await invoke<VaultExecResult>("execute_vault_action", {
         password: pw,
         action,
-        chainId,
-        account,
+        chainId: seen.current.chainId,
+        account: seen.current.account,
         reviewId: preview.reviewId,
         maxFeeWei: preview.feeCeilingWei,
         externalOwnerConfirmed: needsExternalConfirm ? externalConfirmed : null,
@@ -128,7 +131,8 @@ export function VaultActionConfirm({
         return;
       }
       const code = parseVaultErrorCode(f.msg);
-      setExecError(code === "UNKNOWN" ? f.msg : vaultErrorMessage(code));
+      const detail = extractVaultErrorDetail(f.msg);
+      setExecError(code === "UNKNOWN" ? (detail ?? f.msg) : vaultErrorMessage(code, detail));
       setExternalConfirmed(false);
       setConfirmSeq((n) => n + 1);
       setStep("confirm");
@@ -173,11 +177,11 @@ export function VaultActionConfirm({
         )}
         <button
           type="button"
-          onClick={() => openUrl(seenChain.current.explorerTx + txHash).catch(() => {})}
+          onClick={() => openUrl(seen.current.chain.explorerTx + txHash).catch(() => {})}
           className={cn(secondaryBtn, "mt-5 w-full bg-bg border border-line hover:not-disabled:bg-surface-hover")}
         >
           <ExternalLink size={14} />
-          {t(`${seenChain.current.explorerName}에서 보기`, `View on ${seenChain.current.explorerName}`)}
+          {t(`${seen.current.chain.explorerName}에서 보기`, `View on ${seen.current.chain.explorerName}`)}
         </button>
         <button type="button" onClick={onDone} className={cn(primaryBtn, "mt-2.5")}>
           {t("완료", "Done")}
@@ -205,11 +209,11 @@ export function VaultActionConfirm({
         </p>
         <button
           type="button"
-          onClick={() => openUrl(seenChain.current.explorerTx + txHash).catch(() => {})}
+          onClick={() => openUrl(seen.current.chain.explorerTx + txHash).catch(() => {})}
           className={cn(secondaryBtn, "mt-5 w-full bg-bg border border-line hover:not-disabled:bg-surface-hover")}
         >
           <ExternalLink size={14} />
-          {t(`${seenChain.current.explorerName}에서 보기`, `View on ${seenChain.current.explorerName}`)}
+          {t(`${seen.current.chain.explorerName}에서 보기`, `View on ${seen.current.chain.explorerName}`)}
         </button>
         <button type="button" onClick={onDone} className={cn(primaryBtn, "mt-2.5")}>
           {t("닫기", "Close")}
@@ -224,7 +228,7 @@ export function VaultActionConfirm({
       ? parseVaultErrorCode(previewError)
       : "UNKNOWN";
   const previewBlockMsg = previewError
-    ? vaultErrorMessage(previewCode)
+    ? vaultErrorMessage(previewCode, extractVaultErrorDetail(previewError))
     : expired
       ? t("미리보기가 만료되었습니다. 다시 확인하십시오.", "Preview expired. Check again.")
       : preview && preview.status !== "ok"

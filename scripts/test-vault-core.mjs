@@ -20,7 +20,7 @@ const ADDR_A = "0x1111111111111111111111111111111111111111";
 const ADDR_B = "0x2222222222222222222222222222222222222222";
 const VAULT = "0x3333333333333333333333333333333333333333";
 
-test("parseVaultErrorCode: 커스텀·보안·손상 오류 코드를 정확히 분류한다", () => {
+test("parseVaultErrorCode · extractVaultErrorDetail: 커스텀·보안·손상 오류를 정확히 분류한다", () => {
   assert.equal(
     core.parseVaultErrorCode("SIMULATION_BLOCKED: 1회 충전 한도를 넘습니다. (EXCEEDS_PER_TX_LIMIT)"),
     "EXCEEDS_PER_TX_LIMIT",
@@ -29,6 +29,15 @@ test("parseVaultErrorCode: 커스텀·보안·손상 오류 코드를 정확히 
     core.parseVaultErrorCode("SIMULATION_BLOCKED: 금고 팩토리를 확인하지 못했습니다. (FACTORY_MISMATCH)"),
     "FACTORY_MISMATCH",
   );
+  assert.equal(
+    core.parseVaultErrorCode("SIMULATION_BLOCKED: 금고가 이 작업을 거부했습니다. (EXECUTION_FAILED)"),
+    "EXECUTION_FAILED",
+  );
+  assert.equal(
+    core.extractVaultErrorDetail("SIMULATION_BLOCKED: 받는 주소가 ETH 를 받지 못했습니다. (ETH_TRANSFER_FAILED)"),
+    "받는 주소가 ETH 를 받지 못했습니다.",
+  );
+  assert.equal(core.extractVaultErrorDetail("raw rpc failure"), null);
   assert.equal(core.parseVaultErrorCode("REVIEW_CHANGED"), "REVIEW_CHANGED");
   assert.equal(
     core.parseVaultErrorCode("EXTERNAL_OWNER_CONFIRMATION_REQUIRED"),
@@ -38,13 +47,16 @@ test("parseVaultErrorCode: 커스텀·보안·손상 오류 코드를 정확히 
   assert.equal(core.parseVaultErrorCode("network timeout"), "UNKNOWN");
 });
 
-test("canDisconnectOnVaultError: 로컬 복구 가능한 불일치 오류만 해제 허용한다", () => {
+test("canDisconnectOnVaultError · isPendingDeployStale: 복구 경계를 판정한다", () => {
   assert.equal(core.canDisconnectOnVaultError("FACTORY_MISMATCH"), true);
   assert.equal(core.canDisconnectOnVaultError("VAULT_UNAVAILABLE"), true);
   assert.equal(core.canDisconnectOnVaultError("NOT_KURA_VAULT"), true);
   assert.equal(core.canDisconnectOnVaultError("VAULT_TOKEN_MISMATCH"), true);
   assert.equal(core.canDisconnectOnVaultError("STORAGE_CORRUPT"), false);
   assert.equal(core.canDisconnectOnVaultError("UNKNOWN"), false);
+
+  assert.equal(core.isPendingDeployStale(1_000, 1_599), false);
+  assert.equal(core.isPendingDeployStale(1_000, 1_600), true);
 });
 
 test("vaultStatusToLoadState: 4가지 서버 상태를 상호 배타적 상태 머신으로 사상한다", () => {
@@ -133,7 +145,7 @@ test("validatePolicyDraft: 컨트랙트와 동일한 경계 규칙을 검증한�
   assert.equal(badLimits.errors.validUntil, "invalid_expiry");
 });
 
-test("isVaultPolicyExpired · asVaultExecFail · generateVaultSalt · decomposeDurationSecs", () => {
+test("기간 분해·합성 · 만료 판정 · 오류 파싱 · salt 생성", () => {
   assert.equal(core.isVaultPolicyExpired({ validUntil: null, isUnlimitedExpiry: true }, 9_999_999_999), false);
   assert.equal(core.isVaultPolicyExpired({ validUntil: 100, isUnlimitedExpiry: false }, 100), false);
   assert.equal(core.isVaultPolicyExpired({ validUntil: 100, isUnlimitedExpiry: false }, 101), true);
@@ -149,6 +161,9 @@ test("isVaultPolicyExpired · asVaultExecFail · generateVaultSalt · decomposeD
   assert.equal(core.isValidVaultSalt(salt), true);
 
   assert.deepEqual(core.decomposeDurationSecs(86_400), { value: 1, unit: "day" });
-  assert.deepEqual(core.decomposeDurationSecs(3_600), { value: 1, unit: "hour" });
+  assert.deepEqual(core.decomposeDurationSecs(5_400), { value: 90, unit: "min" });
   assert.deepEqual(core.decomposeDurationSecs(90), { value: 90, unit: "sec" });
+  assert.equal(core.composeDurationSecs("90", "min"), 5_400);
+  assert.equal(core.composeDurationSecs("0", "hour"), 0);
+  assert.equal(core.composeDurationSecs("1.5", "hour"), 0);
 });

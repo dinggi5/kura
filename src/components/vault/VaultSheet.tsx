@@ -1,7 +1,7 @@
 // 온체인 금고 관리 시트 — 큰 창·420px 팝오버 공통 모달 호스트 및 내부 뷰 라우터.
 // 쓰기 흐름 중 컨텍스트(체인·계정·잠금) 변경을 감시하고, 서명·전송 중에는 닫기와 언어 리로드를 차단한다.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -9,6 +9,7 @@ import { useChain } from "@/lib/chain";
 import { t } from "@/lib/i18n";
 import { notifySync } from "@/lib/sync";
 import type { Account, WalletStatus } from "@/lib/types";
+import type { PolicyDraft } from "@/lib/vaultCore";
 import type {
   VaultAction,
   VaultLoadState,
@@ -18,21 +19,28 @@ import type {
 } from "@/lib/vaultTypes";
 import { CloseButton, modalCard, modalOverlay, useDialogFocus } from "@/components/ui";
 import { VaultActionConfirm } from "./VaultActionConfirm";
-import { VaultPauseConfirm, VaultPolicyEditForm, VaultWithdrawForm } from "./VaultAdminForms";
+import {
+  VaultPauseConfirm,
+  VaultPolicyEditForm,
+  VaultWithdrawForm,
+  type WithdrawDraft,
+} from "./VaultAdminForms";
 import { VaultCalldataView } from "./VaultCalldataView";
-import { VaultCreateForm } from "./VaultCreateForm";
+import { VaultCreateForm, type CreateVaultDraft } from "./VaultCreateForm";
 import { VaultConnectForm, VaultDepositForm, VaultPullForm } from "./VaultMoveForms";
 import { VaultOverview } from "./VaultOverview";
 
-type SimpleViewKind = "overview" | "connect" | "create" | "deposit" | "pull";
-
 type VaultView =
-  | { kind: SimpleViewKind }
-  | { kind: "policy"; asCalldata: boolean }
+  | { kind: "overview" }
+  | { kind: "connect" }
+  | { kind: "create"; draft?: CreateVaultDraft }
+  | { kind: "deposit"; amount?: string }
+  | { kind: "pull"; amount?: string }
+  | { kind: "policy"; asCalldata: boolean; draft?: PolicyDraft }
   | { kind: "pause"; asCalldata: boolean }
   | { kind: "unpause"; asCalldata: boolean }
-  | { kind: "withdraw"; asCalldata: boolean }
-  | { kind: "confirm"; action: VaultAction; returnTo: VaultView }
+  | { kind: "withdraw"; asCalldata: boolean; draft?: WithdrawDraft }
+  | { kind: "confirm"; id: number; action: VaultAction; returnTo: VaultView }
   | { kind: "calldata"; action: VaultOwnerAction; vaultAddress: string; returnTo: VaultView };
 
 function viewTitle(view: VaultView): string {
@@ -111,12 +119,16 @@ export function VaultSheet({
   });
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const confirmSeqRef = useRef(0);
 
-  function handleBusy(next: boolean) {
-    busyRef.current = next;
-    setBusy(next);
-    onBusyChange(next);
-  }
+  const handleBusy = useCallback(
+    (next: boolean) => {
+      busyRef.current = next;
+      setBusy(next);
+      onBusyChange(next);
+    },
+    [onBusyChange],
+  );
   useEffect(() => () => onBusyChange(false), [onBusyChange]);
 
   const requestClose = () => {
@@ -159,6 +171,11 @@ export function VaultSheet({
       view.kind === "withdraw")
       ? { kind: "overview" }
       : view;
+
+  function openConfirm(action: VaultAction, returnTo: VaultView) {
+    confirmSeqRef.current += 1;
+    setView({ kind: "confirm", id: confirmSeqRef.current, action, returnTo });
+  }
 
   function goBack() {
     if (busyRef.current) return;
@@ -257,7 +274,8 @@ export function VaultSheet({
             activeAddress={activeAddress}
             accounts={accounts}
             accountsVerified={accountsVerified}
-            onSubmit={(action) => setView({ kind: "confirm", action, returnTo: { kind: "create" } })}
+            initial={effectiveView.draft}
+            onSubmit={(action, draft) => openConfirm(action, { kind: "create", draft })}
           />
         )}
 
@@ -265,14 +283,16 @@ export function VaultSheet({
           <VaultDepositForm
             vault={vault}
             walletUsdc={walletUsdc}
-            onSubmit={(action) => setView({ kind: "confirm", action, returnTo: { kind: "deposit" } })}
+            initialAmount={effectiveView.amount}
+            onSubmit={(action, amount) => openConfirm(action, { kind: "deposit", amount })}
           />
         )}
 
         {effectiveView.kind === "pull" && vault && (
           <VaultPullForm
             vault={vault}
-            onSubmit={(action) => setView({ kind: "confirm", action, returnTo: { kind: "pull" } })}
+            initialAmount={effectiveView.amount}
+            onSubmit={(action, amount) => openConfirm(action, { kind: "pull", amount })}
           />
         )}
 
@@ -282,11 +302,17 @@ export function VaultSheet({
             accounts={accounts}
             accountsVerified={accountsVerified}
             asCalldata={effectiveView.asCalldata}
-            onSubmitAction={(action) =>
-              setView({ kind: "confirm", action, returnTo: effectiveView })
+            initialDraft={effectiveView.draft}
+            onSubmitAction={(action, draft) =>
+              openConfirm(action, { kind: "policy", asCalldata: false, draft })
             }
-            onSubmitCalldata={(action) =>
-              setView({ kind: "calldata", action, vaultAddress: vault.address, returnTo: effectiveView })
+            onSubmitCalldata={(action, draft) =>
+              setView({
+                kind: "calldata",
+                action,
+                vaultAddress: vault.address,
+                returnTo: { kind: "policy", asCalldata: true, draft },
+              })
             }
           />
         )}
@@ -297,9 +323,7 @@ export function VaultSheet({
             mode={effectiveView.kind}
             asCalldata={effectiveView.asCalldata}
             onCancel={() => setView({ kind: "overview" })}
-            onConfirmAction={(action) =>
-              setView({ kind: "confirm", action, returnTo: effectiveView })
-            }
+            onConfirmAction={(action) => openConfirm(action, effectiveView)}
             onConfirmCalldata={(action) =>
               setView({ kind: "calldata", action, vaultAddress: vault.address, returnTo: effectiveView })
             }
@@ -311,18 +335,24 @@ export function VaultSheet({
             vault={vault}
             activeAddress={activeAddress}
             asCalldata={effectiveView.asCalldata}
-            onSubmitAction={(action) =>
-              setView({ kind: "confirm", action, returnTo: effectiveView })
+            initialDraft={effectiveView.draft}
+            onSubmitAction={(action, draft) =>
+              openConfirm(action, { kind: "withdraw", asCalldata: false, draft })
             }
-            onSubmitCalldata={(action) =>
-              setView({ kind: "calldata", action, vaultAddress: vault.address, returnTo: effectiveView })
+            onSubmitCalldata={(action, draft) =>
+              setView({
+                kind: "calldata",
+                action,
+                vaultAddress: vault.address,
+                returnTo: { kind: "withdraw", asCalldata: true, draft },
+              })
             }
           />
         )}
 
         {effectiveView.kind === "confirm" && (
           <VaultActionConfirm
-            key={JSON.stringify([effectiveView.action, chain.id, activeAccount])}
+            key={effectiveView.id}
             action={effectiveView.action}
             chainId={chain.id}
             account={activeAccount}

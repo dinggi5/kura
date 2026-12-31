@@ -2,6 +2,9 @@
 // Rust `src-tauri/src/vault/mod.rs`의 serde 직렬화(camelCase / snake_case tag)와 일치해야 한다.
 
 import type { SimulationStatus } from "./types";
+import type { VaultErrorCode } from "./vaultCore";
+
+export type { VaultErrorCode };
 
 export type VaultRole =
   | "owner_and_spender"
@@ -135,40 +138,6 @@ export type VaultCalldata = {
   onchainOwner: string;
   summary: string;
 };
-
-export type VaultErrorCode =
-  | "VAULT_UNAVAILABLE"
-  | "FACTORY_MISMATCH"
-  | "NOT_KURA_VAULT"
-  | "VAULT_TOKEN_MISMATCH"
-  | "VAULT_NOT_CONNECTED"
-  | "NOT_OWNER"
-  | "NOT_SPENDER"
-  | "VAULT_PAUSED"
-  | "ALREADY_PAUSED"
-  | "NOT_PAUSED"
-  | "SESSION_EXPIRED"
-  | "EXCEEDS_PER_TX_LIMIT"
-  | "EXCEEDS_PERIOD_LIMIT"
-  | "ALREADY_DEPLOYED"
-  | "ETH_BALANCE"
-  | "USDC_BALANCE"
-  | "VAULT_ETH_BALANCE"
-  | "INVALID_DESTINATION"
-  | "INVALID_LIMITS"
-  | "INVALID_PERIOD_DURATION"
-  | "INVALID_EXPIRY"
-  | "INVALID_ADDRESS"
-  | "INVALID_AMOUNT"
-  | "ZERO_AMOUNT"
-  | "INVALID_TOKEN"
-  | "TOKEN_CODE"
-  | "VAULT_PREDICTION"
-  | "REVIEW_CHANGED"
-  | "FEE_EXCEEDED"
-  | "EXTERNAL_OWNER_CONFIRMATION_REQUIRED"
-  | "STORAGE_CORRUPT"
-  | "UNKNOWN";
 
 export type VaultLoadState =
   | { kind: "idle" }

@@ -213,7 +213,7 @@ export function VaultConnectedView({
           <div className="rounded-[var(--radius-control)] bg-surface px-4 py-3 space-y-2.5 text-sm">
             <p className="text-ink-700">
               {t(
-                `이 금고의 소유자는 ${ownerLabel}입니다. 소유자 계정으로 전환하면 앱에서 바로 관리할 수 있습니다.`,
+                `이 금고의 소유자는 ${ownerLabel}입니다. 해당 계정으로 전환하면 앱에서 바로 관리할 수 있습니다.`,
                 `This vault is owned by ${ownerLabel}. Switch to that account to manage it directly.`,
               )}
             </p>
@@ -226,7 +226,7 @@ export function VaultConnectedView({
                   className={cn(secondaryBtn, "h-9 px-3.5 text-sm bg-bg border border-line")}
                 >
                   {switching && <Loader2 size={13} className="animate-spin" />}
-                  {t(`${ownerLabel}으로 전환`, `Switch to ${ownerLabel}`)}
+                  {t(`계정 전환 (${ownerLabel})`, `Switch to ${ownerLabel}`)}
                 </button>
               )}
               <button

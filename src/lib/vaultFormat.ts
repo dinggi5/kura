@@ -147,8 +147,21 @@ export function vaultErrorMessage(code: VaultErrorCode, detail?: string | null):
       return t("USDC 잔액이 부족합니다.", "Not enough USDC.");
     case "VAULT_ETH_BALANCE":
       return t("금고에 남아 있는 ETH 잔액이 부족합니다.", "The vault doesn't hold enough ETH.");
+    case "USDC_TRANSFER":
+      return t("USDC 전송이 거부되었습니다.", "The USDC transfer was rejected.");
+    case "ETH_TRANSFER_FAILED":
+      return t("받는 주소가 ETH를 받지 못했습니다.", "The recipient couldn't receive ETH.");
+    case "INVALID_SALT":
+      return t("금고 식별값을 확인하십시오.", "Check the vault salt.");
+    case "GAS_LIMIT":
+      return t("거래 가스를 추정하지 못했습니다.", "Couldn't estimate gas for this transaction.");
+    case "ALREADY_INITIALIZED":
+    case "REENTRANCY":
+    case "EXECUTION_FAILED":
+      return detail?.trim() || t("금고가 이 작업을 거부했습니다.", "The vault rejected this action.");
+    case "SIGNING":
+      return t("거래 서명을 완료하지 못했습니다.", "Couldn't sign the transaction.");
     case "REVIEW_CHANGED":
-    case "FEE_EXCEEDED":
       return t(
         "금고 상태나 수수료가 바뀌었습니다. 새 미리보기를 확인하십시오.",
         "Vault state or fees changed. Review the updated preview.",

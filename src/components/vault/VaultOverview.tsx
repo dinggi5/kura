@@ -1,6 +1,6 @@
 // 금고 관리 시트 개요 뷰 — 미지원·미연결·배포 대기·오류 상태를 표시하고 연결 상태는 VaultConnectedView 에 위임한다.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
@@ -10,7 +10,7 @@ import { shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { isSealBlocked } from "@/lib/seal";
 import type { Account, WalletStatus } from "@/lib/types";
-import { parseVaultErrorCode } from "@/lib/vaultCore";
+import { extractVaultErrorDetail, isPendingDeployStale, parseVaultErrorCode } from "@/lib/vaultCore";
 import { vaultErrorMessage } from "@/lib/vaultFormat";
 import type { VaultLoadState, VaultStatus } from "@/lib/vaultTypes";
 import { primaryBtn, secondaryBtn } from "@/components/ui";
@@ -58,11 +58,21 @@ export function VaultOverview({
 }) {
   const chain = useChain();
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [confirmStaleDisconnect, setConfirmStaleDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [opError, setOpError] = useState<string | null>(null);
+  const [, tickNow] = useState(0);
   const busyRef = useRef(false);
   const late = useDelayed(state.kind === "loading" || state.kind === "idle", 300);
+
+  const pendingConnectedAt = state.kind === "pending_deploy" && !state.pending.failed ? state.pending.connectedAt : null;
+  useEffect(() => {
+    setConfirmStaleDisconnect(false);
+    if (pendingConnectedAt === null) return;
+    const h = setInterval(() => tickNow((n) => n + 1), 30_000);
+    return () => clearInterval(h);
+  }, [pendingConnectedAt]);
 
   async function disconnect() {
     if (busyRef.current) return;
@@ -72,13 +82,15 @@ export function VaultOverview({
     try {
       const next = await invoke<VaultStatus>("disconnect_vault", { chainId: chain.id });
       setConfirmDisconnect(false);
+      setConfirmStaleDisconnect(false);
       onDisconnected(next);
     } catch (e) {
       if (isSealBlocked(e)) {
         onSealBlocked();
         return;
       }
-      setOpError(vaultErrorMessage(parseVaultErrorCode(String(e))));
+      const raw = String(e);
+      setOpError(vaultErrorMessage(parseVaultErrorCode(raw), extractVaultErrorDetail(raw)));
     } finally {
       busyRef.current = false;
       setDisconnecting(false);
@@ -198,7 +210,7 @@ export function VaultOverview({
 
         {opError && <p role="alert" className="text-sm text-danger break-words">{opError}</p>}
 
-        {pending.failed && (
+        {pending.failed ? (
           <button
             type="button"
             onClick={() => void disconnect()}
@@ -208,7 +220,53 @@ export function VaultOverview({
             {disconnecting && <Loader2 size={14} className="animate-spin" />}
             {t("연결 해제 후 다시 만들기", "Disconnect and start over")}
           </button>
-        )}
+        ) : isPendingDeployStale(pending.connectedAt) ? (
+          confirmStaleDisconnect ? (
+            <div className="rounded-[var(--radius-control)] bg-surface px-4 py-3 space-y-3 text-sm">
+              <p className="text-ink-700 leading-relaxed">
+                {t(
+                  "익스플로러에서 배포 거래가 실패했거나 체인에 기록되지 않았을 때만 해제하십시오. 이미 배포된 금고는 주소로 다시 연결할 수 있습니다.",
+                  "Disconnect only after confirming on the explorer that the deploy transaction failed or was dropped. An already deployed vault can be reconnected by address.",
+                )}
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={disconnecting}
+                  onClick={() => setConfirmStaleDisconnect(false)}
+                  className={cn(secondaryBtn, "h-9 bg-bg border border-line text-sm")}
+                >
+                  {t("취소", "Cancel")}
+                </button>
+                <button
+                  type="button"
+                  disabled={disconnecting}
+                  onClick={() => void disconnect()}
+                  className={cn(secondaryBtn, "h-9 bg-bg border border-line text-sm text-danger font-semibold")}
+                >
+                  {disconnecting && <Loader2 size={13} className="animate-spin" />}
+                  {t("연결 해제", "Disconnect")}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2 text-sm">
+              <p className="text-ink-500 leading-relaxed">
+                {t(
+                  "배포 확인이 오래 걸리고 있습니다. 익스플로러에서 거래 상태를 확인한 뒤 필요하면 대기 연결을 해제할 수 있습니다.",
+                  "Deployment confirmation is taking longer than usual. Check the explorer and disconnect if the transaction was dropped.",
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => setConfirmStaleDisconnect(true)}
+                className="text-sm font-medium text-danger hover:underline underline-offset-2"
+              >
+                {t("대기 연결 해제", "Disconnect pending deployment")}
+              </button>
+            </div>
+          )
+        ) : null}
       </div>
     );
   }

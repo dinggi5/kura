@@ -10,7 +10,7 @@ import { explorerAddrUrl, useChain } from "@/lib/chain";
 import { t } from "@/lib/i18n";
 import { isSealBlocked } from "@/lib/seal";
 import { useCopy } from "@/lib/useCopy";
-import { parseVaultErrorCode } from "@/lib/vaultCore";
+import { extractVaultErrorDetail, parseVaultErrorCode } from "@/lib/vaultCore";
 import { vaultErrorMessage } from "@/lib/vaultFormat";
 import type { VaultCalldata, VaultOwnerAction } from "@/lib/vaultTypes";
 import { primaryBtn, secondaryBtn } from "@/components/ui";
@@ -60,8 +60,8 @@ export function VaultCalldataView({
           blockRef.current();
           return;
         }
-        const code = parseVaultErrorCode(String(e));
-        setError(vaultErrorMessage(code));
+        const raw = String(e);
+        setError(vaultErrorMessage(parseVaultErrorCode(raw), extractVaultErrorDetail(raw)));
       })
       .finally(() => {
         if (seqRef.current === seq) setLoading(false);
