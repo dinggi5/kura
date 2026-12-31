@@ -94,6 +94,7 @@ pub(crate) fn fields(req: &PaymentRequest) -> RequestFields<'_> {
         from: &req.from,
         project: &req.project,
         taint: &req.taint,
+        headless_auto_only: req.headless_auto_only,
     }
 }
 

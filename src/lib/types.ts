@@ -171,6 +171,8 @@ export type PaymentRequest = {
   project?: string;
   /** 요청 전체에 대한 에이전트 키 서명. */
   agent_sig?: { id: string; address: string; sig: string } | null;
+  /** 무인 자동화 워커 요청(자율 승인 불가 시 승인 창 없이 즉시 거절). */
+  headless_auto_only?: boolean;
 };
 
 export type PaymentResult = {

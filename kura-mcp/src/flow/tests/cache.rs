@@ -91,6 +91,7 @@ async fn cache_hit_answers_offline_and_still_records_its_source() {
     let opts = X402Options {
         project: "port report".into(),
         fresh: false,
+        ..Default::default()
     };
     let out = run(&url, &FetchRequest::get(), &opts).await.unwrap();
     assert_no_retry(&listener);
@@ -165,6 +166,7 @@ async fn fresh_and_non_plain_requests_go_to_the_seller() {
     let fresh = X402Options {
         project: String::new(),
         fresh: true,
+        ..Default::default()
     };
     let out = run(&url, &FetchRequest::get(), &fresh).await.unwrap();
     assert_eq!(out.outcome.to_json()["body"], "{\"fresh\":1}");
@@ -197,6 +199,7 @@ async fn invalid_project_names_stop_before_any_request() {
         let opts = X402Options {
             project: bad.to_string(),
             fresh: false,
+            ..Default::default()
         };
         assert!(run(&url, &FetchRequest::get(), &opts).await.is_err());
     }

@@ -512,9 +512,10 @@ function signTestEip191(
   return "0x" + r.toString(16).padStart(64, "0") + s.toString(16).padStart(64, "0") + v.toString(16);
 }
 
-test("verifyMandateNote accepts official 5 + custom-<slug> and rejects unknown or malformed agent IDs", () => {
+test("verifyMandateNote accepts official 6 + custom-<slug> and rejects unknown or malformed agent IDs", () => {
   assert.equal(AGENTS["claude-desktop"], "Claude Desktop");
   assert.equal(AGENTS.cursor, "Cursor");
+  assert.equal(AGENTS["kura-worker"], "Kura Worker");
 
   const base = JSON.parse(VEC.mandate.message);
   const signedMandate = (agent) => {
@@ -522,7 +523,7 @@ test("verifyMandateNote accepts official 5 + custom-<slug> and rejects unknown o
     return { message, signer: VEC.owner, sig: signTestEip191(mandateSigningBytes(message)) };
   };
 
-  for (const ok of ["antigravity", "claude-code", "codex", "claude-desktop", "cursor", "custom-research", "custom-a", "custom-" + "a".repeat(32)]) {
+  for (const ok of ["antigravity", "claude-code", "codex", "claude-desktop", "cursor", "kura-worker", "custom-research", "custom-a", "custom-" + "a".repeat(32)]) {
     assert.equal(agentIdOk(ok), true, ok);
     const res = verifyMandateNote(signedMandate(ok));
     assert.ok(res, ok);
@@ -540,7 +541,7 @@ test("verifyMandateNote accepts official 5 + custom-<slug> and rejects unknown o
     const message = JSON.stringify({ ...baseReceipt, agent });
     return { message, signer: VEC.agentAddress, sig: signTestEip191(receiptSigningBytes(message), AGENT_PRIV) };
   };
-  for (const ok of ["antigravity", "claude-code", "codex", "claude-desktop", "cursor", "custom-research"]) {
+  for (const ok of ["antigravity", "claude-code", "codex", "claude-desktop", "cursor", "kura-worker", "custom-research"]) {
     const res = verifyReceiptNote(signedReceipt(ok));
     assert.ok(res, ok);
     assert.equal(res.body.agent, ok);
@@ -550,6 +551,7 @@ test("verifyMandateNote accepts official 5 + custom-<slug> and rejects unknown o
   }
   assert.equal(agentLabel("claude-desktop"), "Claude Desktop");
   assert.equal(agentLabel("cursor"), "Cursor");
+  assert.equal(agentLabel("kura-worker"), "Kura Worker");
   assert.equal(agentLabel("custom-research"), "custom-research");
   assert.equal(agentLabel("toString"), "toString");
   assert.equal(agentLabel("constructor"), "constructor");

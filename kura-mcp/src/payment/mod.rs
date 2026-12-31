@@ -25,14 +25,16 @@ pub(crate) use handoff::remember_nonce;
 pub use handoff::take_receipt_sha256;
 pub(crate) use handoff::{note_receipt, take_signer as take_request_signer};
 pub use heartbeat::{
-    app_alive, clear_mcp_heartbeat, ensure_app_alive, ui_stalled, write_mcp_heartbeat,
+    app_alive, clear_mcp_heartbeat, ensure_app_alive, supports_headless_auto,
+    supports_headless_auto_in, ui_stalled, write_mcp_heartbeat,
 };
 #[cfg(test)]
 pub(crate) use io::record_settlement as record_settlement_with_owner;
 pub(crate) use io::{record_settlement_receipt, record_settlement_receipt_in, SettlementRecord};
 pub use request::{
     check_project, has_pending, new_id, write_request_agent, write_request_agent_with,
-    write_x402_request, write_x402_request_with_project, ClaimedRequest,
+    write_x402_request, write_x402_request_with_options, write_x402_request_with_project,
+    ClaimedRequest, X402RequestMeta,
 };
 pub(crate) use request::write_transfer_request_with;
 pub use wait::{await_result, await_result_at};
@@ -48,6 +50,9 @@ pub fn record_settlement(
 
 /// 사용자 승인 대기 타임아웃(GUI 팝업 카운트다운과 동일한 5분).
 pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// 무인 요청 대기 상한. 사람 승인을 기다리지 않으므로 앱의 자율 판정 시간만 덮는다.
+pub const HEADLESS_APPROVAL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 승인 대기 종료 시 GUI가 이미 전송 중일 때 추가로 대기하는 상한.
 /// GUI 전송 단계 타임아웃 합계와 복호화·잔액 조회 시간을 덮으며, 초과 시 미응답이 아닌 `unknown`을 반환한다.
@@ -93,6 +98,13 @@ pub struct PaymentRequest {
     /// 등록 에이전트 키 서명(`KURA_AGENT` 키가 없으면 None).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_sig: Option<kura_shared::AgentSig>,
+    /// 참이면 앱은 승인 창 없이 자율 승인만 시도하고, 불가하면 즉시 거절한다(서명 범위 포함).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub headless_auto_only: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 fn default_kind() -> String {

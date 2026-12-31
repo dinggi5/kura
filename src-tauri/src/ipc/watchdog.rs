@@ -43,6 +43,14 @@ pub(super) fn supported_kinds() -> Vec<String> {
     crate::policy::kinds_supported()
 }
 
+/// MCP가 요청 형식을 고를 때 보는 앱 지원 기능.
+pub(super) fn capabilities() -> Vec<String> {
+    vec![
+        crate::policy::CAPABILITY_TAINT_V1.into(),
+        crate::policy::CAPABILITY_HEADLESS_AUTO_V1.into(),
+    ]
+}
+
 /// 하트비트 기록 주기(초, MCP 신선도 기준 10초의 1/5).
 const HEARTBEAT_SECS: u64 = 2;
 
@@ -156,7 +164,8 @@ fn watchdog(app: tauri::AppHandle) {
             clear_dead_request();
             // 프론트가 잠들어 있어도 창 없이 거절할 요청은 여기서 끝낸다.
             super::precheck::refuse_outside();
-            live_request()
+            // 무인 요청은 창을 깨우거나 고정하지 않고 무응답 실패 처리 대상에서도 뺀다.
+            super::headless::screen(live_request())
         } else {
             None
         };
@@ -182,7 +191,7 @@ fn watchdog(app: tauri::AppHandle) {
                     ts: now,
                     ui_ok,
                     kinds: supported_kinds(),
-                    capabilities: vec![crate::policy::CAPABILITY_TAINT_V1.into()],
+                    capabilities: capabilities(),
                 },
             );
         }

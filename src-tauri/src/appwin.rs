@@ -73,7 +73,7 @@ pub(crate) fn open_app_window(app: AppHandle) {
 /// 사용자의 명시적 요청이므로 닫아 둠 표시를 무시하고 표시한다.
 #[tauri::command]
 pub(crate) fn show_approval(app: AppHandle) {
-    if crate::ipc::live_request().is_none() {
+    if crate::ipc::visible_request().is_none() {
         return;
     }
     crate::tray::set_pinned(&app, true);

@@ -10,12 +10,9 @@ use kura_shared::{
 };
 use std::fs;
 use std::io::{ErrorKind, Read};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::path::Path;
 
 use crate::ts;
-
-static LAST_AGENT_ALIVE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// 현재 사이드카의 에이전트 신원(키 파일이 유효할 때만 Some).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,21 +65,19 @@ fn broken_key() -> &'static str {
     )
 }
 
-// 크레이트를 늘리지 않으려고 플랫폼 상수를 직접 둔다(macOS 0x0100, Linux 0o400000).
+// 크레이트를 늘리지 않으려고 OS·아키텍처별 상수를 직접 둔다.
 #[cfg(target_vendor = "apple")]
 const O_NOFOLLOW: i32 = 0x0100;
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(target_vendor = "apple")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(all(unix, not(target_vendor = "apple"), any(target_arch = "aarch64", target_arch = "arm")))]
+const O_NOFOLLOW: i32 = 0o100000;
+#[cfg(all(unix, not(target_vendor = "apple"), not(any(target_arch = "aarch64", target_arch = "arm"))))]
 const O_NOFOLLOW: i32 = 0o400000;
+#[cfg(all(unix, not(target_vendor = "apple")))]
+const O_NONBLOCK: i32 = 0o4000;
 
 fn open_nofollow(path: &Path) -> std::io::Result<fs::File> {
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(O_NOFOLLOW);
-    }
-    #[cfg(not(unix))]
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_file() => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(e),
@@ -92,6 +87,13 @@ fn open_nofollow(path: &Path) -> std::io::Result<fs::File> {
                 "not a regular file",
             ))
         }
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(O_NOFOLLOW | O_NONBLOCK);
     }
     opts.open(path)
 }
@@ -196,14 +198,6 @@ fn load() -> Result<Option<Loaded>, String> {
     load_in(&crate::wallet::data_dir()?, raw.as_deref())
 }
 
-/// 지정 데이터 폴더의 현재 에이전트 신원을 반환한다.
-pub(crate) fn current_in(dir: &Path) -> Option<AgentIdentity> {
-    load_dir(dir).ok().flatten().map(|me| AgentIdentity {
-        address: me.address(),
-        id: me.id,
-    })
-}
-
 /// 요청마다 키 파일을 다시 읽어 회수가 떠 있는 사이드카에도 바로 반영되게 한다.
 pub fn current() -> Option<AgentIdentity> {
     load().ok().flatten().map(|me| AgentIdentity {
@@ -244,17 +238,6 @@ fn sign_request_as(me: &Loaded, fields: &RequestFields) -> Result<AgentSig, Stri
     })
 }
 
-/// 지정 데이터 폴더의 키로 요청에 서명한다.
-pub(crate) fn sign_request_in(
-    dir: &Path,
-    fields: &RequestFields,
-) -> Result<Option<AgentSig>, String> {
-    match load_dir(dir)? {
-        Some(me) => sign_request_as(&me, fields).map(Some),
-        None => Ok(None),
-    }
-}
-
 /// 키가 있으면 서명하고, 키가 있는데 서명하지 못하면 Err로 요청을 막는다.
 pub fn sign_request(fields: &RequestFields) -> Result<Option<AgentSig>, String> {
     match load()? {
@@ -277,102 +260,88 @@ fn sign_receipt_as(me: &Loaded, body: &ReceiptBody, expected: &str) -> Option<Si
     })
 }
 
-/// 지정 데이터 폴더의 키가 요청 서명 키와 같을 때만 영수증에 서명한다.
-pub(crate) fn sign_receipt_in(
-    dir: &Path,
-    body: &ReceiptBody,
-    expected_address: &str,
-) -> Option<SignedNote> {
-    sign_receipt_as(&load_dir(dir).ok()??, body, expected_address)
-}
-
 /// 요청을 서명한 키와 지금 키가 같을 때만 영수증에 서명한다.
 pub fn sign_receipt(body: &ReceiptBody, expected_address: &str) -> Option<SignedNote> {
     sign_receipt_as(&load().ok()??, body, expected_address)
 }
 
-fn alive_path(dir: &Path, id: &str) -> PathBuf {
-    dir.join(AGENTS_DIR).join(format!("{id}.alive.json"))
+/// 지정 id의 키가 반드시 있어야 하는 연결(워커처럼 키 없는 요청이 허용되지 않는 경로).
+fn missing_key() -> &'static str {
+    ts!(
+        "이 연결의 키가 없어 요청을 보내지 않았습니다. 아무것도 결제하지 않았습니다 — 지갑 앱에서 다시 켜십시오.",
+        "This connection has no key, so nothing was sent. Nothing was paid — turn it on again in the wallet app."
+    )
 }
 
-/// 에이전트 생존 표시를 원자적으로 쓴다. 폴더는 지갑 앱이 만들므로 없으면 건너뛴다.
-fn write_alive_in(dir: &Path, raw: Option<&str>, now: u64) -> std::io::Result<bool> {
-    let Ok(Some(id)) = wanted_id(raw) else {
-        return Ok(false);
+/// `agent_override`가 있으면 환경변수를 무시하고 그 id의 키를 읽으며, 키가 없으면 Err로 막는다.
+/// 없으면 기존 환경변수 경로와 같다.
+fn load_for_dir(dir: &Path, agent_override: Option<&str>) -> Result<Option<Loaded>, String> {
+    let Some(raw) = agent_override else {
+        return load_dir(dir);
     };
-    let agents = dir.join(AGENTS_DIR);
-    if !fs::symlink_metadata(&agents).is_ok_and(|m| m.is_dir()) {
-        return Ok(false);
-    }
-    let keyed = matches!(load_in(dir, raw), Ok(Some(_)));
-    let body = serde_json::json!({ "ts": now, "keyed": keyed }).to_string();
-    let tmp = agents.join(format!(".{id}.alive.{}.tmp", std::process::id()));
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600).custom_flags(O_NOFOLLOW);
-    }
-    let written = opts.open(&tmp).and_then(|mut f| {
-        use std::io::Write;
-        f.write_all(body.as_bytes())
-    });
-    match written.and_then(|()| kura_shared::rename_atomic(&tmp, &alive_path(dir, id))) {
-        Ok(()) => Ok(true),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            Err(e)
-        }
+    let id = wanted_id(Some(raw))?.ok_or(missing_key())?;
+    match load_in(dir, Some(id))? {
+        Some(me) => Ok(Some(me)),
+        None => Err(missing_key().into()),
     }
 }
 
-/// MCP 하트비트 주기마다 호출한다(`KURA_AGENT`가 유효할 때만 쓴다).
-pub fn write_alive() {
-    let raw = env_value();
-    let Ok(dir) = crate::wallet::data_dir() else {
-        return;
-    };
-    if matches!(
-        write_alive_in(&dir, raw.as_deref(), crate::payment::now_secs()),
-        Ok(true)
-    ) {
-        let prev = {
-            let mut g = LAST_AGENT_ALIVE_DIR
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let prev = g.as_ref().filter(|p| p.as_path() != dir.as_path()).cloned();
-            *g = Some(dir);
-            prev
-        };
-        if let Some(old_dir) = prev {
-            clear_alive_in(&old_dir, raw.as_deref());
-        }
+fn identity(me: Loaded) -> AgentIdentity {
+    AgentIdentity {
+        address: me.address(),
+        id: me.id,
     }
 }
 
-fn clear_alive_in(dir: &Path, raw: Option<&str>) {
-    if let Ok(Some(id)) = wanted_id(raw) {
-        let _ = fs::remove_file(alive_path(dir, id));
+/// 지정 데이터 폴더에서 `agent_override`를 반영한 캐시 슬롯을 정한다.
+pub(crate) fn slot_for_in(dir: &Path, agent_override: Option<&str>) -> Result<AgentSlot, String> {
+    match agent_override {
+        None => slot_in(dir, env_value().as_deref()),
+        Some(_) => load_for_dir(dir, agent_override)?
+            .map(|me| AgentSlot::Keyed(identity(me)))
+            .ok_or_else(|| missing_key().into()),
     }
 }
 
-/// MCP 종료 시 생존 표시를 지운다(실행 중 폴더가 바뀌었으면 이전 폴더 기록도 정리).
-pub fn clear_alive() {
-    let raw = env_value();
-    let last = LAST_AGENT_ALIVE_DIR
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take();
-    if let Some(ref dir) = last {
-        clear_alive_in(dir, raw.as_deref());
-    }
-    if let Ok(dir) = crate::wallet::data_dir() {
-        if last.as_ref() != Some(&dir) {
-            clear_alive_in(&dir, raw.as_deref());
-        }
+/// `agent_override`를 반영한 캐시 슬롯(없으면 [`slot`]과 같다).
+pub(crate) fn slot_for(agent_override: Option<&str>) -> Result<AgentSlot, String> {
+    match agent_override {
+        None => slot(),
+        Some(_) => slot_for_in(&crate::wallet::data_dir()?, agent_override),
     }
 }
+
+/// `agent_override`를 반영해 요청에 서명한다. 지정 id의 키가 없으면 Err다.
+pub(crate) fn sign_request_for_in(
+    dir: &Path,
+    fields: &RequestFields,
+    agent_override: Option<&str>,
+) -> Result<Option<AgentSig>, String> {
+    match load_for_dir(dir, agent_override)? {
+        Some(me) => sign_request_as(&me, fields).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// 지정 데이터 폴더의 현재 에이전트 신원(`agent_override` 반영).
+pub(crate) fn current_for_in(dir: &Path, agent_override: Option<&str>) -> Option<AgentIdentity> {
+    load_for_dir(dir, agent_override).ok().flatten().map(identity)
+}
+
+/// 지정 데이터 폴더의 키가 요청 서명 키와 같을 때만 영수증에 서명한다(`agent_override` 반영).
+pub(crate) fn sign_receipt_for_in(
+    dir: &Path,
+    body: &ReceiptBody,
+    expected_address: &str,
+    agent_override: Option<&str>,
+) -> Option<SignedNote> {
+    sign_receipt_as(&load_for_dir(dir, agent_override).ok()??, body, expected_address)
+}
+
+mod alive;
+#[cfg(test)]
+use alive::{alive_path, clear_alive_in, write_alive_in};
+pub use alive::{clear_alive, clear_alive_for, write_alive, write_alive_for};
 
 #[cfg(test)]
 #[path = "agent_tests.rs"]

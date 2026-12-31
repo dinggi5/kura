@@ -13,6 +13,13 @@ pub enum X402Outcome {
     NotPaid { http_status: u16, body: FetchedBody },
     /// 결제가 필요했으나 승인되지 않음(`rejected` | `failed`).
     Declined { status: String, detail: String },
+    /// 견적이 가격 상한을 넘어 서명을 요청하지 않음(미결제 확정).
+    SkippedPrice {
+        required_usdc: String,
+        max_usdc: String,
+        pay_to: String,
+        resource: String,
+    },
     /// 서명된 인가를 전송했으나 응답을 받지 못함(정산 여부 불명, 자동 재결제 방지용).
     PaidNoContent {
         /// 상태 사유(`"unknown"`).
@@ -61,6 +68,7 @@ impl X402Outcome {
         match self {
             X402Outcome::NotPaid { .. }
             | X402Outcome::Declined { .. }
+            | X402Outcome::SkippedPrice { .. }
             | X402Outcome::Cached { .. } => PAYMENT_NONE,
             X402Outcome::Paid {
                 evidence: SettlementEvidence::Verified { .. },
@@ -113,6 +121,20 @@ impl X402Outcome {
                 "paid": paid, "payment": payment,
                 "status": status,   // rejected | failed
                 "detail": detail,
+            }),
+            X402Outcome::SkippedPrice {
+                required_usdc,
+                max_usdc,
+                pay_to,
+                resource,
+            } => serde_json::json!({
+                "paid": paid, "payment": payment,
+                "status": "skipped_price",
+                "required_usdc": required_usdc,
+                "max_usdc": max_usdc,
+                "asset": "USDC",
+                "pay_to": pay_to,
+                "resource": resource,
             }),
             // 기존 JSON 소비자 호환을 위해 `tx`·`explorer`는 빈 문자열을 유지한다.
             X402Outcome::PaidNoContent { reason, notice } => serde_json::json!({

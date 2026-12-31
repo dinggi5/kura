@@ -193,7 +193,7 @@ pub(super) async fn deliver_pinned(
                 content_type: &body.content_type,
                 digest,
             };
-            receipt::sign_in(dir, &input, &signer)
+            receipt::sign_in(dir, &input, &signer, opts.agent_id_override.as_deref())
         });
         deferred.finish(signed);
     }

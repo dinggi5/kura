@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 /// GUI 하트비트 `capabilities`에 실어 출처 추적 프로토콜 지원을 알리는 식별자.
 pub const CAPABILITY_TAINT_V1: &str = "taint-v1";
+/// GUI 하트비트 `capabilities`에 실어 무인 자율 승인(`headless_auto_only`) 처리 지원을 알리는 식별자.
+pub const CAPABILITY_HEADLESS_AUTO_V1: &str = "headless-auto-v1";
 /// 출처 추적 저장 디렉터리 이름(`~/.kura/taint`).
 pub const TAINT_DIR_NAME: &str = "taint";
 /// 출처 추적 파일 스키마 버전.

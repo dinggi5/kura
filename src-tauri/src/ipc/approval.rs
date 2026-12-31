@@ -115,6 +115,13 @@ fn in_flight_message() -> String {
     .into()
 }
 
+/// 잠시 뒤 다시 시도하면 풀리는 승인 시작 거절(요청 교체·다른 승인 진행·슬롯 경합).
+pub(crate) fn begin_is_transient(e: &str) -> bool {
+    e == "REVIEW_CHANGED"
+        || e == in_flight_message()
+        || e == crate::policy::SlotError::Busy.to_string()
+}
+
 /// 승인 결과를 시도 기록에 먼저 저장한 뒤 대기 요청의 결과 파일을 쓴다.
 /// MCP 가 시간 초과로 요청을 거둔 뒤에도 시도 기록에서 최종 결과를 확인할 수 있어야 한다.
 /// - Ok(approved) -> done, Ok(unknown) -> unknown(요청 소비)

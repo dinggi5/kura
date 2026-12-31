@@ -61,6 +61,10 @@ pub(crate) fn refuse_outside() {
     let Some(req) = super::live_request() else {
         return;
     };
+    // 무인 요청은 `HEADLESS_*` 접두사·잠금 보류 우선순위를 지키도록 전용 핸들러가 전담한다.
+    if req.headless_auto_only {
+        return;
+    }
     if already_checked(&req.id) {
         return;
     }

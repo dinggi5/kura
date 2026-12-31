@@ -56,7 +56,7 @@ fn x402_request_refuses_when_chain_moved() {
         None,
         Some(0),
         &[],
-        "",
+        super::X402RequestMeta::default(),
     )
     .expect_err("체인이 다르면 거절");
     assert!(err.contains("네트워크") || err.contains("network"), "{err}");
@@ -83,6 +83,7 @@ fn payment_request_roundtrip() {
         taint: Default::default(),
         project: String::new(),
         agent_sig: None,
+        headless_auto_only: false,
     };
     let json = serde_json::to_string(&r).unwrap();
     let back: PaymentRequest = serde_json::from_str(&json).unwrap();
@@ -139,6 +140,7 @@ fn agent_field_is_omitted_when_absent() {
         taint: Default::default(),
         project: String::new(),
         agent_sig: None,
+        headless_auto_only: false,
     };
     let json = serde_json::to_string(&r).unwrap();
     assert!(!json.contains("agent"), "{json}");
@@ -252,6 +254,7 @@ fn write_req_kind(path: &Path, id: &str, kind: &str) {
         taint: Default::default(),
         project: String::new(),
         agent_sig: None,
+        headless_auto_only: false,
     };
     fs::write(path, serde_json::to_string(&r).unwrap()).unwrap();
 }

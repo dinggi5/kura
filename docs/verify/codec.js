@@ -4,11 +4,8 @@
 import { recoverEip191, utf8 } from "./crypto.js";
 
 export const AGENTS = {
-  antigravity: "Antigravity",
-  "claude-code": "Claude Code",
-  codex: "Codex",
-  "claude-desktop": "Claude Desktop",
-  cursor: "Cursor",
+  antigravity: "Antigravity", "claude-code": "Claude Code", codex: "Codex",
+  "claude-desktop": "Claude Desktop", cursor: "Cursor", "kura-worker": "Kura Worker",
 };
 
 const CUSTOM_AGENT_RE = /^custom-[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;

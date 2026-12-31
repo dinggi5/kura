@@ -333,6 +333,8 @@ pub(crate) fn session_status() -> SessionStatus {
 }
 
 mod autopay;
+mod headless;
 pub(crate) use autopay::*;
+pub(crate) use headless::{try_headless_auto, HeadlessOutcome};
 #[cfg(test)]
 mod tests;

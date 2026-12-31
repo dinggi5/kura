@@ -1,6 +1,7 @@
 // x402 유료 리소스 요청 오케스트레이션(probe → 402 파싱 → ERC-8004 대조 → GUI 승인 → 재요청).
 
 use crate::chain::active_chain;
+use crate::policy::worker::{HEADLESS_BLOCKED_PREFIX, HEADLESS_PAUSED_LOCKED_PREFIX};
 use crate::erc8004;
 use crate::fetch::{self, FetchRequest};
 use crate::{cache, payment, tf, ts, x402};
@@ -8,6 +9,38 @@ use crate::{cache, payment, tf, ts, x402};
 use super::app_unavailable;
 use super::deliver::{deliver_pinned, payment_url_ok, Delivery, MAX_BODY_BYTES};
 use super::{X402Outcome, X402Result};
+
+/// 무인 요청이 사람 승인 없이 끝나는 거절 결과(미결제 확정).
+fn headless_declined(prefix: &str, reason: &str) -> X402Result {
+    X402Result {
+        outcome: X402Outcome::Declined {
+            status: "failed".into(),
+            detail: format!("{prefix}: {reason}"),
+        },
+        agent: None,
+        agent_note: String::new(),
+    }
+}
+
+/// 무인 요청은 앱을 깨우지 않는다. 꺼져 있거나 응답이 없으면 보류, 지원하지 않으면 차단이다.
+fn headless_gate() -> Option<X402Result> {
+    if !payment::app_alive() || payment::ui_stalled() {
+        return Some(headless_declined(
+            HEADLESS_PAUSED_LOCKED_PREFIX,
+            &app_unavailable(),
+        ));
+    }
+    if !payment::supports_headless_auto() {
+        return Some(headless_declined(
+            HEADLESS_BLOCKED_PREFIX,
+            ts!(
+                "지갑 앱이 무인 자동 결제를 지원하지 않습니다. 앱을 업데이트하십시오.",
+                "The wallet app doesn't support unattended autopay. Update the app."
+            ),
+        ));
+    }
+    None
+}
 
 /// x402 유료 리소스를 요청한다(probe → 402 파싱 → GUI 서명 승인 → 결제 헤더 재요청).
 /// `request`는 첫 요청과 결제 재요청에 동일하게 적용된다.
@@ -38,7 +71,7 @@ pub async fn run_x402_with(
     let owner = crate::taint::current_owner();
     // 판매자가 허락한 기간 안의 같은 칸 응답은 판매자에게 묻지 않고 돌려준다.
     // KURA_AGENT 오타·손상 키는 캐시 조회로 우회하지 않고 여기서 즉시 차단한다.
-    let scope = cache::Scope::current(url, request)?;
+    let scope = cache::Scope::current_for(url, request, opts.agent_id_override.as_deref())?;
     if let (Some(scope), false) = (&scope, opts.fresh) {
         if let Some(outcome) = cache::serve(scope, owner.as_deref(), &opts.project)? {
             return Ok(X402Result {
@@ -52,7 +85,13 @@ pub async fn run_x402_with(
         response: resp,
         hops,
         pin_peer,
-    } = super::probe::probe(url.trim(), request, owner.as_deref()).await?;
+    } = super::probe::probe_with(
+        url.trim(),
+        request,
+        owner.as_deref(),
+        opts.require_public_https,
+    )
+    .await?;
     let http_status = resp.status().as_u16();
     if http_status != 402 {
         let body = fetch::read_response_for(resp, owner.as_deref()).await?;
@@ -78,12 +117,26 @@ pub async fn run_x402_with(
         fetch::read_limited_for(resp, MAX_BODY_BYTES as usize, owner.as_deref()).await?;
     // 평문 HTTP(로컬 루프백 제외)에서는 결제하지 않는다(HTTPS→HTTP 다운그레이드 포함).
     // EIP-3009 인가는 수취인·금액만 묶고 HTTP 메서드·본문은 묶지 않으므로 중간자 탈취 위험이 있다.
-    if !payment_url_ok(&final_url) {
-        return Err(tf!(
-            "이 주소는 암호화되지 않은 http 라 결제하지 않았습니다: {}",
-            "Not paying over unencrypted http: {}",
-            final_url
-        ));
+    let destination_ok = if opts.require_public_https {
+        final_url.scheme() == "https"
+            && kura_shared::validate_public_https_url(final_url.as_str()).is_ok()
+    } else {
+        payment_url_ok(&final_url)
+    };
+    if !destination_ok {
+        return Err(if opts.require_public_https {
+            tf!(
+                "공개 https 주소가 아니어서 결제하지 않았습니다: {}",
+                "Not paying because this isn't a public https address: {}",
+                final_url
+            )
+        } else {
+            tf!(
+                "이 주소는 암호화되지 않은 http 라 결제하지 않았습니다: {}",
+                "Not paying over unencrypted http: {}",
+                final_url
+            )
+        });
     }
 
     if truncated {
@@ -104,6 +157,28 @@ pub async fn run_x402_with(
     let picked = active_chain();
     let req = x402::pick_requirement_for(&required, &picked)?;
     let amount_usdc = x402::base_units_to_usdc(&req.amount)?;
+    // 가격 상한은 앱 확인·조회·요청 작성보다 먼저 본다. 넘으면 어떤 서명도 요청하지 않는다.
+    if let Some(max_micro) = opts.max_price_micro_usdc {
+        let required_units = req.amount.trim().parse::<u128>().map_err(|_| {
+            ts!(
+                "402 응답의 결제 금액을 해석하지 못했습니다.",
+                "Couldn't parse the amount in the 402 response."
+            )
+            .to_string()
+        })?;
+        if required_units > u128::from(max_micro) {
+            return Ok(X402Result {
+                outcome: X402Outcome::SkippedPrice {
+                    required_usdc: amount_usdc,
+                    max_usdc: x402::base_units_to_usdc(&max_micro.to_string())?,
+                    pay_to: req.pay_to,
+                    resource: final_url.to_string(),
+                },
+                agent: None,
+                agent_note: String::new(),
+            });
+        }
+    }
     // 승인 창·내역·응답에 표시하는 리소스 URL은 서버가 402에 적은 주장값이 아니라
     // 실제 결제 대상인 `final_url`을 사용한다(신뢰 도메인 사칭 방지).
     let resource = final_url.to_string();
@@ -122,7 +197,11 @@ pub async fn run_x402_with(
     cache::seller_check(picked.chain_id, &final_url)?;
 
     // 3) 에이전트 RPC 조회 전에 앱 생존·single-flight를 먼저 확인한다.
-    if !payment::ensure_app_alive().await {
+    if opts.headless_auto_only {
+        if let Some(stop) = headless_gate() {
+            return Ok(stop);
+        }
+    } else if !payment::ensure_app_alive().await {
         return Err(app_unavailable());
     }
     if payment::has_pending() {
@@ -156,7 +235,11 @@ pub async fn run_x402_with(
     };
 
     // 5) GUI 서명 요청. 조회 후 앱 생존과 체인 일치 여부를 다시 확인한다.
-    if !payment::app_alive() {
+    if opts.headless_auto_only {
+        if let Some(stop) = headless_gate() {
+            return Ok(stop);
+        }
+    } else if !payment::app_alive() {
         return Err(app_unavailable());
     }
     // 준비 도중 네트워크가 바뀌었으면 요청을 쓰지 않고 중단한다.
@@ -168,7 +251,7 @@ pub async fn run_x402_with(
         .into());
     }
     // 요청에 실제 반영된 대조 결과만 응답에 포함한다.
-    let claimed = payment::write_x402_request_with_project(
+    let claimed = payment::write_x402_request_with_options(
         req.pay_to.trim(),
         &amount_usdc,
         &memo,
@@ -176,13 +259,28 @@ pub async fn run_x402_with(
         agent,
         picked.chain_id,
         &hops,
-        &opts.project,
+        payment::X402RequestMeta {
+            project: &opts.project,
+            headless_auto_only: opts.headless_auto_only,
+            agent_override: opts.agent_id_override.as_deref(),
+        },
     )?;
     let agent = claimed.agent;
-    let result =
-        match payment::await_result_at(&claimed.dir, &claimed.id, payment::APPROVAL_TIMEOUT).await {
+    let wait = if opts.headless_auto_only {
+        payment::HEADLESS_APPROVAL_TIMEOUT
+    } else {
+        payment::APPROVAL_TIMEOUT
+    };
+    let result = match payment::await_result_at(&claimed.dir, &claimed.id, wait).await {
         Some(r) => r,
         // None은 미전송 확정 시에만 반환된다(서명 진행 중 타임아웃이면 status "unknown").
+        None if opts.headless_auto_only => {
+            return Err(ts!(
+                "지갑 앱이 30초 안에 무인 결제를 처리하지 못했습니다. 아무것도 결제하지 않았습니다.",
+                "The wallet app didn't handle the unattended payment within 30 seconds. Nothing was paid."
+            )
+            .into());
+        }
         None => {
             return Err(ts!(
                 "승인 시간(5분)이 지났습니다. 사용자가 응답하지 않았습니다.",

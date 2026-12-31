@@ -157,6 +157,7 @@ async fn pay(url: &str, nonce: &str) {
     let opts = crate::flow::X402Options {
         project: "report".into(),
         fresh: false,
+        ..Default::default()
     };
     deliver(Delivery {
         dir: None,

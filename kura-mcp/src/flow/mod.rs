@@ -23,6 +23,14 @@ pub struct X402Options {
     pub project: String,
     /// 참이면 캐시를 건너뛰고 새로 산다(새 응답은 다시 저장한다).
     pub fresh: bool,
+    /// 건당 가격 상한(USDC 최소 단위). 견적이 넘으면 앱에 묻지 않고 `SkippedPrice`로 끝낸다.
+    pub max_price_micro_usdc: Option<u64>,
+    /// 참이면 승인 창을 띄우지 않고 앱의 자율 승인만 시도한다(앱을 깨우지도 않는다).
+    pub headless_auto_only: bool,
+    /// `KURA_AGENT` 대신 쓸 에이전트 id. 지정하면 그 키가 없을 때 요청을 보내지 않는다.
+    pub agent_id_override: Option<String>,
+    /// 참이면 첫 주소와 모든 리다이렉트·결제 대상을 공개 HTTPS로만 허용한다.
+    pub require_public_https: bool,
 }
 
 /// 승인 불가 사유 안내 메시지를 반환한다.

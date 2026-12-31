@@ -8,7 +8,7 @@ use super::approval::{
 use super::delivery::{record_terminal_attempt, resolve_request};
 use super::watchdog::record_front_poll;
 use super::{
-    live_request, pending_for_approval, request_account_index, PaymentRequest, PaymentResult,
+    live_request, request_account_index, visible_pending_for_approval, PaymentRequest, PaymentResult,
 };
 use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
 use crate::history::corpus::GuardScope;
@@ -30,13 +30,13 @@ pub(crate) fn get_pending_request(
     window: tauri::WebviewWindow,
 ) -> Option<PaymentRequest> {
     if window.label() != "main" {
-        return live_request();
+        return super::headless::visible(live_request());
     }
     record_front_poll();
     // 단일 읽기로 모달 표시와 "항상 위" 고정 기준을 일치시킨다.
-    // 창 없이 거절할 요청은 모달에 올리기 전에 끝낸다.
+    // 창 없이 거절할 요청은 모달에 올리기 전에 끝내고, 무인 요청은 모달에 올리지 않는다.
     super::precheck::refuse_outside();
-    let pending = live_request();
+    let pending = super::headless::screen(live_request());
     crate::tray::set_pinned(&app, pending.is_some());
     pending
 }
@@ -75,7 +75,7 @@ pub(crate) async fn approve_with_budget(
         .try_enter(FinanceOp::ManualApproval)
         .map_err(|e| e.user_message())?;
     let settings = checked_settings()?;
-    let req = pending_for_approval(&id)?;
+    let req = visible_pending_for_approval(&id)?;
     validate_kind(&req)?;
     let account = request_account_index(&req);
     crate::chain::with_pinned_chain(
@@ -237,10 +237,12 @@ pub(crate) fn reject_payment(id: String, reason: Option<String>) -> Result<(), S
         )
         .into());
     }
-    let req = super::live_locked(&super::acquire_slot()?).ok_or(ts!(
-        "대기 중인 결제 요청이 없습니다",
-        "There's no payment request waiting"
-    ))?;
+    let req = super::live_locked(&super::acquire_slot()?)
+        .filter(|r| !r.headless_auto_only)
+        .ok_or(ts!(
+            "대기 중인 결제 요청이 없습니다",
+            "There's no payment request waiting"
+        ))?;
     if req.id != id {
         return Err(ts!(
             "요청 ID가 일치하지 않습니다",

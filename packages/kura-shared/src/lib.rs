@@ -19,6 +19,7 @@ mod settings;
 pub mod statement;
 pub mod taint;
 pub mod verify_link;
+pub mod worker;
 
 pub use agent::{
     agent_id_ok, agent_key_path, agents_hash_preimage, is_custom_agent_id, is_official_agent_id,
@@ -27,6 +28,7 @@ pub use agent::{
     SignedNote, AGENTS_DIR, AGENTS_FILE, AGENTS_FILE_MAX_BYTES, AGENTS_FILE_VERSION, AGENT_ENV,
     AGENT_IDS, AGENT_KEY_MAX_BYTES, AGENT_KEY_VERSION, CUSTOM_AGENT_PREFIX, MANDATE_KIND,
     MANDATE_MAX_DAYS, MANDATE_MAX_SELLERS, MAX_REGISTERED_AGENTS, PROJECT_MAX_CHARS, RECEIPT_KIND,
+    WORKER_AGENT_ID,
 };
 pub use approval::{
     after_timeout, attempt_allows_retry, attempt_id_ok, attempt_path, attempt_prunable,
@@ -85,8 +87,8 @@ pub use settings::{
 };
 pub use taint::{
     parse_tainted_from, prune_taint_store, taint_key_ok, taint_store_paths, ResponseTaint,
-    TaintEvidence, TaintReason, TaintStoreFile, CAPABILITY_TAINT_V1, TAINT_DIR_NAME,
-    TAINT_STORE_VERSION, TAINT_UNATTRIBUTED_KEY,
+    TaintEvidence, TaintReason, TaintStoreFile, CAPABILITY_HEADLESS_AUTO_V1, CAPABILITY_TAINT_V1,
+    TAINT_DIR_NAME, TAINT_STORE_VERSION, TAINT_UNATTRIBUTED_KEY,
 };
 pub use verify_link::{base64url_encode, build_verify_link, VERIFY_PAGE_URL};
 

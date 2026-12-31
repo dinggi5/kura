@@ -314,6 +314,7 @@ fn req_created(created: u64) -> PaymentRequest {
         taint: Default::default(),
         project: String::new(),
         agent_sig: None,
+        headless_auto_only: false,
     }
 }
 
@@ -533,6 +534,7 @@ fn payment_request_roundtrip() {
         taint: Default::default(),
         project: String::new(),
         agent_sig: None,
+        headless_auto_only: false,
     };
     let json = serde_json::to_string(&r).unwrap();
     let back: PaymentRequest = serde_json::from_str(&json).unwrap();

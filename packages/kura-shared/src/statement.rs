@@ -54,6 +54,13 @@ fn agent_label(id: &str, ko: bool) -> &str {
             }
         }
         "cursor" => "Cursor",
+        "kura-worker" => {
+            if ko {
+                "Kura 워커"
+            } else {
+                "Kura Worker"
+            }
+        }
         other => other,
     }
 }
