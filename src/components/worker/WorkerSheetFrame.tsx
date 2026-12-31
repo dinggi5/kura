@@ -21,6 +21,7 @@ export function WorkerSheetFrame({ title, busy = false, onClose, children }: {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.16 }}
+      onClick={(e) => { if (e.target === e.currentTarget) close(); }}
       className={modalOverlay}
     >
       <motion.section

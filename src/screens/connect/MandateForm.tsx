@@ -96,7 +96,7 @@ export function MandateForm({
         else await invoke("end_mandate", { agent: id, password });
       } else {
         if (invalid) throw invalid;
-        const live = !!m && m.expires_at > 0 && m.expires_at * 1000 > Date.now();
+        const live = !!m && !m.stale && m.expires_at > 0 && m.expires_at * 1000 > Date.now();
         const input = {
           password,
           budget: f.budget.trim(),

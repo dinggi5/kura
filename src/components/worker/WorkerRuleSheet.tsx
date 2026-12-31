@@ -113,7 +113,10 @@ export function WorkerRuleSheet({
                 value={service ? d.serviceId : ""}
                 onChange={(e) => {
                   const next = byId(e.target.value);
-                  if (next) setD((x) => applyService(x, next, byId(x.serviceId)));
+                  if (next) {
+                    setError(null);
+                    setD((x) => applyService(x, next, byId(x.serviceId)));
+                  }
                 }}
                 onBlur={() => touch("service")}
                 className={cn(inputBase, "text-md")}
@@ -264,6 +267,7 @@ function Chips<T extends string>({ label, value, options, onChange }: {
         <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => onChange(v)}
           className={cn(
             "h-9 px-3.5 rounded-[var(--radius-pill)] text-md transition-colors duration-[var(--duration-fast)]",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ok/40",
             v === value ? "bg-ok-tint text-ok font-medium" : "bg-surface text-ink-700 hover:bg-surface-hover",
           )}>
           {text}

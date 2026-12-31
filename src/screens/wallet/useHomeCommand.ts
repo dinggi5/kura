@@ -20,9 +20,17 @@ function isCommandK(e: KeyboardEvent): boolean {
   return /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() === "k" : e.code === "KeyK";
 }
 
-export function useHomeCommand({ blocked, onHome }: { blocked: boolean; onHome: () => void }) {
+export function useHomeCommand({ blocked, sendOpen, onHome }: { blocked: boolean; sendOpen: boolean; onHome: () => void }) {
   const [sheet, setSheet] = useState<WorkerSheet | null>(null);
-  const [prefill, setPrefill] = useState<SendPrefill | null>(null);
+  const [prefill, setPrefillState] = useState<SendPrefill | null>(null);
+  const [sendKey, setSendKey] = useState(0);
+  const setPrefill = useCallback((next: SendPrefill | null) => {
+    setPrefillState(next);
+    setSendKey((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    if (!sendOpen) setPrefillState(null);
+  }, [sendOpen]);
   const inputRef = useRef<HTMLInputElement>(null);
   // 다른 탭에서 눌렀을 때 홈이 그려진 뒤 입력칸이 스스로 포커스를 가져가게 한다.
   const [focusSeq, setFocusSeq] = useState(0);
@@ -55,6 +63,7 @@ export function useHomeCommand({ blocked, onHome }: { blocked: boolean; onHome: 
     openSheet: setSheet,
     closeSheet: useCallback(() => setSheet(null), []),
     prefill,
+    sendKey,
     setPrefill,
     inputRef,
   };

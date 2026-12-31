@@ -90,10 +90,11 @@ test("/send: 주소록 이름은 완전히 같고 하나뿐일 때만 주소로 
 });
 
 test("/send: 애매하거나 틀린 금액·주소를 추측하지 않는다", () => {
-  for (const amount of ["0", "0.0", "-1", "1,000", "1.", ".5", "1e3", "0.0000001", "1 2", "1usdc eth"]) {
-    const got = resolve(`/send ${amount} ${MOM}`);
-    assert.equal(got.kind, "invalid", amount);
+  for (const amount of ["0", "0.0", "-1", "1,000", "1.", ".5", "1e3", "5usdt", "0.0000001", "1 2", "1usdc eth"]) {
+    assert.deepEqual(resolve(`/send ${amount} ${MOM}`), { kind: "invalid", reason: "bad_amount" }, amount);
   }
+  assert.deepEqual(resolve("/send 1e3"), { kind: "invalid", reason: "bad_amount" });
+  assert.deepEqual(resolve("/send 5usdt"), { kind: "invalid", reason: "bad_amount" });
   for (const to of ["0x123", `0x${"0".repeat(40)}`, `${MOM} ${BOB}`, `${MOM}ff`]) {
     assert.deepEqual(resolve(`/send 1 ${to}`), { kind: "invalid", reason: "bad_address" }, to);
   }

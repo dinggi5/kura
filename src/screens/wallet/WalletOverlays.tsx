@@ -135,6 +135,7 @@ export function WalletOverlays({
           onSent={onSent}
           onTokensChanged={onTokensChanged}
           sendPrefill={command.prefill}
+          sendKey={command.sendKey}
         />
         <WorkerSheets command={command} worker={worker} chainId={chainId} />
         <AnimatePresence>

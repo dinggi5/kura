@@ -185,10 +185,12 @@ export function WorkerStatusBlock({
     <section aria-label={heading} className="min-w-0">
       <div className="flex items-center justify-between gap-2 min-w-0">
         <Eyebrow>{heading}</Eyebrow>
-        {rules && !broken && list.length > 0 && (
+        {rules && !broken && (list.length > 0 || Boolean(status?.mandate || status?.mandate_error)) && (
           <span className="flex items-center gap-4">
             <button type="button" disabled={off || !status} onClick={onBudget} className={linkBtn}>{t("예산", "Budget")}</button>
-            <button type="button" disabled={off} onClick={onNewRule} className={linkBtn}>{t("규칙 추가", "Add rule")}</button>
+            {list.length > 0 && (
+              <button type="button" disabled={off} onClick={onNewRule} className={linkBtn}>{t("규칙 추가", "Add rule")}</button>
+            )}
           </span>
         )}
       </div>
@@ -250,7 +252,9 @@ function Attention({ status: s, locked, off, canUnlock, onOpenUnlock, onBudget, 
   }
   if (s.active_rules > 0 && !s.autopay_ready) {
     return row({
-      text: t("자율 결제가 잠겨 있어 예약 실행의 결제는 보류됩니다.", "Autopay is locked, so scheduled payments are on hold."),
+      text: canUnlock
+        ? t("자율 결제가 잠겨 있어 예약 실행의 결제는 보류됩니다.", "Autopay is locked, so scheduled payments are on hold.")
+        : t("자율 결제가 꺼져 있거나 준비되지 않아 예약 실행의 결제는 보류됩니다.", "Autopay is off or not ready, so scheduled payments are on hold."),
       ...(canUnlock ? { action: t("잠금 해제", "Unlock"), onAction: onOpenUnlock } : {}),
     });
   }
