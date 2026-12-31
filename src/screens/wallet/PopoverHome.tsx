@@ -17,6 +17,7 @@ import type {
   WalletStatus,
 } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
+import type { VaultLoadState, VaultSheetEntry } from "@/lib/vaultTypes";
 import { t } from "@/lib/i18n";
 import { ActionButton, cardBase, enter, shell } from "@/components/ui";
 import { BalanceCard } from "@/components/BalanceCard";
@@ -24,6 +25,7 @@ import { DailyLimitGauge } from "@/components/DailyLimitGauge";
 import { ReceiveCard } from "@/components/ReceiveCard";
 import { SealBanner } from "@/components/SealDialogs";
 import { SendCard } from "@/components/SendCard";
+import { VaultHomeSummary } from "@/components/vault/VaultHomeSummary";
 import { MigrationNotice } from "@/components/WalletPasswordAction";
 import { WalletHeader } from "./WalletHeader";
 
@@ -76,6 +78,8 @@ export function PopoverHome({
   onOpenConnect,
   onOpenUnlock,
   onLockSession,
+  vaultState,
+  onOpenVault,
 }: {
   mode: "balance" | "receive" | "send";
   setMode: (m: "balance" | "receive" | "send") => void;
@@ -125,6 +129,8 @@ export function PopoverHome({
   onOpenConnect: () => void;
   onOpenUnlock: () => void;
   onLockSession: () => void;
+  vaultState: VaultLoadState;
+  onOpenVault: (entry?: VaultSheetEntry) => void;
 }) {
   return (
     <main className={shell}>
@@ -174,6 +180,16 @@ export function PopoverHome({
                 sending={sending}
                 onRefresh={onRefreshBalances}
                 onRequestRemoveToken={onRequestRemoveToken}
+                vaultSlot={
+                  <VaultHomeSummary
+                    compact
+                    state={vaultState}
+                    locked={locked}
+                    blocked={blocked}
+                    sending={sending}
+                    onOpen={onOpenVault}
+                  />
+                }
               />
               <section className={cn(cardBase, "mt-3 px-5 py-4")}>
                 <DailyLimitGauge

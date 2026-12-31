@@ -21,6 +21,7 @@ export function BalanceCard({
   sending = false,
   onRefresh,
   onRequestRemoveToken,
+  vaultSlot,
 }: {
   address: string | null;
   copied: boolean;
@@ -33,6 +34,7 @@ export function BalanceCard({
   sending?: boolean;
   onRefresh: () => void;
   onRequestRemoveToken: (tok: TokenBalance) => void;
+  vaultSlot?: React.ReactNode;
 }) {
   const formatted = balanceError ? "—" : fmtAmount(balances?.usdc, 2, 2);
   const rate = useFiatRate(balances?.usdc, chainId);
@@ -81,6 +83,8 @@ export function BalanceCard({
           </>
         )}
       </p>
+
+      {vaultSlot}
 
       {address && balances && !balanceError && (
         <TokenList

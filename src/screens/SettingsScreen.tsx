@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { chainFromId } from "@/lib/chain";
 import type { Settings, SpendView } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
+import type { VaultLoadState } from "@/lib/vaultTypes";
 import { cardBase, enter, primaryBtn } from "@/components/ui";
 import { SubPageShell } from "@/components/WindowShell";
 import { RailPage, Selectable } from "@/components/win";
@@ -34,6 +35,8 @@ export function SettingsScreen({
   onModalOpenChange,
   onSaved,
   onClose,
+  vaultState,
+  onOpenVault,
 }: {
   current: Settings | null;
   spend: SpendView | null;
@@ -44,6 +47,8 @@ export function SettingsScreen({
   onModalOpenChange?: (open: boolean) => void;
   onSaved?: () => Promise<Settings | null>;
   onClose: () => void;
+  vaultState?: VaultLoadState;
+  onOpenVault?: () => void;
 }) {
   const [navId, setNavId] = useState<SettingsGroupId>(() => initialGroup ?? "app");
   const [showTrusted, setShowTrusted] = useState(false);
@@ -171,11 +176,14 @@ export function SettingsScreen({
           <NotifySection s={form.s} onToggle={form.toggle} />
           <SecuritySection
             s={form.s}
+            currentChainId={current?.chain_id}
             chain={form.chain}
             rpcCustom={form.rpcCustom}
             onSetRpcCustom={form.setRpcCustom}
             onField={form.field}
             onToggle={form.toggle}
+            vaultState={vaultState}
+            onOpenVault={onOpenVault}
           />
           {!aboutInWindow && saveBar}
         </fieldset>

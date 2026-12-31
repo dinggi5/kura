@@ -22,7 +22,9 @@ import type {
   WalletStatus,
 } from "@/lib/types";
 import type { UpdateHook } from "@/lib/useUpdate";
+import type { VaultLoadState, VaultSheetEntry } from "@/lib/vaultTypes";
 import { DailyLimitGauge } from "@/components/DailyLimitGauge";
+import { VaultHomeSummary } from "@/components/vault/VaultHomeSummary";
 import { prettyClient } from "@/components/ui";
 import { Addr, Eyebrow, Gauge, GhostButton, IconButton, Skel, useDelayed } from "@/components/win";
 import type { SettingsGroupId } from "@/screens/SettingsScreen";
@@ -76,6 +78,8 @@ interface WindowHomeProps {
   historyError: string | null;
   onRetryHistory: () => void;
   onOpenHistory: () => void;
+  vaultState: VaultLoadState;
+  onOpenVault: (entry?: VaultSheetEntry) => void;
 }
 
 export function WindowHome(props: WindowHomeProps) {
@@ -86,6 +90,7 @@ export function WindowHome(props: WindowHomeProps) {
     sending, backedUp, update, onAccounts, onNetwork, onConnect, onBackup,
     onOpenSettings, onToggleLock, onOpenUnlock, onLockSession, onReceive, onSend,
     onAddToken, onRequestRemoveToken, hasTopBanner, history, historyError, onRetryHistory, onOpenHistory,
+    vaultState, onOpenVault,
   } = props;
   const chain = useChain();
   const balanceLoading = address != null && balances == null && !balanceError;
@@ -217,6 +222,14 @@ export function WindowHome(props: WindowHomeProps) {
             </>
           )}
         </p>
+
+        <VaultHomeSummary
+          state={vaultState}
+          locked={locked}
+          blocked={blocked}
+          sending={sending}
+          onOpen={onOpenVault}
+        />
 
         {/* 활성 알림 띠 + 받기·보내기 핵심 동작(잔액 바로 아래 배치) */}
         <div className={cn("mt-7", HOME_W)}>

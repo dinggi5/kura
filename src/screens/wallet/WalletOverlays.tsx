@@ -4,11 +4,13 @@ import { AnimatePresence } from "framer-motion";
 import { AccountSheet } from "@/components/AccountSheet";
 import { PaymentApprovalModal } from "@/components/PaymentApprovalModal";
 import { UnlockSessionModal } from "@/components/SessionBar";
+import { VaultSheet } from "@/components/vault/VaultSheet";
 import type { AppTab } from "@/components/WindowShell";
 import { WelcomeTour } from "@/screens/WelcomeTour";
 import type { Account, Balances, PaymentRequest, SessionStatus, Settings, SpendView, WalletStatus } from "@/lib/types";
 import { HomeModals, type RemoveTokenTarget } from "./HomeActionModal";
 import { UnsavedLeaveDialog } from "./UnsavedLeaveDialog";
+import type { VaultController } from "./useVaultController";
 
 export function WalletOverlays({
   actionMode,
@@ -52,6 +54,7 @@ export function WalletOverlays({
   onDiscardLeave,
   onHoldUnknown,
   onResolveApproval,
+  vault,
 }: {
   actionMode: "receive" | "send" | null;
   addTokenOpen: boolean;
@@ -94,6 +97,7 @@ export function WalletOverlays({
   onDiscardLeave: (target: AppTab) => void;
   onHoldUnknown: () => void;
   onResolveApproval: () => void;
+  vault: VaultController;
 }) {
   return (
     <>
@@ -126,6 +130,29 @@ export function WalletOverlays({
               session={session}
               onUnlock={onUnlockSession}
               onClose={onCloseUnlock}
+            />
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {vault.sheetOpen && (
+            <VaultSheet
+              entry={vault.sheetEntry}
+              state={vault.state}
+              refreshing={vault.refreshing}
+              activeAccount={activeAccount}
+              activeAddress={address}
+              accounts={accounts}
+              accountsVerified={accountsVerified}
+              walletUsdc={balances?.usdc}
+              locked={locked}
+              blocked={blocked}
+              onRefresh={vault.refresh}
+              onApplyStatus={vault.applyStatus}
+              onActionDone={vault.onActionDone}
+              onWalletUpdated={onVerified}
+              onSealBlocked={onSealBlocked}
+              onBusyChange={onSendBusy}
+              onClose={vault.closeSheet}
             />
           )}
         </AnimatePresence>
