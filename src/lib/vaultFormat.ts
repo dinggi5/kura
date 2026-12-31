@@ -161,6 +161,12 @@ export function vaultErrorMessage(code: VaultErrorCode, detail?: string | null):
       return detail?.trim() || t("금고가 이 작업을 거부했습니다.", "The vault rejected this action.");
     case "SIGNING":
       return t("거래 서명을 완료하지 못했습니다.", "Couldn't sign the transaction.");
+    case "ZERO_ADDRESS":
+    case "INVALID_ADDRESS":
+      return t("주소를 다시 확인하십시오.", "Check the address.");
+    case "ABI_DECODE":
+      return t("온체인 금고 응답을 해석하지 못했습니다.", "Couldn't decode the on-chain vault response.");
+    case "FEE_CEILING":
     case "REVIEW_CHANGED":
       return t(
         "금고 상태나 수수료가 바뀌었습니다. 새 미리보기를 확인하십시오.",
