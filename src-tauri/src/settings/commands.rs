@@ -71,7 +71,10 @@ fn save_change(
             &read_settings_for_update().ok_or(crate::seal::STALE)?,
         );
         save_settings(&settings)
-    })
+    })?;
+    // RPC 주소가 바뀌었을 수 있으므로 기존 커넥션과 Multicall3 확인 결과를 버린다.
+    crate::rpc_pool::invalidate_all();
+    Ok(())
 }
 
 fn is_limit_field(k: &str) -> bool {

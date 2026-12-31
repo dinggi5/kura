@@ -34,6 +34,14 @@ test("parseVaultErrorCode · extractVaultErrorDetail: 커스텀·보안·손상 
     "EXECUTION_FAILED",
   );
   assert.equal(
+    core.parseVaultErrorCode("SIMULATION_BLOCKED: RPC 응답을 검증하지 못했습니다. (MULTICALL_CODE)"),
+    "MULTICALL_CODE",
+  );
+  assert.equal(
+    core.parseVaultErrorCode("SIMULATION_BLOCKED: RPC와 선택한 네트워크가 다릅니다. (CHAIN_ID)"),
+    "CHAIN_ID",
+  );
+  assert.equal(
     core.extractVaultErrorDetail("SIMULATION_BLOCKED: 받는 주소가 ETH 를 받지 못했습니다. (ETH_TRANSFER_FAILED)"),
     "받는 주소가 ETH 를 받지 못했습니다.",
   );

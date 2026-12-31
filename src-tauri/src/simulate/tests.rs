@@ -1,6 +1,8 @@
+use super::multicall::{IMulticall3 as M, MULTICALL3_ADDRESS};
 use super::{authorization::*, transfer::*, *};
 use crate::chain::{BASE_MAINNET, BASE_SEPOLIA};
 use alloy::primitives::{B256, U256};
+use alloy::sol_types::SolCall;
 use alloy::providers::{
     transport::{RpcError, TransportErrorKind, TransportResult},
     Provider, RootProvider,
@@ -25,6 +27,8 @@ pub(crate) enum Reply {
     Delay(Duration, Value),
     /// `eth_call` 리버트(code 3)와 hex 리버트 데이터.
     Revert(String),
+    /// 목 Multicall3 가 하위 호출을 같은 핸들러의 개별 요청으로 풀어 답한다.
+    Multicall,
 }
 
 #[derive(Clone)]
@@ -33,12 +37,16 @@ pub(crate) enum Rpc {
     Memory(Handler),
 }
 
+pub(super) fn connect(url: &str, policy_epoch: u64) -> TransportResult<Rpc> {
+    Rpc::connect(url, policy_epoch)
+}
+
 impl Rpc {
-    pub(super) async fn connect(url: &str) -> TransportResult<Self> {
+    pub(super) fn connect(url: &str, policy_epoch: u64) -> TransportResult<Self> {
         if let Some(handler) = lookup(url) {
             return Ok(Self::Memory(handler));
         }
-        RootProvider::connect(url).await.map(Self::Node)
+        crate::rpc_pool::provider(url, policy_epoch).map(Self::Node)
     }
 
     pub(super) async fn raw_request(
@@ -96,9 +104,114 @@ fn lookup(url: &str) -> Option<Handler> {
     HANDLERS.lock().unwrap().get(url).cloned()
 }
 
+const SUBCALL: &str = "mc3";
+pub(crate) const MULTICALL3_CODE: &[u8] = include_bytes!("fixtures/multicall3.bin");
+
+/// 목 Multicall3 가 풀어 낸 하위 요청인지 구분한다(실제 RPC 호출 수를 셀 때 뺀다).
+pub(crate) fn is_subcall(req: &Value) -> bool {
+    req["id"] == SUBCALL
+}
+
+fn address_of(v: &Value) -> Option<Address> {
+    v.as_str()?.parse().ok()
+}
+
+async fn ask(handler: &Handler, method: &str, params: Value) -> Result<Value, Reply> {
+    let req = json!({"jsonrpc":"2.0","id":SUBCALL,"method":method,"params":params});
+    match handler(&req) {
+        Reply::Ok(v) => Ok(v),
+        Reply::Delay(wait, v) => {
+            tokio::time::sleep(wait).await;
+            Ok(v)
+        }
+        other => Err(other),
+    }
+}
+
+// 깨진 값은 바깥 응답으로 그대로 돌려 실제 노드처럼 형식 오류로 막히게 한다.
+fn word_bytes(value: Value) -> Result<Option<Vec<u8>>, Reply> {
+    let parsed = value
+        .as_str()
+        .and_then(|s| s.strip_prefix("0x"))
+        .filter(|s| !s.is_empty() && s.len() <= 64)
+        .and_then(|s| U256::from_str_radix(s, 16).ok());
+    match parsed {
+        Some(w) => Ok(Some(w.to_be_bytes::<32>().to_vec())),
+        None => Err(Reply::Ok(value)),
+    }
+}
+
+async fn sub_multicall3(handler: &Handler, input: &[u8], tag: &Value) -> Result<Option<Vec<u8>>, Reply> {
+    let selector: [u8; 4] = input[..4].try_into().unwrap();
+    let block = || ask(handler, "eth_getBlockByNumber", json!([tag, false]));
+    let value = match selector {
+        s if s == M::getChainIdCall::SELECTOR => ask(handler, "eth_chainId", json!([])).await?,
+        s if s == M::getBlockNumberCall::SELECTOR => block().await?["number"].clone(),
+        s if s == M::getCurrentBlockTimestampCall::SELECTOR => block().await?["timestamp"].clone(),
+        s if s == M::getEthBalanceCall::SELECTOR => {
+            let addr = M::getEthBalanceCall::abi_decode(input).unwrap().addr;
+            ask(handler, "eth_getBalance", json!([addr, tag])).await?
+        }
+        other => panic!("unexpected multicall3 selector {}", alloy::hex::encode(other)),
+    };
+    word_bytes(value)
+}
+
+// 코드 없는 주소 호출은 EVM 과 같이 빈 데이터로 성공한다.
+async fn sub_contract(handler: &Handler, call: &M::Call3, tag: &Value) -> Result<Option<Vec<u8>>, Reply> {
+    if ask(handler, "eth_getCode", json!([call.target, tag])).await? == json!("0x") {
+        return Ok(Some(vec![]));
+    }
+    let tx = json!({"to": call.target, "input": alloy::hex::encode_prefixed(&call.callData)});
+    match ask(handler, "eth_call", json!([tx, tag])).await {
+        Ok(v) => match v.as_str().and_then(|s| alloy::hex::decode(s).ok()) {
+            Some(out) => Ok(Some(out)),
+            None => Err(Reply::Ok(v)),
+        },
+        Err(Reply::Revert(_) | Reply::Error(_)) => Ok(None),
+        Err(other) => Err(other),
+    }
+}
+
+pub(crate) async fn dispatch_multicall3(handler: &Handler, req: &Value) -> Reply {
+    let raw = alloy::hex::decode(data(req)).unwrap();
+    let calls = M::aggregate3Call::abi_decode(&raw).unwrap().calls;
+    let tag = req["params"][1].clone();
+    let mut results = Vec::with_capacity(calls.len());
+    for call in calls {
+        let out = if call.target == MULTICALL3_ADDRESS {
+            sub_multicall3(handler, &call.callData, &tag).await
+        } else {
+            sub_contract(handler, &call, &tag).await
+        };
+        let returned = match out {
+            Ok(returned) => returned,
+            Err(reply) => return reply,
+        };
+        if returned.is_none() && !call.allowFailure {
+            return Reply::Revert("0x".into());
+        }
+        results.push(M::Result {
+            success: returned.is_some(),
+            returnData: returned.unwrap_or_default().into(),
+        });
+    }
+    Reply::Ok(multicall_reply(&results))
+}
+
+pub(crate) fn multicall_reply(results: &[M::Result]) -> Value {
+    json!(alloy::hex::encode_prefixed(
+        M::aggregate3Call::abi_encode_returns(&results.to_vec())
+    ))
+}
+
 async fn response(handler: &Handler, req: &Value) -> Option<(u16, String)> {
     let id = &req["id"];
-    let value = match handler(req) {
+    let reply = match handler(req) {
+        Reply::Multicall => dispatch_multicall3(handler, req).await,
+        other => other,
+    };
+    let value = match reply {
         Reply::Ok(v) => v,
         Reply::Error(msg) => {
             return Some((
@@ -120,6 +233,7 @@ async fn response(handler: &Handler, req: &Value) -> Option<(u16, String)> {
             tokio::time::sleep(wait).await;
             v
         }
+        Reply::Multicall => unreachable!("nested multicall"),
     };
     Some((
         200,
@@ -207,15 +321,18 @@ pub(crate) async fn serve(f: impl Fn(&Value) -> Reply + Send + Sync + 'static) -
 
 const FROM: Address = Address::repeat_byte(0x11);
 const TO: Address = Address::repeat_byte(0x22);
-static BLOCK_TIME: LazyLock<u64> = LazyLock::new(now_secs);
 const ORACLE: &str = "0x420000000000000000000000000000000000000f";
 
 fn word(n: impl Into<U256>) -> Value {
     json!(format!("{:#066x}", n.into()))
 }
 
+// 매번 현재 시각을 써서 느린 CI 에서도 블록이 오래된 것으로 보이지 않게 한다.
 fn block(n: u64) -> Value {
-    let timestamp = *BLOCK_TIME;
+    block_at(n, now_secs())
+}
+
+fn block_at(n: u64, timestamp: u64) -> Value {
     json!({"number":format!("{n:#x}"), "hash":word(U256::from(n)), "timestamp":format!("{timestamp:#x}"),
         "baseFeePerGas":"0xa", "transactions":[{"type":"0x7e"}]})
 }
@@ -228,18 +345,25 @@ pub(crate) fn data(req: &Value) -> &str {
 }
 
 pub(crate) fn normal(req: &Value, chain: ChainConfig) -> Reply {
+    normal_at(req, chain, now_secs())
+}
+
+fn normal_at(req: &Value, chain: ChainConfig, timestamp: u64) -> Reply {
     use alloy::sol_types::eip712_domain;
     let p = &req["params"];
     Reply::Ok(match req["method"].as_str().unwrap() {
         "eth_chainId" => json!(format!("{:#x}", chain.chain_id)),
-        "eth_getBlockByNumber" => block(42),
+        "eth_getBlockByNumber" => block_at(42, timestamp),
         "eth_getBalance" => json!("0x10000000000000000"),
         "eth_getTransactionCount" => json!("0x7"),
         "eth_estimateGas" => json!("0x5208"),
         "eth_maxPriorityFeePerGas" => json!("0x2"),
         "eth_getTransactionByHash" => Value::Null,
+        "eth_call" if address_of(&p[0]["to"]) == Some(MULTICALL3_ADDRESS) => return Reply::Multicall,
         "eth_getCode" => {
-            if p[0] == json!(chain.usdc_address) || p[0] == ORACLE {
+            if address_of(&p[0]) == Some(MULTICALL3_ADDRESS) {
+                json!(alloy::hex::encode_prefixed(MULTICALL3_CODE))
+            } else if p[0] == json!(chain.usdc_address) || p[0] == ORACLE {
                 json!("0x6000")
             } else {
                 json!("0x")
@@ -275,6 +399,8 @@ pub(crate) fn payment_rpc(
     change: impl Fn(&Value) -> Option<Reply> + Send + Sync + 'static,
 ) -> Server {
     let chain = crate::chain::active_chain();
+    // 한 테스트 안에서는 같은 블록 시각을 돌려 1초 경계의 가짜 리오그를 막는다.
+    let base = now_secs();
     let url = format!("https://rpc-{}.invalid", rand::random::<u64>());
     let handler: Handler = Arc::new(move |req| {
         if let Some(reply) = change(req) {
@@ -284,7 +410,7 @@ pub(crate) fn payment_rpc(
             "eth_sendRawTransaction" => Reply::Ok(json!(alloy::primitives::keccak256(
                 alloy::hex::decode(req["params"][0].as_str().unwrap()).unwrap()
             ))),
-            _ => normal(req, chain),
+            _ => normal_at(req, chain, base),
         }
     });
     HANDLERS.lock().unwrap().insert(url.clone(), handler);
@@ -295,7 +421,8 @@ pub(crate) fn payment_rpc(
 }
 
 async fn fixture(change: impl Fn(&Value) -> Option<Reply> + Send + Sync + 'static) -> Server {
-    serve(move |req| change(req).unwrap_or_else(|| normal(req, BASE_SEPOLIA))).await
+    let base = now_secs();
+    serve(move |req| change(req).unwrap_or_else(|| normal_at(req, BASE_SEPOLIA, base))).await
 }
 
 async fn eth(url: &str) -> Result<SimulationPreview, SimError> {
@@ -314,19 +441,23 @@ fn draft() -> AuthorizationPrecheck {
         value: U256::ONE,
         nonce: B256::repeat_byte(0x42),
         valid_after: U256::ZERO,
-        valid_before: U256::from(*BLOCK_TIME + 600),
+        valid_before: U256::from(now_secs() + 600),
     }
 }
 
 #[tokio::test]
 async fn eth_and_usdc_project_checked_deltas_and_l1_l2_fees() {
     let _serial = crate::finance::TEST_GATE.lock().await;
-    let server = fixture(|_| None).await;
+    let base = now_secs();
+    let server = fixture(move |r| {
+        (r["method"] == "eth_getBlockByNumber").then(|| Reply::Ok(block_at(42, base)))
+    })
+    .await;
     let p = serde_json::to_value(eth(&server.url).await.unwrap()).unwrap();
     assert_eq!(p["status"], "ok");
     assert_eq!(p["evidence"], "rpc_simulated");
     assert_eq!(p["blockNumber"], "42");
-    assert_eq!(p["blockTimestamp"], *BLOCK_TIME);
+    assert_eq!(p["blockTimestamp"], base);
     assert_eq!(p["gasEstimate"], "21000");
     assert_eq!(p["estimatedFeeWei"], "252017");
     assert_eq!(p["feeCeilingWei"], "462017");
@@ -513,7 +644,11 @@ async fn both_usdc_paths_reject_missing_code_restrictions_and_invalid_returns() 
         assert_eq!(usdc(&f.url).await.unwrap_err().code, "BLACKLISTED");
         assert_eq!(x402(&f.url).await.unwrap_err().code, "BLACKLISTED");
     }
-    let f = fixture(|r| (r["method"] == "eth_getCode").then(|| Reply::Ok(json!("0x")))).await;
+    let f = fixture(|r| {
+        (r["method"] == "eth_getCode" && r["params"][0] == json!(BASE_SEPOLIA.usdc_address))
+            .then(|| Reply::Ok(json!("0x")))
+    })
+    .await;
     assert_eq!(usdc(&f.url).await.unwrap_err().code, "USDC_CODE");
     assert_eq!(x402(&f.url).await.unwrap_err().code, "USDC_CODE");
     let f = fixture(|r| {
@@ -557,7 +692,7 @@ async fn x402_rejects_delegation_wrong_domain_and_used_or_malformed_nonce() {
         .await;
         x402(&f.url).await.unwrap();
         assert_eq!(
-            simulate_x402_presign(&f.url, BASE_SEPOLIA, &draft(), *BLOCK_TIME)
+            simulate_x402_presign(&f.url, BASE_SEPOLIA, &draft(), now_secs())
                 .await
                 .unwrap_err()
                 .code,
@@ -569,18 +704,23 @@ async fn x402_rejects_delegation_wrong_domain_and_used_or_malformed_nonce() {
 #[tokio::test]
 async fn presign_enforces_strict_time_boundaries_and_clock_skew() {
     let _serial = crate::finance::TEST_GATE.lock().await;
-    let f = fixture(|_| None).await;
+    // 블록 시각과 경계값을 같은 기준 시각에 묶어 초가 바뀌어도 1초 경계가 흔들리지 않게 한다.
+    let base = now_secs();
+    let f = fixture(move |r| {
+        (r["method"] == "eth_getBlockByNumber").then(|| Reply::Ok(block_at(42, base)))
+    })
+    .await;
     for (after, before, now, ok) in [
-        (*BLOCK_TIME, *BLOCK_TIME + 600, *BLOCK_TIME, false),
-        (*BLOCK_TIME + 1, *BLOCK_TIME + 600, *BLOCK_TIME, false),
-        (0, *BLOCK_TIME, *BLOCK_TIME, false),
-        (0, *BLOCK_TIME - 1, *BLOCK_TIME, false),
-        (0, *BLOCK_TIME + 59, *BLOCK_TIME, false),
-        (*BLOCK_TIME - 1, *BLOCK_TIME + 60, *BLOCK_TIME, true),
-        (0, *BLOCK_TIME + 600, *BLOCK_TIME + 60, true),
-        (0, *BLOCK_TIME + 600, *BLOCK_TIME - 60, true),
-        (0, *BLOCK_TIME + 600, *BLOCK_TIME + 61, false),
-        (0, *BLOCK_TIME + 600, *BLOCK_TIME - 61, false),
+        (base, base + 600, base, false),
+        (base + 1, base + 600, base, false),
+        (0, base, base, false),
+        (0, base - 1, base, false),
+        (0, base + 59, base, false),
+        (base - 1, base + 60, base, true),
+        (0, base + 600, base + 60, true),
+        (0, base + 600, base - 60, true),
+        (0, base + 600, base + 61, false),
+        (0, base + 600, base - 61, false),
     ] {
         let draft = AuthorizationPrecheck {
             valid_after: U256::from(after),
@@ -606,12 +746,13 @@ async fn rpc_only_sees_pinned_reads_and_unsigned_proxy_calls() {
     })
     .await;
     x402(&f.url).await.unwrap();
-    simulate_x402_presign(&f.url, BASE_SEPOLIA, &draft(), *BLOCK_TIME)
+    simulate_x402_presign(&f.url, BASE_SEPOLIA, &draft(), now_secs())
         .await
         .unwrap();
     let requests = log.lock().unwrap();
     let mut states = 0;
     let mut transfers = 0;
+    let mut batches = 0;
     for req in requests.iter() {
         let p = &req["params"];
         match req["method"].as_str().unwrap() {
@@ -622,8 +763,23 @@ async fn rpc_only_sees_pinned_reads_and_unsigned_proxy_calls() {
             "eth_getCode" => assert_eq!(p[1], "0x2a"),
             "eth_call" => {
                 assert_eq!(p[1], "0x2a");
-                assert_eq!(p[0]["to"], json!(BASE_SEPOLIA.usdc_address));
                 let input = data(req);
+                assert!(p[0].as_object().unwrap().keys().all(|k| matches!(
+                    k.as_str(),
+                    "from" | "to" | "input" | "data" | "value" | "chainId"
+                )));
+                if address_of(&p[0]["to"]) == Some(MULTICALL3_ADDRESS) {
+                    // 묶음 조회는 서명자 주체 없이 USDC 읽기만 담고, 하위 호출 하나라도 실패하면 전체를 막는다.
+                    batches += 1;
+                    assert!(!is_subcall(req) && p[0].get("from").is_none());
+                    let raw = alloy::hex::decode(input).unwrap();
+                    let calls = M::aggregate3Call::abi_decode_validate(&raw).unwrap().calls;
+                    assert!(calls
+                        .iter()
+                        .all(|c| c.target == BASE_SEPOLIA.usdc_address && !c.allowFailure));
+                    continue;
+                }
+                assert_eq!(p[0]["to"], json!(BASE_SEPOLIA.usdc_address));
                 let len = match &input[..10] {
                     "0x3644e515" | "0x5c975abb" => 4,
                     "0x70a08231" | "0xfe575a87" => 36,
@@ -648,15 +804,11 @@ async fn rpc_only_sees_pinned_reads_and_unsigned_proxy_calls() {
                     _ => panic!("unexpected selector"),
                 };
                 assert_eq!(input.len(), 2 + 2 * len);
-                assert!(p[0].as_object().unwrap().keys().all(|k| matches!(
-                    k.as_str(),
-                    "from" | "to" | "input" | "data" | "value" | "chainId"
-                )));
             }
             _ => panic!("unexpected RPC"),
         }
     }
-    assert_eq!((states, transfers), (1, 2));
+    assert_eq!((states, transfers, batches), (1, 2, 2));
 }
 
 #[tokio::test]
@@ -666,17 +818,18 @@ async fn state_is_reloaded_on_reorg_and_stops_after_second_mismatch() {
     for twice in [false, true] {
         let attempts = Arc::new(AtomicU64::new(0));
         let latest = attempts.clone();
+        let base = now_secs();
         let f = fixture(move |r| {
             let p = &r["params"];
             if r["method"] == "eth_getBlockByNumber" && p[0] == "latest" {
-                return Some(Reply::Ok(block(42 + latest.fetch_add(1, Ordering::SeqCst))));
+                return Some(Reply::Ok(block_at(42 + latest.fetch_add(1, Ordering::SeqCst), base)));
             }
             let n = 41 + latest.load(Ordering::SeqCst);
             let tag = format!("{n:#x}");
             match r["method"].as_str().unwrap() {
                 "eth_getBlockByNumber" => {
                     assert_eq!(p[0], tag);
-                    let mut b = block(n);
+                    let mut b = block_at(n, base);
                     if n == 42 || twice {
                         b["hash"] = word(U256::MAX);
                     }
@@ -734,11 +887,9 @@ async fn individual_call_times_out() {
 #[tokio::test]
 async fn total_timeout_covers_multiple_successful_calls() {
     let _serial = crate::finance::TEST_GATE.lock().await;
-    let f = serve(|r| {
-        let Reply::Ok(v) = normal(r, BASE_SEPOLIA) else {
-            unreachable!()
-        };
-        Reply::Delay(Duration::from_millis(3200), v)
+    let f = serve(|r| match normal(r, BASE_SEPOLIA) {
+        Reply::Ok(v) if !is_subcall(r) => Reply::Delay(Duration::from_millis(3200), v),
+        other => other,
     })
     .await;
     let start = tokio::time::Instant::now();
@@ -999,7 +1150,156 @@ async fn direct_transfers_attach_erc8021_suffix_while_contract_eth_probe_stays_p
     .await;
     assert_eq!(eth(&f.url).await.unwrap_err().code, "CONTRACT_RECIPIENT");
     let reqs = contract_log.lock().unwrap();
-    let probe = reqs.iter().find(|r| r["method"] == "eth_call").unwrap();
+    let probe = reqs
+        .iter()
+        .find(|r| r["method"] == "eth_call" && r["params"][0]["from"] == json!(FROM))
+        .unwrap();
     assert_eq!(data(probe), "0x");
     assert!(!reqs.iter().any(|r| r["method"] == "eth_estimateGas"));
+}
+
+fn is_batch(r: &Value) -> bool {
+    r["method"] == "eth_call" && address_of(&r["params"][0]["to"]) == Some(MULTICALL3_ADDRESS)
+}
+
+fn is_multicall_code(r: &Value) -> bool {
+    r["method"] == "eth_getCode" && address_of(&r["params"][0]) == Some(MULTICALL3_ADDRESS)
+}
+
+fn latest_balance() -> Vec<multicall::Call3> {
+    vec![multicall::eth_balance(FROM)]
+}
+
+#[tokio::test]
+async fn missing_or_tampered_multicall_code_fails_closed_without_fallback() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let mut flipped = MULTICALL3_CODE.to_vec();
+    flipped[1234] ^= 0x01;
+    let short = &MULTICALL3_CODE[..MULTICALL3_CODE.len() - 1];
+    for code in [
+        json!("0x"),
+        json!(alloy::hex::encode_prefixed(&flipped)),
+        json!(alloy::hex::encode_prefixed(short)),
+    ] {
+        let log = Arc::new(Mutex::new(vec![]));
+        let seen = log.clone();
+        let f = fixture(move |r| {
+            seen.lock().unwrap().push(r.clone());
+            is_multicall_code(r).then(|| Reply::Ok(code.clone()))
+        })
+        .await;
+        for result in [eth(&f.url).await, usdc(&f.url).await, x402(&f.url).await] {
+            assert_eq!(result.unwrap_err(), SimError::mismatch("MULTICALL_CODE"));
+        }
+        let err = multicall::read_multicall_latest(&f.url, BASE_SEPOLIA, latest_balance()).await;
+        assert_eq!(err.unwrap_err(), SimError::mismatch("MULTICALL_CODE"));
+        // 묶음이 막혀도 개별 eth_getBalance · USDC eth_call 로 조용히 돌아가지 않는다.
+        let log = log.lock().unwrap();
+        assert!(!log.iter().any(|r| !is_subcall(r)
+            && (r["method"] == "eth_getBalance"
+                || (r["method"] == "eth_call" && !is_batch(r) && r["params"][0].get("from").is_none()))));
+    }
+    assert!(multicall::verify_code(MULTICALL3_CODE).is_ok());
+}
+
+#[tokio::test]
+async fn multicall_result_count_and_failed_items_fail_closed() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    for (delta, expected) in [
+        (-1i64, SimError::mismatch("MULTICALL_RESPONSE")),
+        (1, SimError::mismatch("MULTICALL_RESPONSE")),
+        (0, SimError::failed("MULTICALL_FAILED")),
+    ] {
+        let f = fixture(move |r| {
+            is_batch(r).then(|| {
+                let raw = alloy::hex::decode(data(r)).unwrap();
+                let n = M::aggregate3Call::abi_decode(&raw).unwrap().calls.len() as i64;
+                let len = (n + delta) as usize;
+                let results: Vec<_> = (0..len)
+                    .map(|i| M::Result {
+                        success: delta != 0 || i + 1 != len,
+                        returnData: U256::ZERO.to_be_bytes::<32>().to_vec().into(),
+                    })
+                    .collect();
+                Reply::Ok(multicall_reply(&results))
+            })
+        })
+        .await;
+        for result in [eth(&f.url).await, usdc(&f.url).await, x402(&f.url).await] {
+            assert_eq!(result.unwrap_err(), expected);
+        }
+        let err = multicall::read_multicall_latest(&f.url, BASE_SEPOLIA, latest_balance()).await;
+        assert_eq!(err.unwrap_err(), expected);
+    }
+    let f = fixture(|r| is_batch(r).then(|| Reply::Ok(json!("0x1234")))).await;
+    assert_eq!(usdc(&f.url).await.unwrap_err(), SimError::mismatch("MULTICALL_RESPONSE"));
+}
+
+#[tokio::test]
+async fn latest_batch_checks_chain_in_the_same_response_and_caches_only_matching_code() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let log = Arc::new(Mutex::new(vec![]));
+    let wrong = Arc::new(AtomicBool::new(true));
+    let (seen, other_chain) = (log.clone(), wrong.clone());
+    let f = fixture(move |r| {
+        if !is_subcall(r) {
+            seen.lock().unwrap().push(r.clone());
+        }
+        (r["method"] == "eth_chainId" && other_chain.load(Ordering::SeqCst))
+            .then(|| Reply::Ok(json!("0x2105")))
+    })
+    .await;
+    let epoch = crate::finance::FINANCE_GATE.policy_epoch();
+    let verified = || crate::rpc_pool::is_multicall_verified(&f.url, BASE_SEPOLIA.chain_id, epoch);
+    let err = multicall::read_multicall_latest(&f.url, BASE_SEPOLIA, latest_balance()).await;
+    assert_eq!(err.unwrap_err(), SimError::failed("CHAIN_ID"));
+    let (got, _) = multicall::read_multicall_latest_with_chain(&f.url, BASE_SEPOLIA, latest_balance())
+        .await
+        .unwrap();
+    assert_eq!(got, BASE_MAINNET.chain_id);
+    assert!(!verified());
+    assert!(log.lock().unwrap().iter().all(|r| r["method"] != "eth_chainId"));
+
+    wrong.store(false, Ordering::SeqCst);
+    let res = multicall::read_multicall_latest(&f.url, BASE_SEPOLIA, latest_balance()).await.unwrap();
+    assert_eq!(res.len(), 1);
+    assert_eq!(multicall::decode_word(&res[0]).unwrap(), U256::from(1u128 << 64));
+    assert!(verified());
+    log.lock().unwrap().clear();
+    multicall::read_multicall_latest(&f.url, BASE_SEPOLIA, latest_balance()).await.unwrap();
+    {
+        let log = log.lock().unwrap();
+        assert_eq!(log.len(), 1);
+        assert!(is_batch(&log[0]) && log[0]["params"][1] == "latest");
+    }
+    // 확인해 둔 주소가 다른 체인을 답하면 결과를 버리고 체인 오류로 막으며 확인 캐시도 지운다.
+    wrong.store(true, Ordering::SeqCst);
+    let err = multicall::read_multicall_latest(&f.url, BASE_SEPOLIA, latest_balance()).await;
+    assert_eq!(err.unwrap_err(), SimError::failed("CHAIN_ID"));
+    assert!(!verified());
+    crate::rpc_pool::invalidate_url(&f.url, epoch);
+}
+
+#[tokio::test]
+async fn pinned_snapshot_verifies_multicall_code_once_in_the_same_round_trip() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let log = Arc::new(Mutex::new(vec![]));
+    let seen = log.clone();
+    let f = fixture(move |r| {
+        if !is_subcall(r) {
+            seen.lock().unwrap().push(r.clone());
+        }
+        None
+    })
+    .await;
+    simulate_x402_presign(&f.url, BASE_SEPOLIA, &draft(), now_secs()).await.unwrap();
+    let log = log.lock().unwrap();
+    assert_eq!(log.iter().filter(|r| is_multicall_code(r)).count(), 1);
+    assert_eq!(log.iter().filter(|r| is_batch(r)).count(), 1);
+    // 서명 경로는 체인 ID → 최신 블록 → 고정 블록 조회 → 리오그 재확인 순서를 그대로 지킨다.
+    let methods: Vec<_> = log.iter().map(|r| r["method"].as_str().unwrap()).collect();
+    assert_eq!(&methods[..2], ["eth_chainId", "eth_getBlockByNumber"]);
+    assert_eq!(methods.last(), Some(&"eth_getBlockByNumber"));
+    assert_eq!(log.last().unwrap()["params"][0], "0x2a");
 }

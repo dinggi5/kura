@@ -6,6 +6,7 @@ use super::*;
 use crate::chain::{with_pinned_chain, BASE_SEPOLIA};
 use crate::limits::parse_usdc_nonneg;
 use crate::simulate::tests::{data, normal, serve, Reply, Server};
+use alloy::primitives::U256;
 use alloy::network::TransactionBuilder;
 use alloy::primitives::address;
 use alloy::rpc::types::TransactionRequest;
@@ -463,6 +464,82 @@ async fn get_balances_fails_closed_when_seal_is_blocked() {
         .unwrap();
     crate::finance::FINANCE_GATE.set_seal_blocked(false);
     assert_eq!(err, crate::seal::gate::BLOCKED);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum BalanceRpc {
+    Normal,
+    OtherChain,
+    BadCode,
+    Slow,
+}
+
+#[tokio::test]
+async fn balances_use_one_batch_check_chain_and_code_and_share_concurrent_reads() {
+    use crate::simulate::multicall::MULTICALL3_ADDRESS;
+    use crate::simulate::tests::{is_subcall, payment_rpc, MULTICALL3_CODE};
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let _dir = crate::store::test_dir::use_temp("balance-batch");
+    crate::wallet::fixture_wallet();
+    let log = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let mode = Arc::new(Mutex::new(BalanceRpc::Normal));
+    let (seen, current) = (log.clone(), mode.clone());
+    let mut tampered = MULTICALL3_CODE.to_vec();
+    tampered[42] ^= 0x01;
+    let _rpc = payment_rpc(move |r| {
+        if !is_subcall(r) {
+            seen.lock().unwrap().push(r.clone());
+        }
+        let p = &r["params"];
+        match (*current.lock().unwrap(), r["method"].as_str().unwrap()) {
+            (BalanceRpc::OtherChain, "eth_chainId") => Some(Reply::Ok(json!("0x2105"))),
+            (BalanceRpc::BadCode, "eth_getCode") if p[0] == json!(MULTICALL3_ADDRESS) => {
+                Some(Reply::Ok(json!(alloy::hex::encode_prefixed(&tampered))))
+            }
+            (BalanceRpc::Slow, "eth_getBalance") if is_subcall(r) => Some(Reply::Delay(
+                std::time::Duration::from_millis(100),
+                json!("0x10000000000000000"),
+            )),
+            _ => None,
+        }
+    });
+    let addr = "0x1111111111111111111111111111111111111111";
+    let set = |m| *mode.lock().unwrap() = m;
+    let top = || std::mem::take(&mut *log.lock().unwrap());
+
+    let b = get_balances(addr.into()).await.unwrap();
+    assert_eq!((b.eth.as_str(), b.usdc.as_str()), ("18.446744073709551616", "1.000000"));
+    assert!(b.tokens.is_empty());
+    assert_eq!(top().len(), 2);
+    get_balances(addr.into()).await.unwrap();
+    let warm = top();
+    assert_eq!(warm.len(), 1);
+    assert_eq!(warm[0]["method"], "eth_call");
+    assert_eq!(warm[0]["params"][0]["to"], json!(MULTICALL3_ADDRESS));
+    assert_eq!(warm[0]["params"][1], "latest");
+
+    // 체인 ID 는 잔액과 같은 응답에서 대조하고, 다른 체인이면 기존 안내 문구로 막는다.
+    set(BalanceRpc::OtherChain);
+    let err = get_balances(addr.into()).await.err().unwrap();
+    assert!(err.contains("8453") && err.contains("84532"), "{err}");
+    top();
+
+    set(BalanceRpc::BadCode);
+    crate::rpc_pool::invalidate_all();
+    let err = get_balances(addr.into()).await.err().unwrap();
+    assert!(err.contains("MULTICALL_CODE"), "{err}");
+    assert!(top().iter().all(|r| r["method"] != "eth_getBalance"));
+
+    set(BalanceRpc::Normal);
+    get_balances(addr.into()).await.unwrap();
+    top();
+    set(BalanceRpc::Slow);
+    let read = || get_balances(addr.into());
+    let all = tokio::join!(read(), read(), read(), read(), read());
+    for b in [all.0, all.1, all.2, all.3, all.4] {
+        assert_eq!(b.unwrap().usdc, "1.000000");
+    }
+    assert_eq!(top().len(), 1);
 }
 
 #[tokio::test]

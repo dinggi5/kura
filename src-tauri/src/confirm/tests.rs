@@ -1,6 +1,7 @@
 // 온체인 결말 확인·상태 전이·한도 환불 판정 단위 테스트.
 
 use super::*;
+use alloy::providers::ProviderBuilder;
 use scan::RpcBudget;
 
 const HASH: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";

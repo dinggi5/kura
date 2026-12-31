@@ -6,7 +6,8 @@ use super::tests::policy_input;
 use super::*;
 use crate::chain::{active_chain, BASE_MAINNET, BASE_SEPOLIA};
 use crate::finance::{GateError, FINANCE_GATE, TEST_GATE};
-use crate::simulate::tests::{data, payment_rpc, Reply, Server};
+use crate::simulate::multicall::MULTICALL3_ADDRESS;
+use crate::simulate::tests::{data, is_subcall, payment_rpc, Reply, Server, MULTICALL3_CODE};
 use crate::store::test_dir;
 use alloy::consensus::{TxEip1559, TxEnvelope};
 use alloy::network::eip2718::Decodable2718;
@@ -72,7 +73,12 @@ struct Chain {
     receipt_status: Option<bool>,
     priority: u64,
     rpc_chain: Option<u64>,
+    mc3_code: Option<String>,
+    delay: Option<std::time::Duration>,
+    delay_hit: Option<Arc<tokio::sync::Notify>>,
+    /// 목 Multicall3 하위 요청을 뺀 실제 RPC 호출 수와 내역.
     calls: usize,
+    top: Vec<Value>,
     sent: Vec<Vec<u8>>,
 }
 
@@ -133,15 +139,29 @@ fn vault_call(c: &Chain, sel: [u8; 4], input: &[u8]) -> Option<Reply> {
 
 fn handle(s: &Shared, req: &Value) -> Option<Reply> {
     let mut c = s.lock().unwrap();
-    c.calls += 1;
+    if !is_subcall(req) {
+        c.calls += 1;
+        c.top.push(req.clone());
+    }
     let p = &req["params"];
     match req["method"].as_str()? {
         "eth_chainId" => c.rpc_chain.map(|id| Reply::Ok(json!(format!("{id:#x}")))),
         "eth_maxPriorityFeePerGas" => Some(Reply::Ok(json!(format!("{:#x}", c.priority)))),
         "eth_getCode" => {
             let a: Address = p[0].as_str()?.parse().ok()?;
+            if a == MULTICALL3_ADDRESS {
+                return c.mc3_code.clone().map(|code| Reply::Ok(json!(code)));
+            }
             let code = a == factory() || a == VAULT || a == TOKEN || (a == PREDICTED && c.predicted_deployed);
-            code.then(|| Reply::Ok(json!("0x6000")))
+            code.then(|| match c.delay {
+                Some(wait) if a == VAULT => {
+                    if let Some(hit) = &c.delay_hit {
+                        hit.notify_one();
+                    }
+                    Reply::Delay(wait, json!("0x6000"))
+                }
+                _ => Reply::Ok(json!("0x6000")),
+            })
         }
         "eth_sendRawTransaction" => {
             let raw = hex::decode(p[0].as_str()?).ok()?;
@@ -189,10 +209,10 @@ fn handle(s: &Shared, req: &Value) -> Option<Reply> {
                     s if s == F::usdcCall::SELECTOR => ok(BASE_SEPOLIA.usdc_address.abi_encode()),
                     s if s == F::isVaultCall::SELECTOR => {
                         let req_addr = Address::from_slice(&input[16..36]);
-                        let registered = if req_addr == PREDICTED {
-                            c.predicted_deployed
-                        } else {
-                            c.is_vault
+                        let registered = match req_addr {
+                            a if a == PREDICTED => c.predicted_deployed,
+                            a if a == VAULT => c.is_vault,
+                            _ => false,
                         };
                         ok(registered.abi_encode())
                     }
@@ -206,6 +226,9 @@ fn handle(s: &Shared, req: &Value) -> Option<Reply> {
                     }
                     other => panic!("unexpected factory selector {}", hex::encode(other)),
                 };
+            }
+            if to == TOKEN {
+                return Some(Reply::Revert("0x".into()));
             }
             ((to == VAULT) || (to == PREDICTED && c.predicted_deployed))
                 .then(|| vault_call(&c, sel, &input))
@@ -244,7 +267,11 @@ fn env(tag: &str) -> Env {
         receipt_status: None,
         priority: 2,
         rpc_chain: None,
+        mc3_code: None,
+        delay: None,
+        delay_hit: None,
         calls: 0,
+        top: vec![],
         sent: vec![],
     }));
     let shared = state.clone();
@@ -814,4 +841,122 @@ async fn vault_history_does_not_evict_similar_address_corpus() {
         "금고 기록 205건 뒤에도 기존 외부 송금 주소가 유사 주소 검사에서 유지돼야 한다: {:?}",
         check.matches
     );
+}
+
+fn is_batch(r: &Value) -> bool {
+    r["method"] == "eth_call" && r["params"][0]["to"] == json!(MULTICALL3_ADDRESS)
+}
+
+#[tokio::test]
+async fn warm_status_is_one_batch_and_concurrent_reads_share_it() {
+    let _serial = TEST_GATE.lock().await;
+    let e = env("vault-warm");
+    connect_vault(vault_str(), e.chain_id).await.unwrap();
+    get_vault_status(None).await.unwrap();
+    let calls = || e.state.lock().unwrap().calls;
+
+    let before = calls();
+    let v = get_vault_status(None).await.unwrap().vault.unwrap();
+    assert_eq!((v.balance_units.as_str(), v.block_number.as_str()), ("1000000", "42"));
+    assert_eq!(calls(), before + 1);
+    {
+        let c = e.state.lock().unwrap();
+        let last = c.top.last().unwrap();
+        assert!(is_batch(last) && last["params"][1] == "latest", "{last}");
+    }
+
+    e.set(|c| c.delay = Some(std::time::Duration::from_millis(100)));
+    let before = calls();
+    let status = || get_vault_status(None);
+    let all = tokio::join!(status(), status(), status(), status(), status());
+    for got in [all.0, all.1, all.2, all.3, all.4] {
+        assert_eq!(got.unwrap().vault.unwrap().address, vault_str());
+    }
+    assert_eq!(calls(), before + 1);
+
+    // 합쳐 기다리는 동안 봉인이 막히면 받은 결과를 버리고 모두 BLOCKED 로 돌려준다.
+    let hit = Arc::new(tokio::sync::Notify::new());
+    e.set(|c| c.delay_hit = Some(hit.clone()));
+    let blocker = async {
+        hit.notified().await;
+        SealBlockGuard::block()
+    };
+    let (a, b, c, d, f, seal) = tokio::join!(status(), status(), status(), status(), status(), blocker);
+    for got in [a, b, c, d, f] {
+        assert_eq!(got.unwrap_err(), crate::seal::gate::BLOCKED);
+    }
+    drop(seal);
+    e.set(|c| {
+        c.delay = None;
+        c.delay_hit = None;
+    });
+    assert!(get_vault_status(None).await.unwrap().vault.is_some());
+}
+
+#[tokio::test]
+async fn other_chain_rpc_stops_preview_and_execute_after_one_chain_id_call() {
+    let _serial = TEST_GATE.lock().await;
+    let e = env("vault-chain-once");
+    let deposit = VaultAction::Deposit { vault: vault_str(), amount_usdc: "0.5".into() };
+    let p = e.preview(&deposit).await;
+    assert_eq!(p.status, SimulationStatus::Ok);
+    e.set(|c| c.rpc_chain = Some(BASE_MAINNET.chain_id));
+    let last_method = || e.state.lock().unwrap().top.last().unwrap()["method"].clone();
+
+    let before = e.state.lock().unwrap().calls;
+    let blocked = e.preview(&deposit).await;
+    assert_eq!((blocked.status, blocked.error_code), (SimulationStatus::Failed, Some("CHAIN_ID")));
+    assert_eq!(e.state.lock().unwrap().calls, before + 1);
+    assert_eq!(last_method(), "eth_chainId");
+
+    let before = e.state.lock().unwrap().calls;
+    let err = execute_vault_action("pw".into(), deposit, e.chain_id, 0, p.review_id, p.fee_ceiling_wei, None)
+        .await
+        .unwrap_err();
+    assert!(err.msg.contains("CHAIN_ID"), "{}", err.msg);
+    assert_eq!(e.state.lock().unwrap().calls, before + 1);
+    assert_eq!(last_method(), "eth_chainId");
+    assert_eq!(e.sent(), 0);
+}
+
+#[tokio::test]
+async fn tampered_multicall_code_blocks_status_preview_and_execute() {
+    let _serial = TEST_GATE.lock().await;
+    let e = env("vault-mc3-code");
+    connect_vault(vault_str(), e.chain_id).await.unwrap();
+    let deposit = VaultAction::Deposit { vault: vault_str(), amount_usdc: "0.5".into() };
+    let p = e.preview(&deposit).await;
+    assert_eq!(p.status, SimulationStatus::Ok);
+    let mut tampered = MULTICALL3_CODE.to_vec();
+    tampered[7] ^= 0x80;
+    e.set(|c| c.mc3_code = Some(hex::encode_prefixed(&tampered)));
+    crate::rpc_pool::invalidate_all();
+
+    let err = get_vault_status(None).await.unwrap_err();
+    assert!(err.contains("MULTICALL_CODE"), "{err}");
+    let blocked = e.preview(&deposit).await;
+    assert_eq!((blocked.error_code, blocked.review_id), (Some("MULTICALL_CODE"), None));
+    let err = execute_vault_action("pw".into(), deposit, e.chain_id, 0, p.review_id, p.fee_ceiling_wei, None)
+        .await
+        .unwrap_err();
+    assert!(err.msg.contains("MULTICALL_CODE"), "{}", err.msg);
+    assert_eq!(e.sent(), 0);
+    let err = build_vault_owner_calldata(VaultOwnerAction::Pause, None, e.chain_id).await.unwrap_err();
+    assert!(err.contains("MULTICALL_CODE"), "{err}");
+}
+
+#[tokio::test]
+async fn non_vault_contract_still_reports_not_kura_vault_when_the_batch_reverts() {
+    let _serial = TEST_GATE.lock().await;
+    let e = env("vault-revert-batch");
+    // TOKEN 은 코드가 있지만 금고 함수가 없어 묶음 안의 호출이 리버트한다.
+    let action = VaultAction::Pause { vault: TOKEN.to_string() };
+    let p = e.preview(&action).await;
+    assert_eq!((p.status, p.error_code), (SimulationStatus::Mismatch, Some("NOT_KURA_VAULT")));
+    let err = connect_vault(TOKEN.to_string(), e.chain_id).await.unwrap_err();
+    assert!(err.contains("NOT_KURA_VAULT"), "{err}");
+    // 저장된 연결 기록이 비금고 컨트랙트를 가리켜도 상태 조회가 NOT_KURA_VAULT 로 구분해 해제를 허용한다.
+    storage::save_record(&e.owner(), e.chain_id, storage::VaultRecord::new(TOKEN, factory(), 1)).unwrap();
+    let err = get_vault_status(None).await.unwrap_err();
+    assert!(err.contains("NOT_KURA_VAULT"), "{err}");
 }

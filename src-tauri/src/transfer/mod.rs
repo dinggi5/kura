@@ -12,19 +12,22 @@ mod tests;
 pub(crate) use broadcast::{broadcast, settle_broadcast, Journal, SendError};
 pub(crate) use send::*;
 
-use crate::chain::{active_chain, IERC20};
+use crate::chain::{active_chain, ChainConfig, IERC20};
 use crate::i18n::{tf, ts};
-use crate::settings::{effective_rpc, redact_urls};
+use crate::rpc_pool::InFlight;
+use crate::settings::effective_rpc;
+use crate::simulate::multicall::{call3, decode_word, eth_balance, read_multicall_latest_with_chain};
+use crate::simulate::SimError;
 use crate::wallet::active_account_index;
 use alloy::primitives::{
     utils::{format_ether, format_units},
-    Address, U256,
+    Address,
 };
-use alloy::providers::{Provider, ProviderBuilder};
 use serde::Serialize;
+use std::sync::LazyLock;
 
 /// 잔액(십진수 문자열, ETH 가스용 + USDC 결제용 + 홈에 더한 토큰).
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Balances {
     eth: String,
     usdc: String,
@@ -74,7 +77,71 @@ fn rpc_chain_matches(got: u64, want: u64) -> Result<(), String> {
     ))
 }
 
-/// 활성 체인에서 ETH · USDC · 홈에 더한 토큰 잔액을 병렬 조회한다.
+// 같은 잔액 조회가 겹치면 한 번만 읽는다. 결과에 영향을 주는 입력은 모두 키에 넣는다.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct BalanceKey {
+    chain_id: u64,
+    rpc: String,
+    policy_epoch: u64,
+    addr: Address,
+    tokens: Vec<(String, String, u8)>,
+    #[cfg(test)]
+    test_dir: Option<std::path::PathBuf>,
+}
+
+static BALANCE_READS: LazyLock<InFlight<BalanceKey, Result<Balances, String>>> =
+    LazyLock::new(InFlight::new);
+
+fn balance_error(e: SimError) -> String {
+    tf!(
+        "잔액을 불러오지 못했습니다({}). 네트워크와 RPC 설정을 확인하십시오.",
+        "Couldn't read your balances ({}). Check the network and RPC settings.",
+        e.code
+    )
+}
+
+// ETH · USDC 잔액과 체인 ID 는 같은 응답에서 읽고, 더한 토큰은 따로 시간 상한을 둬 함께 기다리지 않게 한다.
+async fn read_balances(
+    chain: ChainConfig,
+    rpc: String,
+    policy_epoch: u64,
+    addr: Address,
+    has_tokens: bool,
+) -> Result<Balances, String> {
+    let calls = vec![
+        eth_balance(addr),
+        call3(chain.usdc_address, IERC20::balanceOfCall { owner: addr }),
+    ];
+    let core = async {
+        let (got, res) = read_multicall_latest_with_chain(&rpc, chain, calls)
+            .await
+            .map_err(balance_error)?;
+        rpc_chain_matches(got, chain.chain_id)?;
+        let wei = decode_word(&res[0]).map_err(balance_error)?;
+        let raw = decode_word(&res[1]).map_err(balance_error)?;
+        Ok::<_, String>((wei, raw))
+    };
+    let tokens = async {
+        if !has_tokens {
+            return Ok::<_, String>(Vec::new());
+        }
+        Ok(match crate::rpc_pool::provider(&rpc, policy_epoch) {
+            Ok(provider) => crate::tokens::balances_of(&provider, chain, addr).await,
+            Err(_) => Vec::new(),
+        })
+    };
+    let ((wei, raw), tokens) = tokio::try_join!(core, tokens)?;
+    let eth = format_ether(wei);
+    let usdc = format_units(raw, chain.usdc_decimals).map_err(|e| {
+        tf!(
+            "USDC 금액을 변환하지 못했습니다: {e}",
+            "Couldn't convert the USDC amount: {e}"
+        )
+    })?;
+    Ok(Balances { eth, usdc, tokens })
+}
+
+/// 활성 체인에서 ETH · USDC · 홈에 더한 토큰 잔액을 조회한다.
 #[tauri::command]
 pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
     let addr: Address = addr_hex
@@ -96,59 +163,23 @@ pub(crate) async fn get_balances(addr_hex: String) -> Result<Balances, String> {
         Ok(())
     };
     check_policy()?;
-    let provider = ProviderBuilder::new().connect(&rpc).await.map_err(|e| {
-        tf!(
-            "RPC 서버에 연결하지 못했습니다: {}",
-            "Couldn't reach the RPC server: {}",
-            redact_urls(&e.to_string())
-        )
-    })?;
+    let tokens = crate::tokens::tokens_for(chain);
+    let key = BalanceKey {
+        chain_id: chain.chain_id,
+        rpc: rpc.clone(),
+        policy_epoch,
+        addr,
+        tokens: tokens.iter().map(|t| (t.address.clone(), t.symbol.clone(), t.decimals)).collect(),
+        #[cfg(test)]
+        test_dir: crate::store::test_dir::get(),
+    };
+    let has_tokens = !tokens.is_empty();
+    let balances = BALANCE_READS
+        .run(key, || read_balances(chain, rpc, policy_epoch, addr, has_tokens))
+        .await;
+    // 다른 호출의 결과를 받았더라도 지금 봉인 세대에서만 보여 준다.
     check_policy()?;
-
-    // 체인 ID 검증·ETH·USDC 잔액을 병렬 조회해 RPC 왕복을 줄이고 다른 체인 RPC 오표시를 차단한다.
-    let usdc_contract = IERC20::new(chain.usdc_address, &provider);
-    let (_, wei, raw, tokens): ((), U256, U256, _) = tokio::try_join!(
-        async {
-            let got = provider.get_chain_id().await.map_err(|e| {
-                tf!(
-                    "RPC의 체인을 확인하지 못했습니다: {}",
-                    "Couldn't check the RPC's chain: {}",
-                    redact_urls(&e.to_string())
-                )
-            })?;
-            rpc_chain_matches(got, chain.chain_id)
-        },
-        async {
-            provider.get_balance(addr).await.map_err(|e| {
-                tf!(
-                    "ETH 잔액을 불러오지 못했습니다: {}",
-                    "Couldn't read your ETH balance: {}",
-                    redact_urls(&e.to_string())
-                )
-            })
-        },
-        async {
-            usdc_contract.balanceOf(addr).call().await.map_err(|e| {
-                tf!(
-                    "USDC 잔액을 불러오지 못했습니다: {}",
-                    "Couldn't read your USDC balance: {}",
-                    redact_urls(&e.to_string())
-                )
-            })
-        },
-        async { Ok::<_, String>(crate::tokens::balances_of(&provider, chain, addr).await) },
-    )?;
-    check_policy()?;
-
-    let eth = format_ether(wei);
-    let usdc = format_units(raw, chain.usdc_decimals).map_err(|e| {
-        tf!(
-            "USDC 금액을 변환하지 못했습니다: {e}",
-            "Couldn't convert the USDC amount: {e}"
-        )
-    })?;
-
-    Ok(Balances { eth, usdc, tokens })
+    balances
 }
 
 /// 받는 주소 문자열을 파싱한다(ETH/USDC 송금·x402 서명 공용).

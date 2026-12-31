@@ -1,13 +1,15 @@
 // 외부(콜드) 지갑이 소유한 금고의 관리 거래 콜데이터를 만든다. 서명·제출은 소유자 지갑이 맡는다.
 use super::abi::{self, IKuraVault};
 use super::intent::{bad, history_meta, NormalizedVaultIntent};
-use super::prepare::precheck_emergency_asset;
-use super::query::{rpc_url, vault_owner, view};
+use super::prepare::batch_with_asset;
+use super::query::rpc_url;
+use super::state::{decode_vault_header, vault_batch, vault_header_calls};
 use super::{ensure_target, sim_message, storage, units_text, VaultCalldata, VaultOwnerAction};
 use crate::chain::{active_chain, ChainConfig};
 use crate::finance::FINANCE_GATE;
 use crate::i18n::{tf, ts};
 use crate::seal::gate::{checked_settings, BLOCKED};
+use crate::simulate::multicall::{call3, decode_call};
 use crate::simulate::{rpc::pinned, SimError};
 use crate::wallet::identity::current_root_owner;
 use alloy::primitives::{hex, Address, U256};
@@ -109,8 +111,17 @@ pub(crate) async fn build_vault_owner_calldata(
         let intent = intent.clone();
         let calldata = abi::encode_with_suffix(raw.clone());
         async move {
-            let owner = vault_owner(&at, chain, vault).await?;
-            let paused = view(&at, vault, IKuraVault::pausedCall {}).await?;
+            // 소유자·정지 상태·회수 자산을 한 묶음으로 읽되 오류는 소유자 → 정지 → 자산 순서로 낸다.
+            let mut calls = vault_header_calls(factory, vault);
+            calls.push(call3(vault, IKuraVault::pausedCall {}));
+            let (res, asset_ok) = match intent {
+                NormalizedVaultIntent::EmergencyWithdraw { asset, amount, .. } => {
+                    batch_with_asset(&at, chain, vault, calls, asset, amount).await?
+                }
+                _ => (vault_batch(&at, chain, vault, calls).await?, Ok(())),
+            };
+            let owner = decode_vault_header(chain, &res[..4])?;
+            let paused = decode_call::<IKuraVault::pausedCall>(&res[4])?;
             match intent {
                 NormalizedVaultIntent::Pause { .. } if paused => {
                     return Err(bad("ALREADY_PAUSED"));
@@ -118,10 +129,7 @@ pub(crate) async fn build_vault_owner_calldata(
                 NormalizedVaultIntent::Unpause { .. } if !paused => {
                     return Err(bad("NOT_PAUSED"));
                 }
-                NormalizedVaultIntent::EmergencyWithdraw { asset, amount, .. } => {
-                    precheck_emergency_asset(&at, chain, vault, asset, amount).await?;
-                }
-                _ => {}
+                _ => asset_ok?,
             }
             // 소유자 주체로 실제 콜데이터(ERC-8021 포함)를 사전 시뮬레이션해 리버트될 콜데이터를 차단한다.
             let mut tx = TransactionRequest::default()

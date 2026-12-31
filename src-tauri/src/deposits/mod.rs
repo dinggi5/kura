@@ -15,7 +15,7 @@ use crate::policy::Deposit;
 use crate::settings::effective_rpc;
 use crate::store::write_json;
 use alloy::primitives::Address;
-use alloy::providers::{Provider, ProviderBuilder};
+use alloy::providers::Provider;
 use rpc::{
     eth_deposits_between, floor_block, initial_chunk, is_range_error, learned_gap, EthView, Rpc,
 };
@@ -81,16 +81,16 @@ async fn scan_with(
 ) -> Result<TickResult, String> {
     check_scan(policy_epoch)?;
     let me: Address = address.parse().map_err(|e| format!("주소: {e}"))?;
-    let provider = ProviderBuilder::new()
-        .connect(&url)
-        .await
+    let provider = crate::rpc_pool::provider(&url, policy_epoch)
         .map_err(|e| crate::settings::redact_urls(&e.to_string()))?;
     // RPC 체인 ID를 검증해 타 체인 입금이 현재 체인 기록에 섞이는 것을 막는다.
     check_scan(policy_epoch)?;
-    let got = provider
-        .get_chain_id()
-        .await
-        .map_err(|e| crate::settings::redact_urls(&e.to_string()))?;
+    let got = provider.get_chain_id().await.map_err(|e| {
+        if crate::rpc_pool::is_fatal_transport_error(&e) {
+            crate::rpc_pool::invalidate_url(&url, policy_epoch);
+        }
+        crate::settings::redact_urls(&e.to_string())
+    })?;
     if chain_by_id(got).map(|c| c.chain_id) != Some(chain.chain_id) {
         return Err(format!("RPC 체인 {got} ≠ {}", chain.chain_id));
     }

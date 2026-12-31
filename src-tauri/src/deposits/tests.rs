@@ -6,6 +6,7 @@ use super::*;
 use crate::policy;
 use crate::store::data_dir;
 use alloy::primitives::{address, Bytes, LogData, B256, U256};
+use alloy::providers::ProviderBuilder;
 use alloy::rpc::types::Log;
 
 fn me() -> Address {

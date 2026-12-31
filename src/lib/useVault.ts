@@ -39,6 +39,7 @@ export function useVaultStatus({
   const chainRef = useRef<number | undefined>(undefined);
   const manualBusy = useRef(0);
   const silentBusy = useRef(false);
+  const lastFetchRef = useRef(0);
   const stateKindRef = useRef<VaultLoadState["kind"]>("idle");
   stateKindRef.current = state.kind;
 
@@ -53,6 +54,7 @@ export function useVaultStatus({
       if (silent && (silentBusy.current || manualBusy.current > 0)) return;
       const req = ++seqRef.current;
       const targetChain = chainId;
+      lastFetchRef.current = Date.now();
       if (silent) {
         silentBusy.current = true;
       } else {
@@ -105,10 +107,12 @@ export function useVaultStatus({
   useEffect(() => {
     if (chainId === undefined || !enabled) {
       seqRef.current += 1;
+      lastFetchRef.current = 0;
       setRefreshing(false);
       setState({ kind: "idle" });
       return;
     }
+    lastFetchRef.current = 0;
     if (chainRef.current !== chainId) {
       chainRef.current = chainId;
       setState({ kind: "loading" });
@@ -130,12 +134,17 @@ export function useVaultStatus({
     void fetchStatus(false);
   }, [fetchStatus]);
 
-  const refreshSilent = useCallback(() => {
-    void fetchStatus(true);
-  }, [fetchStatus]);
+  const refreshSilent = useCallback(
+    (minGapMs = 0) => {
+      if (minGapMs > 0 && Date.now() - lastFetchRef.current < minGapMs) return;
+      void fetchStatus(true);
+    },
+    [fetchStatus],
+  );
 
   const applyStatus = useCallback((next: VaultStatus) => {
     seqRef.current += 1;
+    lastFetchRef.current = Date.now();
     setRefreshing(false);
     setState(vaultStatusToLoadState(next));
   }, []);
