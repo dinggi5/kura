@@ -5,6 +5,7 @@ import { isAutopayActive } from "@/lib/autopay";
 import { cn } from "@/lib/cn";
 import { BASE_MAINNET, BASE_SEPOLIA, isLegacyArcChain, type ChainConfig } from "@/lib/chain";
 import { fmtAmount } from "@/lib/format";
+import { useHelpHints } from "@/lib/helpHints";
 import type { Settings } from "@/lib/types";
 import type { VaultLoadState } from "@/lib/vaultTypes";
 import { inputBase, secondaryBtn } from "@/components/ui";
@@ -25,6 +26,7 @@ export function AppSection({
   fiat: string | null | undefined;
   onToggleAutostart: () => void;
 }) {
+  const [helpHints, setHelpHints] = useHelpHints();
   return (
     <Section icon={<Power size={15} className="text-ok" />} title={t("앱", "App")}>
       <RowGroup first>
@@ -35,6 +37,15 @@ export function AppSection({
         />
         <LanguageRow dirty={dirty} />
         <FiatRow key={fiat ?? "off"} initial={fiat} />
+        <ToggleRow
+          title={t("도움말 표시", "Show help hints")}
+          desc={t(
+            "온체인 금고·AI 연결 화면에 간단한 설명과 도움말 링크를 표시합니다.",
+            "Show brief explanations and help links on Vault and Connect AI screens.",
+          )}
+          checked={helpHints}
+          onToggle={() => setHelpHints(!helpHints)}
+        />
       </RowGroup>
     </Section>
   );

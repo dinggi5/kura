@@ -14,6 +14,7 @@ import {
 } from "@/lib/vaultCore";
 import type { VaultAction, VaultOnchainState, VaultOwnerAction, WithdrawAsset } from "@/lib/vaultTypes";
 import { FieldHint, inputBase, primaryBtn, secondaryBtn } from "@/components/ui";
+import { VaultDirectionBar } from "./VaultMoveForms";
 import { VaultPolicyFields } from "./VaultPolicyFields";
 
 export function VaultPolicyEditForm({
@@ -119,8 +120,8 @@ export function VaultPauseConfirm({
       <div className={cn("rounded-[var(--radius-control)] px-4 py-3.5 text-sm leading-relaxed", isPause ? "bg-danger-tint text-ink-900" : "bg-surface text-ink-700")}>
         {isPause
           ? t(
-              "금고에서의 모든 충전을 즉시 멈춥니다. 정지 중에도 소유자의 긴급 회수는 항상 실행할 수 있습니다.",
-              "Stops all pulls from this vault right away. The owner can still run emergency withdrawal while paused.",
+              "금고에서의 모든 충전을 온체인에서 즉시 멈춥니다. 급할 때는 왼쪽 긴급 잠금 버튼으로 비밀번호 없이 로컬 결제를 먼저 막을 수 있고, 정지 중에도 소유자 회수는 항상 실행됩니다.",
+              "Stops all pulls on-chain. If you need an instant local stop without a password, use Emergency lock first; owner withdrawals always work while paused.",
             )
           : t(
               "일시정지를 풀고 설정된 한도 안에서 충전을 다시 허용합니다.",
@@ -173,7 +174,7 @@ export type WithdrawDraft = {
 
 export function VaultWithdrawForm({
   vault,
-  activeAddress,
+  activeAddress: _activeAddress,
   asCalldata,
   initialDraft,
   onSubmitAction,
@@ -188,13 +189,16 @@ export function VaultWithdrawForm({
 }) {
   const [assetTab, setAssetTab] = useState<AssetTab>(() => initialDraft?.assetTab ?? "usdc");
   const [tokenAddress, setTokenAddress] = useState(() => initialDraft?.tokenAddress ?? "");
-  const [to, setTo] = useState(() => initialDraft?.to ?? (vault.isExternalOwner ? vault.owner : activeAddress));
+  const [customTo, setCustomTo] = useState(() =>
+    Boolean(initialDraft?.to && initialDraft.to.toLowerCase() !== vault.owner.toLowerCase()),
+  );
+  const [to, setTo] = useState(() => initialDraft?.to ?? vault.owner);
   const [amount, setAmount] = useState(() =>
     initialDraft?.amount ?? (isPositiveDecimalUnits(vault.balanceUsdc, 6) ? vault.balanceUsdc : ""),
   );
   const [touched, setTouched] = useState({ token: false, to: false, amount: false });
 
-  const toTrim = to.trim();
+  const toTrim = (customTo ? to : vault.owner).trim();
   const toValid = isValidEvmAddress(toTrim);
   const toIsSelf = toTrim.toLowerCase() === vault.address.toLowerCase();
   const tokenTrim = tokenAddress.trim();
@@ -243,10 +247,14 @@ export function VaultWithdrawForm({
 
   return (
     <div className="mt-4 space-y-4">
-      <p className="rounded-[var(--radius-control)] bg-danger-tint px-3.5 py-2.5 text-sm leading-relaxed text-danger">
+      <VaultDirectionBar
+        from={t("온체인 금고", "On-chain vault")}
+        to={customTo ? t("지정 주소", "Custom address") : t("소유자 지갑", "Owner wallet")}
+      />
+      <p className="text-sm leading-relaxed text-ink-500">
         {t(
-          "긴급 회수는 한도와 일시정지 여부에 관계없이 지정한 주소로 자산을 즉시 옮깁니다.",
-          "Emergency withdrawal moves assets immediately to the chosen address, even while paused.",
+          "한도와 일시정지 여부에 관계없이 지정한 주소로 금고 자산을 즉시 회수합니다.",
+          "Withdraws vault assets immediately to the chosen address, even while paused.",
         )}
       </p>
 
@@ -333,54 +341,56 @@ export function VaultWithdrawForm({
 
       <div>
         <div className="flex items-center justify-between gap-2">
-          <label className="text-sm font-medium text-ink-700">{t("받는 주소", "Recipient address")}</label>
-          <div className="flex items-center gap-2 text-sm">
-            <button
-              type="button"
-              onClick={() => setTo(activeAddress)}
-              className="text-ink-500 hover:text-ink-900"
-            >
-              {t("현재 계정", "Active")}
-            </button>
-            {vault.owner.toLowerCase() !== activeAddress.toLowerCase() && (
-              <button
-                type="button"
-                onClick={() => setTo(vault.owner)}
-                className="text-ink-500 hover:text-ink-900"
-              >
-                {t("소유자", "Owner")}
-              </button>
-            )}
-          </div>
+          <span className="text-sm font-medium text-ink-700">{t("받는 주소", "Recipient address")}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setCustomTo((v) => {
+                if (v) setTo(vault.owner);
+                return !v;
+              });
+              setTouched((p) => ({ ...p, to: false }));
+            }}
+            className="text-sm text-ink-500 hover:text-ink-900"
+          >
+            {customTo ? t("소유자 주소로 고정", "Use owner address") : t("다른 주소로 변경", "Use another address")}
+          </button>
         </div>
-        <input
-          type="text"
-          value={to}
-          onChange={(e) => setTo(e.target.value)}
-          onBlur={() => setTouched((p) => ({ ...p, to: true }))}
-          spellCheck={false}
-          autoCapitalize="off"
-          placeholder="0x…"
-          className={cn(
-            inputBase,
-            "mt-1.5 font-mono text-sm",
-            touched.to && (!toValid || toIsSelf) && "border-danger",
-          )}
-        />
-        {touched.to && !toValid && (
-          <FieldHint>{t("올바른 Base(0x…) 주소를 입력하십시오.", "Enter a valid Base (0x…) address.")}</FieldHint>
-        )}
-        {touched.to && toValid && toIsSelf && (
-          <FieldHint>{t("금고 자신으로는 회수할 수 없습니다.", "Cannot withdraw to the vault itself.")}</FieldHint>
+        {customTo ? (
+          <>
+            <input
+              type="text"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              onBlur={() => setTouched((p) => ({ ...p, to: true }))}
+              spellCheck={false}
+              autoCapitalize="off"
+              placeholder="0x…"
+              className={cn(
+                inputBase,
+                "mt-1.5 font-mono text-sm",
+                touched.to && (!toValid || toIsSelf) && "border-danger",
+              )}
+            />
+            {touched.to && !toValid && (
+              <FieldHint>{t("올바른 Base(0x…) 주소를 입력하십시오.", "Enter a valid Base (0x…) address.")}</FieldHint>
+            )}
+            {touched.to && toValid && toIsSelf && (
+              <FieldHint>{t("금고 자신으로는 회수할 수 없습니다.", "Cannot withdraw to the vault itself.")}</FieldHint>
+            )}
+          </>
+        ) : (
+          <div className="mt-1.5 flex items-baseline justify-between gap-3 rounded-[var(--radius-control)] bg-surface px-3.5 py-2.5 text-sm">
+            <span className="text-ink-500 shrink-0">{t("금고 소유자", "Vault owner")}</span>
+            <span dir="ltr" className="font-mono text-ink-900 truncate" title={vault.owner}>
+              {shortenAddress(vault.owner)}
+            </span>
+          </div>
         )}
       </div>
 
-      <button
-        type="button"
-        onClick={submit}
-        className={cn(primaryBtn, "bg-danger text-danger-fg hover:not-disabled:bg-danger-hover")}
-      >
-        {asCalldata ? t("긴급 회수 콜데이터 만들기", "Build withdrawal calldata") : t("긴급 회수 미리보기", "Review emergency withdrawal")}
+      <button type="button" onClick={submit} className={primaryBtn}>
+        {asCalldata ? t("회수 콜데이터 만들기", "Build withdrawal calldata") : t("회수 미리보기", "Review withdrawal")}
       </button>
     </div>
   );

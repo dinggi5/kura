@@ -140,7 +140,32 @@ export function useVaultStatus({
     setState(vaultStatusToLoadState(next));
   }, []);
 
-  return { state, refreshing, refresh, refreshSilent, applyStatus };
+  /** 금고 생성 직후 get_vault_status 응답 전에도 즉시 배포 대기 상태로 전환해 빈 화면 깜빡임을 막는다. */
+  const markPendingDeploy = useCallback(
+    (info: { chainId: number; address: string; txHash: string }) => {
+      setState((prev) => {
+        const factory =
+          prev.kind === "disconnected" || prev.kind === "pending_deploy" || prev.kind === "connected"
+            ? prev.factoryAddress
+            : "";
+        return {
+          kind: "pending_deploy",
+          chainId: info.chainId,
+          factoryAddress: factory,
+          pending: {
+            address: info.address,
+            factory,
+            txHash: info.txHash,
+            connectedAt: Math.floor(Date.now() / 1000),
+            failed: false,
+          },
+        };
+      });
+    },
+    [],
+  );
+
+  return { state, refreshing, refresh, refreshSilent, applyStatus, markPendingDeploy };
 }
 
 export type VaultPreviewArgs = {

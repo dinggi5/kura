@@ -2,11 +2,14 @@
 
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Loader2 } from "lucide-react";
+import { ArrowRight, Check, Copy, Loader2 } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 import { cn } from "@/lib/cn";
+import { useChain } from "@/lib/chain";
 import { fmtExact, shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { isSealBlocked } from "@/lib/seal";
+import { useCopy } from "@/lib/useCopy";
 import {
   extractVaultErrorDetail,
   isPositiveDecimalUnits,
@@ -17,7 +20,7 @@ import {
 } from "@/lib/vaultCore";
 import { vaultErrorMessage } from "@/lib/vaultFormat";
 import type { VaultAction, VaultOnchainState, VaultStatus } from "@/lib/vaultTypes";
-import { FieldHint, inputBase, primaryBtn } from "@/components/ui";
+import { FieldHint, inputBase, primaryBtn, secondaryBtn } from "@/components/ui";
 
 export function VaultConnectForm({
   chainId,
@@ -99,6 +102,16 @@ export function VaultConnectForm({
   );
 }
 
+export function VaultDirectionBar({ from, to }: { from: string; to: string }) {
+  return (
+    <div className="flex items-center justify-center gap-2.5 rounded-[var(--radius-control)] bg-surface px-3.5 py-2.5 text-sm font-medium text-ink-900">
+      <span>{from}</span>
+      <ArrowRight size={14} aria-hidden className="shrink-0 text-ok" />
+      <span>{to}</span>
+    </div>
+  );
+}
+
 export function VaultDepositForm({
   vault,
   walletUsdc,
@@ -110,6 +123,9 @@ export function VaultDepositForm({
   initialAmount?: string;
   onSubmit: (action: Extract<VaultAction, { kind: "deposit" }>, amount: string) => void;
 }) {
+  const chain = useChain();
+  const [source, setSource] = useState<"external" | "wallet">(() => (initialAmount ? "wallet" : "external"));
+  const [copied, copy] = useCopy();
   const [amount, setAmount] = useState(initialAmount ?? "");
   const [touched, setTouched] = useState(false);
 
@@ -134,58 +150,112 @@ export function VaultDepositForm({
 
   return (
     <div className="mt-4 space-y-4">
-      <dl className="rounded-[var(--radius-control)] bg-surface px-4 py-3 space-y-1.5 text-sm">
-        <div className="flex items-baseline justify-between gap-3">
-          <dt className="text-ink-500">{t("내 핫월렛 USDC", "Hot wallet USDC")}</dt>
-          <dd className="num font-medium text-ink-900">{fmtExact(walletUsdc)} USDC</dd>
-        </div>
-        <div className="flex items-baseline justify-between gap-3">
-          <dt className="text-ink-500">{t("받는 금고", "Target vault")}</dt>
-          <dd className="font-mono text-ink-700">{shortenAddress(vault.address)}</dd>
-        </div>
-      </dl>
-
-      {vault.isExternalOwner && (
-        <p className="rounded-[var(--radius-control)] bg-danger-tint px-3.5 py-2.5 text-sm leading-relaxed text-danger">
-          {t(
-            "이 금고의 소유자는 외부 지갑입니다. 다음 단계에서 소유자 주소를 확인한 뒤 입금합니다.",
-            "This vault is owned by an external wallet. You will confirm the owner address in the next step.",
+      <div className="grid grid-cols-2 gap-1 rounded-[var(--radius-control)] bg-surface p-1">
+        <button
+          type="button"
+          onClick={() => setSource("external")}
+          className={cn(
+            "h-9 rounded-lg text-sm font-medium transition-colors",
+            source === "external" ? "bg-bg text-ink-900" : "text-ink-500 hover:text-ink-900",
           )}
-        </p>
-      )}
-
-      <div>
-        <div className="flex items-center justify-between">
-          <label className="text-sm font-medium text-ink-700">{t("입금 금액 (USDC)", "Deposit amount (USDC)")}</label>
-          {walletUsdc && isPositiveDecimalUnits(walletUsdc, 6) && (
-            <button
-              type="button"
-              onClick={() => {
-                setAmount(walletUsdc);
-                setTouched(true);
-              }}
-              className="text-sm font-medium text-ok hover:text-ok-hover"
-            >
-              {t("최대", "Max")}
-            </button>
+        >
+          {t("외부에서 입금", "From outside")}
+        </button>
+        <button
+          type="button"
+          onClick={() => setSource("wallet")}
+          className={cn(
+            "h-9 rounded-lg text-sm font-medium transition-colors",
+            source === "wallet" ? "bg-bg text-ink-900" : "text-ink-500 hover:text-ink-900",
           )}
-        </div>
-        <input
-          type="text"
-          inputMode="decimal"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          onBlur={() => setTouched(true)}
-          onKeyDown={(e) => e.key === "Enter" && submit()}
-          placeholder="0.00"
-          className={cn(inputBase, "mt-1.5 text-md num", fieldError && "border-danger")}
-        />
-        {fieldError && <FieldHint>{fieldError}</FieldHint>}
+        >
+          {t("내 지갑에서", "From hot wallet")}
+        </button>
       </div>
 
-      <button type="button" onClick={submit} className={primaryBtn}>
-        {t("미리보기 확인", "Review preview")}
-      </button>
+      {source === "external" ? (
+        <div className="space-y-4">
+          <VaultDirectionBar from={t("외부 지갑 · 거래소", "External / Exchange")} to={t("온체인 금고", "On-chain vault")} />
+          <div className="flex justify-center pt-1">
+            <div className="p-3.5 rounded-[var(--radius-control)] bg-qr-bg text-qr-fg border border-line">
+              <QRCodeSVG value={vault.address} size={152} bgColor="transparent" fgColor="currentColor" level="M" />
+            </div>
+          </div>
+          <p dir="ltr" className="font-mono text-sm text-ink-700 break-all text-center select-all">
+            {vault.address}
+          </p>
+          <button
+            type="button"
+            onClick={() => void copy(vault.address)}
+            className={cn(secondaryBtn, "w-full h-11 bg-bg border border-line hover:not-disabled:bg-surface-hover")}
+          >
+            {copied ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+            {copied ? t("금고 주소 복사됨", "Vault address copied") : t("금고 주소 복사", "Copy vault address")}
+          </button>
+          <p className="text-sm leading-relaxed text-ink-500">
+            {t(
+              `반드시 ${chain.depositNetwork ?? chain.name} 네트워크로 USDC만 보내십시오. 외부에서 보낸 USDC는 금고에 바로 쌓입니다.`,
+              `Send only USDC on ${chain.depositNetwork ?? chain.name}. External transfers land directly in your vault.`,
+            )}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <VaultDirectionBar from={t("내 지갑", "Hot wallet")} to={t("온체인 금고", "On-chain vault")} />
+          <dl className="rounded-[var(--radius-control)] bg-surface px-4 py-3 space-y-1.5 text-sm">
+            <div className="flex items-baseline justify-between gap-3">
+              <dt className="text-ink-500">{t("내 핫월렛 USDC", "Hot wallet USDC")}</dt>
+              <dd className="num font-medium text-ink-900">{fmtExact(walletUsdc)} USDC</dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-3">
+              <dt className="text-ink-500">{t("받는 금고", "Target vault")}</dt>
+              <dd className="font-mono text-ink-700">{shortenAddress(vault.address)}</dd>
+            </div>
+          </dl>
+
+          {vault.isExternalOwner && (
+            <p className="rounded-[var(--radius-control)] bg-danger-tint px-3.5 py-2.5 text-sm leading-relaxed text-danger">
+              {t(
+                "이 금고의 소유자는 외부 지갑입니다. 다음 단계에서 소유자 주소를 확인한 뒤 입금합니다.",
+                "This vault is owned by an external wallet. You will confirm the owner address in the next step.",
+              )}
+            </p>
+          )}
+
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="text-sm font-medium text-ink-700">{t("입금 금액 (USDC)", "Deposit amount (USDC)")}</label>
+              {walletUsdc && isPositiveDecimalUnits(walletUsdc, 6) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAmount(walletUsdc);
+                    setTouched(true);
+                  }}
+                  className="text-sm font-medium text-ok hover:text-ok-hover"
+                >
+                  {t("최대", "Max")}
+                </button>
+              )}
+            </div>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              onBlur={() => setTouched(true)}
+              onKeyDown={(e) => e.key === "Enter" && submit()}
+              placeholder="0.00"
+              className={cn(inputBase, "mt-1.5 text-md num", fieldError && "border-danger")}
+            />
+            {fieldError && <FieldHint>{fieldError}</FieldHint>}
+          </div>
+
+          <button type="button" onClick={submit} className={primaryBtn}>
+            {t("미리보기 확인", "Review preview")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -225,6 +295,7 @@ export function VaultPullForm({
 
   return (
     <div className="mt-4 space-y-4">
+      <VaultDirectionBar from={t("온체인 금고", "On-chain vault")} to={t("내 지갑", "Hot wallet")} />
       <dl className="rounded-[var(--radius-control)] bg-surface px-4 py-3 space-y-1.5 text-sm">
         <div className="flex items-baseline justify-between gap-3">
           <dt className="text-ink-500">{t("지금 충전 가능", "Available to pull")}</dt>

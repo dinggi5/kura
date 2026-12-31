@@ -16,6 +16,7 @@ import { asVaultExecFail, extractVaultErrorDetail, parseVaultErrorCode } from "@
 import { vaultActionTitle, vaultActionVerb, vaultErrorMessage } from "@/lib/vaultFormat";
 import type { VaultAction, VaultExecResult } from "@/lib/vaultTypes";
 import { primaryBtn, PwInput, secondaryBtn } from "@/components/ui";
+import { Skel } from "@/components/win";
 
 type ExecStep = "confirm" | "submitting" | "done" | "unknown";
 
@@ -46,7 +47,7 @@ export function VaultActionConfirm({
   locked: boolean;
   onSealBlocked: () => void;
   onBusy: (busy: boolean) => void;
-  onDone: () => void;
+  onDone: (result?: VaultExecResult) => void;
 }) {
   const chain = useChain();
   // 진입 시점의 체인·계정을 고정해 다른 창 전환 시에도 전송·완료·불명 화면이 흔들리지 않게 보호한다.
@@ -57,7 +58,7 @@ export function VaultActionConfirm({
   const [externalConfirmed, setExternalConfirmed] = useState(false);
   const [execError, setExecError] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
-  const [resultVault, setResultVault] = useState<string | null>(null);
+  const [execResult, setExecResult] = useState<VaultExecResult | null>(null);
   const busyRef = useRef(false);
   const onBusyRef = useRef(onBusy);
   onBusyRef.current = onBusy;
@@ -115,7 +116,7 @@ export function VaultActionConfirm({
         externalOwnerConfirmed: needsExternalConfirm ? externalConfirmed : null,
       });
       setTxHash(res.txHash);
-      setResultVault(res.vaultAddress);
+      setExecResult(res);
       setStep("done");
     } catch (e) {
       const f = asVaultExecFail(e);
@@ -140,7 +141,7 @@ export function VaultActionConfirm({
   }
 
   const amountText = actionAmountSummary(action);
-  const dangerAction = action.kind === "pause" || action.kind === "emergency_withdraw";
+  const dangerAction = action.kind === "pause";
 
   if (step === "submitting") {
     return (
@@ -170,9 +171,9 @@ export function VaultActionConfirm({
             : t("전송 완료", "Sent")}
         </p>
         {amountText && <p className="mt-1 text-md text-ink-500 num">{amountText}</p>}
-        {action.kind === "create_vault" && resultVault && (
+        {action.kind === "create_vault" && execResult?.vaultAddress && (
           <p dir="ltr" className="mt-2 font-mono text-sm text-ink-500 break-all text-center select-text">
-            {resultVault}
+            {execResult.vaultAddress}
           </p>
         )}
         <button
@@ -183,7 +184,7 @@ export function VaultActionConfirm({
           <ExternalLink size={14} />
           {t(`${seen.current.chain.explorerName}에서 보기`, `View on ${seen.current.chain.explorerName}`)}
         </button>
-        <button type="button" onClick={onDone} className={cn(primaryBtn, "mt-2.5")}>
+        <button type="button" onClick={() => onDone(execResult ?? undefined)} className={cn(primaryBtn, "mt-2.5")}>
           {t("완료", "Done")}
         </button>
       </div>
@@ -215,7 +216,7 @@ export function VaultActionConfirm({
           <ExternalLink size={14} />
           {t(`${seen.current.chain.explorerName}에서 보기`, `View on ${seen.current.chain.explorerName}`)}
         </button>
-        <button type="button" onClick={onDone} className={cn(primaryBtn, "mt-2.5")}>
+        <button type="button" onClick={() => onDone()} className={cn(primaryBtn, "mt-2.5")}>
           {t("닫기", "Close")}
         </button>
       </div>
@@ -244,12 +245,22 @@ export function VaultActionConfirm({
 
       {execError && <p role="alert" className="text-sm text-danger break-words">{execError}</p>}
 
-      <section aria-live="polite" className="rounded-[var(--radius-control)] bg-surface px-4 py-3.5 text-sm space-y-2">
+      <section
+        aria-live="polite"
+        className="min-h-[132px] flex flex-col justify-center rounded-[var(--radius-control)] bg-surface px-4 py-3.5 text-sm"
+      >
         {loading ? (
-          <p className="flex items-center gap-2 text-ink-700">
-            <Loader2 size={14} className="animate-spin" />
-            {t("온체인 시뮬레이션과 수수료를 확인하고 있습니다.", "Checking on-chain simulation and fee…")}
-          </p>
+          <div className="space-y-2.5" role="status" aria-label={t("온체인 시뮬레이션 확인 중", "Checking on-chain simulation")}>
+            <p className="flex items-center gap-2 text-ink-500">
+              <Loader2 size={13} className="animate-spin" />
+              {t("온체인 시뮬레이션과 수수료를 확인하고 있습니다.", "Checking on-chain simulation and fee…")}
+            </p>
+            <div className="space-y-2">
+              <div className="flex justify-between gap-4"><Skel className="h-3.5 w-20" /><Skel className="h-3.5 w-28" /></div>
+              <div className="flex justify-between gap-4"><Skel className="h-3.5 w-16" /><Skel className="h-3.5 w-24" /></div>
+              <div className="flex justify-between gap-4"><Skel className="h-3.5 w-24" /><Skel className="h-3.5 w-20" /></div>
+            </div>
+          </div>
         ) : !previewBlockMsg && preview?.status === "ok" ? (
           <dl className="space-y-1.5">
             <div className="flex items-baseline justify-between gap-3">
