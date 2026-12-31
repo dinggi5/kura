@@ -50,7 +50,7 @@ export function CommandBar({
   }
 
   function execute(command: ResolvedCommand) {
-    if (disabled || running) return;
+    if (disabled) return;
     if (!onExecute(command)) return;
     setValue("");
     setPicked(null);

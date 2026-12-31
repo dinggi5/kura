@@ -129,12 +129,21 @@ export function subscribeWorker(on: {
   status: (view: WorkerStatusView) => void;
   changed: () => void;
 }): () => void {
-  const offs = [
-    listen<WorkerStatusView>("worker://status", (e) => on.status(e.payload)),
-    listen<WorkerRunRecord>("worker://run", () => on.changed()),
-    listen("worker://changed", () => on.changed()),
-  ];
-  return () => offs.forEach((off) => void off.then((f) => f()));
+  let active = true;
+  const unsubs: (() => void)[] = [];
+  const bind = (p: Promise<() => void>) => {
+    void p.then((unlisten) => {
+      if (active) unsubs.push(unlisten);
+      else unlisten();
+    }).catch(() => {});
+  };
+  bind(listen<WorkerStatusView>("worker://status", (e) => { if (active) on.status(e.payload); }));
+  bind(listen<WorkerRunRecord>("worker://run", () => { if (active) on.changed(); }));
+  bind(listen("worker://changed", () => { if (active) on.changed(); }));
+  return () => {
+    active = false;
+    for (const off of unsubs.splice(0)) off();
+  };
 }
 
 export function runStatusLabel(s: WorkerRunStatus): string {

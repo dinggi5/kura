@@ -1,7 +1,7 @@
 // 큰 창 홈 보조 패널 상단 — 명령 바, 실행 결과 한 줄, 자동화 현황을 묶고 해석된 명령을 기존 화면 동작에 잇는다.
 // 결제 승인과 비밀번호 확인은 여기서 하지 않는다. 송금은 확인 시트를, 서비스는 워커 1회 실행을 거친다.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
 import type { InvalidReason, ResolvedCommand } from "@/lib/commandBar";
@@ -61,6 +61,9 @@ export function HomeCommandPanel({
   const { rules, status, services, notice, runningId } = worker;
   const paused = rules?.paused ?? false;
   const running = runningId !== null || Boolean(status?.run_once_active);
+  useEffect(() => {
+    if (runningId !== null) setMessage(null);
+  }, [runningId]);
 
   const context = useMemo(
     () => ({
@@ -89,12 +92,14 @@ export function HomeCommandPanel({
       case "empty":
         return false;
       case "run_rule": {
+        if (running) return fail(t("다른 규칙을 실행하고 있습니다. 끝난 뒤 다시 시도하십시오.", "Another rule is running. Try again when it finishes."));
         const rule = rules?.rules.find((r) => r.id === cmd.ruleId);
         if (!rule) return fail(t("규칙을 찾지 못했습니다.", "Rule not found."));
         void worker.run(rule);
         return true;
       }
       case "run_service":
+        if (running) return fail(t("다른 규칙을 실행하고 있습니다. 끝난 뒤 다시 시도하십시오.", "Another rule is running. Try again when it finishes."));
         command.openSheet({ kind: "rule", serviceId: cmd.serviceId, runAfterSave: true });
         return true;
       case "send":
@@ -133,9 +138,7 @@ export function HomeCommandPanel({
   }
 
   let line: { text: string; bad: boolean } | null = null;
-  if (runningId !== null) {
-    line = { text: t("실행 중입니다. 승인이 필요하면 승인 창이 열립니다.", "Running. An approval window opens if needed."), bad: false };
-  } else if (notice) {
+  if (notice) {
     line = notice.kind === "run"
       ? { text: runText(notice.record), bad: isRunFailure(notice.record.status) }
       : { text: notice.text, bad: true };
@@ -147,6 +150,8 @@ export function HomeCommandPanel({
         : { text: `${fmtExact(balances?.usdc)} USDC · ${fmtExact(balances?.eth)} ETH`, bad: false };
   } else if (message) {
     line = { text: message.text, bad: Boolean(message.bad) };
+  } else if (runningId !== null) {
+    line = { text: t("실행 중입니다. 승인이 필요하면 승인 창이 열립니다.", "Running. An approval window opens if needed."), bad: false };
   }
 
   return (

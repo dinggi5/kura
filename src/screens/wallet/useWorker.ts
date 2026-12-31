@@ -42,7 +42,7 @@ export function useWorker({ enabled, chainId, sessionUnlocked, seal }: {
   const reload = useCallback(async () => {
     const ticket = ++seq.current;
     const [r, s, h, c] = await Promise.allSettled([
-      workerApi.rules(), workerApi.status(), workerApi.runs(RECENT_RUNS), loadServiceCatalogView(),
+      workerApi.rules(), workerApi.status(), workerApi.runs(RECENT_RUNS), loadServiceCatalogView(true),
     ]);
     if (ticket !== seq.current) return;
     if (r.status === "fulfilled") setRules(r.value);
@@ -108,7 +108,7 @@ export function useWorker({ enabled, chainId, sessionUnlocked, seal }: {
     } finally {
       busyRef.current = false;
       setBusy(false);
-      void reload();
+      if (enabledRef.current) void reload();
     }
   }, [block, reload]);
 

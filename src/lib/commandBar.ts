@@ -166,12 +166,12 @@ function readSendParts(parts: string[], contact: string): SendResult {
     if (asAmount) {
       if (amount) return invalid("bad_amount");
       amount = asAmount[1];
-    } else if (/^[\d.,+-]+$/.test(part)) {
-      return invalid("bad_amount");
     } else if (/^0x/i.test(part)) {
       if (contact) return invalid("unexpected_args");
       if (to || !/^0x[0-9a-f]{40}$/i.test(part) || /^0x0{40}$/i.test(part)) return invalid("bad_address");
       to = part;
+    } else if (/^[\d.,+-]+$/.test(part) || /^[+-]?(?:\d[\d.,]*|\.\d+)(?:e[+-]?\d+)?[a-z]*$/i.test(part)) {
+      return invalid("bad_amount");
     } else if (!unit) {
       return invalid(to ? "unexpected_args" : "unknown_contact");
     }

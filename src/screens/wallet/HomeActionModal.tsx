@@ -38,6 +38,7 @@ export function HomeModals({
   onSent,
   onTokensChanged,
   sendPrefill,
+  sendKey,
 }: {
   actionMode: "receive" | "send" | null;
   addTokenOpen: boolean;
@@ -60,6 +61,7 @@ export function HomeModals({
   onSent: () => void;
   onTokensChanged: () => Promise<void>;
   sendPrefill: SendPrefill | null;
+  sendKey: number;
 }) {
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
@@ -120,6 +122,7 @@ export function HomeModals({
             onClose={onCloseAction}
             onSent={onSent}
             sendPrefill={sendPrefill}
+            sendKey={sendKey}
           />
         )}
       </AnimatePresence>
@@ -163,6 +166,7 @@ export function HomeActionModal({
   onClose,
   onSent,
   sendPrefill,
+  sendKey,
 }: {
   mode: "receive" | "send";
   sending: boolean;
@@ -180,6 +184,7 @@ export function HomeActionModal({
   onClose: () => void;
   onSent: () => void;
   sendPrefill: SendPrefill | null;
+  sendKey: number;
 }) {
   const dialogRef = useDialogFocus(() => {
     if (!sending) onClose();
@@ -214,6 +219,7 @@ export function HomeActionModal({
           />
         ) : (
           <SendCard
+            key={sendKey}
             usdcBalance={balances?.usdc}
             ethBalance={balances?.eth}
             settings={settings}

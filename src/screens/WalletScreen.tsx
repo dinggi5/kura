@@ -135,7 +135,7 @@ export function WalletScreen({
     showTour || showAccounts || vault.sheetOpen || (showUnlock && canUnlock) || approvalOpen ||
     Boolean(nav.leaveTo) || homeActionOpen || addTokenOpen || Boolean(removeToken);
   const command = useHomeCommand({
-    blocked: baseModalOpen || childModalOpen || sending || seal.dialogOpen, onHome: () => navigate("home"),
+    blocked: baseModalOpen || childModalOpen || sending || seal.dialogOpen, sendOpen: mode === "send", onHome: () => navigate("home"),
   });
   const anyModalOpen = baseModalOpen || command.sheet !== null;
 
