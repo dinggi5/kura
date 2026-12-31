@@ -5,20 +5,22 @@ mod config;
 #[cfg(test)]
 pub(super) use config::{
     claude_entry_json, claude_json_kura_command, claude_json_kura_entry, redact_entry_secrets,
-    strict_entry_from,
+    strict_entry_from, windows_add_command,
 };
 pub(super) use config::{registered_cli_command, registered_cli_entry};
 
 #[cfg(not(windows))]
 use super::common::dirs_by_version_desc;
 use super::common::{
-    bare, missing_cli_message, path_is_temp_location, require_mcp, shell_single_quote, should_heal,
-    try_guard,
+    bare, missing_cli_message, path_is_temp_location, require_mcp, should_heal, try_guard,
 };
 use super::fsutil::is_trusted_executable;
 #[cfg(not(windows))]
 use super::process::CLAUDE_DESKTOP_CODE_DIR;
 use super::process::{build_cli_command, cli_cmd_head, output_within};
+use super::quote::shell_single_quote;
+#[cfg(windows)]
+use super::windows::{cli_candidates, UserDirs};
 use super::{AiClient, ConnectError};
 use crate::i18n::{tf, ts};
 use config::{
@@ -35,7 +37,11 @@ static REREGISTER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// claude CLI를 찾는다. GUI 앱의 PATH는 로그인 셸과 달라 알려진 설치 위치를 먼저 본다.
 pub(super) fn find_claude_cli() -> Option<PathBuf> {
-    claude_candidates(dirs::home_dir().as_deref(), std::env::var_os("PATH"))
+    #[cfg(windows)]
+    let candidates = claude_candidates(&UserDirs::current(), std::env::var_os("PATH"));
+    #[cfg(not(windows))]
+    let candidates = claude_candidates(dirs::home_dir().as_deref(), std::env::var_os("PATH"));
+    candidates
         .into_iter()
         .find(|p| is_trusted_executable(p))
 }
@@ -86,37 +92,18 @@ pub(super) fn claude_candidates(
     out
 }
 
-/// Windows Claude Code CLI 후보 순서(사용자 로컬 · npm 전역 · PATH).
+/// Windows Claude Code CLI 후보 — 공식 설치 스크립트 위치(`%USERPROFILE%\.local\bin`)를 먼저 본다.
 #[cfg(windows)]
 pub(super) fn claude_candidates(
-    home: Option<&Path>,
+    dirs: &UserDirs,
     path: Option<std::ffi::OsString>,
 ) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-    if let Some(home) = home {
-        out.push(home.join(".local").join("bin").join("claude.exe"));
-        out.push(home.join(".claude").join("local").join("claude.exe"));
-        out.push(
-            home.join("AppData")
-                .join("Roaming")
-                .join("npm")
-                .join("claude.cmd"),
-        );
-        out.push(
-            home.join("AppData")
-                .join("Local")
-                .join("Programs")
-                .join("claude")
-                .join("claude.exe"),
-        );
-    }
-    if let Some(path) = path {
-        for dir in std::env::split_paths(&path).filter(|d| d.is_absolute()) {
-            out.push(dir.join("claude.exe"));
-            out.push(dir.join("claude.cmd"));
-        }
-    }
-    out
+    let native = [
+        dirs.home.as_ref().map(|h| h.join(r".local\bin")),
+        dirs.home.as_ref().map(|h| h.join(r".claude\local")),
+        dirs.local.as_ref().map(|l| l.join(r"Programs\claude")),
+    ];
+    cli_candidates("claude", dirs, &native, path)
 }
 
 fn run(cli: &Path, args: &[&str], extra: Option<&str>) -> std::io::Result<std::process::Output> {
@@ -132,6 +119,10 @@ fn run(cli: &Path, args: &[&str], extra: Option<&str>) -> std::io::Result<std::p
 /// 복구 명령 — 비밀 env는 가린 JSON으로 만든다.
 pub(super) fn restore_command(cli: &Path, entry: &Value) -> (String, bool) {
     let (safe, redacted) = redact(entry);
+    #[cfg(windows)]
+    if let Some(cmd) = config::windows_add_command(&cli_cmd_head(cli, "claude"), &safe) {
+        return (cmd, redacted);
+    }
     let cmd = format!(
         "{} mcp add-json --scope user kura {}",
         cli_cmd_head(cli, "claude"),

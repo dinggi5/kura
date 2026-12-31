@@ -77,6 +77,13 @@ pub(crate) fn with_transition_lock<T>(f: impl FnOnce() -> T) -> T {
 }
 
 pub(crate) fn unavailable() -> String {
+    if cfg!(windows) {
+        return ts!(
+            "Windows 자격 증명 관리자에서 장부 기준점을 확인하지 못해 결제를 멈췄습니다.",
+            "Payments are paused because the ledger checkpoint in Windows Credential Manager couldn't be verified."
+        )
+        .into();
+    }
     ts!(
         "키체인에서 장부 기준점을 확인하지 못해 결제를 멈췄습니다.",
         "Payments are paused because the ledger checkpoint in Keychain couldn't be verified."

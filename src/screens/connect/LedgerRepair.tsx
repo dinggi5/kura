@@ -9,6 +9,7 @@ import type { AgentId, SpendHealth } from "@/lib/agentTypes";
 import { cancelled, friendlyError, withSealPassword } from "@/lib/agents";
 import { fmtExact } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { byOs } from "@/lib/platform";
 import { useSealContext } from "@/screens/wallet/useSeal";
 
 const pill = cn(
@@ -79,10 +80,10 @@ export function LedgerRepair({
       <p className="text-sm leading-relaxed text-danger">
         {clock
           ? t("기기 시계가 AI 사용액 장부의 마지막 기록보다 일러서 등록된 AI의 결제를 막고 있습니다.",
-            "The Mac's clock is earlier than the AI spending ledger's last entry, so registered AIs can't pay.")
+            "The device clock is earlier than the AI spending ledger's last entry, so registered AIs can't pay.")
           : keychain
-          ? t("키체인에서 AI 사용액 장부 기준점을 확인하지 못해 등록된 AI의 결제를 막고 있습니다.",
-            "Couldn't verify the AI spending ledger checkpoint in Keychain, so registered AIs can't pay.")
+          ? t(`${byOs("키체인", "Windows 자격 증명 관리자")}에서 AI 사용액 장부 기준점을 확인하지 못해 등록된 AI의 결제를 막고 있습니다.`,
+            `Couldn't verify the AI spending ledger checkpoint in ${byOs("Keychain", "Windows Credential Manager")}, so registered AIs can't pay.`)
           : t("AI 사용액 장부를 읽지 못해 등록된 AI의 결제를 막고 있습니다.",
             "Couldn't read the AI spending ledger, so registered AIs can't pay.")}
       </p>
@@ -91,8 +92,8 @@ export function LedgerRepair({
           ? t("시계를 맞추면 저절로 풀립니다. 지금 시계가 맞다면 기록 날짜를 오늘로 당기십시오. 금액은 그대로 남습니다.",
             "Fixing the clock clears this. If the clock is right now, move the entries to today. The amounts stay.")
           : keychain
-          ? t("키체인 잠금을 풀거나 접근을 허용한 뒤 잠시 후 다시 확인하십시오. 장부 파일은 그대로 유지됩니다.",
-            "Unlock Keychain or allow access, then check again shortly. Your ledger file stays intact.")
+          ? t(`${byOs("키체인 잠금을 풀거나 접근을 허용한 뒤 잠시 후", "Windows에서 로그아웃했다가 로그인한 뒤")} 다시 확인하십시오. 장부 파일은 그대로 유지됩니다.`,
+            `${byOs("Unlock Keychain or allow access, then check again shortly.", "Sign out of Windows and back in, then check again.")} Your ledger file stays intact.`)
           : t("새로 시작하면 지금 파일은 옆에 보관하고 거래 내역의 AI 예산 기록으로 사용액을 다시 셉니다. 내역에서 확인하지 못한 항목만 0부터 세며, 열린 프로젝트 예산과 자율 결제도 닫힙니다.",
             "Starting over keeps the current file aside and recounts AI budgets from your activity. Only items missing from activity start at 0, and open project budgets and autopay close too.")}
       </p>

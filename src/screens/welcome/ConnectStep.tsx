@@ -16,6 +16,7 @@ import { isSealBlocked, isSealNeedsUnlock } from "@/lib/seal";
 import type { ConnectStatus } from "@/lib/types";
 import { primaryBtn, Switch } from "@/components/ui";
 import { t } from "@/lib/i18n";
+import { byOs } from "@/lib/platform";
 import { useSealContext } from "@/screens/wallet/useSeal";
 
 const em = "font-semibold text-ink-900";
@@ -195,7 +196,7 @@ export function ConnectStep({ onSettled }: { onSettled: () => void }) {
         ))}
         <StepRow
           title={t("로그인할 때 Kura 켜기", "Open Kura at login")}
-          desc={t("메뉴 막대에 조용히 떠 있습니다", "Sits quietly in the menu bar")}
+          desc={t(`${byOs("메뉴 막대", "작업 표시줄")}에 조용히 떠 있습니다`, `Sits quietly in the ${byOs("menu bar", "system tray")}`)}
           done={autostartOn}
           checked={pickAutostart}
           onToggle={() => setPickAutostart((v) => !v)}

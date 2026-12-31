@@ -42,6 +42,16 @@ pub(super) fn is_mcp_bin_name(path: &Path) -> bool {
     }
 }
 
+/// 등록된 명령과 우리 실행 파일이 같은 경로인지 확인한다(Windows는 대소문자·구분자 차이를 무시).
+pub(super) fn same_exe_path(a: &str, b: &str) -> bool {
+    #[cfg(windows)]
+    return super::windows::same_path(a, b);
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
 /// 임시 실행 위치(App Translocation 또는 읽기 전용 /Volumes 마운트)인지 판정한다.
 /// 외장 디스크의 정상 설치를 배제하지 않도록 /Volumes는 읽기 전용 볼륨만 임시로 간주한다.
 pub(super) fn classify_temp_location(
@@ -181,8 +191,11 @@ pub(super) fn should_heal(
     exists: impl Fn(&Path) -> bool,
     is_temp: impl Fn(&Path) -> bool,
 ) -> bool {
+    if same_exe_path(old, &ours.to_string_lossy()) {
+        return false;
+    }
     let old = Path::new(old);
-    if old == ours || !is_mcp_bin_name(old) {
+    if !is_mcp_bin_name(old) {
         return false;
     }
     #[cfg(windows)]
@@ -243,11 +256,6 @@ pub(super) fn entry_has_agent(entry: &serde_json::Value, id: &str) -> bool {
         .and_then(|e| e.get(kura_shared::agent::AGENT_ENV))
         .and_then(|v| v.as_str())
         == Some(id)
-}
-
-/// 셸 인자용 작은따옴표 이스케이프(내부 `'`를 `'\''`로 치환).
-pub(super) fn shell_single_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 pub(super) fn bare(message: String) -> ConnectError {

@@ -1,6 +1,6 @@
 // 외부 CLI 실행 — PATH 보강, 시간 제한 실행(프로세스 그룹째 종료), 앱 내장 CLI 판별과 복구 명령 머리.
 
-use super::common::shell_single_quote;
+use super::quote::shell_quote;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -25,7 +25,7 @@ pub(super) fn is_app_bundled_cli(p: &Path) -> bool {
 /// 사용자에게 보여 줄 명령의 머리 — 앱 내장본만 절대 경로, 나머지는 이름.
 pub(super) fn cli_cmd_head(cli: &Path, name: &str) -> String {
     if is_app_bundled_cli(cli) {
-        shell_single_quote(&cli.to_string_lossy())
+        shell_quote(&cli.to_string_lossy())
     } else {
         name.into()
     }
@@ -41,6 +41,11 @@ pub(super) fn augmented_path(cli: &Path, rest: Option<std::ffi::OsString>) -> Ve
     }
     if let Some(rest) = rest {
         paths.extend(std::env::split_paths(&rest).filter(|d| d.is_absolute()));
+    }
+    // Kura를 켠 뒤 설치한 Node.js는 이미 받은 PATH에 없으므로 기본 설치 위치를 덧붙인다.
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("ProgramFiles").map(PathBuf::from) {
+        paths.push(root.join("nodejs"));
     }
     paths
 }

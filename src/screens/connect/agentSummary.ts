@@ -3,6 +3,7 @@
 import type { AgentId, AgentView } from "@/lib/agentTypes";
 import { isOfficialAgent, type AgentState, type Registration } from "@/lib/agents";
 import { t } from "@/lib/i18n";
+import { byOs } from "@/lib/platform";
 
 function customSummary(state: AgentState, view: AgentView | null): string {
   if (state === "live" || state === "set") {
@@ -13,8 +14,8 @@ function customSummary(state: AgentState, view: AgentView | null): string {
   }
   if (view?.registered && !view.key_file) {
     return t(
-      "이 맥에서 키 파일을 찾지 못했습니다. 키를 다시 만들면 새로 서명할 수 있습니다.",
-      "Couldn't find the key file on this Mac. Recreate the key to sign requests again.",
+      `${byOs("이 맥", "이 PC")}에서 키 파일을 찾지 못했습니다. 키를 다시 만들면 새로 서명할 수 있습니다.`,
+      `Couldn't find the key file on this ${byOs("Mac", "PC")}. Recreate the key to sign requests again.`,
     );
   }
   if (view?.alive && !view.keyed) {
@@ -40,8 +41,8 @@ export function agentSummary(id: AgentId, state: AgentState, reg: Registration, 
   if (state === "keyless") {
     if (reg.keyed && view?.registered && !view.key_file) {
       return t(
-        "이 맥에서 키 파일을 찾지 못했거나 손상되었습니다. 다시 등록하면 새 키를 만듭니다.",
-        "The key file on this Mac is missing or damaged. Register again to create a new key.",
+        `${byOs("이 맥", "이 PC")}에서 키 파일을 찾지 못했거나 손상되었습니다. 다시 등록하면 새 키를 만듭니다.`,
+        `The key file on this ${byOs("Mac", "PC")} is missing or damaged. Register again to create a new key.`,
       );
     }
     return view?.alive && !view.keyed && reg.keyed
@@ -56,7 +57,7 @@ export function agentSummary(id: AgentId, state: AgentState, reg: Registration, 
   }
   if (!reg.tool) {
     if (id === "antigravity") {
-      return t("이 맥에서 Antigravity를 찾지 못했습니다. 직접 등록할 수도 있습니다.", "Antigravity isn't on this Mac. You can still register it yourself.");
+      return t(`${byOs("이 맥", "이 PC")}에서 Antigravity를 찾지 못했습니다. 직접 등록할 수도 있습니다.`, `Antigravity isn't on this ${byOs("Mac", "PC")}. You can still register it yourself.`);
     }
     const cli = id === "codex" ? "codex" : "claude";
     return t(`${cli} 명령을 찾지 못했습니다. 직접 등록할 수도 있습니다.`, `Couldn't find the ${cli} command. You can still register it yourself.`);

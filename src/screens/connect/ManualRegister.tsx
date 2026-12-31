@@ -7,19 +7,25 @@ import type { AgentId } from "@/lib/agentTypes";
 import { agentName, cancelled, friendlyError, manualEntry, withSealPassword } from "@/lib/agents";
 import { useCopy } from "@/lib/useCopy";
 import { t } from "@/lib/i18n";
+import { byOs } from "@/lib/platform";
 import { useSealContext } from "@/screens/wallet/useSeal";
 import { CodeBox } from "./ConnectPrimitives";
+
+const ANTIGRAVITY_CONFIG = byOs(
+  "~/.gemini/config/mcp_config.json",
+  "%USERPROFILE%\\.gemini\\config\\mcp_config.json",
+);
 
 function manualHint(id: AgentId): string {
   if (id === "antigravity") {
     return t(
-      "~/.gemini/config/mcp_config.json 의 mcpServers 안에 이 항목을 넣으십시오.",
-      "Add this entry under mcpServers in ~/.gemini/config/mcp_config.json.",
+      `${ANTIGRAVITY_CONFIG} 의 mcpServers 안에 이 항목을 넣으십시오.`,
+      `Add this entry under mcpServers in ${ANTIGRAVITY_CONFIG}.`,
     );
   }
   return t(
     "터미널에 붙여 넣으면 이 AI의 키로 등록됩니다.",
-    "Paste this into Terminal to register with this AI's key.",
+    "Paste this into a terminal to register with this AI's key.",
   );
 }
 

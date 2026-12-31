@@ -11,12 +11,15 @@ pub(super) use config::{codex_entry_lenient, CodexEntry};
 use super::common::dirs_by_version_desc;
 use super::common::{
     bare, env_is_public, missing_cli_message, path_is_temp_location, require_mcp,
-    shell_single_quote, should_heal, try_guard,
+    should_heal, try_guard,
 };
 use super::fsutil::{is_trusted_executable, read_to_string_limited};
 #[cfg(not(windows))]
 use super::process::CHATGPT_BUNDLED_CODEX;
 use super::process::{build_cli_command, cli_cmd_head, is_chatgpt_bundled, output_within};
+use super::quote::shell_quote;
+#[cfg(windows)]
+use super::windows::{cli_candidates, UserDirs};
 use super::{AiClient, ConnectError};
 use crate::i18n::{tf, ts};
 use config::{parse_codex_entry as parse_entry, CODEX_TOML_MAX_BYTES};
@@ -99,7 +102,11 @@ pub(super) fn codex_home() -> Option<PathBuf> {
 }
 
 pub(super) fn find_codex_cli() -> Option<PathBuf> {
-    codex_candidates(dirs::home_dir().as_deref(), std::env::var_os("PATH"))
+    #[cfg(windows)]
+    let candidates = codex_candidates(&UserDirs::current(), std::env::var_os("PATH"));
+    #[cfg(not(windows))]
+    let candidates = codex_candidates(dirs::home_dir().as_deref(), std::env::var_os("PATH"));
+    candidates
         .into_iter()
         .find(|p| is_trusted_executable(p))
 }
@@ -135,29 +142,19 @@ pub(super) fn codex_candidates(
     out
 }
 
-/// Windows Codex CLI 후보 순서(사용자 로컬 · npm 전역 · PATH).
+/// Windows Codex CLI 후보 — 사용자 로컬과 공식 설치 스크립트(`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`)를 먼저 본다.
 #[cfg(windows)]
 pub(super) fn codex_candidates(
-    home: Option<&Path>,
+    dirs: &UserDirs,
     path: Option<std::ffi::OsString>,
 ) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-    if let Some(home) = home {
-        out.push(home.join(".local").join("bin").join("codex.exe"));
-        out.push(
-            home.join("AppData")
-                .join("Roaming")
-                .join("npm")
-                .join("codex.cmd"),
-        );
-    }
-    if let Some(path) = path {
-        for dir in std::env::split_paths(&path).filter(|d| d.is_absolute()) {
-            out.push(dir.join("codex.exe"));
-            out.push(dir.join("codex.cmd"));
-        }
-    }
-    out
+    let native = [
+        dirs.home.as_ref().map(|h| h.join(r".local\bin")),
+        dirs.local
+            .as_ref()
+            .map(|l| l.join(r"Programs\OpenAI\Codex\bin")),
+    ];
+    cli_candidates("codex", dirs, &native, path)
 }
 
 fn read_config_text() -> Result<Option<String>, std::io::Error> {
@@ -230,11 +227,11 @@ pub(super) fn restore_command(
         } else {
             format!("{k}=<VALUE>")
         };
-        flags.push_str(&format!(" --env {}", shell_single_quote(&shown)));
+        flags.push_str(&format!(" --env {}", shell_quote(&shown)));
     }
     format!(
         "{head} mcp add kura{flags} -- {}",
-        shell_single_quote(command)
+        shell_quote(command)
     )
 }
 

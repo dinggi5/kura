@@ -2,8 +2,10 @@
 
 use super::claude_code::{claude_json_kura_command, claude_json_kura_entry};
 use super::common::{
-    classify_temp_location, is_app_bundle_exe, shell_single_quote, should_heal, volume_is_read_only,
+    classify_temp_location, is_app_bundle_exe, should_heal, volume_is_read_only,
 };
+use super::quote::{shell_single_quote, windows_quote};
+use super::windows::same_path;
 use super::*;
 
 // 사용자 범위 mcpServers의 command만 추출하고 프로젝트 범위는 제외한다.
@@ -192,6 +194,12 @@ fn heal_only_dead_or_other_install_windows() {
     let not_temp = |_: &Path| false;
 
     assert!(!should_heal(ours.to_str().unwrap(), ours, alive, not_temp));
+    assert!(!should_heal(
+        "c:/program files/kura/KURA-MCP.exe",
+        ours,
+        alive,
+        not_temp
+    ));
     assert!(should_heal(
         r"C:\Users\a\old\kura-mcp.exe",
         ours,
@@ -243,6 +251,18 @@ fn restore_command_quoting() {
         shell_single_quote("/Users/a/it's here/kura-mcp"),
         r#"'/Users/a/it'\''s here/kura-mcp'"#
     );
+    assert_eq!(
+        windows_quote(r"C:\Program Files\Kura\kura-mcp.exe"),
+        r#""C:\Program Files\Kura\kura-mcp.exe""#
+    );
+}
+
+// 대소문자·구분자만 다른 등록은 같은 설치본이다.
+#[test]
+fn windows_paths_compare_loosely() {
+    let ours = r"C:\Users\홍길동\AppData\Local\Kura\kura-mcp.exe";
+    assert!(same_path("c:/users/홍길동/appdata/local/kura/KURA-MCP.exe", ours));
+    assert!(!same_path(r"C:\Users\a\AppData\Local\Kura\kura-mcp.exe", ours));
 }
 
 // statfs 기반 읽기 전용 볼륨 판정 스모크 테스트.
