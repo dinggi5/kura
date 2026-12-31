@@ -26,7 +26,7 @@ export function ServiceLibrary({
   return (
     <nav
       aria-label={t("x402 서비스 목록", "x402 services list")}
-      className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-14 pb-6 flex flex-col"
+      className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-[calc(var(--window-top)-4px)] pb-6 flex flex-col"
     >
       <div className="px-3 mb-2.5 flex items-center justify-between gap-2">
         <Eyebrow>{t("x402 서비스", "x402 services")}</Eyebrow>

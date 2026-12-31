@@ -77,7 +77,7 @@ export function VaultScreen({
       <section
         className={cn(
           "min-w-0 flex flex-col pb-10",
-          hasTopBanner ? "pt-6" : "pt-[60px]",
+          hasTopBanner ? "pt-6" : "pt-[var(--window-top)]",
           "min-[960px]:min-h-0 min-[960px]:overflow-y-auto",
           HOME_PAD_X,
         )}
@@ -168,7 +168,7 @@ export function VaultScreen({
           "min-w-0 bg-surface py-8",
           HOME_PAD_X,
           "min-[960px]:min-h-0 min-[960px]:overflow-y-auto min-[960px]:px-7 min-[1100px]:px-8 min-[960px]:pb-10",
-          hasTopBanner ? "min-[960px]:pt-6" : "min-[960px]:pt-[60px]",
+          hasTopBanner ? "min-[960px]:pt-6" : "min-[960px]:pt-[var(--window-top)]",
         )}
       >
         <div className={cn("min-w-0", MAIN_W)}>

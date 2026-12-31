@@ -22,7 +22,7 @@ export function Library({
   return (
     <nav
       aria-label={label}
-      className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-12 pb-6 flex flex-col"
+      className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-[calc(var(--window-top)-12px)] pb-6 flex flex-col"
     >
       <div className="flex justify-end px-1 mb-1 shrink-0">
         <IconButton label={t("목록 접기", "Hide list")} onClick={onCollapse}>

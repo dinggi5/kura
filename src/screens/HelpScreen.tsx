@@ -175,7 +175,7 @@ function WindowHelp({ initialTopic }: { initialTopic?: string }) {
       {wide && (
         <nav
           aria-label={t("도움말 주제", "Help topics")}
-          className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-14 pb-6 flex flex-col"
+          className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-[calc(var(--window-top)-4px)] pb-6 flex flex-col"
         >
           <div className="px-3 mb-4 flex items-center justify-between gap-2">
             <span className="text-sm font-semibold text-ink-900">{t("도움말", "Help")}</span>
@@ -200,7 +200,7 @@ function WindowHelp({ initialTopic }: { initialTopic?: string }) {
           </div>
         </nav>
       )}
-      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-14 pb-12">
+      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-[calc(var(--window-top)-4px)] pb-12">
         {!wide && (
           <select
             value={sec.id}

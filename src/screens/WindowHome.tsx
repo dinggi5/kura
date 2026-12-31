@@ -120,11 +120,11 @@ export function WindowHome(props: WindowHomeProps) {
         "min-[960px]:min-h-0 min-[960px]:grid-cols-[minmax(0,1.618fr)_minmax(320px,1fr)] min-[960px]:grid-rows-[minmax(0,1fr)] min-[960px]:overflow-hidden",
       )}
     >
-      {/* 다른 큰 창 화면과 같은 좌측 여백(40px)에 600px 메인 축을 두고, 상단 기준선(pt-[60px])을 레일·보조 패널과 맞춘다. */}
+      {/* 다른 큰 창 화면과 같은 좌측 여백(40px)에 600px 메인 축을 두고, 상단 기준선(--window-top)을 레일·보조 패널과 맞춘다. */}
       <section
         className={cn(
           "min-w-0 flex flex-col pb-10",
-          hasTopBanner ? "pt-6" : "pt-[60px]",
+          hasTopBanner ? "pt-6" : "pt-[var(--window-top)]",
           "min-[960px]:min-h-0 min-[960px]:overflow-y-auto",
           HOME_PAD_X,
         )}
@@ -370,7 +370,7 @@ export function WindowHome(props: WindowHomeProps) {
           "min-w-0 bg-surface py-8",
           HOME_PAD_X,
           "min-[960px]:min-h-0 min-[960px]:overflow-y-auto min-[960px]:px-7 min-[1100px]:px-8 min-[960px]:pb-10",
-          hasTopBanner ? "min-[960px]:pt-6" : "min-[960px]:pt-[60px]",
+          hasTopBanner ? "min-[960px]:pt-6" : "min-[960px]:pt-[var(--window-top)]",
         )}
       >
         <div className={cn("min-w-0", HOME_W)}>

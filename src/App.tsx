@@ -8,6 +8,7 @@ import { initLang, t } from "@/lib/i18n";
 import { shell } from "@/components/ui";
 import { SetupScreen } from "@/screens/SetupScreen";
 import { WalletScreen } from "@/screens/WalletScreen";
+import { hasModKey, isLetterKey, isMac, markPlatform } from "@/lib/platform";
 import { isWindow, markWindowKind } from "@/lib/win";
 import { notifySync, useSealChanged, useSync } from "@/lib/sync";
 import { SealContext, useSeal } from "@/screens/wallet/useSeal";
@@ -15,8 +16,9 @@ import { SealDialogs } from "@/components/SealDialogs";
 import "./App.css";
 
 markWindowKind();
+markPlatform();
 
-/** 큰 창의 상단 드래그 영역(제목 표시줄을 숨긴 창에서 이동·확대 처리). */
+/** 큰 창의 상단 드래그 영역(제목 표시줄을 숨긴 macOS 창에서 이동·확대 처리). */
 function DragStrip() {
   return <div data-tauri-drag-region className="fixed inset-x-0 top-0 h-8 z-30" aria-hidden />;
 }
@@ -25,7 +27,7 @@ function App() {
   const view = <AppView />;
   return isWindow ? (
     <>
-      <DragStrip />
+      {isMac && <DragStrip />}
       {view}
     </>
   ) : (
@@ -64,11 +66,11 @@ function AppView() {
     void initDataDirLabel();
   }, []);
 
-  // decorations: false 창에서는 macOS 기본 ⌘W 메뉴 항목이 비활성화되므로 웹뷰에서 직접 창 숨김을 호출한다.
+  // decorations: false 창에서는 macOS 기본 ⌘W 메뉴 항목이 비활성화되고 Windows에는 앱 메뉴가 없으므로,
+  // 웹뷰에서 ⌘W · Ctrl+W를 받아 직접 창 숨김을 호출한다.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.toLowerCase() !== "w") return;
+      if (!hasModKey(e) || !isLetterKey(e, "w")) return;
       e.preventDefault();
       void invoke("hide_main_window");
     };

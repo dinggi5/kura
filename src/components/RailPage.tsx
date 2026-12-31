@@ -26,14 +26,14 @@ export function RailPage({
       {wide && (
         <nav
           aria-label={typeof title === "string" ? title : undefined}
-          className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-14 pb-6 flex flex-col"
+          className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-[calc(var(--window-top)-4px)] pb-6 flex flex-col"
         >
           <div className="px-3 mb-2 text-sm font-semibold text-ink-500">{title}</div>
           <div className="flex-1">{nav}</div>
           {navFooter && <div className="mt-4 pt-2 shrink-0">{navFooter}</div>}
         </nav>
       )}
-      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-14 pb-12">
+      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-bg px-6 min-[1100px]:px-10 pt-[calc(var(--window-top)-4px)] pb-12">
         {!wide && compactNav && <div className="mb-6">{compactNav}</div>}
         {children}
         {!wide && navFooter && <div className="mt-8 pt-4 border-t border-line max-w-[680px]">{navFooter}</div>}
