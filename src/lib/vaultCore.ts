@@ -1,8 +1,7 @@
 // 온체인 금고 순수 도메인 계산·검증 코어(React·Tauri·DOM 비의존).
-// 경계 검증, 상태 머신 전이, 30초 미리보기 만료, 에러 코드 해석을 단일 진실 공급원으로 묶는다.
+// 오류 코드 SSOT, 경계 검증, 상태 머신 전이, 30초 미리보기 만료, 배포 지연 판정을 단일 모듈에 모은다.
 
 import type {
-  VaultErrorCode,
   VaultLoadState,
   VaultPolicyInput,
   VaultPolicyView,
@@ -12,10 +11,13 @@ import type {
 
 export const MAX_PERIOD_DURATION_SECS = 365 * 86_400;
 export const VAULT_PREVIEW_TTL_MS = 30_000;
+/** 채굴되지 않는 배포 대기 상태에서 수동 연결 해제를 허용하는 경과 기준(10분). */
+export const PENDING_DEPLOY_STALE_SECS = 600;
 const MAX_U128 = (1n << 128n) - 1n;
 const MAX_U256 = (1n << 256n) - 1n;
 
-const KNOWN_CODES: ReadonlySet<VaultErrorCode> = new Set([
+/** 백엔드 금고 고정 오류 코드 단일 진실 공급원(src-tauri/src/vault/abi.rs·execute.rs 와 동기화). */
+export const VAULT_ERROR_CODES = [
   "VAULT_UNAVAILABLE",
   "FACTORY_MISMATCH",
   "NOT_KURA_VAULT",
@@ -23,6 +25,8 @@ const KNOWN_CODES: ReadonlySet<VaultErrorCode> = new Set([
   "VAULT_NOT_CONNECTED",
   "NOT_OWNER",
   "NOT_SPENDER",
+  "NOT_PENDING_OWNER",
+  "NO_PENDING_OWNER",
   "VAULT_PAUSED",
   "ALREADY_PAUSED",
   "NOT_PAUSED",
@@ -30,9 +34,13 @@ const KNOWN_CODES: ReadonlySet<VaultErrorCode> = new Set([
   "EXCEEDS_PER_TX_LIMIT",
   "EXCEEDS_PERIOD_LIMIT",
   "ALREADY_DEPLOYED",
+  "ALREADY_INITIALIZED",
+  "REENTRANCY",
+  "ETH_TRANSFER_FAILED",
   "ETH_BALANCE",
   "USDC_BALANCE",
   "VAULT_ETH_BALANCE",
+  "USDC_TRANSFER",
   "INVALID_DESTINATION",
   "INVALID_LIMITS",
   "INVALID_PERIOD_DURATION",
@@ -42,12 +50,20 @@ const KNOWN_CODES: ReadonlySet<VaultErrorCode> = new Set([
   "ZERO_AMOUNT",
   "INVALID_TOKEN",
   "TOKEN_CODE",
+  "INVALID_SALT",
   "VAULT_PREDICTION",
+  "GAS_LIMIT",
+  "EXECUTION_FAILED",
+  "SIGNING",
   "REVIEW_CHANGED",
-  "FEE_EXCEEDED",
   "EXTERNAL_OWNER_CONFIRMATION_REQUIRED",
   "STORAGE_CORRUPT",
-]);
+  "UNKNOWN",
+] as const;
+
+export type VaultErrorCode = (typeof VAULT_ERROR_CODES)[number];
+
+const KNOWN_CODES: ReadonlySet<string> = new Set(VAULT_ERROR_CODES);
 
 /** 백엔드 오류 문자열에서 고정 금고 오류 코드를 추출한다. */
 export function parseVaultErrorCode(raw: string): VaultErrorCode {
@@ -56,7 +72,6 @@ export function parseVaultErrorCode(raw: string): VaultErrorCode {
     return "EXTERNAL_OWNER_CONFIRMATION_REQUIRED";
   }
   if (raw.includes("REVIEW_CHANGED")) return "REVIEW_CHANGED";
-  if (raw.includes("FEE_EXCEEDED")) return "FEE_EXCEEDED";
   if (
     raw.includes("금고 연결 정보를 읽지 못했습니다") ||
     raw.includes("Couldn't read the vault connection data")
@@ -64,14 +79,22 @@ export function parseVaultErrorCode(raw: string): VaultErrorCode {
     return "STORAGE_CORRUPT";
   }
   const paren = /\(([A-Z0-9_]+)\)\s*$/.exec(raw.trim());
-  if (paren && KNOWN_CODES.has(paren[1] as VaultErrorCode)) {
+  if (paren && KNOWN_CODES.has(paren[1])) {
     return paren[1] as VaultErrorCode;
   }
   const trimmed = raw.trim();
-  if (KNOWN_CODES.has(trimmed as VaultErrorCode)) {
+  if (KNOWN_CODES.has(trimmed)) {
     return trimmed as VaultErrorCode;
   }
   return "UNKNOWN";
+}
+
+/** `SIMULATION_BLOCKED: <detail> (<CODE>)` 형식에서 백엔드가 번역한 사용자 문구만 안전하게 꺼낸다. */
+export function extractVaultErrorDetail(raw: string): string | null {
+  const m = /^SIMULATION_BLOCKED:\s*(.+?)\s*\([A-Z0-9_]+\)\s*$/.exec(raw.trim());
+  if (!m) return null;
+  const detail = m[1].trim();
+  return detail || null;
 }
 
 /** 로컬 `vault.json` 연결 기록을 해제해 자가 복구할 수 있는 오류인지 판정한다. */
@@ -82,6 +105,11 @@ export function canDisconnectOnVaultError(code: VaultErrorCode): boolean {
     code === "NOT_KURA_VAULT" ||
     code === "VAULT_TOKEN_MISMATCH"
   );
+}
+
+/** 배포 대기 기록이 장기 미채굴 상태인지 판정한다. */
+export function isPendingDeployStale(connectedAt: number, nowSecs = Math.floor(Date.now() / 1000)): boolean {
+  return nowSecs - connectedAt >= PENDING_DEPLOY_STALE_SECS;
 }
 
 /** 백엔드 `VaultStatus` 응답을 UI 상태 머신으로 변환한다. */
@@ -265,10 +293,23 @@ export function generateVaultSalt(
   return hex;
 }
 
-/** 기간(초)을 단위 분해한다(UI 다국어 포맷 입력용). */
-export function decomposeDurationSecs(secs: number): { value: number; unit: "day" | "hour" | "min" | "sec" } {
+export type DurationUnit = "day" | "hour" | "min" | "sec";
+
+/** 기간(초)을 무손실 최대 단위로 분해한다. */
+export function decomposeDurationSecs(secs: number): { value: number; unit: DurationUnit } {
   if (secs > 0 && secs % 86_400 === 0) return { value: secs / 86_400, unit: "day" };
   if (secs > 0 && secs % 3_600 === 0) return { value: secs / 3_600, unit: "hour" };
   if (secs > 0 && secs % 60 === 0) return { value: secs / 60, unit: "min" };
   return { value: secs, unit: "sec" };
+}
+
+/** 단위와 정수 값을 초로 환산한다. 정수가 아니거나 0 이하면 0 을 돌려 검증에서 차단한다. */
+export function composeDurationSecs(rawValue: string, unit: DurationUnit): number {
+  const trimmed = rawValue.trim();
+  if (!/^\d+$/.test(trimmed)) return 0;
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n) || n <= 0) return 0;
+  const mul = unit === "day" ? 86_400 : unit === "hour" ? 3_600 : unit === "min" ? 60 : 1;
+  const total = n * mul;
+  return Number.isSafeInteger(total) ? total : 0;
 }

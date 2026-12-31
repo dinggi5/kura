@@ -21,6 +21,7 @@ export function VaultPolicyEditForm({
   accounts,
   accountsVerified,
   asCalldata,
+  initialDraft,
   onSubmitAction,
   onSubmitCalldata,
 }: {
@@ -28,17 +29,20 @@ export function VaultPolicyEditForm({
   accounts: Account[];
   accountsVerified: boolean;
   asCalldata: boolean;
-  onSubmitAction: (action: Extract<VaultAction, { kind: "set_policy" }>) => void;
-  onSubmitCalldata: (action: Extract<VaultOwnerAction, { kind: "set_policy" }>) => void;
+  initialDraft?: PolicyDraft;
+  onSubmitAction: (action: Extract<VaultAction, { kind: "set_policy" }>, draft: PolicyDraft) => void;
+  onSubmitCalldata: (action: Extract<VaultOwnerAction, { kind: "set_policy" }>, draft: PolicyDraft) => void;
 }) {
-  const [draft, setDraft] = useState<PolicyDraft>(() => ({
-    spender: vault.policy.spender,
-    destination: vault.policy.destination,
-    perTxLimitUsdc: vault.policy.perTxLimitUsdc,
-    periodLimitUsdc: vault.policy.periodLimitUsdc,
-    periodDurationSecs: vault.policy.periodDurationSecs,
-    validUntil: vault.policy.isUnlimitedExpiry ? null : vault.policy.validUntil,
-  }));
+  const [draft, setDraft] = useState<PolicyDraft>(() =>
+    initialDraft ?? {
+      spender: vault.policy.spender,
+      destination: vault.policy.destination,
+      perTxLimitUsdc: vault.policy.perTxLimitUsdc,
+      periodLimitUsdc: vault.policy.periodLimitUsdc,
+      periodDurationSecs: vault.policy.periodDurationSecs,
+      validUntil: vault.policy.isUnlimitedExpiry ? null : vault.policy.validUntil,
+    },
+  );
   const [touched, setTouched] = useState<Partial<Record<keyof PolicyDraft, boolean>>>({});
 
   const validation = validatePolicyDraft(draft, vault.address, Math.floor(Date.now() / 1000));
@@ -55,9 +59,9 @@ export function VaultPolicyEditForm({
     });
     if (!validation.ok) return;
     if (asCalldata) {
-      onSubmitCalldata({ kind: "set_policy", policy: validation.policy });
+      onSubmitCalldata({ kind: "set_policy", policy: validation.policy }, draft);
     } else {
-      onSubmitAction({ kind: "set_policy", vault: vault.address, policy: validation.policy });
+      onSubmitAction({ kind: "set_policy", vault: vault.address, policy: validation.policy }, draft);
     }
   }
 
@@ -160,23 +164,34 @@ export function VaultPauseConfirm({
 
 type AssetTab = "usdc" | "eth" | "erc20";
 
+export type WithdrawDraft = {
+  assetTab: AssetTab;
+  tokenAddress: string;
+  to: string;
+  amount: string;
+};
+
 export function VaultWithdrawForm({
   vault,
   activeAddress,
   asCalldata,
+  initialDraft,
   onSubmitAction,
   onSubmitCalldata,
 }: {
   vault: VaultOnchainState;
   activeAddress: string;
   asCalldata: boolean;
-  onSubmitAction: (action: Extract<VaultAction, { kind: "emergency_withdraw" }>) => void;
-  onSubmitCalldata: (action: Extract<VaultOwnerAction, { kind: "emergency_withdraw" }>) => void;
+  initialDraft?: WithdrawDraft;
+  onSubmitAction: (action: Extract<VaultAction, { kind: "emergency_withdraw" }>, draft: WithdrawDraft) => void;
+  onSubmitCalldata: (action: Extract<VaultOwnerAction, { kind: "emergency_withdraw" }>, draft: WithdrawDraft) => void;
 }) {
-  const [assetTab, setAssetTab] = useState<AssetTab>("usdc");
-  const [tokenAddress, setTokenAddress] = useState("");
-  const [to, setTo] = useState(() => (vault.isExternalOwner ? vault.owner : activeAddress));
-  const [amount, setAmount] = useState(() => (isPositiveDecimalUnits(vault.balanceUsdc, 6) ? vault.balanceUsdc : ""));
+  const [assetTab, setAssetTab] = useState<AssetTab>(() => initialDraft?.assetTab ?? "usdc");
+  const [tokenAddress, setTokenAddress] = useState(() => initialDraft?.tokenAddress ?? "");
+  const [to, setTo] = useState(() => initialDraft?.to ?? (vault.isExternalOwner ? vault.owner : activeAddress));
+  const [amount, setAmount] = useState(() =>
+    initialDraft?.amount ?? (isPositiveDecimalUnits(vault.balanceUsdc, 6) ? vault.balanceUsdc : ""),
+  );
   const [touched, setTouched] = useState({ token: false, to: false, amount: false });
 
   const toTrim = to.trim();
@@ -209,16 +224,20 @@ export function VaultWithdrawForm({
         : assetTab === "eth"
           ? { kind: "eth" }
           : { kind: "erc20", tokenAddress: tokenTrim };
+    const nextDraft: WithdrawDraft = { assetTab, tokenAddress, to, amount };
     if (asCalldata) {
-      onSubmitCalldata({ kind: "emergency_withdraw", asset, to: toTrim, amount: amount.trim() });
+      onSubmitCalldata({ kind: "emergency_withdraw", asset, to: toTrim, amount: amount.trim() }, nextDraft);
     } else {
-      onSubmitAction({
-        kind: "emergency_withdraw",
-        vault: vault.address,
-        asset,
-        to: toTrim,
-        amount: amount.trim(),
-      });
+      onSubmitAction(
+        {
+          kind: "emergency_withdraw",
+          vault: vault.address,
+          asset,
+          to: toTrim,
+          amount: amount.trim(),
+        },
+        nextDraft,
+      );
     }
   }
 
@@ -244,7 +263,7 @@ export function VaultWithdrawForm({
             type="button"
             onClick={() => switchTab(id)}
             className={cn(
-              "h-8 rounded-[8px] text-sm font-medium transition-colors",
+              "h-8 rounded-lg text-sm font-medium transition-colors",
               assetTab === id ? "bg-bg text-ink-900" : "text-ink-500 hover:text-ink-900",
             )}
           >

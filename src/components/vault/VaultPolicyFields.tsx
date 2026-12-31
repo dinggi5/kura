@@ -6,7 +6,13 @@ import { cn } from "@/lib/cn";
 import { accountName, shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { Account } from "@/lib/types";
-import type { PolicyDraft, PolicyFieldErrorCode } from "@/lib/vaultCore";
+import {
+  composeDurationSecs,
+  decomposeDurationSecs,
+  type DurationUnit,
+  type PolicyDraft,
+  type PolicyFieldErrorCode,
+} from "@/lib/vaultCore";
 import { formatVaultTimestamp, policyFieldMessage } from "@/lib/vaultFormat";
 import { FieldHint, inputBase } from "@/components/ui";
 
@@ -52,10 +58,10 @@ export function VaultPolicyFields({
   defaultShowAdvanced?: boolean;
 }) {
   const isPresetPeriod = PERIOD_PRESETS.some((p) => p.secs === draft.periodDurationSecs);
+  const initialCustom = decomposeDurationSecs(draft.periodDurationSecs > 0 ? draft.periodDurationSecs : 86_400);
   const [customPeriod, setCustomPeriod] = useState(!isPresetPeriod);
-  const [customHours, setCustomHours] = useState(() =>
-    String(Math.max(1, Math.round(draft.periodDurationSecs / 3600))),
-  );
+  const [customValue, setCustomValue] = useState(() => String(initialCustom.value));
+  const [customUnit, setCustomUnit] = useState<DurationUnit>(() => initialCustom.unit);
   const [expiryMode, setExpiryMode] = useState<ExpiryMode>(() =>
     draft.validUntil === null ? "unlimited" : "custom",
   );
@@ -149,9 +155,10 @@ export function VaultPolicyFields({
             type="button"
             onClick={() => {
               setCustomPeriod(true);
-              const hours = Number(customHours);
-              const secs = Number.isFinite(hours) && hours > 0 ? Math.round(hours * 3600) : 0;
-              onChange({ ...draft, periodDurationSecs: secs });
+              const parts = decomposeDurationSecs(draft.periodDurationSecs > 0 ? draft.periodDurationSecs : 86_400);
+              setCustomValue(String(parts.value));
+              setCustomUnit(parts.unit);
+              onChange({ ...draft, periodDurationSecs: composeDurationSecs(String(parts.value), parts.unit) });
             }}
             className={cn(
               "h-8 px-3 rounded-[var(--radius-pill)] text-sm font-medium transition-colors",
@@ -166,21 +173,33 @@ export function VaultPolicyFields({
             <input
               type="text"
               inputMode="numeric"
-              value={customHours}
+              value={customValue}
               onChange={(e) => {
                 const raw = e.target.value;
-                setCustomHours(raw);
-                const hrs = Number(raw.trim());
-                onChange({
-                  ...draft,
-                  periodDurationSecs: Number.isFinite(hrs) && hrs > 0 ? Math.round(hrs * 3600) : 0,
-                });
+                setCustomValue(raw);
+                onChange({ ...draft, periodDurationSecs: composeDurationSecs(raw, customUnit) });
               }}
               onBlur={() => onTouch("periodDurationSecs")}
               placeholder="24"
-              className={cn(inputBase, "h-9 w-28 text-md num")}
+              className={cn(inputBase, "h-9 w-24 text-md num")}
             />
-            <span className="text-sm text-ink-500">{t("시간 단위 (최대 365일)", "hours (max 365 days)")}</span>
+            <select
+              value={customUnit}
+              aria-label={t("기간 단위", "Period unit")}
+              onChange={(e) => {
+                const unit = e.target.value as DurationUnit;
+                setCustomUnit(unit);
+                onChange({ ...draft, periodDurationSecs: composeDurationSecs(customValue, unit) });
+                onTouch("periodDurationSecs");
+              }}
+              className={cn(inputBase, "h-9 w-24 px-2.5 text-sm cursor-pointer")}
+            >
+              <option value="sec">{t("초", "sec")}</option>
+              <option value="min">{t("분", "min")}</option>
+              <option value="hour">{t("시간", "hour")}</option>
+              <option value="day">{t("일", "day")}</option>
+            </select>
+            <span className="text-sm text-ink-500">{t("최대 365일", "max 365d")}</span>
           </div>
         )}
         {errOf("periodDurationSecs") && <FieldHint>{errOf("periodDurationSecs")}</FieldHint>}

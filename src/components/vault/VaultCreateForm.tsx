@@ -8,6 +8,7 @@ import { accountName, shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { Account } from "@/lib/types";
 import {
+  extractVaultErrorDetail,
   generateVaultSalt,
   isValidEvmAddress,
   parseVaultErrorCode,
@@ -21,12 +22,21 @@ import { VaultPolicyFields } from "./VaultPolicyFields";
 
 type OwnerMode = "local" | "external";
 
+export type CreateVaultDraft = {
+  ownerMode: OwnerMode;
+  localOwner: string;
+  externalOwner: string;
+  salt: string;
+  policy: PolicyDraft;
+};
+
 export function VaultCreateForm({
   chainId,
   activeAccount,
   activeAddress,
   accounts,
   accountsVerified,
+  initial,
   onSubmit,
 }: {
   chainId: number;
@@ -34,25 +44,33 @@ export function VaultCreateForm({
   activeAddress: string;
   accounts: Account[];
   accountsVerified: boolean;
-  onSubmit: (action: Extract<VaultAction, { kind: "create_vault" }>) => void;
+  initial?: CreateVaultDraft;
+  onSubmit: (action: Extract<VaultAction, { kind: "create_vault" }>, draft: CreateVaultDraft) => void;
 }) {
-  const defaultLocalOwner =
-    (accountsVerified ? accounts.find((a) => a.index === 0)?.address : undefined) ?? activeAddress;
+  // 계정 목록이 미인증이면 백엔드 verified_accounts 와 동일하게 계정 0 만 내부 소유자로 허용한다.
+  const selectableAccounts = accountsVerified
+    ? accounts
+    : accounts.filter((a) => a.index === 0);
+  const defaultLocalOwner = selectableAccounts[0]?.address ?? "";
 
-  const [ownerMode, setOwnerMode] = useState<OwnerMode>("local");
-  const [localOwner, setLocalOwner] = useState(defaultLocalOwner);
-  const [externalOwner, setExternalOwner] = useState("");
+  const [ownerMode, setOwnerMode] = useState<OwnerMode>(() =>
+    initial?.ownerMode ?? (defaultLocalOwner ? "local" : "external"),
+  );
+  const [localOwner, setLocalOwner] = useState(() => initial?.localOwner || defaultLocalOwner);
+  const [externalOwner, setExternalOwner] = useState(() => initial?.externalOwner ?? "");
   const [ownerTouched, setOwnerTouched] = useState(false);
-  const [salt, setSalt] = useState(() => generateVaultSalt());
+  const [salt, setSalt] = useState(() => initial?.salt ?? generateVaultSalt());
 
-  const [draft, setDraft] = useState<PolicyDraft>(() => ({
-    spender: activeAddress,
-    destination: activeAddress,
-    perTxLimitUsdc: "50",
-    periodLimitUsdc: "200",
-    periodDurationSecs: 86_400,
-    validUntil: null,
-  }));
+  const [draft, setDraft] = useState<PolicyDraft>(() =>
+    initial?.policy ?? {
+      spender: activeAddress,
+      destination: activeAddress,
+      perTxLimitUsdc: "50",
+      periodLimitUsdc: "200",
+      periodDurationSecs: 86_400,
+      validUntil: null,
+    },
+  );
   const [touched, setTouched] = useState<Partial<Record<keyof PolicyDraft, boolean>>>({});
 
   const owner = (ownerMode === "local" ? localOwner : externalOwner).trim();
@@ -86,8 +104,8 @@ export function VaultCreateForm({
         })
         .catch((e) => {
           if (predictSeq.current !== seq) return;
-          const code = parseVaultErrorCode(String(e));
-          setPredictError(vaultErrorMessage(code));
+          const raw = String(e);
+          setPredictError(vaultErrorMessage(parseVaultErrorCode(raw), extractVaultErrorDetail(raw)));
         })
         .finally(() => {
           if (predictSeq.current === seq) setPredicting(false);
@@ -117,17 +135,16 @@ export function VaultCreateForm({
       validUntil: true,
     });
     if (!ownerValid || !validation.ok) return;
-    onSubmit({
-      kind: "create_vault",
-      owner,
-      policy: validation.policy,
-      salt,
-    });
+    onSubmit(
+      {
+        kind: "create_vault",
+        owner,
+        policy: validation.policy,
+        salt,
+      },
+      { ownerMode, localOwner, externalOwner, salt, policy: draft },
+    );
   }
-
-  const selectableAccounts = accountsVerified
-    ? accounts
-    : accounts.filter((a) => a.index === 0 || a.index === activeAccount);
 
   return (
     <div className="mt-4 space-y-5">
@@ -136,9 +153,10 @@ export function VaultCreateForm({
         <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-[var(--radius-control)] bg-surface p-1">
           <button
             type="button"
+            disabled={!defaultLocalOwner}
             onClick={() => setOwnerMode("local")}
             className={cn(
-              "h-9 rounded-[8px] text-sm font-medium transition-colors",
+              "h-9 rounded-lg text-sm font-medium transition-colors disabled:opacity-40",
               ownerMode === "local" ? "bg-bg text-ink-900" : "text-ink-500 hover:text-ink-900",
             )}
           >
@@ -148,7 +166,7 @@ export function VaultCreateForm({
             type="button"
             onClick={() => setOwnerMode("external")}
             className={cn(
-              "h-9 rounded-[8px] text-sm font-medium transition-colors",
+              "h-9 rounded-lg text-sm font-medium transition-colors",
               ownerMode === "external" ? "bg-bg text-ink-900" : "text-ink-500 hover:text-ink-900",
             )}
           >
@@ -180,6 +198,14 @@ export function VaultCreateForm({
             ) : (
               <p dir="ltr" className="rounded-[var(--radius-control)] bg-surface px-3.5 py-2.5 font-mono text-sm text-ink-700 break-all">
                 {localOwner}
+              </p>
+            )}
+            {!accountsVerified && accounts.length > 1 && (
+              <p className="text-sm text-ink-500">
+                {t(
+                  "추가 계정을 소유자로 쓰려면 받기 화면에서 지갑 주소를 먼저 확인하십시오.",
+                  "Verify your wallet accounts in Receive first to use additional accounts as owner.",
+                )}
               </p>
             )}
           </div>

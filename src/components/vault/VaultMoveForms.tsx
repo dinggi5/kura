@@ -8,6 +8,7 @@ import { fmtExact, shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { isSealBlocked } from "@/lib/seal";
 import {
+  extractVaultErrorDetail,
   isPositiveDecimalUnits,
   isValidEvmAddress,
   isVaultPolicyExpired,
@@ -52,8 +53,8 @@ export function VaultConnectForm({
         onSealBlocked();
         return;
       }
-      const code = parseVaultErrorCode(String(e));
-      setError(vaultErrorMessage(code));
+      const raw = String(e);
+      setError(vaultErrorMessage(parseVaultErrorCode(raw), extractVaultErrorDetail(raw)));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -101,13 +102,15 @@ export function VaultConnectForm({
 export function VaultDepositForm({
   vault,
   walletUsdc,
+  initialAmount,
   onSubmit,
 }: {
   vault: VaultOnchainState;
   walletUsdc: string | undefined;
-  onSubmit: (action: Extract<VaultAction, { kind: "deposit" }>) => void;
+  initialAmount?: string;
+  onSubmit: (action: Extract<VaultAction, { kind: "deposit" }>, amount: string) => void;
 }) {
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(initialAmount ?? "");
   const [touched, setTouched] = useState(false);
 
   const positive = isPositiveDecimalUnits(amount, 6);
@@ -126,7 +129,7 @@ export function VaultDepositForm({
   function submit() {
     setTouched(true);
     if (!positive || exceedsWallet) return;
-    onSubmit({ kind: "deposit", vault: vault.address, amountUsdc: amount.trim() });
+    onSubmit({ kind: "deposit", vault: vault.address, amountUsdc: amount.trim() }, amount.trim());
   }
 
   return (
@@ -189,12 +192,14 @@ export function VaultDepositForm({
 
 export function VaultPullForm({
   vault,
+  initialAmount,
   onSubmit,
 }: {
   vault: VaultOnchainState;
-  onSubmit: (action: Extract<VaultAction, { kind: "pull" }>) => void;
+  initialAmount?: string;
+  onSubmit: (action: Extract<VaultAction, { kind: "pull" }>, amount: string) => void;
 }) {
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(initialAmount ?? "");
   const [touched, setTouched] = useState(false);
 
   const positive = isPositiveDecimalUnits(amount, 6);
@@ -215,7 +220,7 @@ export function VaultPullForm({
   function submit() {
     setTouched(true);
     if (!positive) return;
-    onSubmit({ kind: "pull", vault: vault.address, amountUsdc: amount.trim() });
+    onSubmit({ kind: "pull", vault: vault.address, amountUsdc: amount.trim() }, amount.trim());
   }
 
   return (

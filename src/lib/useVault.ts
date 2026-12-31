@@ -1,5 +1,5 @@
 // 온체인 금고 상태 조회(`get_vault_status`) 및 30초 미리보기(`preview_vault_action`) 훅.
-// 세대 번호로 체인·계정 전환 경합을 차단하고, 미배포 대기 상태는 4초 주기로 자동 확정한다.
+// 세대 번호와 수동 요청 카운터로 경합·refreshing 고착을 막고, 배포 대기는 4초 주기로 자동 확정한다.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -7,6 +7,7 @@ import { isSealBlocked } from "./seal";
 import { useReviewQuery } from "./useReviewQuery";
 import {
   canDisconnectOnVaultError,
+  extractVaultErrorDetail,
   parseVaultErrorCode,
   vaultPreviewExpired,
   vaultStatusToLoadState,
@@ -36,6 +37,7 @@ export function useVaultStatus({
   const [refreshing, setRefreshing] = useState(false);
   const seqRef = useRef(0);
   const chainRef = useRef<number | undefined>(undefined);
+  const manualBusy = useRef(0);
   const silentBusy = useRef(false);
   const stateKindRef = useRef<VaultLoadState["kind"]>("idle");
   stateKindRef.current = state.kind;
@@ -48,12 +50,13 @@ export function useVaultStatus({
   const fetchStatus = useCallback(
     async (silent: boolean) => {
       if (chainId === undefined || !enabled) return;
-      if (silent && silentBusy.current) return;
+      if (silent && (silentBusy.current || manualBusy.current > 0)) return;
       const req = ++seqRef.current;
       const targetChain = chainId;
       if (silent) {
         silentBusy.current = true;
       } else {
+        manualBusy.current += 1;
         setRefreshing(true);
       }
       const prevKind = stateKindRef.current;
@@ -74,20 +77,25 @@ export function useVaultStatus({
         }
         const raw = String(e);
         const code = parseVaultErrorCode(raw);
-        // 체인/계정 전환 경합(REVIEW_CHANGED)은 다음 이펙트가 최신 대상을 다시 읽는다.
         if (code === "REVIEW_CHANGED") return;
-        // 배경 조용한 갱신에서 이미 연결된 상태를 일시적 RPC 오류로 덮어쓰지 않는다.
-        if (silent && prevKind === "connected" && code === "UNKNOWN") return;
+        // 배경 갱신의 일시적 RPC 오류가 연결 상태나 배포 대기 폴링을 끊지 않도록 보존한다.
+        if (silent && (prevKind === "connected" || prevKind === "pending_deploy") && code === "UNKNOWN") {
+          return;
+        }
         setState({
           kind: "error",
           chainId: targetChain,
           code,
-          message: vaultErrorMessage(code),
+          message: vaultErrorMessage(code, extractVaultErrorDetail(raw)),
           canDisconnect: canDisconnectOnVaultError(code),
         });
       } finally {
-        if (silent) silentBusy.current = false;
-        if (seqRef.current === req && !silent) setRefreshing(false);
+        if (silent) {
+          silentBusy.current = false;
+        } else {
+          manualBusy.current = Math.max(0, manualBusy.current - 1);
+          if (manualBusy.current === 0) setRefreshing(false);
+        }
       }
     },
     [chainId, enabled],
