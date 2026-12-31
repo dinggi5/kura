@@ -262,9 +262,10 @@ pub(crate) async fn execute_vault_action(
             policy.validate_payment(&permit, None)?;
             let (meta, vault) = (checked.history.clone(), checked.vault_address);
             let vault_str = vault.to_string();
-            let (provider, envelope, raw) = sign_and_verify(&keys.payment, checked)
-                .await
-                .map_err(sim_message)?;
+            let (provider, rpc_url, policy_epoch, envelope, raw) =
+                sign_and_verify(&keys.payment, checked)
+                    .await
+                    .map_err(sim_message)?;
             let tx_hash = *envelope.tx_hash();
             let hash = tx_hash.to_string();
             let finish = |id: &str, status: &str, detail: &str| {
@@ -285,7 +286,9 @@ pub(crate) async fn execute_vault_action(
                 return Err(e.into());
             }
             let validate = || policy.validate_payment(&permit, None);
-            match submit(&provider, &envelope, &raw, &meta.token, validate).await {
+            match submit(provider, &rpc_url, policy_epoch, &envelope, &raw, &meta.token, validate)
+                .await
+            {
                 Ok(hash) => {
                     finish(&id, "sent", &hash);
                     if let Some(review) = review_id.as_deref() {
@@ -333,7 +336,9 @@ pub(crate) async fn execute_vault_action(
 
 /// 이미 서명한 바이트만 다시 제출한다. 명시적 거절만 미전송으로 확정하고 나머지는 불명으로 남긴다.
 async fn submit(
-    provider: &Rpc,
+    mut provider: Rpc,
+    url: &str,
+    policy_epoch: u64,
     envelope: &TxEnvelope,
     raw: &[u8],
     token: &str,
@@ -345,33 +350,48 @@ async fn submit(
         msg: unknown_message(&hash, why),
         hash: hash.clone(),
     };
-    let send = || async {
-        let reply = provider.send_raw_transaction(raw).await?;
-        #[cfg(not(test))]
-        let reply = *reply.tx_hash();
-        Ok::<_, alloy::providers::transport::TransportError>(reply)
+    let send = |p: &Rpc| {
+        let p = p.clone();
+        async move {
+            let reply = p.send_raw_transaction(raw).await?;
+            #[cfg(not(test))]
+            let reply = *reply.tx_hash();
+            Ok::<_, alloy::providers::transport::TransportError>(reply)
+        }
     };
-    match timeout(SEND_WAIT, send()).await {
+    match timeout(SEND_WAIT, send(&provider)).await {
         Ok(Ok(received)) if received == expected => return Ok(hash),
         Ok(Ok(_)) => return Err(unknown("HASH_MISMATCH")),
         Ok(Err(e)) if classify_send_error(&e) == SendFault::Rejected => {
             return Err(SendError::Failed(humanize_chain_error(&e.to_string(), token)));
         }
-        _ => {}
+        Ok(Err(e)) if crate::rpc_pool::is_fatal_transport_error(&e) => {
+            crate::simulate::rpc::reset_submit_provider(&mut provider, url, policy_epoch);
+        }
+        Err(_) => crate::simulate::rpc::reset_submit_provider(&mut provider, url, policy_epoch),
+        Ok(Err(_)) => {}
     }
     if validate().is_err() {
         return Err(unknown("SUBMISSION_UNKNOWN"));
     }
-    if let Ok(Ok(Some(tx))) = timeout(LOOKUP_WAIT, provider.get_transaction_by_hash(expected)).await {
-        if tx.tx_hash() == expected {
-            return Ok(hash);
+    match timeout(LOOKUP_WAIT, provider.get_transaction_by_hash(expected)).await {
+        Ok(Ok(Some(tx))) if tx.tx_hash() == expected => return Ok(hash),
+        Ok(Ok(Some(_))) => return Err(unknown("HASH_MISMATCH")),
+        Ok(Err(e)) if crate::rpc_pool::is_fatal_transport_error(&e) => {
+            crate::simulate::rpc::reset_submit_provider(&mut provider, url, policy_epoch);
         }
-        return Err(unknown("HASH_MISMATCH"));
+        Err(_) => crate::simulate::rpc::reset_submit_provider(&mut provider, url, policy_epoch),
+        _ => {}
     }
-    if validate().is_ok()
-        && matches!(timeout(SEND_WAIT, send()).await, Ok(Ok(received)) if received == expected)
-    {
-        return Ok(hash);
+    if validate().is_ok() {
+        match timeout(SEND_WAIT, send(&provider)).await {
+            Ok(Ok(received)) if received == expected => return Ok(hash),
+            Ok(Err(e)) if crate::rpc_pool::is_fatal_transport_error(&e) => {
+                crate::rpc_pool::invalidate_url(url, policy_epoch);
+            }
+            Err(_) => crate::rpc_pool::invalidate_url(url, policy_epoch),
+            _ => {}
+        }
     }
     Err(unknown("SUBMISSION_UNKNOWN"))
 }

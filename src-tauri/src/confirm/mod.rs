@@ -5,7 +5,7 @@ mod refund;
 mod scan;
 
 use alloy::primitives::{Address, B256};
-use alloy::providers::{Provider, ProviderBuilder};
+use alloy::providers::Provider;
 use refund::refund_pass;
 #[cfg(test)]
 use refund::{refund_day, refund_due, refund_key};
@@ -209,9 +209,7 @@ async fn tick_with(chain_id: u64, url: String, cache: &mut ScanCache) -> Result<
     if jobs.is_empty() || changed() {
         return Ok(refunded);
     }
-    let provider = ProviderBuilder::new()
-        .connect(&url)
-        .await
+    let provider = crate::rpc_pool::provider(&url, epoch)
         .map_err(|e| crate::settings::redact_urls(&e.to_string()))?;
     // RPC 체인 ID를 검증해 타 체인 데이터로 내역이 갱신되는 것을 막는다.
     if changed() {
@@ -219,8 +217,16 @@ async fn tick_with(chain_id: u64, url: String, cache: &mut ScanCache) -> Result<
     }
     let got = tokio::time::timeout(CALL_WAIT, provider.get_chain_id())
         .await
-        .map_err(|_| "RPC 시간 초과".to_string())?
-        .map_err(|e| crate::settings::redact_urls(&e.to_string()))?;
+        .map_err(|_| {
+            crate::rpc_pool::invalidate_url(&url, epoch);
+            "RPC 시간 초과".to_string()
+        })?
+        .map_err(|e| {
+            if crate::rpc_pool::is_fatal_transport_error(&e) {
+                crate::rpc_pool::invalidate_url(&url, epoch);
+            }
+            crate::settings::redact_urls(&e.to_string())
+        })?;
     if chain_by_id(got).map(|c| c.chain_id) != Some(chain_id) {
         return Err(format!("RPC 체인 {got} ≠ {chain_id}"));
     }
@@ -252,10 +258,17 @@ async fn tick_with(chain_id: u64, url: String, cache: &mut ScanCache) -> Result<
                         v
                     }
                     Ok(Err(e)) => {
+                        if crate::rpc_pool::is_fatal_transport_error(&e) {
+                            crate::rpc_pool::invalidate_url(&url, epoch);
+                        }
                         budget.note_error(&e.to_string());
                         continue;
                     }
-                    _ => continue,
+                    Err(_) => {
+                        crate::rpc_pool::invalidate_url(&url, epoch);
+                        continue;
+                    }
+                    Ok(Ok(None)) => continue,
                 }
             }
             Ask::AuthUsed(nonce) => {

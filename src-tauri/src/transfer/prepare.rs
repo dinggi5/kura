@@ -274,8 +274,8 @@ pub(super) async fn prepare_and_simulate(
 pub(super) async fn sign(
     signer: &PrivateKeySigner,
     checked: CheckedTransfer,
-) -> Result<(Rpc, TxEnvelope, Vec<u8>), SimError> {
-    let (request, provider) = checked.into_parts();
+) -> Result<(Rpc, String, u64, TxEnvelope, Vec<u8>), SimError> {
+    let (request, provider, url, policy_epoch) = checked.into_parts();
     if request.from != Some(signer.address()) {
         return Err(SimError::INVALID_TX);
     }
@@ -286,5 +286,11 @@ pub(super) async fn sign(
         .await
         .map_err(|_| SimError::failed("SIGNING"))?;
     let raw = envelope.encoded_2718();
-    Ok((provider, verify_envelope(&raw, &request)?, raw))
+    Ok((
+        provider,
+        url,
+        policy_epoch,
+        verify_envelope(&raw, &request)?,
+        raw,
+    ))
 }

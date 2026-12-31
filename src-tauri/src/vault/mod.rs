@@ -6,6 +6,7 @@ mod execute;
 mod intent;
 mod prepare;
 mod query;
+mod state;
 mod storage;
 #[cfg(test)]
 mod integration_tests;

@@ -1,14 +1,15 @@
 // 인가 서명은 로컬 검증 함수만 받는다. RPC에서는 일반 transfer만 대리 호출한다.
 use super::{
     eval,
+    multicall::{call3, decode_bool_false, decode_word},
     rpc::pinned,
-    transfer::{check_call, require_false, usdc_state},
+    transfer::{check_call, decode_usdc_state, usdc_state_calls},
     validate_chain, validate_payment, SimError, SimulationPreview,
 };
 use crate::chain::{ChainConfig, TransferWithAuthorization, IEIP3009, IERC20};
 use crate::transfer::prepare::{Asset, Intent};
 use alloy::primitives::{Address, Signature, B256, U256};
-use alloy::sol_types::{eip712_domain, Eip712Domain, SolCall, SolStruct};
+use alloy::sol_types::{eip712_domain, Eip712Domain, SolStruct};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AuthorizationPrecheck {
@@ -53,25 +54,31 @@ async fn precheck(
 ) -> Result<SimulationPreview, SimError> {
     validate_payment(intent.from, intent.to, intent.amount)?;
     pinned(url, chain, |at| async move {
-        if at.has_code(intent.from).await? {
+        let usdc = chain.usdc_address;
+        let mut calls = usdc_state_calls(chain, intent);
+        calls.push(call3(usdc, IERC20::DOMAIN_SEPARATORCall {}));
+        if let Some((draft, _)) = signing {
+            let nonce = draft.nonce;
+            calls.push(call3(
+                usdc,
+                IEIP3009::authorizationStateCall {
+                    authorizer: draft.from,
+                    nonce,
+                },
+            ));
+        }
+        let (delegated, res) = tokio::join!(at.has_code(intent.from), at.aggregate3(calls));
+        if delegated? {
             return Err(SimError::failed("DELEGATED_ACCOUNT"));
         }
-        let usdc = chain.usdc_address;
-        let (sender, recipient) = usdc_state(&at, chain, intent).await?;
-        let separator = at
-            .word(usdc, IERC20::DOMAIN_SEPARATORCall {}.abi_encode())
-            .await?;
-        if separator != U256::from_be_bytes(domain(chain).separator().0) {
+        let res = res?;
+        let (sender, recipient) = decode_usdc_state(&at, usdc, intent, &res[..5]).await?;
+        if decode_word(&res[5])? != U256::from_be_bytes(domain(chain).separator().0) {
             return Err(SimError::mismatch("DOMAIN_SEPARATOR"));
         }
         if let Some((draft, now)) = signing {
             draft.check_time(at.head.timestamp, now)?;
-            let state = IEIP3009::authorizationStateCall {
-                authorizer: draft.from,
-                nonce: draft.nonce,
-            }
-            .abi_encode();
-            require_false(&at, usdc, state, "AUTHORIZATION_USED").await?;
+            decode_bool_false(&res[6], "AUTHORIZATION_USED")?;
         }
         // 표준 x402(EIP-3009)는 오프체인 서명이므로 대리 transfer 시뮬레이션에 ERC-8021 접미사를 섞지 않는다.
         check_call(&at, &intent.plain_request(chain), Asset::Usdc).await?;

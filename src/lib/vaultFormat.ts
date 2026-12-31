@@ -153,6 +153,18 @@ export function vaultErrorMessage(code: VaultErrorCode, detail?: string | null):
       return t("주소를 다시 확인하십시오.", "Check the address.");
     case "ABI_DECODE":
       return t("온체인 금고 응답을 해석하지 못했습니다.", "Couldn't decode the on-chain vault response.");
+    case "CHAIN_ID":
+      return t(
+        "RPC와 선택한 네트워크가 다릅니다. 설정에서 RPC 주소를 확인하십시오.",
+        "The RPC network differs from the selected network. Check your RPC setting.",
+      );
+    case "MULTICALL_CODE":
+    case "MULTICALL_RESPONSE":
+    case "MULTICALL_FAILED":
+      return t(
+        "RPC 응답을 검증하지 못했습니다. 네트워크와 RPC 설정을 확인하십시오.",
+        "Couldn't verify the RPC response. Check the network and RPC settings.",
+      );
     case "FEE_CEILING":
     case "REVIEW_CHANGED":
       return t(

@@ -1,5 +1,6 @@
 use super::{
     eval, fees,
+    multicall::{call3, decode_bool_false, decode_word, eth_balance, Call3, CallResult},
     rpc::{pinned, Rpc, Snapshot},
     validate_payment, SimError, SimulationPreview,
 };
@@ -7,56 +8,46 @@ use crate::chain::{ChainConfig, IERC20};
 use crate::transfer::prepare::{self, Asset, Intent};
 use alloy::primitives::{Address, U256};
 use alloy::rpc::types::TransactionRequest;
-use alloy::sol_types::SolCall;
 
 alloy::sol! {
     function paused() external view returns (bool);
     function isBlacklisted(address account) external view returns (bool);
 }
 
-pub(super) async fn require_false(
-    at: &Snapshot,
-    contract: Address,
-    data: Vec<u8>,
-    code: &'static str,
-) -> Result<(), SimError> {
-    match at.word(contract, data).await? {
-        U256::ZERO => Ok(()),
-        U256::ONE => Err(SimError::failed(code)),
-        _ => Err(SimError::mismatch("ABI_BOOL")),
-    }
+/// `[paused, isBlacklisted(from), isBlacklisted(to), balanceOf(from), balanceOf(to)]` 순서로 묶는다.
+pub(crate) fn usdc_state_calls(chain: ChainConfig, intent: Intent) -> Vec<Call3> {
+    let usdc = chain.usdc_address;
+    vec![
+        call3(usdc, pausedCall {}),
+        call3(
+            usdc,
+            isBlacklistedCall {
+                account: intent.from,
+            },
+        ),
+        call3(usdc, isBlacklistedCall { account: intent.to }),
+        call3(usdc, IERC20::balanceOfCall { owner: intent.from }),
+        call3(usdc, IERC20::balanceOfCall { owner: intent.to }),
+    ]
 }
 
-pub(crate) async fn usdc_state(
+pub(crate) async fn decode_usdc_state(
     at: &Snapshot,
-    chain: ChainConfig,
+    usdc: Address,
     intent: Intent,
+    slice: &[CallResult],
 ) -> Result<(U256, U256), SimError> {
-    let usdc = chain.usdc_address;
-    let blacklist = |account| {
-        require_false(
-            at,
-            usdc,
-            isBlacklistedCall { account }.abi_encode(),
-            "BLACKLISTED",
-        )
+    let [paused, from_bl, to_bl, sender, recipient] = slice else {
+        return Err(SimError::mismatch("MULTICALL_RESPONSE"));
     };
-    let balance = |owner| at.word(usdc, IERC20::balanceOfCall { owner }.abi_encode());
-    let (has_code, paused, from_bl, to_bl, sender, recipient) = tokio::join!(
-        at.has_code(usdc),
-        require_false(at, usdc, pausedCall {}.abi_encode(), "PAUSED"),
-        blacklist(intent.from),
-        blacklist(intent.to),
-        balance(intent.from),
-        balance(intent.to),
-    );
-    if !has_code? {
+    // 코드 없는 주소 호출도 빈 응답으로 성공하므로 이때만 코드 유무를 따로 확인해 원인을 구분한다.
+    if paused.success && paused.returnData.is_empty() && !at.has_code(usdc).await? {
         return Err(SimError::failed("USDC_CODE"));
     }
-    paused?;
-    from_bl?;
-    to_bl?;
-    let (sender, recipient) = (sender?, recipient?);
+    decode_bool_false(paused, "PAUSED")?;
+    decode_bool_false(from_bl, "BLACKLISTED")?;
+    decode_bool_false(to_bl, "BLACKLISTED")?;
+    let (sender, recipient) = (decode_word(sender)?, decode_word(recipient)?);
     if sender < intent.amount {
         return Err(SimError::failed("USDC_BALANCE"));
     }
@@ -81,12 +72,14 @@ pub(crate) struct CheckedTransfer {
     pub(crate) intent: Intent,
     tx: TransactionRequest,
     provider: Rpc,
+    url: String,
+    policy_epoch: u64,
 }
 
 // 검증이 끝난 거래만 서명 함수로 넘긴다. 외부에서 요청을 바꾸거나 다시 서명할 수 없다.
 impl CheckedTransfer {
-    pub(crate) fn into_parts(self) -> (TransactionRequest, Rpc) {
-        (self.tx, self.provider)
+    pub(crate) fn into_parts(self) -> (TransactionRequest, Rpc, String, u64) {
+        (self.tx, self.provider, self.url, self.policy_epoch)
     }
 }
 
@@ -99,20 +92,31 @@ pub(crate) async fn checked_transfer(
 ) -> Result<CheckedTransfer, SimError> {
     validate_payment(intent.from, intent.to, intent.amount)?;
     pinned(url, chain, |at| async move {
-        let eth = at.balance(intent.from).await?;
-        let (sender, recipient) = match intent.asset {
+        let (eth, sender, recipient) = match intent.asset {
             Asset::Eth => {
-                let (recipient, has_code) =
-                    tokio::try_join!(at.balance(intent.to), at.has_code(intent.to))?;
-                if has_code {
+                let (balances, has_code) = tokio::join!(
+                    at.aggregate3(vec![eth_balance(intent.from), eth_balance(intent.to)]),
+                    at.has_code(intent.to),
+                );
+                let balances = balances?;
+                let (eth, recipient) = (decode_word(&balances[0])?, decode_word(&balances[1])?);
+                if has_code? {
                     // 호출이 성공해도 수취 컨트랙트가 ETH를 다시 보낼 수 있다.
                     // ERC-8021 접미사는 EOA ETH 송금에만 붙이므로 컨트랙트 사전 판별은 순수 ETH 호출로 확인한다.
                     check_call(&at, &intent.plain_request(chain), Asset::Eth).await?;
                     return Err(SimError::unavailable("CONTRACT_RECIPIENT"));
                 }
-                (eth, recipient)
+                (eth, eth, recipient)
             }
-            Asset::Usdc => usdc_state(&at, chain, intent).await?,
+            Asset::Usdc => {
+                let mut calls = vec![eth_balance(intent.from)];
+                calls.extend(usdc_state_calls(chain, intent));
+                let res = at.aggregate3(calls).await?;
+                let eth = decode_word(&res[0])?;
+                let (sender, recipient) =
+                    decode_usdc_state(&at, chain.usdc_address, intent, &res[1..]).await?;
+                (eth, sender, recipient)
+            }
         };
         let (tx, estimate) = prepare::unsigned(&at, chain, intent, gas_limit_override).await?;
         let ((), fees) = tokio::try_join!(
@@ -129,6 +133,8 @@ pub(crate) async fn checked_transfer(
             preview: SimulationPreview::success(&at.head, changes, Some(fees)),
             tx,
             provider: at.provider,
+            url: at.url,
+            policy_epoch: at.policy_epoch,
         })
     })
     .await

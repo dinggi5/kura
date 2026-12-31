@@ -198,13 +198,13 @@ async fn submit(
     on_signed: impl FnOnce(&str) -> bool,
 ) -> Result<String, SendError> {
     validate()?;
-    let (provider, envelope, raw) = prepare::sign(signer, checked).await?;
+    let (mut provider, url, policy_epoch, envelope, raw) = prepare::sign(signer, checked).await?;
     let hash = envelope.tx_hash().to_string();
     let unknown = |why| SendError::Unknown {
         msg: unknown_send_message(&hash, why),
         hash: hash.clone(),
     };
-    // 제출 직전 tx 해시를 내역에 선기록한다. 기록 실패 시 크래시 유실 방지를 위해 제출하지 않는다.
+    // 제출 직전 tx 해시를 내역에 선기록한다. 기록 실패 시 크래시 유실을 막기 위해 제출하지 않는다.
     if !on_signed(&hash) {
         return Err(SendError::Failed(
             ts!(
@@ -218,13 +218,17 @@ async fn submit(
     validate()?;
 
     let expected = *envelope.tx_hash();
-    let send = || async {
-        let reply = provider.send_raw_transaction(&raw).await?;
-        #[cfg(not(test))]
-        let reply = *reply.tx_hash();
-        Ok::<_, alloy::providers::transport::TransportError>(reply)
+    let send = |p: &crate::simulate::rpc::Rpc| {
+        let p = p.clone();
+        let raw = raw.as_slice();
+        async move {
+            let reply = p.send_raw_transaction(raw).await?;
+            #[cfg(not(test))]
+            let reply = *reply.tx_hash();
+            Ok::<_, alloy::providers::transport::TransportError>(reply)
+        }
     };
-    match tokio::time::timeout(SEND_WAIT, send()).await {
+    match tokio::time::timeout(SEND_WAIT, send(&provider)).await {
         Ok(Ok(received)) if received == expected => return Ok(hash),
         Ok(Ok(_)) => return Err(unknown("HASH_MISMATCH")),
         Ok(Err(e)) if classify_send_error(&e) == SendFault::Rejected => {
@@ -233,25 +237,34 @@ async fn submit(
                 token,
             )));
         }
-        _ => {}
+        Ok(Err(e)) if crate::rpc_pool::is_fatal_transport_error(&e) => {
+            crate::simulate::rpc::reset_submit_provider(&mut provider, &url, policy_epoch);
+        }
+        Err(_) => crate::simulate::rpc::reset_submit_provider(&mut provider, &url, policy_epoch),
+        Ok(Err(_)) => {}
     }
     // 이미 제출한 바이트만 재사용한다. 응답이 다른 거래를 가리키면 더 진행하지 않는다.
     if validate().is_err() {
         return Err(unknown("SUBMISSION_UNKNOWN"));
     }
-    if let Ok(Ok(Some(tx))) =
-        tokio::time::timeout(LOOKUP_WAIT, provider.get_transaction_by_hash(expected)).await
-    {
-        if tx.tx_hash() == expected {
-            return Ok(hash);
+    match tokio::time::timeout(LOOKUP_WAIT, provider.get_transaction_by_hash(expected)).await {
+        Ok(Ok(Some(tx))) if tx.tx_hash() == expected => return Ok(hash),
+        Ok(Ok(Some(_))) => return Err(unknown("HASH_MISMATCH")),
+        Ok(Err(e)) if crate::rpc_pool::is_fatal_transport_error(&e) => {
+            crate::simulate::rpc::reset_submit_provider(&mut provider, &url, policy_epoch);
         }
-        return Err(unknown("HASH_MISMATCH"));
+        Err(_) => crate::simulate::rpc::reset_submit_provider(&mut provider, &url, policy_epoch),
+        _ => {}
     }
-    if validate().is_ok()
-        && matches!(tokio::time::timeout(SEND_WAIT, send()).await,
-        Ok(Ok(received)) if received == expected)
-    {
-        return Ok(hash);
+    if validate().is_ok() {
+        match tokio::time::timeout(SEND_WAIT, send(&provider)).await {
+            Ok(Ok(received)) if received == expected => return Ok(hash),
+            Ok(Err(e)) if crate::rpc_pool::is_fatal_transport_error(&e) => {
+                crate::rpc_pool::invalidate_url(&url, policy_epoch);
+            }
+            Err(_) => crate::rpc_pool::invalidate_url(&url, policy_epoch),
+            _ => {}
+        }
     }
     Err(unknown("SUBMISSION_UNKNOWN"))
 }

@@ -36,6 +36,7 @@ pub(crate) fn apply_change(change: Change) {
         Change::Authenticated => return,
     };
     crate::finance::FINANCE_GATE.set_seal_blocked(blocked);
+    crate::rpc_pool::invalidate_all();
     if blocked {
         crate::session::clear();
     }

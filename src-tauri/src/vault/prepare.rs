@@ -1,11 +1,13 @@
 // 블록 고정 스냅샷에서 금고 작업을 검증·시뮬레이션하고, 그 결과로 조립한 요청만 서명한다.
 use super::abi::{self, IKuraVault, IKuraVaultFactory};
 use super::intent::{bad, history_meta, HistoryMeta, NormalizedVaultIntent, Withdraw};
-use super::query::{owned_by, vault_owner, verify_factory, view};
+use super::state::{check_factory, decode_vault_header, vault_batch, vault_header_calls};
 use super::VaultPreview;
 use crate::chain::{chain_by_id, ChainConfig, IERC20};
+use crate::simulate::multicall::{call3, decode_call, decode_word, eth_balance, Call3, CallResult};
 use crate::simulate::rpc::{pinned, Rpc, Snapshot};
-use crate::simulate::{fees, transfer::usdc_state, SimError, SimulationStatus};
+use crate::simulate::transfer::{decode_usdc_state, isBlacklistedCall, usdc_state_calls};
+use crate::simulate::{fees, SimError, SimulationStatus};
 use crate::transfer::prepare::{Asset, Intent};
 use crate::wallet::Account;
 use alloy::consensus::{SignableTransaction, TxEnvelope};
@@ -21,6 +23,8 @@ use alloy::signers::local::PrivateKeySigner;
 pub(super) struct CheckedVaultTx {
     request: TransactionRequest,
     provider: Rpc,
+    url: String,
+    policy_epoch: u64,
     expected_target: Address,
     expected_raw_abi: Vec<u8>,
     pub vault_address: Address,
@@ -38,50 +42,89 @@ struct Pre {
     to: Address,
 }
 
-/// `emergencyWithdraw` 자산의 온체인 잔액·코드 존재 여부를 사전 검증한다(직접 서명·콜데이터 공용).
-pub(super) async fn precheck_emergency_asset(
+/// 금고 확인 묶음에 긴급 회수 자산 조회를 덧붙여 한 번에 읽는다(직접 서명·콜데이터 공용).
+/// 자산 검사 결과는 따로 돌려줘 금고 확인 오류가 먼저 나가게 한다.
+pub(super) async fn batch_with_asset(
     at: &Snapshot,
     chain: ChainConfig,
     vault: Address,
+    mut calls: Vec<Call3>,
     asset: Withdraw,
     amount: U256,
-) -> Result<(), SimError> {
-    match asset {
+) -> Result<(Vec<CallResult>, Result<(), SimError>), SimError> {
+    let base = calls.len();
+    let token = match asset {
         Withdraw::Usdc => {
-            let held = view(at, chain.usdc_address, IERC20::balanceOfCall { owner: vault });
-            if held.await? < amount {
-                return Err(bad("USDC_BALANCE"));
-            }
+            calls.push(call3(chain.usdc_address, IERC20::balanceOfCall { owner: vault }));
+            None
         }
-        Withdraw::Eth if at.balance(vault).await? < amount => {
-            return Err(bad("VAULT_ETH_BALANCE"));
+        Withdraw::Eth => {
+            calls.push(eth_balance(vault));
+            None
         }
-        Withdraw::Erc20(token) if !at.has_code(token).await? => return Err(bad("TOKEN_CODE")),
-        Withdraw::Eth | Withdraw::Erc20(_) => {}
-    }
-    Ok(())
+        Withdraw::Erc20(token) => Some(token),
+    };
+    let token_code = async {
+        match token {
+            Some(token) => at.has_code(token).await.map(Some),
+            None => Ok(None),
+        }
+    };
+    let (res, token_code) = tokio::join!(vault_batch(at, chain, vault, calls), token_code);
+    let mut res = res?;
+    let enough = |code| {
+        let held = decode_word(&res[base])?;
+        if held < amount {
+            return Err(bad(code));
+        }
+        Ok(())
+    };
+    let checked = match asset {
+        Withdraw::Usdc => enough("USDC_BALANCE"),
+        Withdraw::Eth => enough("VAULT_ETH_BALANCE"),
+        Withdraw::Erc20(_) => match token_code {
+            Ok(Some(true)) => Ok(()),
+            Ok(_) => Err(bad("TOKEN_CODE")),
+            Err(e) => Err(e),
+        },
+    };
+    res.truncate(base);
+    Ok((res, checked))
 }
 
+fn with_eth(mut calls: Vec<Call3>, from: Address) -> Vec<Call3> {
+    calls.push(eth_balance(from));
+    calls
+}
+
+/// 팩토리·금고·권한·자산 확인과 서명자 ETH 잔액을 한 묶음으로 읽는다. 오류 순서는 팩토리 → 등록 → 토큰 → 권한 → 자산이다.
 async fn precheck(
     at: &Snapshot,
     chain: ChainConfig,
     factory: Address,
     from: Address,
     intent: &NormalizedVaultIntent,
-) -> Result<Pre, SimError> {
+) -> Result<(Pre, U256), SimError> {
     use NormalizedVaultIntent::*;
-    let usdc = |from, to, amount| usdc_state(at, chain, Intent { asset: Asset::Usdc, from, to, amount });
-    let paused = |vault| view(at, vault, IKuraVault::pausedCall {});
+    let header = |vault| vault_header_calls(factory, vault);
     let pre = |vault, owner| Pre { vault, owner, to: vault };
+    let owned = |res: &[CallResult]| match decode_vault_header(chain, &res[..4])? {
+        owner if owner == from => Ok(owner),
+        _ => Err(SimError::failed("NOT_OWNER")),
+    };
+    let last = |res: &[CallResult]| decode_word(&res[res.len() - 1]);
+    let usdc_intent = |from, to, amount| Intent { asset: Asset::Usdc, from, to, amount };
     Ok(match *intent {
         CreateVault { owner, ref policy, salt } => {
-            let call = IKuraVaultFactory::predictVaultAddressCall { deployer: from, owner, userSalt: salt };
-            let (fac, predicted) = tokio::join!(
-                verify_factory(at, chain, factory),
-                view(at, factory, call),
-            );
-            fac?;
-            let predicted = predicted?;
+            let call = IKuraVaultFactory::predictVaultAddressCall {
+                deployer: from,
+                owner,
+                userSalt: salt,
+            };
+            let calls = vec![call3(factory, IKuraVaultFactory::usdcCall {}), call3(factory, call)];
+            let res = at.aggregate3(with_eth(calls, from)).await?;
+            check_factory(chain, &res[0])?;
+            let predicted = decode_call::<IKuraVaultFactory::predictVaultAddressCall>(&res[1])?;
             if predicted.is_zero() {
                 return Err(SimError::mismatch("VAULT_PREDICTION"));
             }
@@ -91,25 +134,31 @@ async fn precheck(
             if policy.destination == predicted {
                 return Err(bad("INVALID_DESTINATION"));
             }
-            pre(predicted, owner)
+            (pre(predicted, owner), last(&res)?)
         }
         Deposit { vault, amount } => {
-            let (owner, usdc_res) = tokio::join!(
-                vault_owner(at, chain, vault),
-                usdc(from, vault, amount),
-            );
-            let owner = owner?;
-            usdc_res?;
-            pre(vault, owner)
+            let usdc = usdc_intent(from, vault, amount);
+            let mut calls = header(vault);
+            calls.extend(usdc_state_calls(chain, usdc));
+            let res = vault_batch(at, chain, vault, with_eth(calls, from)).await?;
+            let owner = decode_vault_header(chain, &res[..4])?;
+            decode_usdc_state(at, chain.usdc_address, usdc, &res[4..9]).await?;
+            (pre(vault, owner), last(&res)?)
         }
         Pull { vault, amount } => {
-            let (owner, is_paused, policy, remaining) = tokio::join!(
-                vault_owner(at, chain, vault),
-                paused(vault),
-                view(at, vault, IKuraVault::policyCall {}),
-                view(at, vault, IKuraVault::remainingInPeriodCall {}),
-            );
-            let (owner, is_paused, policy, remaining) = (owner?, is_paused?, policy?, remaining?);
+            let mut calls = header(vault);
+            calls.extend([
+                call3(vault, IKuraVault::pausedCall {}),
+                call3(vault, IKuraVault::policyCall {}),
+                call3(vault, IKuraVault::remainingInPeriodCall {}),
+            ]);
+            // 받는 주소가 서명자 자신인 일반적인 경우 USDC 확인까지 한 번에 끝낸다.
+            calls.extend(usdc_state_calls(chain, usdc_intent(vault, from, amount)));
+            let res = vault_batch(at, chain, vault, with_eth(calls, from)).await?;
+            let owner = decode_vault_header(chain, &res[..4])?;
+            let is_paused = decode_call::<IKuraVault::pausedCall>(&res[4])?;
+            let policy = decode_call::<IKuraVault::policyCall>(&res[5])?;
+            let remaining = decode_call::<IKuraVault::remainingInPeriodCall>(&res[6])?;
             let code = match () {
                 _ if is_paused => "VAULT_PAUSED",
                 _ if policy.spender != from => "NOT_SPENDER",
@@ -121,30 +170,42 @@ async fn precheck(
             if !code.is_empty() {
                 return Err(bad(code));
             }
-            usdc(vault, policy.destination, amount).await?;
-            Pre { vault, owner, to: policy.destination }
+            let to = policy.destination;
+            let mut usdc = res[7..12].to_vec();
+            if to != from {
+                let usdc_addr = chain.usdc_address;
+                let extra = at
+                    .aggregate3(vec![
+                        call3(usdc_addr, isBlacklistedCall { account: to }),
+                        call3(usdc_addr, IERC20::balanceOfCall { owner: to }),
+                    ])
+                    .await?;
+                (usdc[2], usdc[4]) = (extra[0].clone(), extra[1].clone());
+            }
+            decode_usdc_state(at, chain.usdc_address, usdc_intent(vault, to, amount), &usdc).await?;
+            (Pre { vault, owner, to }, last(&res)?)
         }
-        SetPolicy { vault, .. } => pre(vault, owned_by(at, chain, vault, from).await?),
+        SetPolicy { vault, .. } => {
+            let res = vault_batch(at, chain, vault, with_eth(header(vault), from)).await?;
+            (pre(vault, owned(&res)?), last(&res)?)
+        }
         Pause { vault } | Unpause { vault } => {
-            let (owner, is_paused) = tokio::join!(
-                owned_by(at, chain, vault, from),
-                paused(vault),
-            );
-            let (owner, is_paused) = (owner?, is_paused?);
-            match (is_paused, matches!(intent, Pause { .. })) {
+            let mut calls = header(vault);
+            calls.push(call3(vault, IKuraVault::pausedCall {}));
+            let res = vault_batch(at, chain, vault, with_eth(calls, from)).await?;
+            let owner = owned(&res)?;
+            match (decode_call::<IKuraVault::pausedCall>(&res[4])?, matches!(intent, Pause { .. })) {
                 (true, true) => return Err(bad("ALREADY_PAUSED")),
                 (false, false) => return Err(bad("NOT_PAUSED")),
-                _ => pre(vault, owner),
+                _ => (pre(vault, owner), last(&res)?),
             }
         }
         EmergencyWithdraw { vault, asset, to, amount } => {
-            let (owner, asset_ok) = tokio::join!(
-                owned_by(at, chain, vault, from),
-                precheck_emergency_asset(at, chain, vault, asset, amount),
-            );
-            let owner = owner?;
+            let calls = with_eth(header(vault), from);
+            let (res, asset_ok) = batch_with_asset(at, chain, vault, calls, asset, amount).await?;
+            let owner = owned(&res)?;
             asset_ok?;
-            Pre { vault, owner, to }
+            (Pre { vault, owner, to }, last(&res)?)
         }
     })
 }
@@ -179,14 +240,13 @@ pub(super) async fn checked_vault_tx(
         let intent = intent.clone();
         async move {
             // 사전 검증(팩토리·금고·권한·자산)과 서명자 계정 상태(nonce·priority·ETH)를 같은 RTT 로 병렬 조회한다.
-            let (pre, nonce, priority, eth) = tokio::join!(
+            let (pre, nonce, priority) = tokio::join!(
                 precheck(&at, chain, factory, from, &intent),
                 at.nonce(from),
                 at.priority(),
-                at.balance(from),
             );
-            let pre = pre?;
-            let (nonce, priority, eth) = (nonce?, priority?, eth?);
+            let (pre, eth) = pre?;
+            let (nonce, priority) = (nonce?, priority?);
             let raw = intent.raw_abi(chain);
             let target = intent.target(chain, factory);
             let mut tx = TransactionRequest::default()
@@ -248,6 +308,8 @@ pub(super) async fn checked_vault_tx(
                 history: history_meta(&intent, chain, pre.to),
                 request: tx,
                 provider: at.provider,
+                url: at.url,
+                policy_epoch: at.policy_epoch,
                 expected_target: target,
                 expected_raw_abi: raw,
                 vault_address: pre.vault,
@@ -265,7 +327,7 @@ pub(super) async fn checked_vault_tx(
 pub(super) async fn sign_and_verify(
     signer: &PrivateKeySigner,
     checked: CheckedVaultTx,
-) -> Result<(Rpc, TxEnvelope, Vec<u8>), SimError> {
+) -> Result<(Rpc, String, u64, TxEnvelope, Vec<u8>), SimError> {
     let request = checked.request;
     if request.from != Some(signer.address()) {
         return Err(SimError::INVALID_TX);
@@ -283,7 +345,7 @@ pub(super) async fn sign_and_verify(
         checked.expected_target,
         &checked.expected_raw_abi,
     )?;
-    Ok((checked.provider, verified, raw))
+    Ok((checked.provider, checked.url, checked.policy_epoch, verified, raw))
 }
 
 /// 서명 결과를 다시 풀어 검증한 요청과 필드 전체·서명 주체·접미사까지 대조한다.

@@ -7,7 +7,7 @@ use crate::policy;
 use crate::settings::{effective_rpc, redact_urls};
 use crate::store::{data_dir, write_json};
 use alloy::primitives::{utils::format_units, Address};
-use alloy::providers::{CallItem, Provider, ProviderBuilder};
+use alloy::providers::{CallItem, Provider};
 use alloy::sol;
 use alloy::sol_types::SolCall;
 use serde::{Deserialize, Serialize};
@@ -49,7 +49,7 @@ struct TokensFile {
 }
 
 /// 홈에 보여 줄 토큰 한 줄. 이 토큰만 읽지 못했으면 `balance` 가 비고 나머지 잔액은 그대로 보인다.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct TokenBalance {
     address: String,
     symbol: String,
@@ -275,11 +275,15 @@ pub(crate) async fn add_token(
     check_expected_chain(chain, expected_chain_id)?;
     let addr = normalize_new(chain, &address)?;
     let contract: Address = addr.parse().map_err(|e| format!("{e}"))?;
-    let provider = ProviderBuilder::new()
-        .connect(&effective_rpc(chain)?)
-        .await
-        .map_err(rpc_error)?;
-    let got = provider.get_chain_id().await.map_err(rpc_error)?;
+    let policy_epoch = crate::finance::FINANCE_GATE.policy_epoch();
+    let url = effective_rpc(chain)?;
+    let provider = crate::rpc_pool::provider(&url, policy_epoch).map_err(rpc_error)?;
+    let got = provider.get_chain_id().await.map_err(|e| {
+        if crate::rpc_pool::is_fatal_transport_error(&e) {
+            crate::rpc_pool::invalidate_url(&url, policy_epoch);
+        }
+        rpc_error(e)
+    })?;
     if got != chain.chain_id {
         return Err(tf!(
             "지정한 RPC 가 다른 체인(id {got})에 붙어 있어 토큰을 확인하지 않았습니다.",
@@ -299,6 +303,11 @@ pub(crate) async fn add_token(
         async { meta.symbol().call().await.map_err(not_token) },
     )?;
     let token = check_meta(&addr, &symbol, decimals)?;
+    if crate::finance::FINANCE_GATE.seal_blocked()
+        || crate::finance::FINANCE_GATE.policy_epoch() != policy_epoch
+    {
+        return Err(crate::seal::gate::BLOCKED.into());
+    }
     if active_chain().chain_id != chain.chain_id {
         return Err(ts!(
             "확인하는 동안 네트워크가 바뀌어 추가하지 않았습니다.",

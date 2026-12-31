@@ -1,7 +1,7 @@
 // 지갑 화면용 금고 상태·모달 제어·다중 창 동기화 컨트롤러 훅.
 // WalletScreen / useWalletState 의 파일 길이를 늘리지 않고 금고 라이프사이클을 독립 관리한다.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { notifySync, useSync } from "@/lib/sync";
 import { useVaultStatus } from "@/lib/useVault";
@@ -39,7 +39,6 @@ export function useVaultController({
 }): VaultController {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetEntry, setSheetEntry] = useState<VaultSheetEntry>("overview");
-  const lastPollRef = useRef(0);
 
   const { state, refreshing, refresh, refreshSilent, applyStatus, markPendingDeploy } = useVaultStatus({
     chainId,
@@ -53,13 +52,10 @@ export function useVaultController({
     },
   });
 
-  // 다른 창 동기화·포커스 복귀·온체인 내역/입금 변동 시 조용히 맞춘다(복귀는 5초 스로틀로 공개 RPC 429 방지).
+  // 다른 창 동기화·포커스 복귀·온체인 내역/입금 변동 시 조용히 맞춘다(복귀·시트 열기는 5초 스로틀로 429 방지).
   const refreshThrottled = useCallback(
     (force: boolean) => {
-      const now = Date.now();
-      if (!force && now - lastPollRef.current < 5_000) return;
-      lastPollRef.current = now;
-      refreshSilent();
+      refreshSilent(force ? 0 : 5_000);
     },
     [refreshSilent],
   );

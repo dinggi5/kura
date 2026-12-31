@@ -2,6 +2,7 @@
 pub(crate) mod authorization;
 mod eval;
 pub(crate) mod fees;
+pub(crate) mod multicall;
 pub(crate) mod preview;
 pub(crate) mod rpc;
 #[cfg(test)]
@@ -150,6 +151,10 @@ impl SimError {
             "CONTRACT_RECIPIENT" => ts!(
                 "컨트랙트의 ETH 수취액을 확인할 수 없습니다.",
                 "Cannot verify how much ETH this contract retains."
+            ),
+            "MULTICALL_CODE" | "MULTICALL_RESPONSE" | "MULTICALL_FAILED" => ts!(
+                "RPC 응답을 검증하지 못했습니다. 네트워크와 RPC 설정을 확인하십시오.",
+                "Couldn't verify the RPC response. Check the network and RPC settings."
             ),
             _ if self.status == SimulationStatus::Unavailable => ts!(
                 "네트워크 상태를 확인할 수 없습니다. 다시 확인하십시오.",

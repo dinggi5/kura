@@ -23,6 +23,7 @@ mod limits;
 mod lock;
 mod notify;
 mod project;
+pub(crate) mod rpc_pool;
 /// 로컬 데이터 폴더 파일 해석 규칙 정본(공유 크레이트 `kura-shared`).
 pub(crate) use kura_shared as policy;
 pub(crate) mod seal;
