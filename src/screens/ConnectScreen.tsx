@@ -26,9 +26,11 @@ import {
 import type { ConnectStatus, HistoryEntry } from "@/lib/types";
 import { usePoll } from "@/lib/usePoll";
 import { enter } from "@/components/ui";
+import { HelpHintBox, HelpHintButton } from "@/components/HelpHint";
 import { SubPageShell } from "@/components/WindowShell";
 import { Eyebrow, PageTitle, Selectable, Skel, useDelayed, useWidth } from "@/components/win";
 import { t } from "@/lib/i18n";
+import { ConnectFlowDiagram } from "@/lib/helpVault";
 import { isWindow } from "@/lib/win";
 import { AgentDetail } from "@/screens/connect/AgentDetail";
 import { AgentList } from "@/screens/connect/AgentList";
@@ -97,9 +99,11 @@ function AgentNavRow({
 export function ConnectScreen({
   entries,
   onClose,
+  onOpenHelp,
 }: {
   entries?: HistoryEntry[] | null;
   onClose: () => void;
+  onOpenHelp?: () => void;
 }) {
   const connect = usePoll<ConnectStatus>("get_connect_status");
   const agents = usePoll<AgentView[]>("get_agents");
@@ -192,21 +196,10 @@ export function ConnectScreen({
   if (isWindow) {
     return (
       <WindowConnectBoard
-        ids={ids}
-        legacyAgents={legacyAgents}
-        chosen={chosen}
-        onPick={setPick}
-        status={status}
-        states={states}
-        view={view}
-        usage={usage.data}
-        entries={entries}
-        mcpPath={mcpPath}
-        tempNoPath={tempNoPath}
-        registeredCount={registeredCount}
-        runner={runner}
-        alerts={alerts}
-        onChanged={refreshAll}
+        ids={ids} legacyAgents={legacyAgents} chosen={chosen} onPick={setPick}
+        status={status} states={states} view={view} usage={usage.data} entries={entries}
+        mcpPath={mcpPath} tempNoPath={tempNoPath} registeredCount={registeredCount}
+        runner={runner} alerts={alerts} onChanged={refreshAll} onOpenHelp={onOpenHelp}
       />
     );
   }
@@ -246,21 +239,8 @@ export function ConnectScreen({
 }
 
 function WindowConnectBoard({
-  ids,
-  legacyAgents,
-  chosen,
-  onPick,
-  status,
-  states,
-  view,
-  usage,
-  entries,
-  mcpPath,
-  tempNoPath,
-  registeredCount,
-  runner,
-  alerts,
-  onChanged,
+  ids, legacyAgents, chosen, onPick, status, states, view, usage, entries,
+  mcpPath, tempNoPath, registeredCount, runner, alerts, onChanged, onOpenHelp,
 }: {
   ids: AgentId[];
   legacyAgents: AgentView[];
@@ -277,8 +257,10 @@ function WindowConnectBoard({
   runner: (id: AgentId) => ReturnType<ReturnType<typeof useConnectRunners>>;
   alerts: React.ReactNode;
   onChanged: () => void;
+  onOpenHelp?: () => void;
 }) {
   const [pageRef, pageW] = useWidth<HTMLDivElement>();
+  const [hintOpen, setHintOpen] = useState(false);
   const wide = pageW >= 690;
   const loading = states === null;
   const late = useDelayed(loading, 150);
@@ -290,7 +272,14 @@ function WindowConnectBoard({
           aria-label={t("AI 목록", "AI list")}
           className="h-full w-[228px] shrink-0 overflow-y-auto bg-surface px-3 pt-14 pb-6 flex flex-col"
         >
-          <Eyebrow className="px-3 mb-1.5">{t("AI 연결", "Connect AI")}</Eyebrow>
+          <div className="px-3 mb-1.5 flex items-center justify-between gap-2">
+            <Eyebrow>{t("AI 연결", "Connect AI")}</Eyebrow>
+            <HelpHintButton
+              open={hintOpen}
+              onToggle={() => setHintOpen((v) => !v)}
+              label={t("AI 연결 설명 보기", "About Connect AI")}
+            />
+          </div>
           <ul className="flex flex-col gap-0.5">
             {ids.map((id) => {
               const s = states?.[id] ?? null;
@@ -331,9 +320,23 @@ function WindowConnectBoard({
                 ))}
                 <option value="other">{t("기타 AI (직접 추가)", "Other AIs (manual)")}</option>
               </select>
+              <HelpHintButton
+                open={hintOpen}
+                onToggle={() => setHintOpen((v) => !v)}
+                label={t("AI 연결 설명 보기", "About Connect AI")}
+              />
             </div>
           )}
 
+          <HelpHintBox open={hintOpen} onClose={() => setHintOpen(false)} onOpenHelp={onOpenHelp} className="mb-6">
+            <ConnectFlowDiagram compact />
+            <p>
+              {t(
+                "AI 앱에 Kura를 한 번 등록(MCP)해 두면, 결제가 필요할 때 이 지갑에 승인을 요청합니다. 개인키는 Kura 밖으로 나가지 않습니다.",
+                "Register Kura once via MCP so AI apps can request payments here. Your private keys never leave Kura.",
+              )}
+            </p>
+          </HelpHintBox>
           <div className="flex flex-col gap-5 mb-6 empty:hidden">{alerts}</div>
 
           {chosen === "other" ? (

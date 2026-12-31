@@ -7,12 +7,21 @@ import { t } from "@/lib/i18n";
 import { isVaultPolicyExpired } from "@/lib/vaultCore";
 import type { VaultLoadState, VaultSheetEntry } from "@/lib/vaultTypes";
 
+export function hasVaultSummary(state: VaultLoadState): boolean {
+  return (
+    state.kind === "connected" ||
+    state.kind === "pending_deploy" ||
+    state.kind === "error"
+  );
+}
+
 export function VaultHomeSummary({
   state,
   locked,
   blocked,
   sending,
   compact = false,
+  inline = false,
   onOpen,
 }: {
   state: VaultLoadState;
@@ -20,32 +29,29 @@ export function VaultHomeSummary({
   blocked: boolean;
   sending: boolean;
   compact?: boolean;
+  inline?: boolean;
   onOpen: (entry?: VaultSheetEntry) => void;
 }) {
-  if (
-    state.kind === "idle" ||
-    state.kind === "loading" ||
-    state.kind === "unavailable" ||
-    state.kind === "disconnected"
-  ) {
+  if (!hasVaultSummary(state)) {
     return null;
   }
 
-  const baseClass = cn(
-    "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 num min-w-0",
-    compact ? "mt-2 text-sm" : "mt-2.5 text-md",
-  );
+  const baseClass = inline
+    ? "inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5 num min-w-0"
+    : cn(
+        "flex flex-wrap items-baseline gap-x-3 gap-y-0.5 num min-w-0",
+        compact ? "mt-2 text-sm" : "mt-2 text-md",
+      );
 
   if (state.kind === "pending_deploy") {
     const failed = state.pending.failed;
     return (
-      <p className={cn(baseClass, failed ? "text-danger" : "text-ink-500")}>
+      <span className={cn(baseClass, failed ? "text-danger" : "text-ink-500")}>
         <span>
           {failed
             ? t("금고 배포 실패", "Vault deployment failed")
             : t("금고 배포 확인 중", "Confirming vault deployment")}
         </span>
-        <span aria-hidden className="text-ink-300">·</span>
         <button
           type="button"
           onClick={() => onOpen("overview")}
@@ -57,15 +63,14 @@ export function VaultHomeSummary({
         >
           {failed ? t("확인", "Inspect") : t("상태 보기", "View status")}
         </button>
-      </p>
+      </span>
     );
   }
 
   if (state.kind === "error") {
     return (
-      <p className={cn(baseClass, "text-danger")}>
+      <span className={cn(baseClass, "text-danger")}>
         <span>{t("금고 확인 필요", "Vault needs attention")}</span>
-        <span aria-hidden className="opacity-50">·</span>
         <button
           type="button"
           onClick={() => onOpen("overview")}
@@ -74,8 +79,12 @@ export function VaultHomeSummary({
         >
           {t("보기", "Review")}
         </button>
-      </p>
+      </span>
     );
+  }
+
+  if (state.kind !== "connected") {
+    return null;
   }
 
   const { vault } = state;
@@ -84,29 +93,22 @@ export function VaultHomeSummary({
   const pullDisabled = sending || locked || blocked;
 
   return (
-    <div className={cn(baseClass, "text-ink-500")}>
+    <span className={cn(baseClass, "text-ink-500")}>
       <button
         type="button"
         onClick={() => onOpen("overview")}
         disabled={sending}
-        className="inline-flex items-baseline gap-1.5 text-ink-700 hover:text-ink-900 transition-colors disabled:opacity-45"
+        className="inline-flex items-baseline gap-2 text-ink-500 hover:text-ink-900 transition-colors disabled:opacity-45"
       >
         <span>{t("금고", "Vault")}</span>
         <span className="font-medium text-ink-900">{fmtAmount(vault.balanceUsdc, 2, 2)} USDC</span>
       </button>
       {vault.paused && (
-        <>
-          <span aria-hidden className="text-ink-300">·</span>
-          <span className="text-danger font-medium">{t("정지됨", "Paused")}</span>
-        </>
+        <span className="text-danger font-medium">{t("정지됨", "Paused")}</span>
       )}
       {!vault.paused && expired && (
-        <>
-          <span aria-hidden className="text-ink-300">·</span>
-          <span className="text-ink-500">{t("만료됨", "Expired")}</span>
-        </>
+        <span className="text-ink-500">{t("만료됨", "Expired")}</span>
       )}
-      <span aria-hidden className="text-ink-300">·</span>
       {canPullEntry ? (
         <button
           type="button"
@@ -126,6 +128,6 @@ export function VaultHomeSummary({
           {t("관리", "Manage")}
         </button>
       )}
-    </div>
+    </span>
   );
 }

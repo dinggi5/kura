@@ -10,7 +10,6 @@ import { isVaultPolicyExpired } from "@/lib/vaultCore";
 import {
   formatVaultDuration,
   formatVaultTimestamp,
-  vaultRoleLabel,
 } from "@/lib/vaultFormat";
 import type { VaultOnchainState } from "@/lib/vaultTypes";
 import { primaryBtn, secondaryBtn } from "@/components/ui";
@@ -98,12 +97,10 @@ export function VaultConnectedView({
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-500">
               <Addr value={vault.address} explorer={explorerAddrUrl(chain, vault.address)} />
-              <span aria-hidden className="text-ink-300">·</span>
-              <span>{vaultRoleLabel(vault.role)}</span>
               {vault.isExternalOwner && (
                 <>
                   <span aria-hidden className="text-ink-300">·</span>
-                  <span>{t("외부 소유자", "External owner")}</span>
+                  <span>{t("외부 소유", "External owner")}</span>
                 </>
               )}
             </div>
@@ -204,9 +201,9 @@ export function VaultConnectedView({
               type="button"
               disabled={writeBlocked}
               onClick={() => onGoWithdraw(false)}
-              className={cn(secondaryBtn, "text-sm px-2 text-danger")}
+              className={cn(secondaryBtn, "text-sm px-2")}
             >
-              {t("긴급 회수", "Withdraw")}
+              {t("회수", "Withdraw")}
             </button>
           </div>
         ) : !vault.isExternalOwner && vault.ownerAccountIndex !== null ? (
@@ -268,7 +265,7 @@ export function VaultConnectedView({
                 type="button"
                 disabled={blocked}
                 onClick={() => onGoWithdraw(true)}
-                className={cn(secondaryBtn, "text-sm px-2 text-danger")}
+                className={cn(secondaryBtn, "text-sm px-2")}
               >
                 {t("회수 콜데이터", "Withdraw data")}
               </button>
@@ -314,7 +311,7 @@ export function VaultConnectedView({
             onClick={() => setConfirmDisconnect(true)}
             className="text-sm text-ink-500 hover:text-ink-900 transition-colors"
           >
-            {t("이 기기에서 연결 해제", "Disconnect from this device")}
+            {t("금고 해제", "Disconnect vault")}
           </button>
         )}
       </div>

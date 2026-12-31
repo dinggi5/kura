@@ -78,8 +78,8 @@ export function BalanceCard({
           <span className="text-danger text-sm">{t("잔액 조회 실패", "Couldn't load balance")}</span>
         ) : (
           <>
-            {t("가스용 ETH ", "ETH for gas ")}
-            {fmtAmount(balances?.eth, 5)}
+            {t("가스 ", "Gas ")}
+            {fmtAmount(balances?.eth, 5)} ETH
           </>
         )}
       </p>

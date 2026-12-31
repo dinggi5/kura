@@ -14,6 +14,7 @@ import { HelpScreen } from "@/screens/HelpScreen";
 import { HistoryScreen } from "@/screens/HistoryScreen";
 import { ServicesScreen } from "@/screens/ServicesScreen";
 import { SettingsScreen, type SettingsGroupId } from "@/screens/SettingsScreen";
+import { VaultScreen } from "@/screens/VaultScreen";
 import { HOME_PAD_X, WindowHome } from "@/screens/WindowHome";
 import type { RemoveTokenTarget } from "@/screens/wallet/HomeActionModal";
 import { LockErrorAlert } from "@/screens/wallet/HomeNotices";
@@ -119,6 +120,10 @@ export function WalletScreen({
     (group?: SettingsGroupId) => nav.openSettings(group, closeOverlays),
     [nav, closeOverlays],
   );
+  const openHelp = useCallback(
+    (topic?: string) => nav.openHelp(topic, closeOverlays),
+    [nav, closeOverlays],
+  );
 
   const account: Account =
     accounts.find((a) => a.index === active) ?? { index: active, address, label: "" };
@@ -150,49 +155,26 @@ export function WalletScreen({
   const withModal = (node: React.ReactNode) => (
     <ChainProvider value={state.chain}>
       <div inert={anyModalOpen ? true : undefined}>{node}</div>
-      <WalletOverlays
+        <WalletOverlays
         actionMode={homeActionOpen && (mode === "receive" || mode === "send") ? mode : null}
-        addTokenOpen={addTokenOpen}
-        removeToken={removeToken}
-        showUnlock={showUnlock && canUnlock}
-        showAccounts={showAccounts}
-        showTour={showTour}
-        approvalOpen={approvalOpen}
-        leaveTo={nav.leaveTo}
-        sending={sending}
-        receivingAddress={receivingAddress}
-        address={address}
-        activeAccount={active}
-        accounts={accounts}
-        accountsVerified={accountsVerified}
-        balances={state.balances}
-        settings={state.settings}
-        spend={state.spend}
-        session={state.session}
-        pending={state.pending}
-        approvalKey={state.approvalKey}
-        reviewChanged={state.reviewChanged}
-        simulationBlocked={state.simulationBlocked}
-        spendRecovered={state.spendRecovered}
-        locked={state.locked}
-        blocked={blocked}
-        onSealBlocked={seal.block}
-        onVerified={updateWallet}
-        onSendBusy={onSendBusy}
-        onCloseAction={closeSend}
-        onCloseAddToken={() => setShowAddToken(false)}
-        onCloseRemoveToken={() => setRemoveToken(null)}
-        onSent={handleSent}
-        onTokensChanged={state.refreshBalances}
-        onUnlockSession={state.unlockSession}
-        onCloseUnlock={() => setShowUnlock(false)}
-        onCloseAccounts={() => setShowAccounts(false)}
+        addTokenOpen={addTokenOpen} removeToken={removeToken} showUnlock={showUnlock && canUnlock}
+        showAccounts={showAccounts} showTour={showTour} approvalOpen={approvalOpen} leaveTo={nav.leaveTo}
+        sending={sending} receivingAddress={receivingAddress} address={address} activeAccount={active}
+        accounts={accounts} accountsVerified={accountsVerified} balances={state.balances}
+        settings={state.settings} spend={state.spend} session={state.session} pending={state.pending}
+        approvalKey={state.approvalKey} reviewChanged={state.reviewChanged}
+        simulationBlocked={state.simulationBlocked} spendRecovered={state.spendRecovered}
+        locked={state.locked} blocked={blocked} onSealBlocked={seal.block} onVerified={updateWallet}
+        onSendBusy={onSendBusy} onCloseAction={closeSend} onCloseAddToken={() => setShowAddToken(false)}
+        onCloseRemoveToken={() => setRemoveToken(null)} onSent={handleSent}
+        onTokensChanged={state.refreshBalances} onUnlockSession={state.unlockSession}
+        onCloseUnlock={() => setShowUnlock(false)} onCloseAccounts={() => setShowAccounts(false)}
         onDoneTour={() => { clearWelcomePending(address); setShowTour(false); state.loadReady(); notifySync(); }}
         onCancelLeave={() => nav.setLeaveTo(null)}
         onDiscardLeave={(target) => nav.discardAndLeave(target, closeOverlays)}
         onHoldUnknown={state.holdPending}
         onResolveApproval={() => { state.clearPending(); state.onPaid(); }}
-        vault={vault}
+        vault={vault} onVaultCreated={isWindow ? () => navigate("vault") : undefined}
       />
     </ChainProvider>
   );
@@ -231,7 +213,7 @@ export function WalletScreen({
             return fresh;
           }}
           vaultState={vault.state}
-          onOpenVault={() => vault.openSheet("overview")}
+          onOpenVault={() => (isWindow ? navigate("vault") : vault.openSheet("overview"))}
           onClose={() => navigate("home")}
         />
       );
@@ -254,8 +236,25 @@ export function WalletScreen({
       );
     }
     if (nav.tab === "services" && isWindow) return <ServicesScreen onModalOpenChange={setChildModalOpen} />;
-    if (nav.tab === "help") return <HelpScreen onClose={() => navigate("home")} />;
-    if (nav.tab === "connect") return <ConnectScreen entries={state.history} onClose={() => navigate("home")} />;
+    if (nav.tab === "vault" && isWindow) {
+      return (
+        <VaultScreen
+          vault={vault} account={account} accounts={accounts} accountsVerified={accountsVerified}
+          walletUsdc={state.balances?.usdc} locked={state.locked} blocked={blocked} sending={sending}
+          hasTopBanner={seal.blocked || Boolean(state.lockError)} history={state.history}
+          historyError={state.historyError} onRetryHistory={state.retryHistory}
+          onOpenHistory={unlessSending(() => navigate("history"))}
+          onAccounts={unlessSending(() => setShowAccounts(true))}
+          onNetwork={unlessSending(() => openSettings("network"))}
+          onWalletUpdated={updateWallet} onSealBlocked={seal.block} onBusyChange={onSendBusy}
+          onOpenHelp={unlessSending(() => openHelp("vault"))}
+        />
+      );
+    }
+    if (nav.tab === "help") return <HelpScreen initialTopic={nav.helpTopic} onClose={() => navigate("home")} />;
+    if (nav.tab === "connect") {
+      return <ConnectScreen entries={state.history} onOpenHelp={unlessSending(() => openHelp("connect"))} onClose={() => navigate("home")} />;
+    }
     return null;
   };
 
@@ -280,6 +279,7 @@ export function WalletScreen({
         locked={state.locked}
         backedUp={state.backedUp}
         agentConnected={state.agent.connected}
+        vaultDot={vault.dot}
         hasUpdate={Boolean(state.update.info && !state.update.bannerHidden)}
         sending={sending || nav.settingsBusy}
         railInert={childModalOpen}
@@ -332,7 +332,7 @@ export function WalletScreen({
             onRetryHistory={state.retryHistory}
             onOpenHistory={unlessSending(() => navigate("history"))}
             vaultState={vault.state}
-            onOpenVault={vault.openSheet}
+            onOpenVault={(entry) => (entry === "pull" ? vault.openSheet("pull") : navigate("vault"))}
           />
         )}
       </WindowShell>,

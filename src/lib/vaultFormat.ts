@@ -2,20 +2,7 @@
 
 import { locale, t } from "./i18n";
 import { decomposeDurationSecs, type PolicyFieldErrorCode } from "./vaultCore";
-import type { VaultActionKind, VaultErrorCode, VaultRole } from "./vaultTypes";
-
-export function vaultRoleLabel(role: VaultRole): string {
-  switch (role) {
-    case "owner_and_spender":
-      return t("소유자 · 충전", "Owner · Spender");
-    case "owner_only":
-      return t("소유자", "Owner");
-    case "spender_only":
-      return t("충전 전용", "Spender");
-    case "watch_only":
-      return t("보기 전용", "Watch only");
-  }
-}
+import type { VaultActionKind, VaultErrorCode } from "./vaultTypes";
 
 export function vaultActionTitle(kind: VaultActionKind): string {
   switch (kind) {
@@ -32,7 +19,7 @@ export function vaultActionTitle(kind: VaultActionKind): string {
     case "unpause":
       return t("금고 충전 다시 열기", "Resume vault pulls");
     case "emergency_withdraw":
-      return t("금고 긴급 회수", "Emergency withdraw");
+      return t("금고 회수", "Withdraw from vault");
   }
 }
 
@@ -52,7 +39,7 @@ export function vaultActionVerb(kind: VaultActionKind): string {
     case "unpause":
       return t("충전 다시 열기", "Resume pulls");
     case "emergency_withdraw":
-      return t("긴급 회수", "Withdraw now");
+      return t("회수", "Withdraw");
   }
 }
 

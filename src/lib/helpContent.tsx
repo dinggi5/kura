@@ -11,6 +11,7 @@ import {
   HISTORY_HELP,
   MANDATE_HELP,
 } from "./helpAgents";
+import { ConnectFlowDiagram, VAULT_HELP } from "./helpVault";
 import { t } from "./i18n";
 import { isWindow } from "./win";
 
@@ -193,7 +194,8 @@ const CONNECT: HelpSection = {
   icon: <Plug size={22} />,
   title: t("AI 연결", "Connecting an AI"),
   body: t(
-    <div className="space-y-2.5">
+    <div className="space-y-3">
+      <ConnectFlowDiagram />
       <p>
         AI에게 Kura를 <b className={em}>한 번만 등록</b>하면 그다음부터 알아서 붙습니다. 이 등록 방식을
         MCP라고 부릅니다. AI 앱이 지갑 같은 바깥 도구를 쓰는 표준입니다.
@@ -215,7 +217,8 @@ const CONNECT: HelpSection = {
         쓸 수 있습니다. 키 없이 서버 경로만 등록할 수도 있습니다.
       </p>
     </div>,
-    <div className="space-y-2.5">
+    <div className="space-y-3">
+      <ConnectFlowDiagram />
       <p>
         <b className={em}>Register Kura with your AI once</b> and it attaches on its own after that.
         This registration is called MCP, the standard way AI apps reach outside tools like a wallet.
@@ -339,6 +342,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   MANDATE_HELP,
   FLOW,
   SAFETY,
+  VAULT_HELP,
   ...AUTOPAY_HELP,
   HISTORY_HELP,
   BACKUP_HELP,

@@ -19,7 +19,27 @@ import { isWindow } from "@/lib/win";
 import { shell } from "@/components/ui";
 import { SealBanner } from "./SealDialogs";
 
-export type AppTab = "home" | "history" | "services" | "connect" | "backup" | "help" | "settings";
+/** 스위스 미니멀 금고 아이콘(둥근 프레임 + 중앙 잠금 원, lucide 스트로크 규격 일치). */
+function VaultGlyph({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.85}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+      <circle cx="12" cy="12" r="2.25" />
+    </svg>
+  );
+}
+
+export type AppTab = "home" | "vault" | "history" | "services" | "connect" | "backup" | "help" | "settings";
 
 function RailButton({
   icon,
@@ -89,6 +109,7 @@ export function WindowShell({
   locked,
   backedUp,
   agentConnected,
+  vaultDot,
   hasUpdate,
   sending,
   railInert,
@@ -100,6 +121,7 @@ export function WindowShell({
   locked: boolean;
   backedUp: boolean;
   agentConnected: boolean;
+  vaultDot?: "ok" | "danger";
   hasUpdate: boolean;
   sending: boolean;
   railInert?: boolean;
@@ -131,6 +153,22 @@ export function WindowShell({
           onClick={() => onSelectTab("home")}
         />
         <RailButton
+          icon={<VaultGlyph size={18} />}
+          label={t("온체인 금고", "On-chain vault")}
+          active={activeTab === "vault"}
+          disabled={sending}
+          dot={vaultDot}
+          onClick={() => onSelectTab("vault")}
+        />
+        <RailButton
+          icon={<Plug size={18} />}
+          label={t("AI 연결", "Connect an AI")}
+          active={activeTab === "connect"}
+          disabled={sending}
+          dot={agentConnected ? "ok" : undefined}
+          onClick={() => onSelectTab("connect")}
+        />
+        <RailButton
           icon={<History size={18} />}
           label={t("거래 내역", "History")}
           active={activeTab === "history"}
@@ -143,14 +181,6 @@ export function WindowShell({
           active={activeTab === "services"}
           disabled={sending}
           onClick={() => onSelectTab("services")}
-        />
-        <RailButton
-          icon={<Plug size={18} />}
-          label={t("AI 연결", "Connect an AI")}
-          active={activeTab === "connect"}
-          disabled={sending}
-          dot={agentConnected ? "ok" : undefined}
-          onClick={() => onSelectTab("connect")}
         />
 
         <div className="flex-1" />

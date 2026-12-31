@@ -55,6 +55,7 @@ export function WalletOverlays({
   onHoldUnknown,
   onResolveApproval,
   vault,
+  onVaultCreated,
 }: {
   actionMode: "receive" | "send" | null;
   addTokenOpen: boolean;
@@ -98,6 +99,7 @@ export function WalletOverlays({
   onHoldUnknown: () => void;
   onResolveApproval: () => void;
   vault: VaultController;
+  onVaultCreated?: () => void;
 }) {
   return (
     <>
@@ -148,7 +150,10 @@ export function WalletOverlays({
               blocked={blocked}
               onRefresh={vault.refresh}
               onApplyStatus={vault.applyStatus}
-              onActionDone={vault.onActionDone}
+              onActionDone={(res) => {
+                vault.onActionDone(res);
+                if (res?.actionKind === "create_vault") onVaultCreated?.();
+              }}
               onWalletUpdated={onVerified}
               onSealBlocked={onSealBlocked}
               onBusyChange={onSendBusy}

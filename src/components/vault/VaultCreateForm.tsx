@@ -223,8 +223,8 @@ export function VaultCreateForm({
             />
             <p className="mt-1.5 text-sm leading-relaxed text-ink-500">
               {t(
-                "외부 지갑을 소유자로 지정하면 정책 수정·일시정지·긴급 회수는 그 지갑에서만 서명할 수 있습니다.",
-                "With an external owner, policy changes, pausing, and emergency withdrawal require signing from that wallet.",
+                "외부 지갑을 소유자로 지정하면 정책 수정·일시정지·회수는 그 지갑에서만 서명할 수 있습니다.",
+                "With an external owner, policy changes, pausing, and withdrawals require signing from that wallet.",
               )}
             </p>
             {ownerTouched && !ownerValid && (

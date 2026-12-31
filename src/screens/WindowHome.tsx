@@ -24,7 +24,7 @@ import type {
 import type { UpdateHook } from "@/lib/useUpdate";
 import type { VaultLoadState, VaultSheetEntry } from "@/lib/vaultTypes";
 import { DailyLimitGauge } from "@/components/DailyLimitGauge";
-import { VaultHomeSummary } from "@/components/vault/VaultHomeSummary";
+import { hasVaultSummary, VaultHomeSummary } from "@/components/vault/VaultHomeSummary";
 import { prettyClient } from "@/components/ui";
 import { Addr, Eyebrow, Gauge, GhostButton, IconButton, Skel, useDelayed } from "@/components/win";
 import type { SettingsGroupId } from "@/screens/SettingsScreen";
@@ -101,6 +101,7 @@ export function WindowHome(props: WindowHomeProps) {
   const fiat = fmtFiat(balanceError ? undefined : balances?.usdc, rate);
 
   const spent = spend?.usdc;
+  const showVaultLine = hasVaultSummary(vaultState);
 
   const agentLabel = agent.connected
     ? t(`${prettyClient(agent.client)} 사용 중`, `${prettyClient(agent.client)} in use`)
@@ -216,20 +217,35 @@ export function WindowHome(props: WindowHomeProps) {
               {spent == null
                 ? t("오늘 사용액을 읽지 못했습니다", "Couldn't read today's spend")
                 : t(`오늘 ${fmtExact(spent)} USDC 사용`, `Spent ${fmtExact(spent)} USDC today`)}
-              {" · "}
-              {t("가스용 ETH ", "ETH for gas ")}
-              {fmtAmount(balances?.eth, 5)}
+              {!showVaultLine && (
+                <>
+                  {" · "}
+                  {t("가스 ", "Gas ")}
+                  {fmtAmount(balances?.eth, 5)} ETH
+                </>
+              )}
             </>
           )}
         </p>
 
-        <VaultHomeSummary
-          state={vaultState}
-          locked={locked}
-          blocked={blocked}
-          sending={sending}
-          onOpen={onOpenVault}
-        />
+        {showVaultLine && (
+          <div className="mt-2.5 flex flex-col gap-1 text-md text-ink-500 num">
+            <VaultHomeSummary
+              inline
+              state={vaultState}
+              locked={locked}
+              blocked={blocked}
+              sending={sending}
+              onOpen={onOpenVault}
+            />
+            {!balanceError && (
+              <p className="inline-flex items-baseline gap-2">
+                <span>{t("가스", "Gas")}</span>
+                <span className="font-medium text-ink-700">{fmtAmount(balances?.eth, 5)} ETH</span>
+              </p>
+            )}
+          </div>
+        )}
 
         {/* 활성 알림 띠 + 받기·보내기 핵심 동작(잔액 바로 아래 배치) */}
         <div className={cn("mt-7", HOME_W)}>

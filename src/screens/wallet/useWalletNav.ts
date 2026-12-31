@@ -30,6 +30,7 @@ export function useWalletNav({
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroupId | undefined>(() =>
     pendingReturn === "settings:app" ? "app" : undefined,
   );
+  const [helpTopic, setHelpTopic] = useState<string | undefined>(undefined);
   useEffect(() => {
     pendingReturn = null;
   }, []);
@@ -66,6 +67,9 @@ export function useWalletNav({
       }
       if (next === "home") {
         onResetMode();
+      }
+      if (next !== "help") {
+        setHelpTopic(undefined);
       }
       setTab(next);
     },
@@ -113,17 +117,30 @@ export function useWalletNav({
     [tab, sendBusy, applyTab],
   );
 
+  const openHelp = useCallback(
+    (topic?: string, onBeforeNavigate?: () => void) => {
+      if (sendBusy.current) return;
+      setHelpTopic(topic);
+      if (tab === "help") return;
+      onBeforeNavigate?.();
+      applyTab("help");
+    },
+    [tab, sendBusy, applyTab],
+  );
+
   return {
     tab,
     setTab,
     settingsGroup,
     setSettingsGroup,
+    helpTopic,
     settingsBusy,
     onSettingsGuard,
     leaveTo,
     setLeaveTo,
     navigate,
     openSettings,
+    openHelp,
     discardAndLeave,
   };
 }

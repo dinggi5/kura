@@ -28,20 +28,28 @@ export function RecentActivityBlock({
   onRetry,
   onViewAll,
   disabled = false,
+  title,
+  emptyTitle,
+  limit = RECENT_LIMIT,
 }: {
   entries: HistoryEntry[] | null;
   error: string | null;
   onRetry: () => void;
   onViewAll: () => void;
   disabled?: boolean;
+  title?: string;
+  emptyTitle?: string;
+  limit?: number;
 }) {
   const { nameOf } = useAddressBook();
   const [, setRelTick] = useState(0);
+  const heading = title ?? t("최근 거래", "Recent activity");
+  const emptyText = emptyTitle ?? t("아직 거래 내역이 없습니다.", "No transactions yet.");
 
   const recent = useMemo(() => {
     if (entries === null) return null;
-    return [...entries].sort((a, b) => b.ts - a.ts).slice(0, RECENT_LIMIT);
-  }, [entries]);
+    return [...entries].sort((a, b) => b.ts - a.ts).slice(0, limit);
+  }, [entries, limit]);
 
   const hasRows = Boolean(recent && recent.length > 0);
   // 창이 오래 열려 있거나 백그라운드에서 복귀해도 상대 시각(방금 · N분 전)을 최신으로 유지한다.
@@ -59,9 +67,9 @@ export function RecentActivityBlock({
   }, [hasRows]);
 
   return (
-    <section aria-label={t("최근 거래", "Recent activity")} className="min-w-0">
+    <section aria-label={heading} className="min-w-0">
       <div className="flex items-center justify-between gap-2 min-w-0">
-        <Eyebrow>{t("최근 거래", "Recent activity")}</Eyebrow>
+        <Eyebrow>{heading}</Eyebrow>
         <button
           type="button"
           onClick={onViewAll}
@@ -96,7 +104,7 @@ export function RecentActivityBlock({
         ) : recent === null ? (
           <Loading />
         ) : recent.length === 0 ? (
-          <Empty title={t("아직 거래 내역이 없습니다.", "No transactions yet.")} />
+          <Empty title={emptyText} />
         ) : (
           <>
             <ul className="flex flex-col gap-4">
