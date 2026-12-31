@@ -1,12 +1,16 @@
-// 메뉴바 상주 — 트레이 아이콘 생성·우클릭 메뉴·잠금 상태 아이콘 갱신 및 팝오버 모듈 재노출.
+// 메뉴바(Windows는 작업 표시줄 알림 영역) 상주 — 트레이 아이콘 생성·우클릭 메뉴·잠금 상태 아이콘 갱신 및 팝오버 모듈 재노출.
 //
 // - 도크 아이콘을 유지해 트레이·도크 두 경로로 승인 팝업을 앞으로 불러올 수 있게 한다.
 // - 팝오버 위치는 `geometry`에서 `TrayIcon::rect()`로 계산하고, 생명주기는 `popover`가 담당한다.
 
 mod geometry;
 mod popover;
+#[cfg(any(windows, test))]
+mod taskbar;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_taskbar;
 
 pub(crate) use popover::{
     dismissal_for, hide_by_user, on_blur, set_pinned, show, sync_always_on_top, user_dismissed,
@@ -25,8 +29,16 @@ use tauri::{
 /// 트레이 아이콘 id — rect() 조회와 아이콘 교체에 사용한다.
 const TRAY_ID: &str = "kura";
 
+// 메뉴바는 밝기에 맞춰 자동 반전되는 템플릿 이미지를, 작업 표시줄은 밝고 어두운 바탕에서 모두 보이는 컬러 이미지를 쓴다.
+#[cfg(not(windows))]
 const ICON_NORMAL: &[u8] = include_bytes!("../../icons/tray-normal.png");
+#[cfg(not(windows))]
 const ICON_LOCKED: &[u8] = include_bytes!("../../icons/tray-locked.png");
+#[cfg(windows)]
+const ICON_NORMAL: &[u8] = include_bytes!("../../icons/tray-normal-windows.png");
+#[cfg(windows)]
+const ICON_LOCKED: &[u8] = include_bytes!("../../icons/tray-locked-windows.png");
+const ICON_IS_TEMPLATE: bool = cfg!(not(windows));
 
 /// 긴급 잠금 상태를 트레이 아이콘과 툴팁에 반영한다.
 pub(crate) fn refresh_icon<R: Runtime>(app: &AppHandle<R>) {
@@ -37,12 +49,20 @@ pub(crate) fn refresh_icon<R: Runtime>(app: &AppHandle<R>) {
     };
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         // 아이콘과 템플릿 지정을 한 번에 호출해 macOS 에서의 깜빡임을 방지한다.
-        let _ = tray.set_icon_with_as_template(Some(icon), true);
+        let _ = tray.set_icon_with_as_template(Some(icon), ICON_IS_TEMPLATE);
         let _ = tray.set_tooltip(Some(if locked {
             ts!("Kura — 긴급 잠금", "Kura — emergency lock")
         } else {
             "Kura"
         }));
+    }
+}
+
+fn popover_label() -> &'static str {
+    if cfg!(windows) {
+        ts!("작업 표시줄로 열기", "Open in System Tray")
+    } else {
+        ts!("상태표시줄로 열기", "Open in Menu Bar")
     }
 }
 
@@ -55,13 +75,7 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         None::<&str>,
     )?;
-    let popover_i = MenuItem::with_id(
-        app,
-        "popover",
-        ts!("상태표시줄로 열기", "Open in Menu Bar"),
-        true,
-        None::<&str>,
-    )?;
+    let popover_i = MenuItem::with_id(app, "popover", popover_label(), true, None::<&str>)?;
     let quit_i = MenuItem::with_id(app, "quit", ts!("종료", "Quit"), true, None::<&str>)?;
     Menu::with_items(app, &[&open_i, &popover_i, &quit_i])
 }
@@ -76,13 +90,13 @@ pub(crate) fn retitle<R: Runtime>(app: &AppHandle<R>) {
     refresh_icon(app);
 }
 
-/// 메뉴바 트레이 아이콘을 생성한다. 좌클릭은 팝오버 토글, 우클릭은 메뉴.
+/// 트레이 아이콘을 생성한다. 좌클릭은 팝오버 토글, 우클릭은 메뉴.
 pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let menu = menu(app)?;
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(Image::from_bytes(ICON_NORMAL)?)
-        .icon_as_template(true)
+        .icon_as_template(ICON_IS_TEMPLATE)
         .tooltip("Kura")
         .menu(&menu)
         .show_menu_on_left_click(false)

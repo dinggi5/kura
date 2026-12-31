@@ -2,7 +2,7 @@
 // AI 요청 승인·자율 승인 처리는 항상 팝오버가 전담해 이중 승인을 막고,
 // 별도 창은 조회·설정·수동 송금에 쓰며 닫을 때 숨기지 않고 파괴한다.
 
-use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// 창 라벨(capabilities/default.json의 windows 목록과 일치해야 한다).
 pub(crate) const LABEL: &str = "window";
@@ -32,13 +32,25 @@ pub(crate) fn open<R: Runtime>(app: &AppHandle<R>) {
         let _ = w.set_focus();
         return;
     }
+    // Windows의 WebView2는 이벤트·동기 커맨드 안에서 창을 만들면 교착하므로 별도 스레드에서 만든다.
+    #[cfg(windows)]
+    {
+        let app = app.clone();
+        std::thread::spawn(move || create(&app));
+    }
+    #[cfg(not(windows))]
+    create(app);
+}
+
+fn create<R: Runtime>(app: &AppHandle<R>) {
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
         .title("Kura")
         .inner_size(OPEN_W, OPEN_H)
         .min_inner_size(MIN_W, MIN_H)
         .resizable(true)
         .center();
-    // 오버레이 제목 표시줄로 신호등만 남기고 상단 끌기 영역은 프론트엔드가 제공한다.
+    // macOS는 오버레이 제목 표시줄로 신호등만 남기고 상단 끌기 영역은 프론트엔드가 제공한다.
+    // 그 밖의 OS는 네이티브 제목 표시줄을 그대로 쓴다.
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
@@ -52,11 +64,25 @@ pub(crate) fn open<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// 창이 실제로 맨 앞에서 입력을 받는지 확인한다.
+/// Windows는 입력 포커스를 웹뷰 자식 창이 가져 최상위 창의 `is_focused`가 거짓이므로 전경 창으로 판정한다.
+#[cfg(windows)]
+pub(crate) fn is_foreground<R: Runtime>(win: &WebviewWindow<R>) -> bool {
+    // SAFETY: 인자 없이 현재 전경 창 핸들만 읽는다.
+    let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    !front.is_null() && win.hwnd().is_ok_and(|h| h.0 == front)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn is_foreground<R: Runtime>(win: &WebviewWindow<R>) -> bool {
+    win.is_focused().unwrap_or(false)
+}
+
 /// 앱 창 중 하나라도 포커스를 갖고 있는지 확인한다(창 간 이동을 자리비움으로 오판하지 않기 위함).
 pub(crate) fn any_focused<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.webview_windows()
         .values()
-        .any(|w| w.is_focused().unwrap_or(false))
+        .any(is_foreground)
 }
 
 pub(crate) fn close_blocked() -> bool {

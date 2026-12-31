@@ -1,0 +1,7 @@
+<!-- Windows 작업 표시줄 아이콘(평상시) — 앱 아이콘(icon.svg)의 토스 블루 열쇠구멍 단독 실루엣.
+     작업 표시줄은 자동 반전이 없어 밝고 어두운 바탕 모두에서 읽히는 고유색을 쓴다.
+     32x32(배율 200% 원본 · 100% 정수 축소). 수정 시 rsvg-convert -w 32 -h 32 src-tauri/icons/tray-normal-windows.svg -o src-tauri/icons/tray-normal-windows.png -->
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <circle cx="16" cy="10" r="8" fill="#3182F6"/>
+  <path d="M16 10 L7 30 H25 Z" fill="#3182F6"/>
+</svg>

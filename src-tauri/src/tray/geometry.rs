@@ -1,10 +1,11 @@
-// 팝오버 멀티모니터 물리 픽셀 좌표·크기 계산 및 트레이 아이콘 아래 배치.
+// 팝오버 멀티모니터 물리 픽셀 좌표·크기 계산 및 트레이 아이콘 옆 배치.
 // 혼합 배율 멀티모니터 오차를 막기 위해 모니터·창 좌표는 모두 물리 픽셀 기준으로 계산한다.
 
 use super::TRAY_ID;
 use tauri::{AppHandle, Runtime, WebviewWindow};
 
 /// 팝오버와 메뉴바 사이 여백(논리 px). 메뉴바 경계에 밀착한다.
+#[cfg(any(not(windows), test))]
 pub(super) const TRAY_GAP: f64 = 0.0;
 /// 화면 가장자리 최소 여백(논리 px).
 pub(super) const SCREEN_MARGIN: f64 = 8.0;
@@ -30,10 +31,11 @@ fn tray_rect_physical(r: tauri::Rect, fallback_scale: f64) -> Rect4 {
     (x, y, w, h)
 }
 
-/// 팝오버 좌상단 좌표를 계산한다(물리 px).
+/// 메뉴바 기준 팝오버 좌상단 좌표를 계산한다(물리 px). Windows 작업 표시줄은 `taskbar`가 맡는다.
 /// 가로는 트레이 아이콘 중앙, 세로는 작업 영역 상단(메뉴바 바로 아래)에 맞춘다.
 /// 상태 아이템 프레임이 메뉴바보다 아래로 내려올 수 있어 트레이 하단 대신 작업 영역 상단을 기준으로 쓴다.
 /// 트레이와 작업 영역을 모두 알 수 없으면 None 을 반환해 창을 이동하지 않는다.
+#[cfg(any(not(windows), test))]
 pub(super) fn popover_origin(
     tray: Option<Rect4>,
     win_w: f64,
@@ -115,7 +117,7 @@ fn monitor_rect(m: &tauri::Monitor) -> Rect4 {
     (p.x as f64, p.y as f64, s.width as f64, s.height as f64)
 }
 
-/// 메뉴바·독을 제외한 작업 영역(macOS visibleFrame, 물리 px).
+/// 메뉴바·독·작업 표시줄을 제외한 작업 영역(물리 px).
 fn work_rect(m: &tauri::Monitor) -> Rect4 {
     let w = m.work_area();
     (
@@ -126,8 +128,15 @@ fn work_rect(m: &tauri::Monitor) -> Rect4 {
     )
 }
 
-/// 팝오버를 트레이 아이콘 아래에 배치하고 필요 시 크기를 맞춘다.
-pub(super) fn position_at_tray<R: Runtime>(app: &AppHandle<R>, win: &WebviewWindow<R>, grow: bool) {
+/// 팝오버를 붙일 트레이와 그 화면(물리 px).
+pub(super) struct Anchor {
+    pub(super) tray: Option<Rect4>,
+    pub(super) screen: Option<Rect4>,
+    pub(super) work: Option<Rect4>,
+    pub(super) scale: f64,
+}
+
+fn anchor<R: Runtime>(app: &AppHandle<R>) -> Anchor {
     let primary = app.primary_monitor().ok().flatten();
     let primary_scale = primary.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
 
@@ -136,38 +145,63 @@ pub(super) fn position_at_tray<R: Runtime>(app: &AppHandle<R>, win: &WebviewWind
         .and_then(|t| t.rect().ok().flatten())
         .map(|r| tray_rect_physical(r, primary_scale));
 
-    // 트레이는 메뉴바 안에 있으므로 작업 영역이 아닌 모니터 전체 경계로 소속 화면을 찾는다.
-    let screen_monitor = tray
+    // 트레이는 메뉴바·작업 표시줄 안에 있으므로 작업 영역이 아닌 모니터 전체 경계로 소속 화면을 찾는다.
+    let monitor = tray
         .and_then(|(x, y, w, h)| monitor_containing(app, x + w / 2.0, y + h / 2.0))
         .or(primary);
-    let scale = screen_monitor
-        .as_ref()
-        .map(|m| m.scale_factor())
-        .unwrap_or(primary_scale);
-    let work = screen_monitor.as_ref().map(work_rect);
-    let screen = screen_monitor.as_ref().map(monitor_rect);
+    Anchor {
+        tray,
+        screen: monitor.as_ref().map(monitor_rect),
+        work: monitor.as_ref().map(work_rect),
+        scale: monitor
+            .as_ref()
+            .map(|m| m.scale_factor())
+            .unwrap_or(primary_scale),
+    }
+}
 
+/// 배율이 다른 화면으로 옮길 때 높이만 우연히 같을 수 있어 너비와 높이를 함께 비교한다.
+pub(super) fn needs_resize(cur: Option<(f64, f64)>, target: (f64, f64)) -> bool {
+    cur.is_none_or(|(w, h)| (w - target.0).abs() > 0.5 || (h - target.1).abs() > 0.5)
+}
+
+/// 팝오버를 트레이 아이콘 옆에 배치하고 필요 시 크기를 맞춘다.
+pub(super) fn position_at_tray<R: Runtime>(app: &AppHandle<R>, win: &WebviewWindow<R>, grow: bool) {
+    let anchor = anchor(app);
     // 논리 px 기준 상수에 대상 모니터 배율을 곱해 물리 크기를 계산한다.
     let want = (
-        WINDOW_W * scale,
-        fit_height(WINDOW_H * scale, work.map(|(_, _, _, wh)| wh), scale),
+        WINDOW_W * anchor.scale,
+        fit_height(
+            WINDOW_H * anchor.scale,
+            anchor.work.map(|(_, _, _, wh)| wh),
+            anchor.scale,
+        ),
     );
+    #[cfg(windows)]
+    super::taskbar::apply(win, &anchor, want, grow);
+    #[cfg(not(windows))]
+    apply(win, &anchor, want, grow);
+}
+
+/// 메뉴바 아래에 맞춘 크기와 위치를 창에 적용한다.
+#[cfg(not(windows))]
+fn apply<R: Runtime>(win: &WebviewWindow<R>, anchor: &Anchor, want: (f64, f64), grow: bool) {
     let cur = win
         .outer_size()
         .ok()
         .map(|s| (s.width as f64, s.height as f64));
     let (win_w, win_h) = target_size(cur, want, grow);
-
-    // 배율이 다른 화면으로 옮길 때 높이만 우연히 같을 수 있어 너비와 높이를 함께 비교한다.
-    let needs_resize = match cur {
-        Some((cw, ch)) => (cw - win_w).abs() > 0.5 || (ch - win_h).abs() > 0.5,
-        None => true,
-    };
-    if needs_resize {
+    if needs_resize(cur, (win_w, win_h)) {
         let _ = win.set_size(tauri::PhysicalSize::new(win_w, win_h));
     }
-
-    if let Some((x, y)) = popover_origin(tray, win_w, win_h, screen, work, scale) {
+    if let Some((x, y)) = popover_origin(
+        anchor.tray,
+        win_w,
+        win_h,
+        anchor.screen,
+        anchor.work,
+        anchor.scale,
+    ) {
         let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
     }
 }

@@ -97,7 +97,7 @@ pub(crate) fn sync_always_on_top<R: Runtime>(app: &AppHandle<R>) {
     set_pinned(app, is_held());
 }
 
-/// 사용자가 명시적으로 창을 닫는다(트레이 토글·Cmd+W). 실제로 숨겼으면 true.
+/// 사용자가 명시적으로 창을 닫는다(트레이 토글·⌘W·Ctrl+W). 실제로 숨겼으면 true.
 /// 승인 대기 중이면 해당 요청을 `dismissed` 로 기록해 감시 스레드가 즉시 다시 띄우지 않게 한다.
 pub(crate) fn hide_by_user<R: Runtime>(app: &AppHandle<R>) -> bool {
     let Some(win) = app.get_webview_window("main") else {
@@ -112,7 +112,7 @@ pub(crate) fn hide_by_user<R: Runtime>(app: &AppHandle<R>) -> bool {
     win.hide().is_ok()
 }
 
-/// 팝오버를 트레이 아래에 띄우고 포커스를 준다.
+/// 팝오버를 트레이 옆에 띄우고 포커스를 준다.
 pub(crate) fn show<R: Runtime>(app: &AppHandle<R>) {
     let Some(win) = app.get_webview_window("main") else {
         return;
@@ -152,7 +152,7 @@ pub(super) fn toggle<R: Runtime>(app: &AppHandle<R>) {
             return;
         }
         // 보이지만 뒤에 있으면 앞으로 가져온다.
-        if win.is_focused().unwrap_or(false) {
+        if crate::appwin::is_foreground(&win) {
             hide_by_user(app);
         } else {
             // 숨김 없이 앞으로 올릴 때도 현재 트레이 위치에 맞춰 재배치한다.
@@ -168,6 +168,14 @@ pub(super) fn toggle<R: Runtime>(app: &AppHandle<R>) {
 pub(crate) fn on_blur<R: Runtime>(win: &Window<R>) {
     let app = win.app_handle();
     if is_held() {
+        return;
+    }
+    // Windows는 창 안에서 포커스가 옮겨질 때도 이 이벤트를 보내므로, 창이 아직 앞에 있으면 닫지 않는다.
+    #[cfg(windows)]
+    if app
+        .get_webview_window(win.label())
+        .is_some_and(|w| crate::appwin::is_foreground(&w))
+    {
         return;
     }
     // 실제로 숨겨졌을 때만 재열림 가드를 기록한다.
