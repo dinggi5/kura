@@ -1,0 +1,6 @@
+<!-- Windows 작업 표시줄 아이콘(긴급 잠금) — 자물쇠. 색과 실루엣이 함께 달라 16px에서도 구분된다.
+     32x32. 수정 시 rsvg-convert -w 32 -h 32 src-tauri/icons/tray-locked-windows.svg -o src-tauri/icons/tray-locked-windows.png -->
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <path d="M9 14 V9 a7 7 0 0 1 14 0 v5" fill="none" stroke="#F04452" stroke-width="4" stroke-linecap="round"/>
+  <rect x="3" y="14" width="26" height="16" rx="4" fill="#F04452"/>
+</svg>
