@@ -76,7 +76,12 @@ async fn precheck(
     Ok(match *intent {
         CreateVault { owner, ref policy, salt } => {
             let call = IKuraVaultFactory::predictVaultAddressCall { deployer: from, owner, userSalt: salt };
-            let predicted = view(at, factory, call).await?;
+            let (fac, predicted) = tokio::join!(
+                verify_factory(at, chain, factory),
+                view(at, factory, call),
+            );
+            fac?;
+            let predicted = predicted?;
             if predicted.is_zero() {
                 return Err(SimError::mismatch("VAULT_PREDICTION"));
             }
@@ -89,17 +94,22 @@ async fn precheck(
             pre(predicted, owner)
         }
         Deposit { vault, amount } => {
-            let owner = vault_owner(at, chain, vault).await?;
-            usdc(from, vault, amount).await?;
+            let (owner, usdc_res) = tokio::join!(
+                vault_owner(at, chain, vault),
+                usdc(from, vault, amount),
+            );
+            let owner = owner?;
+            usdc_res?;
             pre(vault, owner)
         }
         Pull { vault, amount } => {
-            let owner = vault_owner(at, chain, vault).await?;
-            let (is_paused, policy, remaining) = tokio::try_join!(
+            let (owner, is_paused, policy, remaining) = tokio::join!(
+                vault_owner(at, chain, vault),
                 paused(vault),
                 view(at, vault, IKuraVault::policyCall {}),
                 view(at, vault, IKuraVault::remainingInPeriodCall {}),
-            )?;
+            );
+            let (owner, is_paused, policy, remaining) = (owner?, is_paused?, policy?, remaining?);
             let code = match () {
                 _ if is_paused => "VAULT_PAUSED",
                 _ if policy.spender != from => "NOT_SPENDER",
@@ -116,16 +126,24 @@ async fn precheck(
         }
         SetPolicy { vault, .. } => pre(vault, owned_by(at, chain, vault, from).await?),
         Pause { vault } | Unpause { vault } => {
-            let owner = owned_by(at, chain, vault, from).await?;
-            match (paused(vault).await?, matches!(intent, Pause { .. })) {
+            let (owner, is_paused) = tokio::join!(
+                owned_by(at, chain, vault, from),
+                paused(vault),
+            );
+            let (owner, is_paused) = (owner?, is_paused?);
+            match (is_paused, matches!(intent, Pause { .. })) {
                 (true, true) => return Err(bad("ALREADY_PAUSED")),
                 (false, false) => return Err(bad("NOT_PAUSED")),
                 _ => pre(vault, owner),
             }
         }
         EmergencyWithdraw { vault, asset, to, amount } => {
-            let owner = owned_by(at, chain, vault, from).await?;
-            precheck_emergency_asset(at, chain, vault, asset, amount).await?;
+            let (owner, asset_ok) = tokio::join!(
+                owned_by(at, chain, vault, from),
+                precheck_emergency_asset(at, chain, vault, asset, amount),
+            );
+            let owner = owner?;
+            asset_ok?;
             Pre { vault, owner, to }
         }
     })
@@ -160,8 +178,15 @@ pub(super) async fn checked_vault_tx(
     pinned(url, chain, |at| {
         let intent = intent.clone();
         async move {
-            verify_factory(&at, chain, factory).await?;
-            let pre = precheck(&at, chain, factory, from, &intent).await?;
+            // 사전 검증(팩토리·금고·권한·자산)과 서명자 계정 상태(nonce·priority·ETH)를 같은 RTT 로 병렬 조회한다.
+            let (pre, nonce, priority, eth) = tokio::join!(
+                precheck(&at, chain, factory, from, &intent),
+                at.nonce(from),
+                at.priority(),
+                at.balance(from),
+            );
+            let pre = pre?;
+            let (nonce, priority, eth) = (nonce?, priority?, eth?);
             let raw = intent.raw_abi(chain);
             let target = intent.target(chain, factory);
             let mut tx = TransactionRequest::default()
@@ -170,8 +195,9 @@ pub(super) async fn checked_vault_tx(
                 .value(U256::ZERO)
                 .input(abi::encode_with_suffix(raw.clone()).into());
             tx.chain_id = Some(chain.chain_id);
-            // 가스 추정보다 먼저 호출해 리버트 원인을 커스텀 오류 코드로 받는다.
-            let out = match at.call_or_revert(&tx).await? {
+            // eth_call(커스텀 리버트 해석)과 eth_estimateGas 를 병렬 실행하되 리버트 오류를 우선 반환한다.
+            let (call_res, est_res) = tokio::join!(at.call_or_revert(&tx), at.estimate(&tx));
+            let out = match call_res? {
                 Ok(out) => out,
                 Err(data) => {
                     let code = abi::decode_revert_error(&data).map_or("EXECUTION_FAILED", |e| e.0);
@@ -179,8 +205,7 @@ pub(super) async fn checked_vault_tx(
                 }
             };
             check_return(&intent, &out, pre.vault)?;
-            let (nonce, priority, estimate, eth) =
-                tokio::try_join!(at.nonce(from), at.priority(), at.estimate(&tx), at.balance(from))?;
+            let estimate = est_res?;
             if estimate == 0 {
                 return Err(bad("GAS_LIMIT"));
             }

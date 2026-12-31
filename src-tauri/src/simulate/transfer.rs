@@ -33,9 +33,6 @@ pub(crate) async fn usdc_state(
     intent: Intent,
 ) -> Result<(U256, U256), SimError> {
     let usdc = chain.usdc_address;
-    if !at.has_code(usdc).await? {
-        return Err(SimError::failed("USDC_CODE"));
-    }
     let blacklist = |account| {
         require_false(
             at,
@@ -45,13 +42,21 @@ pub(crate) async fn usdc_state(
         )
     };
     let balance = |owner| at.word(usdc, IERC20::balanceOfCall { owner }.abi_encode());
-    let (_, _, _, sender, recipient) = tokio::try_join!(
+    let (has_code, paused, from_bl, to_bl, sender, recipient) = tokio::join!(
+        at.has_code(usdc),
         require_false(at, usdc, pausedCall {}.abi_encode(), "PAUSED"),
         blacklist(intent.from),
         blacklist(intent.to),
         balance(intent.from),
         balance(intent.to),
-    )?;
+    );
+    if !has_code? {
+        return Err(SimError::failed("USDC_CODE"));
+    }
+    paused?;
+    from_bl?;
+    to_bl?;
+    let (sender, recipient) = (sender?, recipient?);
     if sender < intent.amount {
         return Err(SimError::failed("USDC_BALANCE"));
     }

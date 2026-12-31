@@ -30,18 +30,19 @@ pub(crate) fn prices(base: U256, priority: U256) -> Result<(u128, u128), SimErro
 }
 
 async fn l1_fee(at: &Snapshot, unsigned: Vec<u8>) -> Result<U256, SimError> {
-    if !at.has_code(ORACLE).await? {
+    let data = getL1FeeCall {
+        unsignedTx: unsigned.into(),
+    }
+    .abi_encode();
+    let (has_code, word) = tokio::join!(at.has_code(ORACLE), at.word(ORACLE, data));
+    if !has_code? {
         #[cfg(test)]
         if at.local_mock {
             return Ok(U256::ZERO);
         }
         return Err(L1_ERROR);
     }
-    let data = getL1FeeCall {
-        unsignedTx: unsigned.into(),
-    }
-    .abi_encode();
-    at.word(ORACLE, data).await.map_err(|e| match e.code {
+    word.map_err(|e| match e.code {
         "STALE_BLOCK" | "TIMEOUT" => e,
         _ => L1_ERROR,
     })
