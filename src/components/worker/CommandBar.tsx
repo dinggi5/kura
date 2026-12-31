@@ -32,12 +32,14 @@ export function CommandBar({
 }) {
   const [value, setValue] = useState("");
   const [open, setOpen] = useState(false);
-  const [picked, setPicked] = useState<number | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const listId = useId();
 
   const resolved = useMemo(() => resolveCommand(value, context), [value, context]);
   const list = useMemo(() => suggestCommands(value, context), [value, context]);
-  const active = picked !== null && picked < list.length ? picked : defaultSuggestion(resolved, list);
+  // 목록은 열린 채로도 갱신되므로 위치가 아니라 항목으로 기억한다.
+  const pickedAt = list.findIndex((s) => s.key === picked);
+  const active = pickedAt >= 0 ? pickedAt : defaultSuggestion(resolved, list);
   const show = open && !disabled && list.length > 0;
 
   function edit(next: string) {
@@ -69,11 +71,14 @@ export function CommandBar({
       e.preventDefault();
       setOpen(true);
       const step = e.key === "ArrowDown" ? 1 : -1;
-      setPicked(active < 0 ? (step > 0 ? 0 : list.length - 1) : (active + step + list.length) % list.length);
+      const next = active < 0 ? (step > 0 ? 0 : list.length - 1) : (active + step + list.length) % list.length;
+      setPicked(list[next].key);
     } else if (e.key === "Enter") {
       e.preventDefault();
       const item = show && active >= 0 ? list[active] : undefined;
       if (item) choose(item);
+      // 무엇을 실행할지 보이지 않는 채로 결제가 시작되지 않게, 닫힌 목록은 먼저 연다.
+      else if (!show && (resolved.kind === "run_rule" || resolved.kind === "run_service")) setOpen(true);
       else {
         setOpen(true);
         execute(resolved);
@@ -133,7 +138,7 @@ export function CommandBar({
             role="option"
             aria-selected={i === active}
             onMouseDown={(e) => e.preventDefault()}
-            onMouseMove={() => { if (picked !== i) setPicked(i); }}
+            onMouseMove={() => { if (picked !== item.key) setPicked(item.key); }}
             onClick={() => choose(item)}
             className={cn(
               "flex items-baseline justify-between gap-3 min-w-0 px-3 py-2 rounded-[8px] cursor-pointer",

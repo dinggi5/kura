@@ -152,6 +152,12 @@ export function isRunFailure(s: WorkerRunStatus): boolean {
   return s === "blocked" || s === "uncertain" || s === "error";
 }
 
+/** 실패 요약은 고정 문구라 원인은 detail 에만 있다. 내부 접두사는 떼고 보여 준다. */
+export function runReason(r: WorkerRunRecord): string {
+  const detail = r.detail.replace(/^HEADLESS_[A-Z_]+:\s*/, "").trim();
+  return isRunFailure(r.status) && r.status !== "uncertain" && detail ? detail : r.summary;
+}
+
 export function intervalLabel(secs: number): string {
   const unit = (n: number, ko: string, en: string) =>
     n === 1 ? t(`1${ko}마다`, `Every ${en}`) : t(`${n}${ko}마다`, `Every ${n} ${en}s`);

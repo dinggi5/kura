@@ -7,7 +7,9 @@ import { cn } from "@/lib/cn";
 import type { InvalidReason, ResolvedCommand } from "@/lib/commandBar";
 import { fmtExact } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { isRunFailure, runStatusLabel, type WorkerRunRecord } from "@/lib/worker";
+import { isVaultPolicyExpired } from "@/lib/vaultCore";
+import type { VaultLoadState } from "@/lib/vaultTypes";
+import { isRunFailure, runReason, runStatusLabel, type WorkerRunRecord } from "@/lib/worker";
 import { isMac, type HomeCommandController } from "@/screens/wallet/useHomeCommand";
 import type { VaultController } from "@/screens/wallet/useVaultController";
 import type { WalletState } from "@/screens/wallet/useWalletState";
@@ -26,9 +28,17 @@ const INVALID_TEXT: Record<InvalidReason, string> = {
 
 type Message = { text: string; bad?: boolean } | { balance: true } | null;
 
+/** 홈 금고 요약의 «충전» 버튼과 같은 조건이다. */
+function canTopup(state: VaultLoadState): boolean {
+  if (state.kind !== "connected") return false;
+  const v = state.vault;
+  return v.isSpender && !v.paused && !isVaultPolicyExpired(v.policy, v.blockTimestamp);
+}
+
 function runText(r: WorkerRunRecord): string {
   const head = `${r.rule_name} · ${runStatusLabel(r.status)}`;
-  return r.summary ? `${head} · ${r.summary}` : head;
+  const reason = runReason(r);
+  return reason ? `${head} · ${reason}` : head;
 }
 
 export function HomeCommandPanel({
@@ -92,7 +102,7 @@ export function HomeCommandPanel({
         onSend();
         return true;
       case "topup":
-        if (vault.state.kind !== "connected" || !vault.state.vault.isSpender) {
+        if (!canTopup(vault.state)) {
           return fail(t("이 지갑으로 충전할 수 있는 금고가 없습니다.", "No vault can top up this wallet."));
         }
         vault.openSheet("pull");
@@ -103,7 +113,10 @@ export function HomeCommandPanel({
         setMessage({ balance: true });
         return true;
       case "pause":
-        void worker.setPaused(cmd.paused);
+        if (worker.busy) return fail(t("앞선 변경을 처리하고 있습니다.", "Still applying the last change."));
+        void worker.setPaused(cmd.paused).then((ok) => {
+          if (ok) setMessage({ text: cmd.paused ? t("자동화를 일시정지했습니다.", "Automation paused.") : t("자동화를 다시 켰습니다.", "Automation resumed.") });
+        });
         return true;
       case "lock":
         if (cmd.locked !== locked) void wallet.toggleLock();

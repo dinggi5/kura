@@ -15,9 +15,10 @@ export function WorkerBudgetSheet({ status, onClose, onChanged }: {
 }) {
   const m = status.mandate;
   const [ending, setEnding] = useState(false);
+  const [busy, setBusy] = useState(false);
   const usage = status.mandate_usage;
   return (
-    <WorkerSheetFrame title={ending ? t("워커 예산 종료", "End worker budget") : t("워커 예산", "Worker budget")} onClose={onClose}>
+    <WorkerSheetFrame title={ending ? t("워커 예산 종료", "End worker budget") : t("워커 예산", "Worker budget")} busy={busy} onClose={onClose}>
       <div className="mb-5 space-y-1 text-md leading-relaxed text-ink-700 num">
         {status.mandate_error ? (
           <p role="alert" className="text-danger break-words">{status.mandate_error}</p>
@@ -43,10 +44,11 @@ export function WorkerBudgetSheet({ status, onClose, onChanged }: {
           mandate_error: status.mandate_error,
         }}
         ending={ending}
-        onCancel={() => (ending ? setEnding(false) : onClose())}
+        onCancel={() => { if (!busy) (ending ? setEnding(false) : onClose()); }}
+        onBusyChange={setBusy}
         onDone={() => { onChanged(); onClose(); }}
       />
-      {m && !ending && (
+      {m && !ending && !busy && (
         <button type="button" onClick={() => setEnding(true)} className={`${secondaryBtn} mt-4 w-full text-danger`}>
           {t("예산 종료", "End budget")}
         </button>

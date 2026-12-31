@@ -122,7 +122,8 @@ export function draftToInput(d: RuleDraft, chainId: number, original?: WorkerRul
   return {
     ...(original ? { id: original.id, memo: original.memo ?? "" } : {}),
     name: d.name.trim(),
-    enabled: d.enabled,
+    // 꺼짐은 예약에만 뜻이 있다. 직접 실행 규칙을 꺼진 채로 남기지 않는다.
+    enabled: d.manual || d.enabled,
     chain_id: original?.chain_id ?? chainId,
     trigger: d.manual ? { kind: "manual" } : { kind: "interval", every_secs: Number(d.minutes) * 60 },
     target,

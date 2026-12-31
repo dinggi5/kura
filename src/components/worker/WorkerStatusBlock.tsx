@@ -6,7 +6,7 @@ import { chainFromId } from "@/lib/chain";
 import { cn } from "@/lib/cn";
 import { fmtExact, fmtRelTime } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { fmtDue, isRunFailure, ruleMeta, runStatusLabel, type WorkerRule, type WorkerStatusView } from "@/lib/worker";
+import { fmtDue, isRunFailure, ruleMeta, runReason, runStatusLabel, type WorkerRule, type WorkerStatusView } from "@/lib/worker";
 import { Switch } from "@/components/ui";
 import { Empty, Eyebrow, IconButton, Loading } from "@/components/win";
 import type { WorkerController } from "@/screens/wallet/useWorker";
@@ -161,7 +161,7 @@ export function WorkerStatusBlock({
             <p className="text-sm text-ink-500">{t("최근 실행", "Recent runs")}</p>
             <ul className="mt-2 flex flex-col gap-2">
               {runs.map((r) => (
-                <li key={r.run_id} title={r.summary || undefined} className="flex items-baseline justify-between gap-3 min-w-0 text-sm">
+                <li key={r.run_id} title={runReason(r) || undefined} className="flex items-baseline justify-between gap-3 min-w-0 text-sm">
                   <span className="min-w-0 truncate text-ink-700">{r.rule_name}</span>
                   <span className={cn("shrink-0 num", isRunFailure(r.status) ? "text-danger" : "text-ink-500")}>
                     {[runStatusLabel(r.status), r.paid_usdc && `${fmtExact(r.paid_usdc)} USDC`, fmtRelTime(r.finished_at)]
@@ -227,7 +227,9 @@ function Attention({ status: s, locked, off, canUnlock, onOpenUnlock, onBudget, 
   if (s.paused || locked) return null;
   if (s.state === "failed" || s.state === "binary_missing") {
     return row({
-      text: t("자동화가 멈췄습니다.", "Automation stopped."),
+      text: s.last_error
+        ? t(`자동화가 멈췄습니다. ${s.last_error}`, `Automation stopped. ${s.last_error}`)
+        : t("자동화가 멈췄습니다.", "Automation stopped."),
       action: t("다시 시작", "Restart"),
       onAction: onRestart,
     });
