@@ -5,7 +5,7 @@ mod config;
 #[cfg(test)]
 pub(super) use config::{
     claude_entry_json, claude_json_kura_command, claude_json_kura_entry, redact_entry_secrets,
-    strict_entry_from, windows_add_command,
+    has_extra_fields, strict_entry_from, windows_add_command,
 };
 pub(super) use config::{registered_cli_command, registered_cli_entry};
 
@@ -116,12 +116,12 @@ fn run(cli: &Path, args: &[&str], extra: Option<&str>) -> std::io::Result<std::p
     output_within(cmd, CLI_TIMEOUT_SECS)
 }
 
-/// 복구 명령 — 비밀 env는 가린 JSON으로 만든다.
+/// 복구 명령과, 명령만으로는 원본을 다 살리지 못하는지 여부 — 비밀 env는 가린 JSON으로 만든다.
 pub(super) fn restore_command(cli: &Path, entry: &Value) -> (String, bool) {
     let (safe, redacted) = redact(entry);
     #[cfg(windows)]
     if let Some(cmd) = config::windows_add_command(&cli_cmd_head(cli, "claude"), &safe) {
-        return (cmd, redacted);
+        return (cmd, redacted || config::has_extra_fields(entry));
     }
     let cmd = format!(
         "{} mcp add-json --scope user kura {}",

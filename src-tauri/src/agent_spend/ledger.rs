@@ -143,7 +143,7 @@ pub(crate) fn damaged() -> String {
 pub(crate) fn clock_behind() -> String {
     ts!(
         "기기 시계가 AI 사용액 장부의 마지막 기록보다 이르게 맞춰져 있어 등록된 AI의 결제를 막고 있습니다. 시계를 맞추거나 AI 연결 화면에서 기록을 지금 날짜로 맞춰 주십시오.",
-        "The Mac's clock is earlier than the last entry in the AI spending ledger, so payments from registered AIs are blocked. Fix the clock, or move the entries to today in Connect."
+        "This device's clock is earlier than the last entry in the AI spending ledger, so payments from registered AIs are blocked. Fix the clock, or move the entries to today in Connect."
     )
     .into()
 }

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use reqwest::header::CONTENT_TYPE;
 
-use crate::{taint, tf};
+use crate::{taint, tf, ts};
 
 use super::storage::{
     download_dirs, extension_for, inline_image_mime, mime_of, save_bytes, textual_bytes, Trying,
@@ -175,11 +175,20 @@ pub(super) fn late_save_body(
     len: usize,
     trying: Option<PathBuf>,
 ) -> FetchedBody {
+    // 폴더 접근을 묻는 창은 macOS에만 있다.
+    let ask = if cfg!(target_os = "macos") {
+        ts!(
+            " macOS 가 다운로드 폴더 접근을 묻고 있으면 허용하십시오.",
+            " If macOS is asking for access to the Downloads folder, allow it."
+        )
+    } else {
+        ""
+    };
     let Some(path) = trying else {
         return FetchedBody {
             text: tf!(
-                "({len} 바이트를 받았지만 파일 저장이 끝나지 않았습니다. macOS 가 다운로드 폴더 접근을 묻고 있으면 허용하십시오.)",
-                "(Received {len} bytes, but saving the file didn't finish. If macOS is asking for access to the Downloads folder, allow it.)"
+                "({len} 바이트를 받았지만 파일 저장이 끝나지 않았습니다.{ask})",
+                "(Received {len} bytes, but saving the file didn't finish.{ask})"
             ),
             content_type,
             bytes: len,
@@ -197,8 +206,8 @@ pub(super) fn late_save_body(
         .map(|d| d.join(&name).display().to_string())
         .collect();
     let mut text = tf!(
-        "({len} 바이트를 받았습니다. 파일 저장이 아직 끝나지 않았습니다 — 끝나면 여기에 생깁니다: {shown}. macOS 가 다운로드 폴더 접근을 묻고 있으면 허용하십시오.",
-        "(Received {len} bytes. Saving the file hasn't finished yet — when it does, it will be at: {shown}. If macOS is asking for access to the Downloads folder, allow it."
+        "({len} 바이트를 받았습니다. 파일 저장이 아직 끝나지 않았습니다 — 끝나면 여기에 생깁니다: {shown}.{ask}",
+        "(Received {len} bytes. Saving the file hasn't finished yet — when it does, it will be at: {shown}.{ask}"
     );
     if let Some(alt) = later.first() {
         text.push_str(&tf!(

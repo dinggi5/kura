@@ -166,9 +166,10 @@ export function friendlyError(e: unknown, onBlocked: () => void): string {
 /** 터미널에 붙여 넣을 인자 인용. Windows는 PowerShell과 명령 프롬프트가 함께 알아듣는 큰따옴표를 쓴다. */
 const shellQuote = (s: string) => (isWindows ? `"${s}"` : `'${s.replace(/'/g, `'\\''`)}'`);
 
+// PowerShell과 앱 설정 파일은 `%LOCALAPPDATA%`를 풀지 않으므로, 바꿔 넣을 자리가 보이는 절대 경로를 쓴다.
 export const FALLBACK_MCP_PATH = byOs(
   "/Applications/Kura.app/Contents/MacOS/kura-mcp",
-  "%LOCALAPPDATA%\\Kura\\kura-mcp.exe",
+  "C:\\Users\\<USER>\\AppData\\Local\\Kura\\kura-mcp.exe",
 );
 
 /** 직접 등록 명령(Antigravity · Cursor · 사용자 지정은 mcpServers 에 넣을 항목). */
