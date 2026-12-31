@@ -1,5 +1,6 @@
 use super::{auto_lock_secs, session_signer, within_auto_limit, NEEDS_PASSWORD};
 use crate::{
+    agents::Verdict,
     chain::{active_chain, with_pinned_chain},
     finance::{FinanceOp, FinancePermit, FINANCE_GATE},
     history::{corpus::GuardScope, guard::normalize_resource_url},
@@ -14,7 +15,7 @@ use crate::{
     policy::{normalize_evm_address, origin_is_idn, TrustedSeller, KIND_TRANSFER, KIND_X402},
     seal::gate::{checked_settings, VerifiedPolicy, BLOCKED},
     store::now_secs,
-    wallet::{identity::current_root_owner, with_pinned_account},
+    wallet::{identity::current_root_owner, protection::VerifiedSigners, with_pinned_account},
 };
 use alloy::primitives::U256;
 
@@ -24,7 +25,7 @@ pub(crate) async fn auto_approve_payment(id: String) -> Result<PaymentResult, St
         .try_enter(FinanceOp::AutoApproval)
         .map_err(|e| e.user_message())?;
     let settings = checked_settings()?;
-    let req = ipc::pending_for_approval(&id)?;
+    let req = ipc::visible_pending_for_approval(&id)?;
     let account = ipc::request_account_index(&req);
     with_pinned_chain(
         settings.chain_id,
@@ -49,24 +50,67 @@ async fn auto_work(
     let report =
         risk::assess_with_policy_epoch(&req, &scope, now_secs(), FINANCE_GATE.policy_epoch());
     let agent = agent_gate::context(&req).map_err(|e| e.message())?;
+    let route = route(&req, &agent, &report, &policy, idle)?;
+    let mut result = commit(permit, &req, &keys, &policy, &agent, route)
+        .await
+        .map_err(|e| match e {
+            Commit::Begin(e) | Commit::Failed { reason: e, .. } => e,
+        })?;
+    result.x402 = None;
+    Ok(result)
+}
+
+/// 프로젝트 예산 경로 또는 전역 자율 한도 경로를 고른다. 둘 다 아니면 사람 승인 신호를 돌려준다.
+pub(super) fn route(
+    req: &PaymentRequest,
+    agent: &AgentContext,
+    report: &RiskReport,
+    policy: &VerifiedPolicy,
+    idle: u64,
+) -> Result<(Mode, Option<U256>), String> {
     // 프로젝트 예산 경로는 자율 하루 한도 대신 프로젝트 예산이 상한이다.
     // 열린 프로젝트 예산이 있는데 조건을 못 맞추면 전역 자율로 우회하지 않고 사람 승인을 요구한다.
-    let (mode, auto_daily) = match project_route(&req, &agent, &report, idle) {
-        ProjectRoute::Covered => (Mode::Project, None),
-        ProjectRoute::HoldForHuman => return Err(NEEDS_PASSWORD.into()),
+    match project_route(req, agent, report, idle) {
+        ProjectRoute::Covered => Ok((Mode::Project, None)),
+        ProjectRoute::HoldForHuman => Err(NEEDS_PASSWORD.into()),
         ProjectRoute::None => {
-            let registered = matches!(agent.verdict, crate::agents::Verdict::Registered { .. });
+            let registered = matches!(agent.verdict, Verdict::Registered { .. });
             if !registered && crate::agents::fence_active(agent.chain_id, &agent.owner) {
                 return Err(NEEDS_PASSWORD.into());
             }
-            let auto_daily = auto_route(&req, &report, &policy, &agent)?;
-            (Mode::Auto { auto_daily }, Some(auto_daily))
+            let auto_daily = auto_route(req, report, policy, agent)?;
+            Ok((Mode::Auto { auto_daily }, Some(auto_daily)))
         }
-    };
+    }
+}
 
-    let guard = ipc::begin_approval(&permit, &req)?;
-    let tag = agent.tag(&req);
-    let hold = match agent_gate::reserve(&req, &agent, mode).await {
+pub(super) enum Commit {
+    /// 승인 시작 전 거절. 요청과 시도 기록은 그대로다.
+    Begin(String),
+    /// 예약·실행 실패. `logged`는 하위 경로가 차단 내역을 이미 남겼는지 여부다.
+    Failed { reason: String, logged: bool },
+}
+
+/// 실행 경로가 차단 내역을 남기지 않고 되돌리는 사유(사전 검증·시뮬레이션·자율 전환·인가 미공개).
+fn is_unlogged_exec_failure(reason: &str) -> bool {
+    reason == NEEDS_PASSWORD
+        || reason.starts_with("SIMULATION_BLOCKED")
+        || reason == BLOCKED
+        || reason == "AUTHORIZATION_NOT_RELEASED"
+}
+
+/// 승인 시작부터 결과 전달·예약 확정·알림까지. 자율 승인과 무인 처리가 같은 경로를 쓴다.
+pub(super) async fn commit(
+    permit: FinancePermit<'_>,
+    req: &PaymentRequest,
+    keys: &VerifiedSigners,
+    policy: &VerifiedPolicy,
+    agent: &AgentContext,
+    (mode, auto_daily): (Mode, Option<U256>),
+) -> Result<PaymentResult, Commit> {
+    let guard = ipc::begin_approval(&permit, req).map_err(Commit::Begin)?;
+    let tag = agent.tag(req);
+    let hold = match agent_gate::reserve(req, agent, mode).await {
         Ok(hold) => hold,
         Err(err) => {
             let blocked_tag = tag.as_ref().map(|t| {
@@ -76,16 +120,22 @@ async fn auto_work(
                     t.without_mandate()
                 }
             });
-            crate::x402::log_request_blocked(&req, &err.message, blocked_tag.as_ref());
-            return ipc::finish_approval(&permit, &req, Err(err.message));
+            let logged = err.message != NEEDS_PASSWORD;
+            crate::x402::log_request_blocked(req, &err.message, blocked_tag.as_ref());
+            return ipc::finish_approval(&permit, req, Err(err.message)).map_err(|reason| {
+                Commit::Failed { reason, logged }
+            });
         }
     };
     let outcome =
-        ipc::execute_payment(&permit, &req, &keys, &policy, None, tag.as_ref(), auto_daily).await;
+        ipc::execute_payment(&permit, req, keys, policy, None, tag.as_ref(), auto_daily).await;
     let link = agent_gate::link_of(&outcome);
-    let finished = ipc::finish_approval(&permit, &req, outcome);
+    let finished = ipc::finish_approval(&permit, req, outcome);
     agent_gate::settle(hold, link).await;
-    let mut result = finished?;
+    let result = finished.map_err(|reason| Commit::Failed {
+        logged: !is_unlogged_exec_failure(&reason),
+        reason,
+    })?;
     super::record_activity(permit.session_epoch());
     drop(guard);
     drop(permit);
@@ -100,7 +150,6 @@ async fn auto_work(
         );
         show_notification(&notice.0, &notice.1);
     }
-    result.x402 = None;
     Ok(result)
 }
 
@@ -245,8 +294,9 @@ fn auto_route(
     let daily_usdc = parse_usdc_nonneg(&policy.limits.daily_usdc, dec).map_err(|_| BLOCKED)?;
     let per_tx = parse_usdc_nonneg(&policy.limits.auto_approve_usdc, dec).map_err(|_| BLOCKED)?;
     let daily = parse_usdc_nonneg(&policy.limits.auto_daily_usdc, dec).map_err(|_| BLOCKED)?;
-    let Some((per_tx, daily)) =
-        (req.token == "USDC").then(|| effective_auto_caps(single_usdc, daily_usdc, per_tx, daily)).flatten()
+    let Some((per_tx, daily)) = (req.token == "USDC")
+        .then(|| effective_auto_caps(single_usdc, daily_usdc, per_tx, daily))
+        .flatten()
     else {
         return Err(NEEDS_PASSWORD.into());
     };
@@ -260,7 +310,10 @@ fn auto_route(
         trusted: &policy.trusted,
         sellers: &policy.trusted_sellers,
         trusted_only: policy.auto_trusted_only,
-        mandate_auto: agent.mandate.as_ref().map(|m| m.body.auto_per_tx.as_deref()),
+        mandate_auto: agent
+            .mandate
+            .as_ref()
+            .map(|m| m.body.auto_per_tx.as_deref()),
     };
     decide_auto_route(&facts).map_err(|()| NEEDS_PASSWORD.into())
 }

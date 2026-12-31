@@ -48,7 +48,16 @@ impl Scope {
     /// 지금 사이드카가 이 요청으로 쓸 캐시 칸. `KURA_AGENT` 오타·손상 키는 Err로 즉시 막는다.
     /// 평문 GET이 아니거나 지갑을 확정하지 못하면 Ok(None).
     pub fn current(url: &str, request: &FetchRequest) -> Result<Option<Scope>, String> {
-        let (agent, agent_id) = crate::agent::slot()?.cache_pair();
+        Self::current_for(url, request, None)
+    }
+
+    /// `agent_override`(워커 등)가 있으면 그 id의 키로 칸을 정하고, 키가 없거나 손상이면 Err다.
+    pub fn current_for(
+        url: &str,
+        request: &FetchRequest,
+        agent_override: Option<&str>,
+    ) -> Result<Option<Scope>, String> {
+        let (agent, agent_id) = crate::agent::slot_for(agent_override)?.cache_pair();
         if !request.is_plain_get() {
             return Ok(None);
         }

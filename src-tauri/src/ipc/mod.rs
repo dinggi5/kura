@@ -9,6 +9,9 @@ mod approval;
 mod budget;
 mod commands;
 mod delivery;
+mod headless;
+#[cfg(test)]
+mod headless_tests;
 mod precheck;
 pub(crate) mod review;
 pub(crate) mod risk;
@@ -18,7 +21,7 @@ mod watchdog;
 
 #[cfg(test)]
 pub(crate) use approval::result_from_send;
-pub(crate) use approval::{begin_approval, finish_approval};
+pub(crate) use approval::{begin_approval, begin_is_transient, finish_approval};
 pub(crate) use commands::*;
 pub(crate) use watchdog::spawn_watchdog;
 
@@ -78,6 +81,9 @@ pub(crate) struct PaymentRequest {
     /// 등록 에이전트 키 서명. 없으면 키 없는 연결로 취급한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) agent_sig: Option<crate::policy::AgentSig>,
+    /// 격리 워커가 사람 승인 창 없이 자율 경로로만 처리하라고 서명한 요청(서명 범위 포함).
+    #[serde(default)]
+    pub(crate) headless_auto_only: bool,
 }
 
 /// MCP 가 온체인 ERC-8004 레지스트리에서 대조한 사실(`kura-mcp` 의 `erc8004::AgentTrust` 와 JSON 계약 공유).
@@ -230,6 +236,17 @@ pub(crate) fn pending_for_approval(id: &str) -> Result<PaymentRequest, String> {
     Ok(req)
 }
 
+/// 사람 승인·검토 Tauri 커맨드 전용 대기 요청 조회. 무인 요청(`headless_auto_only`)은 거부한다.
+pub(crate) fn visible_pending_for_approval(id: &str) -> Result<PaymentRequest, String> {
+    let req = visible_request()
+        .filter(|r| r.id == id && secs_left(r, now_secs()) > 0)
+        .ok_or("REVIEW_CHANGED")?;
+    ensure_request_chain(&req)
+        .and_then(|_| ensure_request_account(&req))
+        .map_err(|_| "REVIEW_CHANGED")?;
+    Ok(req)
+}
+
 pub(crate) fn ensure_current(req: &PaymentRequest) -> Result<(), String> {
     let current = pending_for_approval(&req.id)?;
     if !review::same_pending(req, &current) {
@@ -252,6 +269,11 @@ fn lease_lapsed(slot: &PaymentSlot, req: &PaymentRequest) -> bool {
         .map(|d| d.as_secs());
     // 임대 요청은 파일이 사라져 갱신 시각을 확인할 수 없어도 승인을 막는다.
     req.lease && (age.is_none() || crate::policy::lease_lapsed(true, age))
+}
+
+/// 사람에게 보일 대기 요청(무인 요청 제외). 창 표시·고정은 이 기준을 쓴다.
+pub(crate) fn visible_request() -> Option<PaymentRequest> {
+    headless::visible(live_request())
 }
 
 /// 유효한 승인 대기 요청 존재 여부(프론트 신호 대신 백엔드 상태에서 직접 파생해 경합을 차단).

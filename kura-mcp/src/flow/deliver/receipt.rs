@@ -80,17 +80,28 @@ pub(super) fn receipt_body(input: &ReceiptInput<'_>, agent: &str, now: u64) -> O
 }
 
 /// 요청을 서명한 키(`signer`)가 지금도 같을 때만 서명한 영수증과 본문 해시를 낸다.
+/// `agent_override`가 있으면 환경변수 대신 그 id의 키로 서명한다(폴더 미지정 시 현재 데이터 폴더).
 pub(super) fn sign_in(
     dir: Option<&Path>,
     input: &ReceiptInput<'_>,
     signer: &str,
+    agent_override: Option<&str>,
 ) -> Option<(SignedNote, String)> {
+    let owned;
+    let dir = match (dir, agent_override) {
+        (Some(d), _) => Some(d),
+        (None, Some(_)) => {
+            owned = crate::wallet::data_dir().ok()?;
+            Some(owned.as_path())
+        }
+        (None, None) => None,
+    };
     let me = dir
-        .map(crate::agent::current_in)
+        .map(|d| crate::agent::current_for_in(d, agent_override))
         .unwrap_or_else(crate::agent::current)?;
     let body = receipt_body(input, &me.id, payment::now_secs())?;
     let note = dir
-        .map(|d| crate::agent::sign_receipt_in(d, &body, signer))
+        .map(|d| crate::agent::sign_receipt_for_in(d, &body, signer, agent_override))
         .unwrap_or_else(|| crate::agent::sign_receipt(&body, signer))?;
     Some((note, body.sha256))
 }

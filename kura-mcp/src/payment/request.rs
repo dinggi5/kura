@@ -75,7 +75,10 @@ pub(crate) fn write_transfer_request_with(
         agent,
         None,
         &[],
-        project,
+        X402RequestMeta {
+            project,
+            ..X402RequestMeta::default()
+        },
     )
 }
 
@@ -142,6 +145,36 @@ pub fn write_x402_request_with_project(
     hops: &[reqwest::Url],
     project: &str,
 ) -> Result<ClaimedRequest, String> {
+    let meta = X402RequestMeta {
+        project,
+        ..X402RequestMeta::default()
+    };
+    write_x402_request_with_options(to, amount, memo, resource, agent, picked_chain, hops, meta)
+}
+
+/// 요청에 각인하는 부가 선택지.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct X402RequestMeta<'a> {
+    /// 프로젝트 이름(빈 문자열은 없음).
+    pub project: &'a str,
+    /// 참이면 앱은 승인 창 없이 자율 승인만 시도한다. 서명 키가 반드시 있어야 한다.
+    pub headless_auto_only: bool,
+    /// `KURA_AGENT` 대신 쓸 에이전트 id(워커). 지정하면 키 없는 연결을 허용하지 않는다.
+    pub agent_override: Option<&'a str>,
+}
+
+/// 무인·에이전트 지정 선택지까지 받는 x402 서명 요청.
+#[allow(clippy::too_many_arguments)]
+pub fn write_x402_request_with_options(
+    to: &str,
+    amount: &str,
+    memo: &str,
+    resource: &str,
+    agent: Option<AgentTrust>,
+    picked_chain: u64,
+    hops: &[reqwest::Url],
+    meta: X402RequestMeta<'_>,
+) -> Result<ClaimedRequest, String> {
     write_request_kind(
         "USDC",
         to,
@@ -152,7 +185,7 @@ pub fn write_x402_request_with_project(
         agent,
         Some(picked_chain),
         hops,
-        project,
+        meta,
     )
 }
 
@@ -179,8 +212,9 @@ pub(super) fn write_request_kind(
     agent: Option<AgentTrust>,
     pin: Option<u64>,
     hops: &[reqwest::Url],
-    project: &str,
+    meta: X402RequestMeta<'_>,
 ) -> Result<ClaimedRequest, String> {
+    let project = meta.project;
     check_project(project)?;
     let dir = crate::wallet::data_dir()?;
     let id = new_id();
@@ -214,6 +248,9 @@ pub(super) fn write_request_kind(
     let agent = agent.filter(|a| a.chain_id == chain_id);
     let taint = crate::taint::evaluate_payment_taint_in(&dir, root_owner.as_deref(), hops, to);
     super::heartbeat::require_taint_in(&dir)?;
+    if meta.headless_auto_only {
+        super::heartbeat::require_headless_auto_in(&dir)?;
+    }
     let mut req = PaymentRequest {
         id: id.clone(),
         token: token.to_string(),
@@ -232,9 +269,19 @@ pub(super) fn write_request_kind(
         taint,
         project: project.to_string(),
         agent_sig: None,
+        headless_auto_only: meta.headless_auto_only,
     };
     // 출처 추적까지 확정한 최종 필드에 서명해 GUI가 같은 값을 그대로 검증하게 한다.
-    req.agent_sig = crate::agent::sign_request_in(&dir, &request_fields(&req))?;
+    req.agent_sig =
+        crate::agent::sign_request_for_in(&dir, &request_fields(&req), meta.agent_override)?;
+    // 무인 요청은 서명으로만 출처를 증명하므로 서명 없이는 쓰지 않는다.
+    if meta.headless_auto_only && req.agent_sig.is_none() {
+        return Err(ts!(
+            "무인 결제 요청에 서명할 키가 없습니다. 아무것도 결제하지 않았습니다.",
+            "No key to sign this unattended payment request. Nothing was paid."
+        )
+        .into());
+    }
     let agent_address = req.agent_sig.as_ref().map(|s| s.address.clone());
     let json = serde_json::to_string_pretty(&req)
         .map_err(|e| tf!("요청을 직렬화하지 못했습니다: {e}", "Couldn't serialize the request: {e}"))?;
@@ -270,6 +317,7 @@ pub(super) fn request_fields(req: &PaymentRequest) -> crate::policy::RequestFiel
         from: &req.from,
         project: &req.project,
         taint: &req.taint,
+        headless_auto_only: req.headless_auto_only,
     }
 }
 

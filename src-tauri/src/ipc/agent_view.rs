@@ -95,7 +95,7 @@ pub(crate) fn request_view(
 
 #[tauri::command]
 pub(crate) async fn get_request_agent(id: String) -> Result<RequestAgentView, String> {
-    let req = super::pending_for_approval(&id)?;
+    let req = super::visible_pending_for_approval(&id)?;
     let ctx = super::agent_gate::context(&req).map_err(|e| e.message());
     let (verdict, mandate, owner, chain_id) = match ctx {
         Ok(AgentContext {
@@ -128,7 +128,7 @@ pub(crate) async fn get_request_agent(id: String) -> Result<RequestAgentView, St
     ))
 }
 
-/// 위임장이 있는 에이전트별 사용액(공식 5종 순서 + 봉인 등록부의 사용자 지정 에이전트 사전순).
+/// 위임장이 있는 에이전트별 사용액(공식 6종 순서 + 봉인 등록부의 사용자 지정 에이전트 사전순).
 /// 봉인과 `mandates.json`을 호출당 1회만 읽어 폴링 비용을 일정하게 유지한다.
 #[tauri::command]
 pub(crate) async fn get_agent_usage() -> Result<Vec<AgentUsage>, String> {

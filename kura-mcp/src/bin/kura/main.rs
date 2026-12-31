@@ -14,6 +14,7 @@ mod read;
 mod services;
 #[cfg(test)]
 mod tests;
+mod worker;
 
 use cli::{help, parse, Parsed, VERSION};
 
@@ -62,6 +63,7 @@ async fn main() -> ExitCode {
         "services" => read::cmd_services(&cli).map(|_| true),
         "pay" => pay::cmd_pay(&cli, rest).await,
         "fetch" => pay::cmd_fetch(&cli, rest).await,
+        "worker" => worker::cmd_worker(&cli, rest).await,
         other => {
             let help = help();
             Err(tf!(

@@ -15,4 +15,5 @@ pub mod taint;
 /// ~/.kura 파일 해석과 공용 규칙의 정본(공유 크레이트 `kura-shared`).
 pub use kura_shared as policy;
 pub mod wallet;
+pub mod worker;
 pub mod x402;

@@ -8,13 +8,16 @@ use std::path::{Path, PathBuf};
 
 /// MCP 사이드카가 자신의 에이전트 id를 읽는 환경변수.
 pub const AGENT_ENV: &str = "KURA_AGENT";
+/// 격리 자동화 워커(`kura worker`)의 에이전트 id.
+pub const WORKER_AGENT_ID: &str = "kura-worker";
 /// 공식 지원 에이전트 id(화면·문서 표기 순서와 같다).
-pub const AGENT_IDS: [&str; 5] = [
+pub const AGENT_IDS: [&str; 6] = [
     "antigravity",
     "claude-code",
     "codex",
     "claude-desktop",
     "cursor",
+    WORKER_AGENT_ID,
 ];
 /// 사용자 지정 에이전트 id 접두사(`custom-<slug>`).
 pub const CUSTOM_AGENT_PREFIX: &str = "custom-";
@@ -131,6 +134,8 @@ pub struct RequestFields<'a> {
     pub from: &'a str,
     pub project: &'a str,
     pub taint: &'a TaintEvidence,
+    /// 무인 자율 승인만 허용하는 요청. 거짓이면 서명 바이트가 이전 판과 같다.
+    pub headless_auto_only: bool,
 }
 
 fn push(out: &mut Vec<u8>, part: &[u8]) {
@@ -164,6 +169,9 @@ pub fn request_message(f: &RequestFields) -> Vec<u8> {
             push(&mut out, b"+");
             push(&mut out, s.as_bytes());
         }
+    }
+    if f.headless_auto_only {
+        push(&mut out, b"headless_auto_only=1");
     }
     out
 }

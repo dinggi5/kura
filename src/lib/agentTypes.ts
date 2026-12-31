@@ -12,13 +12,18 @@ export type PrimaryAgentId = (typeof PRIMARY_AGENT_IDS)[number];
 export const LEGACY_AGENT_IDS = ["claude-desktop", "cursor"] as const;
 export type LegacyAgentId = (typeof LEGACY_AGENT_IDS)[number];
 
-/** 백엔드·seal.json·위임장 검증기가 인식하는 공식 에이전트 5종(기존 호환 유지). */
+/** 내부 격리 자동화 워커 공식 ID(AI 연결 목록·레거시 정리 대상에서 제외). */
+export const INTERNAL_AGENT_IDS = ["kura-worker"] as const;
+export type InternalAgentId = (typeof INTERNAL_AGENT_IDS)[number];
+
+/** 백엔드·seal.json·위임장 검증기가 인식하는 공식 에이전트 6종. */
 export const OFFICIAL_AGENT_IDS = [
   ...PRIMARY_AGENT_IDS,
   ...LEGACY_AGENT_IDS,
+  ...INTERNAL_AGENT_IDS,
 ] as const;
 export type OfficialAgentId = (typeof OFFICIAL_AGENT_IDS)[number];
-/** 공식 5종 또는 사용자 지정 `custom-<slug>`. */
+/** 공식 6종 또는 사용자 지정 `custom-<slug>`. */
 export type AgentId = string;
 export const CUSTOM_AGENT_PREFIX = "custom-";
 export const MAX_REGISTERED_AGENTS = 32;

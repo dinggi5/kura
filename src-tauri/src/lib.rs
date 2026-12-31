@@ -52,7 +52,7 @@ const BLUR_LOCK_DELAY_MS: u64 = 300;
 #[tauri::command]
 fn raise_main_window(app: tauri::AppHandle) {
     // 이미 처리된 요청이면 최상단 고정이 남지 않도록 무시한다.
-    let Some(req) = ipc::live_request() else {
+    let Some(req) = ipc::visible_request() else {
         return;
     };
     // 폴링 캐시와 일치하도록 set_pinned를 통해 설정한다.
@@ -300,7 +300,7 @@ pub fn run() {
             // Dock · 앱 아이콘 클릭 시 큰 창을 열고 앞으로 가져온다(승인 대기 중이면 승인 팝오버 표시).
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
-                if ipc::live_request().is_some() {
+                if ipc::visible_request().is_some() {
                     tray::show(app);
                 } else {
                     appwin::open(app);

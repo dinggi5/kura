@@ -85,6 +85,7 @@ fn fields<'a>(amount: &'a str, project: &'a str, taint: &'a TaintEvidence) -> Re
         from: "0x2222222222222222222222222222222222222222",
         project,
         taint,
+        headless_auto_only: false,
     }
 }
 
@@ -362,4 +363,35 @@ fn slot_trims_valid_ids_and_fails_closed_on_typo_or_broken_key() {
         assert!(slot_in(&dir, Some("cursor")).is_err());
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn override_requires_its_own_key_and_ignores_env() {
+    let dir = temp_dir("override");
+    let worker = kura_shared::WORKER_AGENT_ID;
+    let clean = sample_taint(Some(""));
+    assert!(slot_for_in(&dir, Some(worker)).is_err(), "키가 없으면 키 없는 연결로 내려가지 않는다");
+    assert!(sign_request_for_in(&dir, &fields("0.01", "", &clean), Some(worker)).is_err());
+    assert!(slot_for_in(&dir, Some("bogus")).is_err());
+    assert!(slot_for_in(&dir, Some(" ")).is_err());
+    assert!(current_for_in(&dir, Some(worker)).is_none());
+
+    write_key(&dir, "codex", KEY_B);
+    let address = write_key(&dir, worker, KEY_A);
+    assert_eq!(
+        slot_for_in(&dir, Some(worker)).unwrap(),
+        AgentSlot::Keyed(AgentIdentity {
+            id: worker.into(),
+            address: address.clone(),
+        })
+    );
+    let mut f = fields("0.01", "", &clean);
+    f.headless_auto_only = true;
+    let sig = sign_request_for_in(&dir, &f, Some(worker)).unwrap().unwrap();
+    assert_eq!(sig.id, worker);
+    assert_eq!(recover(&sig.sig, &request_message(&f)), address);
+    f.headless_auto_only = false;
+    assert_ne!(recover(&sig.sig, &request_message(&f)), address, "무인 플래그도 서명 범위다");
+    assert_eq!(current_for_in(&dir, Some(worker)).unwrap().address, address);
+    let _ = fs::remove_dir_all(&dir);
 }

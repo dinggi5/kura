@@ -81,7 +81,7 @@ pub(crate) fn dismissal_for<R: Runtime>(
 /// 승인 대기 중인 요청 여부를 백엔드 상태에서 직접 파생한다.
 /// 프론트의 비동기 raise/release 신호에 의존하면 도착 순서 역전으로 게이트가 고착될 수 있다.
 fn is_held() -> bool {
-    crate::ipc::has_pending()
+    crate::ipc::visible_request().is_some()
 }
 
 /// "항상 위" 고정을 적용한다. 1초 폴링마다 캐시 없이 무조건 호출해
@@ -104,7 +104,7 @@ pub(crate) fn hide_by_user<R: Runtime>(app: &AppHandle<R>) -> bool {
         return false;
     };
     // 숨기기 전에 기록해 1초 감시 루프가 그 사이 창을 다시 깨우지 않게 한다.
-    if let Some(req) = crate::ipc::live_request() {
+    if let Some(req) = crate::ipc::visible_request() {
         if let Ok(mut g) = app.state::<PopoverState>().dismissed.lock() {
             *g = Some(req.id);
         }

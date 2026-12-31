@@ -268,6 +268,7 @@ impl WalletServer {
         let opts = X402Options {
             project: project_arg(args.project).map_err(|e| McpError::invalid_params(e, None))?,
             fresh: args.fresh.unwrap_or(false),
+            ..Default::default()
         };
         let out = flow::run_x402_with(
             args.url.trim(),

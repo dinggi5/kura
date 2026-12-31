@@ -36,6 +36,7 @@ pub(crate) fn request_digest(req: &PaymentRequest) -> String {
         req.result_protocol,
         req.taint.taint_checked,
         &req.taint.tainted_from,
+        req.headless_auto_only,
     ))
 }
 
@@ -49,6 +50,7 @@ pub(crate) fn same_pending(a: &PaymentRequest, b: &PaymentRequest) -> bool {
         && a.agent == b.agent
         && a.project == b.project
         && a.agent_sig == b.agent_sig
+        && a.headless_auto_only == b.headless_auto_only
         && requests_match(a, b)
 }
 

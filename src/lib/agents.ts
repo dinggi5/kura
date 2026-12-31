@@ -21,6 +21,7 @@ export const AGENT_NAME: Record<OfficialAgentId, string> = {
   codex: "Codex",
   "claude-desktop": t("Claude 데스크톱", "Claude Desktop"),
   cursor: "Cursor",
+  "kura-worker": t("Kura 워커", "Kura Worker"),
 };
 
 export const CONNECT_COMMAND: Record<PrimaryAgentId, string> = {

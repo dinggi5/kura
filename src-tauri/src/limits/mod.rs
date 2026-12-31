@@ -113,6 +113,10 @@ pub(crate) async fn reserve_spend(
     })
 }
 
+pub(crate) fn is_recovered_message(msg: &str) -> bool {
+    msg == recovered_message()
+}
+
 fn recovered_message() -> String {
     ts!(
         "사용액 장부가 앱 밖에서 바뀌어 거래 내역으로 오늘 사용액을 다시 셌습니다. 오늘은 자동 승인 없이 직접 승인한 결제만 진행합니다.",

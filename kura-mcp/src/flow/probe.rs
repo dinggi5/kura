@@ -114,15 +114,20 @@ async fn client_for(url: &Url, public: bool, deadline: Instant) -> Result<Client
     super::deliver::build_client(builder)
 }
 
-pub(super) async fn probe(
+/// `force_public_https`이면 첫 주소와 모든 리다이렉트 홉을 공개 HTTPS로 한정하고 DNS를 고정한다.
+pub(super) async fn probe_with(
     url: &str,
     request: &FetchRequest,
     owner: Option<&str>,
+    force_public_https: bool,
 ) -> Result<ProbeResult, String> {
     let deadline = Instant::now() + TIMEOUT;
     let mut current = Url::parse(url).map_err(|_| ts!("URL을 확인하십시오.", "Check the URL."))?;
+    if force_public_https && current.scheme() != "https" {
+        return Err(blocked());
+    }
     let mut hops = vec![current.clone()];
-    let mut public = requires_public_destination(owner, &current);
+    let mut public = force_public_https || requires_public_destination(owner, &current);
     loop {
         let client = client_for(&current, public, deadline).await?;
         let remaining = deadline
@@ -153,7 +158,14 @@ pub(super) async fn probe(
             .headers()
             .get(LOCATION)
             .and_then(|h| h.to_str().ok());
-        let next = next_hop(&current, location, request, http_status, hops.len(), public);
+        let next = next_hop(&current, location, request, http_status, hops.len(), public)
+            .and_then(|u| {
+                if force_public_https && u.scheme() != "https" {
+                    Err(blocked())
+                } else {
+                    Ok(u)
+                }
+            });
         // 차단하거나 다음 연결이 실패하더라도 현재 홉의 본문과 Location을 먼저 기록한다.
         fetch::read_limited_for(response, kura_shared::TAINT_MAX_SCAN_BYTES, owner).await?;
         current = next?;

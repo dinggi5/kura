@@ -342,7 +342,7 @@ pub(crate) fn assess_with_policy_epoch(
 }
 
 fn pending(id: &str) -> Result<PaymentRequest, String> {
-    super::live_request()
+    super::visible_request()
         .filter(|r| r.id == id && super::secs_left(r, now_secs()) > 0)
         .ok_or_else(|| "REVIEW_CHANGED".into())
 }

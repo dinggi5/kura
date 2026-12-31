@@ -228,6 +228,21 @@ pub(crate) fn format_x402_outcome(out: &X402Outcome, lang: Lang) -> Vec<(OutputS
             };
             lines.push((OutputStream::Stderr, line));
         }
+        X402Outcome::SkippedPrice {
+            required_usdc,
+            max_usdc,
+            ..
+        } => lines.push((
+            OutputStream::Stderr,
+            match lang {
+                Lang::Ko => format!(
+                    "– 가격 상한을 넘어 결제하지 않았습니다 ({required_usdc} USDC > {max_usdc} USDC)"
+                ),
+                Lang::En => format!(
+                    "– Skipped: the price is over the limit ({required_usdc} USDC > {max_usdc} USDC)"
+                ),
+            },
+        )),
         // 서명 전송 후 무응답(정산 여부 불명).
         X402Outcome::PaidNoContent { notice, .. } => {
             lines.push((

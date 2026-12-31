@@ -211,13 +211,14 @@ fn registry_seal_round_trip_tamper_restore_and_reset() {
     crate::session::unlock_for_test().unwrap();
     ensure_key("claude-code", None).unwrap();
     let view = get_agents();
-    assert_eq!(view.len(), 5);
+    assert_eq!(view.len(), 6);
     assert_eq!(view[0].id, "antigravity");
     assert!(!view[0].registered);
     assert!(view[1].registered && view[1].key_file && view[2].registered);
     assert_eq!(view[2].address.as_deref(), Some(address.as_str()));
     assert_eq!(view[3].id, "claude-desktop");
     assert_eq!(view[4].id, "cursor");
+    assert_eq!(view[5].id, "kura-worker");
 
     let path = dir.0.join("agents.json");
     let good = fs::read(&path).unwrap();
@@ -624,6 +625,7 @@ fn official_and_custom_agents_ordering_cap_and_reset_discard() {
             "codex",
             "claude-desktop",
             "cursor",
+            "kura-worker",
             "custom-alpha",
             "custom-zebra",
         ]

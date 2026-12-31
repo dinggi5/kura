@@ -19,7 +19,7 @@ use std::time::Instant;
 const CHANGED: &str = "REVIEW_CHANGED";
 
 fn payment(id: &str, expected: Option<&str>) -> Result<(PaymentRequest, String), String> {
-    let req = ipc::live_request().ok_or(CHANGED)?;
+    let req = ipc::visible_request().ok_or(CHANGED)?;
     let hash = crate::ipc::review::request_digest(&req);
     if req.id != id
         || expected.is_some_and(|d| d != hash)

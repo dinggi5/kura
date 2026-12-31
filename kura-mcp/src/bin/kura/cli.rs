@@ -28,6 +28,11 @@ Kura — AI 에이전트 전용 로컬 지갑 CLI
        --agent N               판매자 ERC-8004 번호 (등록 지갑·도메인과 대조)
        --project 이름           여러 결제를 한 작업으로 묶는 프로젝트 이름
        --fresh                 저장된 응답이 있어도 새로 구매
+  kura worker daemon [--once]  지갑 앱에서 만든 자동화 규칙을 주기마다 실행 (무인 자율 승인만)
+  kura worker run <규칙ID>      규칙 1회 실행 (--headless 면 승인 창 없이 자율 승인만)
+  kura worker list             자동화 규칙 목록
+  kura worker runs [--rule <규칙ID>] [--limit N]
+                               최근 실행 기록
 
 전역 옵션:
   --json        기계가 읽는 JSON 으로 출력 (스크립트용)
@@ -59,6 +64,11 @@ Usage:
        --agent N                  seller's ERC-8004 number (compared with the registered wallet/domain)
        --project name             project name that groups several payments into one task
        --fresh                    buy again even if a saved response is still fresh
+  kura worker daemon [--once]     run the automation rules made in the wallet app on schedule (unattended autopay only)
+  kura worker run <rule-id>       run one rule once (--headless: autopay only, no approval window)
+  kura worker list                automation rules
+  kura worker runs [--rule <rule-id>] [--limit N]
+                                  recent runs
 
 Global options:
   --json        machine-readable JSON output (for scripts)
@@ -85,11 +95,11 @@ pub(crate) struct Cli {
 }
 
 /// 값을 받는 옵션 목록(`--key value` 또는 `--key=value`).
-const VALUE_OPTS: [&str; 8] = [
-    "token", "memo", "limit", "agent", "method", "data", "project", "category",
+const VALUE_OPTS: [&str; 9] = [
+    "token", "memo", "limit", "agent", "method", "data", "project", "category", "rule",
 ];
 /// 값 없이 켜는 옵션 목록.
-const FLAG_OPTS: [&str; 2] = ["fresh", "all"];
+const FLAG_OPTS: [&str; 4] = ["fresh", "all", "headless", "once"];
 
 pub(crate) enum Parsed {
     Run(Cli),

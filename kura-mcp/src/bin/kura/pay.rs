@@ -178,6 +178,7 @@ pub(crate) async fn cmd_fetch(cli: &Cli, rest: &[String]) -> Result<bool, String
     let opts = flow::X402Options {
         project: cli.opts.get("project").cloned().unwrap_or_default(),
         fresh: cli.flags.contains("fresh"),
+        ..Default::default()
     };
     let res = flow::run_x402_with(url, &request, memo, agent_id, &opts).await?;
     let (agent, agent_note, out) = (res.agent, res.agent_note, res.outcome);

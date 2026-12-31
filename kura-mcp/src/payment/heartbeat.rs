@@ -49,6 +49,27 @@ pub(super) fn require_taint_in(dir: &Path) -> Result<(), String> {
     .into())
 }
 
+/// 앱이 무인 자율 승인(`headless-auto-v1`)을 처리할 수 있는지 판별한다.
+pub fn supports_headless_auto_in(dir: &Path) -> bool {
+    read_heartbeat_in(dir)
+        .is_some_and(|h| h.ui_ok && h.supports(kura_shared::CAPABILITY_HEADLESS_AUTO_V1))
+}
+
+pub fn supports_headless_auto() -> bool {
+    crate::wallet::data_dir().is_ok_and(|d| supports_headless_auto_in(&d))
+}
+
+pub(super) fn require_headless_auto_in(dir: &Path) -> Result<(), String> {
+    if supports_headless_auto_in(dir) {
+        return Ok(());
+    }
+    Err(crate::ts!(
+        "무인 자동 결제를 지원하는 지갑 앱으로 업데이트한 뒤 실행하십시오. 아무것도 결제하지 않았습니다.",
+        "Open an updated wallet app that supports unattended autopay (headless-auto-v1). Nothing was paid."
+    )
+    .into())
+}
+
 fn ui_ok_default() -> bool {
     true
 }

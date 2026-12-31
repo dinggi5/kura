@@ -16,6 +16,7 @@ fn fields<'a>(taint: &'a TaintEvidence, project: &'a str) -> RequestFields<'a> {
         from: "0x2222222222222222222222222222222222222222",
         project,
         taint,
+        headless_auto_only: false,
     }
 }
 
@@ -100,7 +101,14 @@ fn project_names() {
 fn official_and_custom_agent_id_rules() {
     assert_eq!(
         AGENT_IDS,
-        ["antigravity", "claude-code", "codex", "claude-desktop", "cursor"]
+        [
+            "antigravity",
+            "claude-code",
+            "codex",
+            "claude-desktop",
+            "cursor",
+            "kura-worker"
+        ]
     );
     for id in AGENT_IDS {
         assert!(is_official_agent_id(id), "{id}");
@@ -164,4 +172,48 @@ fn seller_rate_counts_only_recent_paid_rows_of_that_origin() {
     assert!(seller_rate_exceeded(&rows, o, 1030));
     assert!(!seller_rate_exceeded(&rows, o, 1200));
     assert_eq!(seller_payments_within(&rows, "", 1030), 0);
+}
+
+#[test]
+fn worker_agent_is_official() {
+    assert_eq!(AGENT_IDS.len(), 6);
+    assert_eq!(&AGENT_IDS[..3], &["antigravity", "claude-code", "codex"]);
+    assert_eq!(AGENT_IDS[5], WORKER_AGENT_ID);
+    assert!(is_official_agent_id(WORKER_AGENT_ID));
+    assert!(!is_custom_agent_id(WORKER_AGENT_ID));
+    assert!(agent_id_ok(WORKER_AGENT_ID));
+}
+
+#[test]
+fn headless_flag_is_appended_only_when_set() {
+    let clean = TaintEvidence::clean();
+    let legacy = request_message(&fields(&clean, "p"));
+    let mut expected = b"Kura/agent-request/v1\0".to_vec();
+    for part in [
+        "abc",
+        "7",
+        KIND_X402,
+        "USDC",
+        "0x1111111111111111111111111111111111111111",
+        "0.01",
+        "m",
+        "https://api.example.com/x",
+        &BASE_SEPOLIA_ID.to_string(),
+        "0",
+        "0x2222222222222222222222222222222222222222",
+        "p",
+        "1",
+        "+",
+        "",
+    ] {
+        expected.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        expected.extend_from_slice(part.as_bytes());
+    }
+    assert_eq!(legacy, expected, "플래그가 꺼져 있으면 이전 판과 같은 바이트다");
+    let mut f = fields(&clean, "p");
+    f.headless_auto_only = true;
+    let headless = request_message(&f);
+    assert_ne!(headless, legacy);
+    assert!(headless.starts_with(&legacy));
+    assert!(headless.ends_with(b"headless_auto_only=1"));
 }
