@@ -96,6 +96,11 @@ fn alive(id: &str) -> Option<Alive> {
         .then_some(beat)
 }
 
+/// 사이드카가 떠 있는지와 키를 읽었는지 `(alive, keyed)`.
+pub(crate) fn alive_info(id: &str) -> (bool, bool) {
+    alive(id).map_or((false, false), |b| (true, b.keyed))
+}
+
 #[tauri::command]
 pub(crate) fn get_agents() -> Vec<AgentView> {
     let sealed = crate::seal::gate::sealed_agents().ok();
@@ -145,6 +150,32 @@ fn usdc_units(raw: &str) -> Result<String, String> {
     u64::try_from(units)
         .map(|u| u.to_string())
         .map_err(|_| ts!("금액이 너무 큽니다", "That amount is too large").into())
+}
+
+/// `set_mandate` 입력값을 키 발급·봉인 변경 전에 미리 검증한다.
+pub(crate) fn precheck_set_mandate(
+    budget: &str,
+    daily: &str,
+    sellers: &[String],
+    expires_days: u64,
+    auto_per_tx: Option<&str>,
+) -> Result<(), String> {
+    if expires_days > crate::policy::MANDATE_MAX_DAYS {
+        return Err(ts!("기간이 너무 깁니다.", "That period is too long.").into());
+    }
+    let budget = usdc_units(budget)?;
+    let daily = usdc_units(daily)?;
+    if budget == "0" {
+        return Err(ts!(
+            "AI 예산 총액은 0보다 커야 합니다.",
+            "The AI budget must be more than 0."
+        )
+        .into());
+    }
+    let auto = auto_per_tx.map(usdc_units).transpose()?;
+    issue::clean_auto_per_tx(auto, &budget, &daily)?;
+    issue::clean_sellers(sellers)?;
+    Ok(())
 }
 
 /// 위임장을 쓰거나 바꾼다. 발급·확대는 비밀번호가 필요하고, 좁히기는 열린 세션으로도 된다.

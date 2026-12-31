@@ -12,7 +12,10 @@ use crate::{
     },
     limits::parse_usdc_nonneg,
     notify::{auto_pay_notice, show_notification},
-    policy::{normalize_evm_address, origin_is_idn, TrustedSeller, KIND_TRANSFER, KIND_X402},
+    policy::{
+        normalize_evm_address, origin_is_idn, TrustedSeller, KIND_TRANSFER, KIND_X402,
+        WORKER_AGENT_ID,
+    },
     seal::gate::{checked_settings, VerifiedPolicy, BLOCKED},
     store::now_secs,
     wallet::{identity::current_root_owner, protection::VerifiedSigners, with_pinned_account},
@@ -50,6 +53,14 @@ async fn auto_work(
     let report =
         risk::assess_with_policy_epoch(&req, &scope, now_secs(), FINANCE_GATE.policy_epoch());
     let agent = agent_gate::context(&req).map_err(|e| e.message())?;
+    // 워커 키 서명 요청은 무인 플래그가 꺼져 있어도 규칙 무결성·일시정지 관문을 우회할 수 없다.
+    if matches!(&agent.verdict, Verdict::Registered { id, .. } if id == WORKER_AGENT_ID) {
+        match crate::worker::check_rules_gate() {
+            crate::worker::WorkerRulesGate::Ok => {}
+            crate::worker::WorkerRulesGate::Paused(_) => return Err(NEEDS_PASSWORD.into()),
+            crate::worker::WorkerRulesGate::Blocked(reason) => return Err(reason),
+        }
+    }
     let route = route(&req, &agent, &report, &policy, idle)?;
     let mut result = commit(permit, &req, &keys, &policy, &agent, route)
         .await

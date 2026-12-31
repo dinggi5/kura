@@ -17,6 +17,7 @@ pub(crate) fn migrate_legacy_heads(owner: &WalletOwner, commit: &[u8; 32], key: 
             migrate_one(&path, owner, commit, key);
         }
     }
+    migrate_one(&crate::policy::worker::worker_rules_path(&dir), owner, commit, key);
 }
 
 fn migrate_one(path: &Path, owner: &WalletOwner, commit: &[u8; 32], key: &[u8; 32]) {

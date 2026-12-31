@@ -40,6 +40,7 @@ mod trusted;
 mod update;
 mod vault;
 mod wallet;
+mod worker;
 mod x402;
 
 use finance::FINANCE_GATE;
@@ -147,6 +148,8 @@ pub fn run() {
             deposits::spawn(app.handle().clone());
             // 미확정 거래 내역의 온체인 결말 확인 작업을 시작한다.
             confirm::spawn(app.handle().clone());
+            // 자동화 규칙이 있으면 격리 워커 데몬을 감독한다.
+            worker::spawn_supervisor(app.handle().clone());
             // 앱 아이콘 실행 시 기본 큰 창을 바로 열고, 로그인 자동 시작(--background)은 지갑 설정 완료 시 백그라운드 상주한다.
             let background_launch = std::env::args().skip(1).any(|a| a == appwin::BACKGROUND_ARG);
             if appwin::should_open_on_start(background_launch, wallet::needs_setup()) {
@@ -285,17 +288,33 @@ pub fn run() {
             catalog::get_service_catalog,
             catalog::add_custom_service,
             catalog::remove_custom_service,
+            worker::commands::get_worker_rules,
+            worker::commands::save_worker_rule,
+            worker::commands::delete_worker_rule,
+            worker::commands::set_worker_paused,
+            worker::commands::reset_worker_rules,
+            worker::commands::ensure_worker_key,
+            worker::commands::revoke_worker_key,
+            worker::commands::set_worker_mandate,
+            worker::commands::end_worker_mandate,
+            worker::commands::run_worker_once,
+            worker::commands::get_worker_runs,
+            worker::commands::get_worker_status,
+            worker::commands::restart_worker,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { ref api, .. } = event {
-                if !app_menu::decide_terminate(&FINANCE_GATE) {
+                if app_menu::decide_terminate(&FINANCE_GATE) {
+                    worker::shutdown_blocking();
+                } else {
                     api.prevent_exit();
                 }
             }
             if let tauri::RunEvent::Exit = event {
                 session::clear();
+                worker::shutdown_blocking();
             }
             // Dock · 앱 아이콘 클릭 시 큰 창을 열고 앞으로 가져온다(승인 대기 중이면 승인 팝오버 표시).
             #[cfg(target_os = "macos")]
@@ -312,85 +331,5 @@ pub fn run() {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
-
-    fn parse_csp(raw: &str) -> HashMap<String, Vec<String>> {
-        raw.split(';')
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .map(|part| {
-                let mut tokens = part.split_whitespace();
-                let name = tokens.next().expect("CSP 디렉티브 이름").to_lowercase();
-                let values = tokens.map(str::to_owned).collect();
-                (name, values)
-            })
-            .collect()
-    }
-
-    #[test]
-    fn tauri_conf_enforces_strict_webview_csp() {
-        let conf: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json 파싱");
-        let security = &conf["app"]["security"];
-
-        let csp = security["csp"]
-            .as_str()
-            .expect("app.security.csp는 문자열이어야 한다");
-        assert!(!csp.trim().is_empty(), "app.security.csp가 비어 있다");
-        assert!(
-            !csp.contains("'unsafe-eval'"),
-            "app.security.csp에 unsafe-eval을 허용할 수 없다"
-        );
-
-        let directives = parse_csp(csp);
-        assert_eq!(
-            directives.get("default-src").map(Vec::as_slice),
-            Some(&["'self'".to_owned()][..])
-        );
-        assert_eq!(
-            directives.get("script-src").map(Vec::as_slice),
-            Some(&["'self'".to_owned()][..])
-        );
-        assert_eq!(
-            directives.get("object-src").map(Vec::as_slice),
-            Some(&["'none'".to_owned()][..])
-        );
-        assert_eq!(
-            directives.get("base-uri").map(Vec::as_slice),
-            Some(&["'none'".to_owned()][..])
-        );
-        assert_eq!(
-            directives.get("form-action").map(Vec::as_slice),
-            Some(&["'none'".to_owned()][..])
-        );
-        assert_eq!(
-            directives.get("frame-ancestors").map(Vec::as_slice),
-            Some(&["'none'".to_owned()][..])
-        );
-        let connect_src = directives
-            .get("connect-src")
-            .expect("connect-src 디렉티브 누락");
-        assert!(connect_src.iter().any(|v| v == "'self'"));
-        assert!(connect_src.iter().any(|v| v == "ipc:"));
-        assert!(connect_src.iter().any(|v| v == "http://ipc.localhost"));
-        assert!(
-            directives
-                .values()
-                .flatten()
-                .all(|v| v != "*" && v != "'unsafe-eval'"),
-            "프로덕션 CSP에 와일드카드나 unsafe-eval이 포함되면 안 된다"
-        );
-
-        let dev_csp = security["devCsp"]
-            .as_str()
-            .expect("app.security.devCsp는 개발 서버용 문자열이어야 한다");
-        assert!(!dev_csp.contains("'unsafe-eval'"));
-        let dev_directives = parse_csp(dev_csp);
-        let dev_connect = dev_directives
-            .get("connect-src")
-            .expect("devCsp connect-src 누락");
-        assert!(dev_connect.iter().any(|v| v == "http://localhost:1420"));
-        assert!(dev_connect.iter().any(|v| v == "ws://localhost:1420"));
-    }
-}
+#[path = "csp_tests.rs"]
+mod tests;

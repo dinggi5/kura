@@ -37,8 +37,13 @@ pub(crate) fn is_locked() -> bool {
 fn activate() -> Result<(), String> {
     FINANCE_GATE.set_emergency_locked(true);
     crate::session::clear();
-    let _io = LOCK_IO.lock().unwrap_or_else(|e| e.into_inner());
-    write_lock_at(&lock_path()?, true)
+    let res = {
+        let _io = LOCK_IO.lock().unwrap_or_else(|e| e.into_inner());
+        lock_path().and_then(|p| write_lock_at(&p, true))
+    };
+    // 잠금 파일을 디스크에 먼저 남긴 뒤 워커를 정리해 종료 대기 중 크래시해도 잠금이 풀리지 않게 한다.
+    crate::worker::stop_for_lock();
+    res
 }
 
 fn deactivate(epoch: u64) -> Result<(), String> {
@@ -50,7 +55,9 @@ fn deactivate(epoch: u64) -> Result<(), String> {
     write_lock_at(&lock_path()?, false)?;
     FINANCE_GATE
         .unlock_if_current(epoch)
-        .map_err(|e| e.user_message())
+        .map_err(|e| e.user_message())?;
+    crate::worker::reconcile();
+    Ok(())
 }
 
 /// 잠금 상태를 기록한다. 경로에 일반 파일이 아닌 항목(디렉터리 등)이 있으면

@@ -92,6 +92,10 @@ async fn headless_work(
         Ok(p) => p,
         Err(e) => return blocked_out(e),
     };
+    // 규칙 파일이 변조·일시정지면 워커 쪽 판정과 무관하게 앱이 다시 막는다.
+    if let Err(reason) = crate::worker::verify_rules_for_headless() {
+        return blocked_out(reason);
+    }
     match crate::limits::is_autopay_recovered(policy.chain_id) {
         Ok(false) => {}
         Ok(true) => return PausedLocked(recovered()),
