@@ -5,6 +5,8 @@
 //   2. 웹뷰 capabilities에 `updater:default`를 부여하지 않아 프론트엔드가 이 모듈의 가드를 우회할 수 없다.
 //   3. 플러그인이 minisign 서명 검증(tauri.conf.json의 pubkey)을 강제한다.
 //   4. 결제 승인 대기 또는 송금 진행 중에는 재시작을 동반하는 설치를 차단한다.
+//   5. 설치 전에 자동화 워커를 내린다. macOS는 설치 뒤 재시작하고, Windows는 설치 프로그램을 띄우며
+//      바로 프로세스를 끝내므로 종료 정리를 설치 직전 훅에서 마친다.
 
 use crate::finance::{FinanceOp, FinancePermit, FINANCE_GATE};
 use crate::i18n::{tf, ts};
@@ -13,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 /// 진행률 이벤트 이름(payload: `UpdateProgress`).
 const PROGRESS_EVENT: &str = "update://progress";
@@ -116,6 +118,17 @@ struct UpdateProgress {
     total: Option<u64>,
 }
 
+/// Windows에서 `install`은 돌아오지 않고 프로세스를 끝낸다. 그 직전에 평소 종료와 같은 정리를 한다.
+fn updater(app: &AppHandle) -> tauri_plugin_updater::Result<Updater> {
+    let handle = app.clone();
+    app.updater_builder()
+        .on_before_exit(move || {
+            crate::release_runtime();
+            handle.cleanup_before_exit();
+        })
+        .build()
+}
+
 /// 새 업데이트를 확인하고 찾은 객체를 `PendingUpdate`에 보관한다.
 #[tauri::command]
 pub(crate) async fn check_update(
@@ -123,7 +136,7 @@ pub(crate) async fn check_update(
     state: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, String> {
     let id = state.0.lock().map_err(|_| broken())?.start_check();
-    let updater = app.updater().map_err(|e| {
+    let updater = updater(&app).map_err(|e| {
         tf!(
             "업데이트 확인을 준비하지 못했습니다: {e}",
             "Couldn't get ready to check for updates: {e}"

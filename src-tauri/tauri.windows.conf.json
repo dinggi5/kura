@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeDevCommand": "npm run sidecars && npm run dev",
+    "beforeBuildCommand": "npm run sidecars && npm run build"
+  },
+  "bundle": {
+    "targets": ["nsis"],
+    "resources": null,
+    "createUpdaterArtifacts": false
+  }
+}

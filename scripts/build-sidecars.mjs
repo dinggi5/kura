@@ -225,6 +225,14 @@ if (process.env.KURA_SIDECARS_FORCE === "1") {
   process.exit(0);
 }
 
+// 앱 본체는 Tauri가 C 런타임을 정적으로 묶는다. 사이드카도 맞춰야 VC++ 재배포 패키지가 없는 Windows에서 뜬다.
+function cargoEnv(triple) {
+  if (!triple.endsWith("-windows-msvc")) return process.env;
+  const key = `CARGO_TARGET_${triple.toUpperCase().replace(/-/g, "_")}_RUSTFLAGS`;
+  const flags = [process.env[key], "-C target-feature=+crt-static"].filter(Boolean).join(" ");
+  return { ...process.env, [key]: flags };
+}
+
 mkdirSync(OUT_DIR, { recursive: true });
 const installedRaw = capture("rustup", ["target", "list", "--installed"]);
 const installedTargets = installedRaw
@@ -267,7 +275,7 @@ for (const t of TARGETS) {
     "--bin",
     "kura",
   ];
-  const built = spawnSync("cargo", cargoArgs, { stdio: "inherit" });
+  const built = spawnSync("cargo", cargoArgs, { stdio: "inherit", env: cargoEnv(t) });
   if (built.error || built.status !== 0) {
     die(`cargo 빌드 실패 (${t})`);
   }

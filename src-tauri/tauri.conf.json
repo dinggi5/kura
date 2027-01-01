@@ -37,7 +37,8 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcyNkZGMTA1NkNFQUNBRgpSV1N2ck01V0VQOG1CNDVRQ0JyVFc0QnNoL2NiN01YU3VEWjk1c1BQM0JzMEpJYUYxejJNMEgzQwo=",
       "endpoints": [
         "https://github.com/dinggi5/kura/releases/latest/download/latest.json"
-      ]
+      ],
+      "windows": { "installMode": "passive" }
     }
   },
   "bundle": {
@@ -60,6 +61,17 @@
     "macOS": {
       "hardenedRuntime": true,
       "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "languages": ["English", "Korean"],
+        "displayLanguageSelector": false,
+        "installerHooks": "windows/hooks.nsh"
+      }
     }
   }
 }
