@@ -343,6 +343,16 @@ fn history_tx_hash_and_line_match_gui_rules() {
     assert!(!line.contains("·  tx "), "{line}");
     assert!(!line.contains("0xaaaa"), "{line}");
 
+    // 기호가 같은 등록 토큰은 계약 주소로 구분하고 USDC·ETH 줄은 그대로 둔다.
+    let mut token = sample_history("sent", tx, "");
+    assert!(!format_history_line(&token, 1_000, Lang::Ko).contains("토큰 계약"));
+    token.token = "DAI".into();
+    token.token_address = "0x6666666666666666666666666666666666666666".into();
+    let line = format_history_line(&token, 1_000, Lang::Ko);
+    assert!(line.contains("·  토큰 계약 0x6666…6666  ·  tx "), "{line}");
+    let line = format_history_line(&token, 1_000, Lang::En);
+    assert!(line.contains("·  token contract 0x6666…6666"), "{line}");
+
     // 금고 충전(본인 수령)·입금·관리 작업 표시 규칙을 검증한다.
     let mut pull = sample_history("sent", tx, "");
     pull.from = pull.to.clone();

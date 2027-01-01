@@ -11,13 +11,11 @@ import { cn } from "@/lib/cn";
 import { explorerAddrUrl, useChain } from "@/lib/chain";
 import {
   fmtHistoryWhen,
-  historyAmountText,
   historyCounterparty,
   historyCounterpartyAddress,
   historyEntryStatusInfo,
   historySettledTx,
   historyTxHash,
-  isConfirmedIncomingEntry,
   isIncomingHistoryEntry,
   isVaultAdminAction,
 } from "@/lib/historyFormat";
@@ -26,6 +24,7 @@ import { locale, t } from "@/lib/i18n";
 import type { HistoryEntry } from "@/lib/types";
 import { useCopy } from "@/lib/useCopy";
 import { useWidth } from "@/lib/win";
+import { HistoryAmount, TokenContract } from "@/components/HistoryAmount";
 import { Addr, FactRow, Tag } from "@/components/win";
 
 function receiptSha256(entry: HistoryEntry): string | null {
@@ -98,6 +97,12 @@ function HistoryDetailPanel({ entry }: { entry: HistoryEntry }) {
         {entry.origin && (
           <FactRow name={t("판매자 도메인", "Seller origin")}>
             <span className="font-mono text-sm text-ink-700 break-all select-text">{entry.origin}</span>
+          </FactRow>
+        )}
+
+        {entry.token_address && (
+          <FactRow name={t("토큰 계약", "Token contract")}>
+            <Addr value={entry.token_address} explorer={explorerAddrUrl(chain, entry.token_address)} />
           </FactRow>
         )}
 
@@ -224,8 +229,12 @@ export function HistoryList({
           const expanded = openKey === key;
           const info = historyEntryStatusInfo(entry);
           const received = isIncomingHistoryEntry(entry);
-          const plusSign = isConfirmedIncomingEntry(entry);
           const adminVault = isVaultAdminAction(entry);
+          const amountTone = info.struck
+            ? "line-through text-ink-300"
+            : info.tone === "bad"
+              ? "text-danger"
+              : "text-ink-900";
           const counterpartyAddr = historyCounterpartyAddress(entry);
           const { label: counterparty, mono: isMonoAddr } = historyCounterparty(entry, nameOf);
 
@@ -261,26 +270,14 @@ export function HistoryList({
                         </span>
                       </span>
                     )}
-                    <span
-                      className={cn(
-                        "num text-md font-medium truncate",
-                        info.struck
-                          ? "line-through text-ink-300"
-                          : info.tone === "bad"
-                            ? "text-danger"
-                            : "text-ink-900",
-                      )}
-                    >
-                      {adminVault ? (
-                        <span className="text-sm font-normal text-ink-500">—</span>
-                      ) : (
-                        <>
-                          {plusSign ? "+" : ""}
-                          {historyAmountText(entry)}{" "}
-                          <span className="text-sm font-normal text-ink-500">{entry.token}</span>
-                        </>
-                      )}
-                    </span>
+                    {adminVault ? (
+                      <span className="text-sm text-ink-500">—</span>
+                    ) : (
+                      <span className="min-w-0">
+                        <HistoryAmount entry={entry} className={amountTone} />
+                        <TokenContract entry={entry} />
+                      </span>
+                    )}
                     <span className="min-w-0 truncate">
                       <Tag tone={info.tone}>{info.label}</Tag>
                     </span>
@@ -296,26 +293,14 @@ export function HistoryList({
                       >
                         {counterparty}
                       </span>
-                      <span
-                        className={cn(
-                          "num shrink-0 text-md font-medium",
-                          info.struck
-                            ? "line-through text-ink-300"
-                            : info.tone === "bad"
-                              ? "text-danger"
-                              : "text-ink-900",
-                        )}
-                      >
-                        {adminVault ? (
-                          <span className="text-sm font-normal text-ink-500">—</span>
-                        ) : (
-                          <>
-                            {plusSign ? "+" : ""}
-                            {historyAmountText(entry)}{" "}
-                            <span className="text-sm font-normal text-ink-500">{entry.token}</span>
-                          </>
-                        )}
-                      </span>
+                      {adminVault ? (
+                        <span className="shrink-0 text-sm text-ink-500">—</span>
+                      ) : (
+                        <span className="shrink-0 max-w-[60%]">
+                          <HistoryAmount entry={entry} className={cn("justify-end", amountTone)} />
+                          <TokenContract entry={entry} className="text-right" />
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="num text-sm text-ink-500">{fmtHistoryWhen(entry.ts)}</span>

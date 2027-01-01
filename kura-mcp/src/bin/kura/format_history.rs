@@ -85,6 +85,14 @@ pub(crate) fn format_history_line(e: &HistoryEntry, now: u64, lang: Lang) -> Str
             counterpart,
         )
     };
+    // 등록 토큰은 기호가 겹칠 수 있어 계약 주소를 함께 적는다.
+    if !e.token_address.is_empty() {
+        let name = match lang {
+            Lang::Ko => "토큰 계약",
+            Lang::En => "token contract",
+        };
+        line.push_str(&format!("  ·  {name} {}", shorten(&e.token_address)));
+    }
     if let Some(hash) = history_tx_hash(e) {
         line.push_str(&format!("  ·  tx {}", shorten(hash)));
     }
