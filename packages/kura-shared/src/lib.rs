@@ -17,6 +17,7 @@ pub mod payment_slot;
 pub mod saving;
 mod settings;
 pub mod statement;
+mod syslang;
 pub mod taint;
 pub mod verify_link;
 pub mod worker;
@@ -56,6 +57,8 @@ pub use erc8021::{
     KURA_DATA_SUFFIX_LEN,
 };
 pub use fsutil::rename_atomic;
+#[cfg(windows)]
+pub use syslang::windows_ui_is_korean;
 pub use guard::{
     has_unsafe_control_chars, host_is_idn_or_punycode, is_valid_evm_address,
     normalize_evm_address, normalize_origin_parts, normalize_target_parts, origin_host,

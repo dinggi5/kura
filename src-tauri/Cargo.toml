@@ -72,6 +72,11 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = { version = "3", features = ["OSX_10_15"] }
 
+# 토스트 알림(WinRT). Tauri가 이미 쓰는 버전에 맞춘다.
+[target.'cfg(target_os = "windows")'.dependencies.windows]
+version = "0.61"
+features = ["Data_Xml_Dom", "UI_Notifications"]
+
 # Windows Credential Manager(보안 저장소), 지역 UTC 오프셋(DST 반영), 워커 자식 프로세스 Job Object 정리, 전경 창 판정.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = [

@@ -59,7 +59,18 @@ fn resolve() -> Lang {
     }
 }
 
+/// Windows 표시 언어를 읽는다.
+#[cfg(windows)]
+fn detect_system() -> Lang {
+    if crate::policy::windows_ui_is_korean() {
+        Lang::Ko
+    } else {
+        Lang::En
+    }
+}
+
 /// macOS 선호 언어를 읽는다(조회 실패 시 한국어).
+#[cfg(not(windows))]
 fn detect_system() -> Lang {
     let out = std::process::Command::new("defaults")
         .args(["read", "-g", "AppleLanguages"])
