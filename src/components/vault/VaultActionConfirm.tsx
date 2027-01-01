@@ -32,6 +32,16 @@ function actionAmountSummary(action: VaultAction): string | null {
   return null;
 }
 
+/** 앞뒤만 같은 주소를 가려내도록 서명 전에는 줄이지 않고 전체를 보여 준다. */
+function AddressRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-ink-500">{label}</dt>
+      <dd dir="ltr" className="font-mono text-ink-900 break-all select-text">{value}</dd>
+    </div>
+  );
+}
+
 export function VaultActionConfirm({
   action,
   chainId,
@@ -263,20 +273,11 @@ export function VaultActionConfirm({
           </div>
         ) : !previewBlockMsg && preview?.status === "ok" ? (
           <dl className="space-y-1.5">
-            <div className="flex items-baseline justify-between gap-3">
-              <dt className="text-ink-500">{t("금고 주소", "Vault")}</dt>
-              <dd className="font-mono text-ink-900">{shortenAddress(preview.vaultAddress)}</dd>
-            </div>
+            <AddressRow label={t("금고 주소", "Vault")} value={preview.vaultAddress} />
             {preview.recipient && preview.recipient.toLowerCase() !== preview.vaultAddress.toLowerCase() && (
-              <div className="flex items-baseline justify-between gap-3">
-                <dt className="text-ink-500">{t("받는 주소", "Recipient")}</dt>
-                <dd className="font-mono text-ink-900">{shortenAddress(preview.recipient)}</dd>
-              </div>
+              <AddressRow label={t("받는 주소", "Recipient")} value={preview.recipient} />
             )}
-            <div className="flex items-baseline justify-between gap-3">
-              <dt className="text-ink-500">{t("소유자", "Owner")}</dt>
-              <dd className="font-mono text-ink-700">{shortenAddress(preview.onchainOwner)}</dd>
-            </div>
+            <AddressRow label={t("소유자", "Owner")} value={preview.onchainOwner} />
             <div className="flex items-baseline justify-between gap-3">
               <dt className="text-ink-500">{t("예상 수수료", "Estimated fee")}</dt>
               <dd className="num text-ink-900">{formatBaseUnits(preview.estimatedFeeWei ?? "", 18)} ETH</dd>

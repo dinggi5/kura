@@ -239,7 +239,7 @@ export type SealCheck = {
   reset_chain_id?: number;
 };
 
-export type AddressSource = "account" | "trusted" | "payment" | "send";
+export type AddressSource = "account" | "vault" | "trusted" | "payment" | "send";
 export type SimilarMatch = {
   address: string;
   source: AddressSource;

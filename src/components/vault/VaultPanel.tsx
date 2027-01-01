@@ -312,6 +312,8 @@ export function VaultPanel({
       {effectiveView.kind === "withdraw" && vault && (
         <VaultWithdrawForm
           vault={vault}
+          chainId={chain.id}
+          account={activeAccount}
           activeAddress={activeAddress}
           asCalldata={effectiveView.asCalldata}
           initialDraft={effectiveView.draft}

@@ -12,10 +12,12 @@ import {
   validatePolicyDraft,
   type PolicyDraft,
 } from "@/lib/vaultCore";
+import { useSimilarAddress } from "@/lib/useSimilarAddress";
 import type { VaultAction, VaultOnchainState, VaultOwnerAction, WithdrawAsset } from "@/lib/vaultTypes";
 import { FieldHint, inputBase, primaryBtn, secondaryBtn } from "@/components/ui";
 import { VaultDirectionBar } from "./VaultMoveForms";
 import { VaultPolicyFields } from "./VaultPolicyFields";
+import { VaultWithdrawRecipient } from "./VaultWithdrawRecipient";
 
 export function VaultPolicyEditForm({
   vault,
@@ -174,6 +176,8 @@ export type WithdrawDraft = {
 
 export function VaultWithdrawForm({
   vault,
+  chainId,
+  account,
   activeAddress: _activeAddress,
   asCalldata,
   initialDraft,
@@ -181,6 +185,8 @@ export function VaultWithdrawForm({
   onSubmitCalldata,
 }: {
   vault: VaultOnchainState;
+  chainId: number;
+  account: number;
   activeAddress: string;
   asCalldata: boolean;
   initialDraft?: WithdrawDraft;
@@ -201,6 +207,13 @@ export function VaultWithdrawForm({
   const toTrim = (customTo ? to : vault.owner).trim();
   const toValid = isValidEvmAddress(toTrim);
   const toIsSelf = toTrim.toLowerCase() === vault.address.toLowerCase();
+  // 소유자가 아닌 주소는 송금과 같이 기존 주소와 비슷한지 확인한 뒤에만 넘어간다.
+  const checkTo = customTo && toValid && !toIsSelf;
+  const similar = useSimilarAddress(checkTo ? toTrim : "", chainId, account);
+  const recipientReady =
+    !checkTo ||
+    (Boolean(similar.similarCheck) && !similar.loading && !similar.failed &&
+      (!similar.needsAddrConfirm || similar.addrConfirmed));
   const tokenTrim = tokenAddress.trim();
   const tokenValid =
     assetTab !== "erc20" ||
@@ -221,7 +234,7 @@ export function VaultWithdrawForm({
 
   function submit() {
     setTouched({ token: true, to: true, amount: true });
-    if (!toValid || toIsSelf || !tokenValid || !amountValid) return;
+    if (!toValid || toIsSelf || !recipientReady || !tokenValid || !amountValid) return;
     const asset: WithdrawAsset =
       assetTab === "usdc"
         ? { kind: "usdc" }
@@ -339,57 +352,26 @@ export function VaultWithdrawForm({
         )}
       </div>
 
-      <div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-sm font-medium text-ink-700">{t("받는 주소", "Recipient address")}</span>
-          <button
-            type="button"
-            onClick={() => {
-              setCustomTo((v) => {
-                if (v) setTo(vault.owner);
-                return !v;
-              });
-              setTouched((p) => ({ ...p, to: false }));
-            }}
-            className="text-sm text-ink-500 hover:text-ink-900"
-          >
-            {customTo ? t("소유자 주소로 고정", "Use owner address") : t("다른 주소로 변경", "Use another address")}
-          </button>
-        </div>
-        {customTo ? (
-          <>
-            <input
-              type="text"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-              onBlur={() => setTouched((p) => ({ ...p, to: true }))}
-              spellCheck={false}
-              autoCapitalize="off"
-              placeholder="0x…"
-              className={cn(
-                inputBase,
-                "mt-1.5 font-mono text-sm",
-                touched.to && (!toValid || toIsSelf) && "border-danger",
-              )}
-            />
-            {touched.to && !toValid && (
-              <FieldHint>{t("올바른 Base(0x…) 주소를 입력하십시오.", "Enter a valid Base (0x…) address.")}</FieldHint>
-            )}
-            {touched.to && toValid && toIsSelf && (
-              <FieldHint>{t("금고 자신으로는 회수할 수 없습니다.", "Cannot withdraw to the vault itself.")}</FieldHint>
-            )}
-          </>
-        ) : (
-          <div className="mt-1.5 flex items-baseline justify-between gap-3 rounded-[var(--radius-control)] bg-surface px-3.5 py-2.5 text-sm">
-            <span className="text-ink-500 shrink-0">{t("금고 소유자", "Vault owner")}</span>
-            <span dir="ltr" className="font-mono text-ink-900 truncate" title={vault.owner}>
-              {shortenAddress(vault.owner)}
-            </span>
-          </div>
-        )}
-      </div>
+      <VaultWithdrawRecipient
+        owner={vault.owner}
+        custom={customTo}
+        value={to}
+        valid={toValid}
+        isSelf={toIsSelf}
+        touched={touched.to}
+        similar={similar}
+        onToggle={() => {
+          setCustomTo((v) => {
+            if (v) setTo(vault.owner);
+            return !v;
+          });
+          setTouched((p) => ({ ...p, to: false }));
+        }}
+        onChange={setTo}
+        onTouch={() => setTouched((p) => ({ ...p, to: true }))}
+      />
 
-      <button type="button" onClick={submit} className={primaryBtn}>
+      <button type="button" disabled={!recipientReady} onClick={submit} className={primaryBtn}>
         {asCalldata ? t("회수 콜데이터 만들기", "Build withdrawal calldata") : t("회수 미리보기", "Review withdrawal")}
       </button>
     </div>

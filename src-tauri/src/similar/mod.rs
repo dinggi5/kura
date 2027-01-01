@@ -17,6 +17,7 @@ use std::cmp::Reverse;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AddressSource {
     Account,
+    Vault,
     Trusted,
     Payment,
     Send,
