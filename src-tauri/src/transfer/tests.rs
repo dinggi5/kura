@@ -2,6 +2,7 @@
 
 use super::broadcast::{broadcast_via, unknown_send_message};
 use super::fault::{classify_send_error, SendFault};
+use super::prepare::Asset;
 use super::*;
 use crate::chain::{with_pinned_chain, BASE_SEPOLIA};
 use crate::limits::parse_usdc_nonneg;
@@ -635,7 +636,7 @@ async fn signed_transactions_match_simulated_fields_and_unsigned_oracle_bytes() 
                     .unwrap();
                 let mut checked: TransactionRequest =
                     serde_json::from_value(call["params"][0].clone()).unwrap();
-                let env = verify_envelope(&raw, &checked).unwrap();
+                let env = verify_envelope(&raw, &checked, chain, intent).unwrap();
                 assert_eq!(env.chain_id(), Some(chain.chain_id));
                 assert_eq!(env.to(), original.to.unwrap().to().copied());
                 assert_eq!(env.value(), original.value.unwrap());
@@ -674,7 +675,7 @@ async fn signed_transactions_match_simulated_fields_and_unsigned_oracle_bytes() 
                     env.as_eip1559().unwrap().tx().encoded_for_signing()
                 );
                 checked.value = Some(U256::MAX);
-                assert!(verify_envelope(&raw, &checked).is_err());
+                assert!(verify_envelope(&raw, &checked, chain, intent).is_err());
             }
         })
         .await;
@@ -689,7 +690,7 @@ fn reject_unapproved_fields_and_noncanonical_calldata() {
     let to = Address::repeat_byte(0x33);
     let intent = Intent::parse(chain, signer, "USDC", &to.to_string(), "1").unwrap();
     let tx = intent.request(chain);
-    let read = |tx| Intent::read(chain, signer, "USDC", tx);
+    let read = |tx| Intent::read(chain, signer, Asset::Usdc, tx);
     assert_eq!(read(tx.clone()).unwrap(), intent);
     for modified in [
         tx.clone().with_from(to),
@@ -744,7 +745,7 @@ fn reject_unapproved_fields_and_noncanonical_calldata() {
         eth_bare.clone().with_input([suffix, &[0x00][..]].concat()),
         eth_bare.clone().with_input([suffix, suffix].concat()),
     ] {
-        assert!(Intent::read(chain, signer, "ETH", bad_eth).is_err());
+        assert!(Intent::read(chain, signer, Asset::Eth, bad_eth).is_err());
     }
     assert!(Intent::parse(chain, signer, "USDC", &to.to_string(), "0.0000001").is_err());
 }
@@ -777,21 +778,19 @@ async fn verify_envelope_rejects_missing_foreign_and_trailing_calldata() {
         async move { tx.build(&wallet).await.unwrap().encoded_2718() }
     };
 
-    let valid_eth = finalize(
-        Intent::parse(chain, signer.address(), "ETH", &to.to_string(), "1")
-            .unwrap()
-            .request(chain),
-    );
+    let intent_of =
+        |token| Intent::parse(chain, signer.address(), token, &to.to_string(), "1").unwrap();
+    let (eth, usdc) = (intent_of("ETH"), intent_of("USDC"));
+    let valid_eth = finalize(eth.request(chain));
     let raw_eth = sign_raw(valid_eth.clone()).await;
-    assert!(verify_envelope(&raw_eth, &valid_eth).is_ok());
+    assert!(verify_envelope(&raw_eth, &valid_eth, chain, eth).is_ok());
+    // 형식이 올바른 거래라도 검사한 의도와 자산이 다르면 거부한다.
+    assert!(verify_envelope(&raw_eth, &valid_eth, chain, usdc).is_err());
 
-    let valid_usdc = finalize(
-        Intent::parse(chain, signer.address(), "USDC", &to.to_string(), "1")
-            .unwrap()
-            .request(chain),
-    );
+    let valid_usdc = finalize(usdc.request(chain));
     let raw_usdc = sign_raw(valid_usdc.clone()).await;
-    assert!(verify_envelope(&raw_usdc, &valid_usdc).is_ok());
+    assert!(verify_envelope(&raw_usdc, &valid_usdc, chain, usdc).is_ok());
+    assert!(verify_envelope(&raw_usdc, &valid_usdc, chain, eth).is_err());
 
     let bare_usdc = IERC20::transferCall {
         to,
@@ -840,13 +839,15 @@ async fn verify_envelope_rejects_missing_foreign_and_trailing_calldata() {
     ];
     for bad in bad_requests.drain(..) {
         let raw = sign_raw(bad.clone()).await;
-        assert!(verify_envelope(&raw, &bad).is_err());
+        for intent in [eth, usdc] {
+            assert!(verify_envelope(&raw, &bad, chain, intent).is_err());
+        }
     }
 
     // input과 data에 서로 다른 calldata가 동시에 들어 있으면 거부한다.
     let mut dual = valid_eth.clone();
     dual.input.data = Some(vec![0x01].into());
-    assert!(verify_envelope(&raw_eth, &dual).is_err());
+    assert!(verify_envelope(&raw_eth, &dual, chain, eth).is_err());
 }
 
 // 정상 제출은 1회 전송으로 성공한다.
@@ -981,6 +982,10 @@ fn humanize_maps_common_chain_errors() {
     assert_eq!(
         humanize_chain_error("transaction cost exceeds balance", "ETH"),
         "ETH 잔액이 부족합니다. 충전 후 다시 시도하십시오."
+    );
+    assert_eq!(
+        humanize_chain_error(raw, "DAI"),
+        "DAI 잔액이 부족합니다. 충전 후 다시 시도하십시오."
     );
     let other = "execution reverted: Pausable: paused, data: \"0xdeadbeef\"";
     assert_eq!(

@@ -239,6 +239,7 @@ pub fn run() {
             transfer::get_balances,
             transfer::send_eth,
             transfer::send_usdc,
+            transfer::send_erc20,
             vault::get_vault_status,
             vault::connect_vault,
             vault::disconnect_vault,

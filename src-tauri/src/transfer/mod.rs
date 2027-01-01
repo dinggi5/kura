@@ -3,6 +3,7 @@
 // 긴급 잠금·단일/일일 한도·내역·누적 기록은 모두 코어에서 일괄 적용한다.
 
 mod broadcast;
+mod erc20;
 pub(crate) mod fault;
 pub(crate) mod prepare;
 mod send;
@@ -10,6 +11,7 @@ mod send;
 mod tests;
 
 pub(crate) use broadcast::{broadcast, settle_broadcast, Journal, SendError};
+pub(crate) use erc20::*;
 pub(crate) use send::*;
 
 use crate::chain::{active_chain, ChainConfig, IERC20};
@@ -35,16 +37,9 @@ pub(crate) struct Balances {
 }
 
 /// 체인·RPC 에러 문자열에서 흔한 원인을 사용자 안내로 매핑하고 hex data 노이즈를 제거한다.
-/// `token`("USDC" | "ETH")은 일반 잔액 부족 메시지를 해당 토큰 문맥에 맞추는 데 사용한다.
+/// `token` 은 보내던 자산의 기호이며 잔액 부족 안내에 그대로 쓴다.
 pub(crate) fn humanize_chain_error(raw: &str, token: &str) -> String {
     let low = raw.to_lowercase();
-    if low.contains("transfer amount exceeds balance") {
-        return ts!(
-            "USDC 잔액이 부족합니다. 충전 후 다시 시도하십시오.",
-            "Not enough USDC. Top up and try again."
-        )
-        .into();
-    }
     if low.contains("insufficient funds") {
         return ts!(
             "ETH가 부족합니다(가스 포함). ETH를 조금 충전한 뒤 다시 시도하십시오.",
@@ -52,7 +47,6 @@ pub(crate) fn humanize_chain_error(raw: &str, token: &str) -> String {
         )
         .into();
     }
-    // 일반 잔액 부족 메시지는 호출 토큰 문맥에 맞춰 안내한다.
     if low.contains("exceeds balance") {
         return tf!(
             "{token} 잔액이 부족합니다. 충전 후 다시 시도하십시오.",

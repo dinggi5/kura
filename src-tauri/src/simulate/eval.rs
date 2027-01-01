@@ -1,9 +1,12 @@
 use super::{fees::Fees, BalanceChange, SimError};
 use alloy::primitives::U256;
 
+const ETH: (&str, u8) = ("ETH", 18);
+const USDC: (&str, u8) = ("USDC", 6);
+
 fn change(
     role: &'static str,
-    token: &'static str,
+    (token, decimals): (&str, u8),
     before: U256,
     after: U256,
     expected: U256,
@@ -19,7 +22,7 @@ fn change(
     }
     Ok(BalanceChange {
         role,
-        token,
+        token: token.to_string(),
         before: before.to_string(),
         after: after.to_string(),
         delta: if debit && !expected.is_zero() {
@@ -27,7 +30,7 @@ fn change(
         } else {
             expected.to_string()
         },
-        decimals: if token == "ETH" { 18 } else { 6 },
+        decimals,
         estimated: true,
     })
 }
@@ -46,7 +49,7 @@ fn eth_debit(balance: U256, value: U256, fees: Fees) -> Result<BalanceChange, Si
     let after = balance
         .checked_sub(debit)
         .ok_or(SimError::failed("ETH_BALANCE"))?;
-    change("sender", "ETH", balance, after, debit)
+    change("sender", ETH, balance, after, debit)
 }
 
 pub(super) fn eth(
@@ -58,7 +61,7 @@ pub(super) fn eth(
     let after = recipient.checked_add(value).ok_or(SimError::OVERFLOW)?;
     Ok(vec![
         eth_debit(sender, value, fees)?,
-        change("recipient", "ETH", recipient, after, value)?,
+        change("recipient", ETH, recipient, after, value)?,
     ])
 }
 
@@ -74,11 +77,30 @@ pub(super) fn usdc(
     let to_after = recipient.checked_add(amount).ok_or(SimError::OVERFLOW)?;
     let role = if gas.is_some() { "recipient" } else { "seller" };
     let mut changes = vec![
-        change("sender", "USDC", sender, from_after, amount)?,
-        change(role, "USDC", recipient, to_after, amount)?,
+        change("sender", USDC, sender, from_after, amount)?,
+        change(role, USDC, recipient, to_after, amount)?,
     ];
     if let Some((balance, fees)) = gas {
         changes.push(eth_debit(balance, U256::ZERO, fees)?);
     }
     Ok(changes)
+}
+
+pub(super) fn erc20(
+    (token, decimals): (String, u8),
+    sender: U256,
+    recipient: U256,
+    amount: U256,
+    (eth, fees): (U256, Fees),
+) -> Result<Vec<BalanceChange>, SimError> {
+    let token = (token.as_str(), decimals);
+    let from_after = sender
+        .checked_sub(amount)
+        .ok_or(SimError::failed("TOKEN_BALANCE"))?;
+    let to_after = recipient.checked_add(amount).ok_or(SimError::OVERFLOW)?;
+    Ok(vec![
+        change("sender", token, sender, from_after, amount)?,
+        change("recipient", token, recipient, to_after, amount)?,
+        eth_debit(eth, U256::ZERO, fees)?,
+    ])
 }
