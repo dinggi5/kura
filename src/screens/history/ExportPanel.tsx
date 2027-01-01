@@ -132,8 +132,8 @@ export function ExportPanel({ initialProject = "" }: { initialProject?: string }
       ) : (
         <p className="mt-3 text-sm text-ink-500">
           {t(
-            "실제로 오간 받음 · 보냄 · 정산만 담습니다. 세금 계산은 하지 않습니다.",
-            "Only money actually received, sent or settled is included. Tax isn't calculated.",
+            "실제로 오간 받음 · 보냄 · 정산만 담습니다. 직접 등록한 토큰은 보낸 내역만 있고, 세금 계산은 하지 않습니다.",
+            "Only money actually received, sent or settled is included. Tokens you added show sent amounts only. Tax isn't calculated.",
           )}
         </p>
       )}

@@ -17,6 +17,20 @@ fn entry(ts: u64, status: &str, amount: &str, detail: &str) -> HistoryEntry {
     }
 }
 
+fn plain_meta() -> StatementMeta<'static> {
+    StatementMeta {
+        ko: true,
+        account: "0xabc",
+        account_label: "",
+        chain: "Base",
+        explorer_tx: "https://basescan.org/tx/",
+        period: "2026-12",
+        project: "",
+        generated_ts: 0,
+        pending: 0,
+    }
+}
+
 fn no_name(_: &str) -> Option<String> {
     None
 }
@@ -136,11 +150,60 @@ fn rows_drop_malformed_values() {
         entry(1, "sent", "1", "not-a-hash"),
         entry(2, "sent", "-1", TX),
         entry(3, "sent", "=1+1", TX),
-        entry(4, "sent", "1.", TX),
+        entry(4, "sent", ".", TX),
+        entry(5, "sent", "1.2.3", TX),
+        entry(6, "sent", "", TX),
     ];
     let rows = export_rows(&list, &ExportFilter::default());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].tx, "");
+}
+
+/// 송금 입력이 받는 `.5`·`1.` 표기는 빠뜨리지 않고 같은 금액으로 적는다.
+#[test]
+fn rows_keep_shorthand_decimals() {
+    let list = vec![
+        entry(1, "sent", ".5", TX),
+        entry(2, "sent", "1.", TX),
+        entry(3, "sent", "2.50", TX),
+    ];
+    let rows = export_rows(&list, &ExportFilter::default());
+    let amounts: Vec<&str> = rows.iter().map(|r| r.amount.as_str()).collect();
+    assert_eq!(amounts, ["0.5", "1", "2.50"]);
+    assert_eq!(export_totals(&rows)[&("USDC".to_string(), String::new())].1, "4");
+}
+
+/// 금고 이동은 행으로 남기되 받은·보낸 합계와 섞지 않는다.
+#[test]
+fn vault_moves_stay_out_of_money_totals() {
+    const ME: &str = "0x3333333333333333333333333333333333333333";
+    let vault = |ts: u64, action: &str, amount: &str, to: &str| {
+        let mut e = entry(ts, "sent", amount, TX);
+        e.vault_action = action.into();
+        e.vault_address = "0x5555555555555555555555555555555555555555".into();
+        e.from = ME.into();
+        e.to = to.into();
+        e
+    };
+    let list = [
+        vault(1, "vault_deposit", "100", "0x5555555555555555555555555555555555555555"),
+        vault(2, "vault_pull", "30", ME),
+        entry(3, "sent", "7", TX),
+    ];
+    let rows = export_rows(&list, &ExportFilter::default());
+    let usdc = ("USDC".to_string(), String::new());
+    assert_eq!(export_totals(&rows)[&usdc], ("0".into(), "7".into()));
+    assert_eq!(export_vault_totals(&rows)[&usdc], ("30".into(), "100".into()));
+
+    assert_eq!(CSV_HEADER[14], "vault_action");
+    let csv = export_csv(&rows, no_name, |_| 0);
+    let lines: Vec<&str> = csv.trim_start_matches('\u{feff}').split("\r\n").collect();
+    assert!(lines[1].ends_with(",submitted,1,,vault_deposit"));
+    assert!(lines[3].ends_with(",submitted,3,,"));
+
+    let html = statement_html(&rows, &plain_meta(), no_name, |_| 0);
+    assert!(html.contains("금고에 넣음 · USDC</p><b>−100</b>"));
+    assert!(html.contains("보낸 금액 · USDC</p><b>−7</b>"));
 }
 
 /// 서명된 영수증의 SHA-256을 꺼낸다.
@@ -182,7 +245,7 @@ fn csv_has_header_and_safe_names() {
     assert_eq!(lines[0], CSV_HEADER.join(","));
     assert!(lines[1].starts_with("1970-01-01T09:00:00+09:00,in,0x2222"));
     assert!(lines[1].contains(",'=cmd|' /C calc'!A0,"));
-    assert!(lines[1].ends_with(",confirmed,0,"));
+    assert!(lines[1].ends_with(",confirmed,0,,"));
 }
 
 /// 십진 덧셈은 자리 올림과 끝 0 정리를 정확히 한다.
@@ -285,7 +348,7 @@ fn statement_renders_official_and_custom_agent_labels() {
     assert!(en_html.contains("custom-research"));
 }
 
-/// 기호가 같아도 계약이 다르면 합계와 CSV 열에서 나뉘고, 기존 13개 열의 순서는 그대로다.
+/// 기호가 같아도 계약이 다르면 합계와 CSV 열에서 나뉘고, 앞선 열의 순서는 그대로다.
 #[test]
 fn registered_tokens_split_by_contract() {
     const A: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -313,20 +376,12 @@ fn registered_tokens_split_by_contract() {
     assert_eq!(CSV_HEADER[13], "token_address");
     let csv = export_csv(&rows, no_name, |_| 0);
     let lines: Vec<&str> = csv.trim_start_matches('\u{feff}').split("\r\n").collect();
-    assert!(lines[1].ends_with(&format!(",submitted,1,{A}")));
-    assert!(lines[4].ends_with(",submitted,4,"));
+    assert!(lines[1].ends_with(&format!(",submitted,1,{A},")));
+    assert!(lines[4].ends_with(",submitted,4,,"));
 
-    let meta = StatementMeta {
-        ko: true,
-        account: "0xabc",
-        account_label: "",
-        chain: "Base",
-        explorer_tx: "https://basescan.org/tx/",
-        period: "2026-12",
-        project: "",
-        generated_ts: 0,
-        pending: 0,
-    };
-    let html = statement_html(&rows, &meta, no_name, |_| 0);
+    let html = statement_html(&rows, &plain_meta(), no_name, |_| 0);
     assert!(html.contains(A) && html.contains(B));
+    // 등록 토큰은 입금을 기록하지 않으므로 받은 금액을 0으로 단정하지 않는다.
+    assert!(!html.contains("받은 금액 · DAI"));
+    assert_eq!(html.matches("받은 내역은 기록하지 않습니다").count(), 2);
 }
