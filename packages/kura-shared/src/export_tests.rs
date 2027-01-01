@@ -182,7 +182,7 @@ fn csv_has_header_and_safe_names() {
     assert_eq!(lines[0], CSV_HEADER.join(","));
     assert!(lines[1].starts_with("1970-01-01T09:00:00+09:00,in,0x2222"));
     assert!(lines[1].contains(",'=cmd|' /C calc'!A0,"));
-    assert!(lines[1].ends_with(",confirmed,0"));
+    assert!(lines[1].ends_with(",confirmed,0,"));
 }
 
 /// 십진 덧셈은 자리 올림과 끝 0 정리를 정확히 한다.
@@ -204,7 +204,7 @@ fn decimal_addition_is_exact() {
         &ExportFilter::default(),
     );
     let t = export_totals(&rows);
-    assert_eq!(t["USDC"], ("7".to_string(), "0.3".to_string()));
+    assert_eq!(t[&("USDC".to_string(), String::new())], ("7".to_string(), "0.3".to_string()));
 }
 
 /// 윤년·음수 오프셋·세기 경계 날짜를 맞게 바꾼다.
@@ -283,4 +283,50 @@ fn statement_renders_official_and_custom_agent_labels() {
     assert!(en_html.contains("Claude Desktop"));
     assert!(en_html.contains("Cursor"));
     assert!(en_html.contains("custom-research"));
+}
+
+/// 기호가 같아도 계약이 다르면 합계와 CSV 열에서 나뉘고, 기존 13개 열의 순서는 그대로다.
+#[test]
+fn registered_tokens_split_by_contract() {
+    const A: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let token = |ts: u64, address: &str, amount: &str| {
+        let mut e = entry(ts, "sent", amount, TX);
+        e.token = "DAI".into();
+        e.token_address = address.into();
+        e
+    };
+    let list = [
+        token(1, A, "1.000000000000000001"),
+        token(2, B, "5"),
+        token(3, A, "2"),
+        entry(4, "sent", "3", TX),
+    ];
+    let rows = export_rows(&list, &ExportFilter::default());
+    let totals = export_totals(&rows);
+    let paid = |address: &str| &totals[&("DAI".to_string(), address.to_string())].1;
+    assert_eq!(paid(A), "3.000000000000000001");
+    assert_eq!(paid(B), "5");
+    assert_eq!(totals.len(), 3);
+
+    assert_eq!(CSV_HEADER[12], "unix_time");
+    assert_eq!(CSV_HEADER[13], "token_address");
+    let csv = export_csv(&rows, no_name, |_| 0);
+    let lines: Vec<&str> = csv.trim_start_matches('\u{feff}').split("\r\n").collect();
+    assert!(lines[1].ends_with(&format!(",submitted,1,{A}")));
+    assert!(lines[4].ends_with(",submitted,4,"));
+
+    let meta = StatementMeta {
+        ko: true,
+        account: "0xabc",
+        account_label: "",
+        chain: "Base",
+        explorer_tx: "https://basescan.org/tx/",
+        period: "2026-12",
+        project: "",
+        generated_ts: 0,
+        pending: 0,
+    };
+    let html = statement_html(&rows, &meta, no_name, |_| 0);
+    assert!(html.contains(A) && html.contains(B));
 }

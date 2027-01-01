@@ -135,10 +135,10 @@ pub fn statement_html(
         local_datetime(meta.generated_ts, offset_of(meta.generated_ts)),
     );
     h.push_str("</dl><div class=\"totals\">");
-    for (token, (inc, out)) in export_totals(rows) {
+    for ((token, address), (inc, out)) in export_totals(rows) {
         let sign = |v: &str, s: &'static str| if v == "0" { "" } else { s };
         h.push_str(&format!(
-            "<div class=\"total\"><p>{} · {}</p><b class=\"in\">{}{}</b><br><p>{} · {}</p><b>{}{}</b></div>",
+            "<div class=\"total\"><p>{} · {}</p><b class=\"in\">{}{}</b><br><p>{} · {}</p><b>{}{}</b>{}</div>",
             t("받은 금액", "Received"),
             e(&token),
             sign(&inc, "+"),
@@ -147,6 +147,7 @@ pub fn statement_html(
             e(&token),
             sign(&out, "−"),
             e(&out),
+            contract_html(&address),
         ));
     }
     h.push_str("</div>");
@@ -209,6 +210,13 @@ pub fn statement_html(
         ),
     ));
     h
+}
+
+fn contract_html(address: &str) -> String {
+    if address.is_empty() {
+        return String::new();
+    }
+    format!("<div class=\"sub mono\">{}</div>", html_escape(address))
 }
 
 fn row_html(
@@ -275,10 +283,11 @@ fn row_html(
     };
     format!(
         "<tr><td class=\"mono\">{}</td><td>{who}{seller}</td>\
-         <td class=\"n{cls}\">{sign}{} {}</td><td>{tx}{reported}</td><td>{}{receipt}</td></tr>",
+         <td class=\"n{cls}\">{sign}{} {}{}</td><td>{tx}{reported}</td><td>{}{receipt}</td></tr>",
         e(&local_datetime(r.ts, offset_of(r.ts))),
         e(&r.amount),
         e(&r.token),
+        contract_html(&short(&r.token_address)),
         tags.join(" · "),
     )
 }
