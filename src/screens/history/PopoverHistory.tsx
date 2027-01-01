@@ -22,7 +22,6 @@ import { cn } from "@/lib/cn";
 import { useChain } from "@/lib/chain";
 import { fmtRelTime, shortenAddress } from "@/lib/format";
 import {
-  historyAmountText,
   historyCounterpartyAddress,
   historyEntryStatusInfo,
   historyTxHash,
@@ -31,6 +30,7 @@ import {
   isVaultAdminAction,
 } from "@/lib/historyFormat";
 import type { HistoryEntry } from "@/lib/types";
+import { HistoryAmount, TokenContract } from "@/components/HistoryAmount";
 import { cardBase, enter } from "@/components/ui";
 import { SubPageShell } from "@/components/WindowShell";
 import { t } from "@/lib/i18n";
@@ -167,15 +167,10 @@ function PopoverRow({ entry }: { entry: HistoryEntry }) {
           {adminVault ? (
             <span className="text-md font-medium tracking-tight text-ink-900">{info.label}</span>
           ) : (
-            <>
-              <span className="num text-md font-medium tracking-tight text-ink-900">
-                {confirmedIn ? "+" : ""}
-                {historyAmountText(entry)}
-              </span>
-              <span className="text-sm text-ink-500">{entry.token}</span>
-            </>
+            <HistoryAmount entry={entry} className="tracking-tight text-ink-900" />
           )}
         </div>
+        <TokenContract entry={entry} labeled />
         <p className={cn("mt-0.5 flex items-center gap-1 text-sm text-ink-500 truncate", !name && "font-mono")} title={addr || undefined}>
           {received ? <ArrowDownLeft size={11} className="shrink-0 text-ink-300" /> : <ArrowUpRight size={11} className="shrink-0 text-ink-300" />}
           {name ? <bdi className="truncate">{name}</bdi> : addr ? shortenAddress(addr) : t("컨트랙트에서", "From a contract")}

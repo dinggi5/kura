@@ -7,17 +7,16 @@ import { cn } from "@/lib/cn";
 import { fmtRelTime } from "@/lib/format";
 import {
   fmtHistoryWhen,
-  historyAmountText,
   historyCounterparty,
   historyCounterpartyAddress,
   historyEntryStatusInfo,
-  isConfirmedIncomingEntry,
   isIncomingHistoryEntry,
   isVaultAdminAction,
 } from "@/lib/historyFormat";
 import { historyEntryKey } from "@/lib/historyGroups";
 import { t } from "@/lib/i18n";
 import type { HistoryEntry } from "@/lib/types";
+import { HistoryAmount } from "@/components/HistoryAmount";
 import { Empty, Eyebrow, Loading } from "@/components/win";
 
 const RECENT_LIMIT = 5;
@@ -112,7 +111,6 @@ export function RecentActivityBlock({
                 const key = historyEntryKey(entry, idx);
                 const info = historyEntryStatusInfo(entry);
                 const received = isIncomingHistoryEntry(entry);
-                const plusSign = isConfirmedIncomingEntry(entry);
                 const adminVault = isVaultAdminAction(entry);
                 const counterpartyAddr = historyCounterpartyAddress(entry);
                 const { label: counterparty, mono: isMonoAddr } = historyCounterparty(entry, nameOf);
@@ -136,26 +134,21 @@ export function RecentActivityBlock({
                           {counterparty}
                         </span>
                       </span>
-                      <span
-                        className={cn(
-                          "num shrink-0 max-w-[55%] truncate text-md font-medium",
-                          info.struck
-                            ? "line-through text-ink-300"
-                            : info.tone === "bad"
-                              ? "text-danger"
-                              : "text-ink-900",
-                        )}
-                      >
-                        {adminVault ? (
-                          <span className="text-sm font-normal text-ink-500">—</span>
-                        ) : (
-                          <>
-                            {plusSign ? "+" : ""}
-                            {historyAmountText(entry)}{" "}
-                            <span className="text-sm font-normal text-ink-500">{entry.token}</span>
-                          </>
-                        )}
-                      </span>
+                      {adminVault ? (
+                        <span className="shrink-0 text-sm text-ink-500">—</span>
+                      ) : (
+                        <HistoryAmount
+                          entry={entry}
+                          className={cn(
+                            "shrink-0 max-w-[55%]",
+                            info.struck
+                              ? "line-through text-ink-300"
+                              : info.tone === "bad"
+                                ? "text-danger"
+                                : "text-ink-900",
+                          )}
+                        />
+                      )}
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-3 min-w-0 pl-5">
                       <time
