@@ -68,34 +68,17 @@ else
   warn "  지갑에 새 코드를 넣는 승인 화면이라, 무엇이 바뀌는지는 적어 주는 편이 맞다"
 fi
 
-UPDATER_TARGETS=(darwin-aarch64)
-[[ $UNIVERSAL -eq 0 ]] || UPDATER_TARGETS+=(darwin-x86_64)
-
-LATEST_JSON="$LATEST_JSON" \
-LJ_VERSION="$VERSION_CONF" \
-LJ_URL="$TAR_URL_BASE/Kura.app.tar.gz" \
-LJ_SIG_FILE="$UPDATER_SIG" \
-LJ_NOTES_FILE="$NOTES_FILE" \
-LJ_TARGETS="${UPDATER_TARGETS[*]}" \
-python3 - <<'PY' || die "latest.json 을 만들지 못했다"
-import json, os, pathlib, datetime
-
-sig = pathlib.Path(os.environ["LJ_SIG_FILE"]).read_text().strip()
-notes_path = pathlib.Path(os.environ["LJ_NOTES_FILE"])
-notes = notes_path.read_text().strip() if notes_path.is_file() else \
-    "자세한 변경 내용은 릴리스 페이지를 확인하세요: https://github.com/dinggi5/kura/releases"
-
-entry = {"signature": sig, "url": os.environ["LJ_URL"]}
-doc = {
-    "version": os.environ["LJ_VERSION"],
-    "notes": notes,
-    "pub_date": datetime.datetime.now(datetime.timezone.utc)
-                    .replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-    "platforms": {t: entry for t in os.environ["LJ_TARGETS"].split()},
-}
-pathlib.Path(os.environ["LATEST_JSON"]).write_text(
-    json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
-PY
+# 서명을 실제 파일 바이트와 앱에 든 공개키로 검증한 뒤에만 쓴다.
+MANIFEST_ENTRIES=()
+for t in "${UPDATER_TARGETS[@]}"; do
+  case "$t" in
+    windows-*) MANIFEST_ENTRIES+=("$t=$WIN_EXE") ;;
+    *)         MANIFEST_ENTRIES+=("$t=$UPDATER_TAR") ;;
+  esac
+done
+node scripts/release/updater-manifest.mjs create --out "$LATEST_JSON" --conf src-tauri/tauri.conf.json \
+  --version "$VERSION_CONF" --base-url "$TAR_URL_BASE" --notes "$NOTES_FILE" "${MANIFEST_ENTRIES[@]}" \
+  || die "latest.json 을 만들지 못했다"
 info "$LATEST_JSON ($(IFS=,; echo "${UPDATER_TARGETS[*]}"))"
 
 # --- 6-b. Claude 데스크톱 확장 .mcpb ---
@@ -111,6 +94,12 @@ step "완료"
 SHA256="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
 SIZE="$(du -h "$DMG_PATH" | awk '{print $1}')"
 TAR_SIZE="$(du -h "$UPDATER_TAR" | awk '{print $1}')"
+WIN_SUMMARY=""
+WIN_ASSET_ARGS=""
+if [[ $WINDOWS -eq 1 ]]; then
+  WIN_SUMMARY="  Windows $WIN_EXE"$'\n'"           $WIN_SIG"$'\n'"  sha256  $WIN_SHA"$'\n'
+  WIN_ASSET_ARGS=" \"$WIN_EXE\" \"$WIN_SIG\""
+fi
 cat <<EOF
   파일    $DMG_PATH
   크기    $SIZE
@@ -121,6 +110,7 @@ cat <<EOF
            $UPDATER_SIG
            $LATEST_JSON
 
+$WIN_SUMMARY
   Homebrew Cask 나 릴리스 노트에 넣을 체크섬이 위 sha256 이다.
   🔴 업데이트 3종(tar·sig·latest.json)을 릴리스에 **같이** 올려야 한다. latest.json 이
      빠지면 기존 사용자는 새 버전이 나온 걸 영영 모르고, tar 가 빠지면 설치가 404 로 죽는다.
@@ -134,6 +124,7 @@ MCPB_SHA256="$(shasum -a 256 "$MCPB_PATH" | awk '{print $1}')"
   if [[ -f "$NOTES_FILE" ]]; then cat "$NOTES_FILE"; echo; fi
   echo "sha256($(basename "$DMG_PATH")): $SHA256"
   echo "sha256($(basename "$MCPB_PATH")): $MCPB_SHA256"
+  if [[ $WINDOWS -eq 1 ]]; then echo "sha256($(basename "$WIN_EXE")): $WIN_SHA"; fi
 } > "$RELEASE_BODY"
 
 # 공개 리포에 의도치 않은 로컬 태그가 올라가지 않도록 항상 단일 버전 태그만 지정해 푸시한다.
@@ -167,7 +158,7 @@ else
 
     git tag $VERSION_TAG $GIT_SHA
     git push origin $VERSION_TAG
-    gh release create $VERSION_TAG "$DMG_PATH" "$UPDATER_TAR" "$UPDATER_SIG" "$LATEST_JSON" "$MCPB_PATH" --title "Kura $VERSION_TAG" --notes-file "$RELEASE_BODY"
+    gh release create $VERSION_TAG "$DMG_PATH" "$UPDATER_TAR" "$UPDATER_SIG" "$LATEST_JSON" "$MCPB_PATH"$WIN_ASSET_ARGS --title "Kura $VERSION_TAG" --notes-file "$RELEASE_BODY"
 
   (여기부터 캐스크 갱신까지 한 번에 하려면 다음부터는 ./scripts/release.sh --publish)
 EOF
@@ -177,7 +168,7 @@ EOF
   태그 $VERSION_TAG 는 이미 이 커밋($GIT_SHA)에 있다. 남은 단계:
 
     git push origin $VERSION_TAG
-    gh release create $VERSION_TAG "$DMG_PATH" "$UPDATER_TAR" "$UPDATER_SIG" "$LATEST_JSON" "$MCPB_PATH" --title "Kura $VERSION_TAG" --notes-file "$RELEASE_BODY"
+    gh release create $VERSION_TAG "$DMG_PATH" "$UPDATER_TAR" "$UPDATER_SIG" "$LATEST_JSON" "$MCPB_PATH"$WIN_ASSET_ARGS --title "Kura $VERSION_TAG" --notes-file "$RELEASE_BODY"
 
   (여기부터 캐스크 갱신까지 한 번에 하려면 다음부터는 ./scripts/release.sh --publish)
 EOF
@@ -194,7 +185,9 @@ if [[ $IS_DIRTY -eq 0 && $NOTARIZE -eq 1 && $UNIVERSAL -eq 0 ]]; then
     printf 'M_GIT=%q\n' "$(git rev-parse HEAD)"
     printf 'M_VERSION=%q\n' "$VERSION_CONF"
     printf 'M_DP_PROFILE_SHA=%q\n' "$DP_PROFILE_SHA"
-    for pair in "DMG:$DMG_PATH" "TAR:$UPDATER_TAR" "SIG:$UPDATER_SIG" "LATEST:$LATEST_JSON" "MCPB:$MCPB_PATH" "BODY:$RELEASE_BODY"; do
+    MANIFEST_PAIRS=("DMG:$DMG_PATH" "TAR:$UPDATER_TAR" "SIG:$UPDATER_SIG" "LATEST:$LATEST_JSON" "MCPB:$MCPB_PATH" "BODY:$RELEASE_BODY")
+    [[ $WINDOWS -eq 0 ]] || MANIFEST_PAIRS+=("WINEXE:$WIN_EXE" "WINSIG:$WIN_SIG")
+    for pair in "${MANIFEST_PAIRS[@]}"; do
       k="${pair%%:*}"; f="${pair#*:}"
       printf 'M_%s=%q\n' "$k" "$f"
       printf 'M_%s_SHA=%q\n' "$k" "$(shasum -a 256 "$f" | awk '{print $1}')"

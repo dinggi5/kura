@@ -21,13 +21,24 @@ if [[ $PUBLISH -eq 1 ]]; then
   info "커밋 $GIT_SHA 는 origin/main 에 있다"
 
   CASK_VERSION_NOW="$(sed -n 's/^ *version "\(.*\)"$/\1/p' "$CASK_FILE" | head -1)"
+  RELEASE_ASSETS=("$DMG_PATH" "$UPDATER_TAR" "$UPDATER_SIG" "$MCPB_PATH")
+  ASSET_LABEL="DMG · tar · sig · .mcpb"
+  PUBLISH_AGAIN="./scripts/release.sh --publish --replace-assets"
+  if [[ -n "$WIN_EXE" ]]; then
+    RELEASE_ASSETS+=("$WIN_EXE" "$WIN_SIG")
+    ASSET_LABEL="$ASSET_LABEL · Windows 설치본 · sig"
+    PUBLISH_AGAIN="$PUBLISH_AGAIN --windows"
+  fi
+  # 하나씩 올릴 때 latest.json 이 아직 없는 파일을 가리키지 않게 마지막에 둔다.
+  RELEASE_ASSETS+=("$LATEST_JSON")
+  ASSET_LABEL="$ASSET_LABEL · latest.json"
 
   cat <<EOF
 
   이제부터 되돌리기 어려운 단계다:
 
     태그      $VERSION_TAG → $GIT_SHA (원격에도 푸시)
-    릴리스    gh release create $VERSION_TAG  (DMG · tar · sig · latest.json · .mcpb)
+    릴리스    gh release create $VERSION_TAG  ($ASSET_LABEL)
     캐스크    $CASK_FILE
               version $CASK_VERSION_NOW → $VERSION_CONF, sha256 → $SHA256
               tap 리포에 커밋·푸시
@@ -62,7 +73,6 @@ EOF
   fi
 
   # 8-2. 릴리스
-  RELEASE_ASSETS=("$DMG_PATH" "$UPDATER_TAR" "$UPDATER_SIG" "$LATEST_JSON" "$MCPB_PATH")
   if gh release view "$VERSION_TAG" --repo "$GH_REPO_SLUG" >/dev/null 2>&1; then
     warn "릴리스 $VERSION_TAG 가 이미 있다 — 빠진 자산만 올린다"
     # 초안·프리릴리스는 releases/latest 에서 제외되므로 캐스크 갱신 전에 차단한다.
@@ -86,10 +96,6 @@ EOF
         fi
         info "덮어씀: $n"
       done
-      gh release edit "$VERSION_TAG" --repo "$GH_REPO_SLUG" --notes-file "$RELEASE_BODY" || die \
-        "릴리스 본문 갱신 실패 — 페이지의 sha256 이 옛 빌드 값으로 남아 있다. 손으로 고칠 것:
-       gh release edit $VERSION_TAG --repo $GH_REPO_SLUG --notes-file \"$RELEASE_BODY\""
-      info "릴리스 본문 sha256 갱신됨"
     else
       HAVE_ASSETS="$(gh release view "$VERSION_TAG" --repo "$GH_REPO_SLUG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
       for a in "${RELEASE_ASSETS[@]}"; do
@@ -110,7 +116,7 @@ EOF
   fi
 
   # 8-3. 업로드본 재검증
-  # 업로드된 자산 5종을 다시 내려받아 로컬 산출물과 바이트 단위로 대조한다.
+  # 업로드된 자산을 모두 다시 내려받아 로컬 산출물과 바이트 단위로 대조한다.
   step "업로드본 재검증"
   DL_DIR="$(mktemp -d)"
   DMG_NAME="$(basename "$DMG_PATH")"
@@ -127,13 +133,24 @@ EOF
     die "릴리스에 올라간 자산이 방금 만든 것과 다르다:$MISMATCH
      (DMG 업로드 $DL_SHA ≠ 빌드 $SHA256)
      캐스크는 건드리지 않았다. 둘 중 하나를 고를 것:
+     (덮어쓰다 끊긴 것이고 산출물이 그대로면 ./scripts/release.sh --resume-publish --replace-assets 로 충분하다)
      ① 방금 빌드한 것으로 통일 — 아래로 다시 돌리면 자산을 덮어쓰고 그대로 진행한다:
-        ./scripts/release.sh --publish --replace-assets
+        $PUBLISH_AGAIN
         (그냥 --publish 로 다시 돌리면 또 새로 빌드해서 또 여기서 막힌다 — 바이트가 매번 다르다)
      ② 이미 올라간 것을 그대로 둔다 — 이 스크립트로 캐스크를 갱신하지 말고,
         릴리스에서 받은 DMG 의 해시로 손수 갱신할 것"
   fi
-  info "업로드된 자산 5종이 로컬 산출물과 바이트 단위로 일치"
+  info "업로드된 자산 ${#RELEASE_ASSETS[@]}종이 로컬 산출물과 바이트 단위로 일치"
+
+  # 덮어쓰다 끊긴 릴리스를 이어 가면 본문에 옛 빌드의 sha256 이 남는다. 받는 사람이 대조하는 값이므로 맞춘다.
+  BODY_NOW="$(gh release view "$VERSION_TAG" --repo "$GH_REPO_SLUG" --json body --jq .body)" \
+    || die "릴리스 본문을 읽지 못했다"
+  if ! grep -Fq "$SHA256" <<<"$BODY_NOW"; then
+    gh release edit "$VERSION_TAG" --repo "$GH_REPO_SLUG" --notes-file "$RELEASE_BODY" || die \
+      "릴리스 본문 갱신 실패 — 페이지의 sha256 이 옛 빌드 값으로 남아 있다. 손으로 고칠 것:
+       gh release edit $VERSION_TAG --repo $GH_REPO_SLUG --notes-file \"$RELEASE_BODY\""
+    info "릴리스 본문 sha256 갱신됨"
+  fi
 
   # releases/latest/download/latest.json 의 버전 반영을 확인한다.
   # 한 번이라도 불일치 응답을 받으면 이후 네트워크 오류로 덮어쓰지 않고 mismatch 상태를 유지한다.

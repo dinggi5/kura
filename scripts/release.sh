@@ -15,6 +15,8 @@
 #   ./scripts/release.sh --resume-publish
 #                                        빌드·공증은 건너뛰고 지난 빌드 산출물로 배포 단계만 재실행
 #                                        (커밋·버전·sha256 대조 통과 시에만 진행)
+#   ./scripts/release.sh --windows       이 커밋의 Windows CI 산출물을 받아 대조·서명하고 latest.json 에 함께 싣는다
+#   ./scripts/release.sh --windows-run=ID  받을 CI 실행을 직접 고른다 (--windows 포함)
 #
 # 1회 설정과 자격증명 구성은 docs/RELEASE.md 참고.
 #
@@ -38,6 +40,9 @@ TAP_REPO_SLUG="dinggi5/homebrew-tap"
 # shellcheck source=scripts/release/preflight.sh
 . "$REPO_ROOT/scripts/release/preflight.sh"
 
+# shellcheck source=scripts/release/windows.sh
+. "$REPO_ROOT/scripts/release/windows.sh"
+
 # --- 이어 배포 (--resume-publish) ---
 # 지난 빌드의 매니페스트와 모든 산출물 sha256·공증 티켓이 일치할 때만 2~7단계를 생략한다.
 MANIFEST_REL="src-tauri/target/release/bundle/macos/release-manifest.env"
@@ -45,6 +50,7 @@ if [[ $RESUME -eq 1 ]]; then
   step "지난 빌드 산출물 대조 (--resume-publish)"
   [[ $UNIVERSAL -eq 0 ]] || die "--resume-publish 는 --universal 과 같이 못 쓴다"
   [[ -f "$MANIFEST_REL" ]] || die "지난 빌드의 지문 파일($MANIFEST_REL)이 없다 — 이어 할 빌드가 없으니 --publish 로 처음부터"
+  unset M_WINEXE M_WINEXE_SHA M_WINSIG M_WINSIG_SHA
   # shellcheck disable=SC1090
   source "$MANIFEST_REL"
   [[ "${M_GIT:-}" == "$(git rev-parse HEAD)" ]] || die "지난 빌드는 커밋 ${M_GIT:-?} 의 것이다(지금 HEAD $(git rev-parse --short HEAD)). --publish 로 처음부터"
@@ -67,15 +73,28 @@ if [[ $RESUME -eq 1 ]]; then
   check_art "$M_LATEST" "$M_LATEST_SHA"
   check_art "$M_MCPB" "$M_MCPB_SHA"
   check_art "$M_BODY" "$M_BODY_SHA"
+  if [[ -n "${M_WINEXE:-}" ]]; then
+    check_art "$M_WINEXE" "$M_WINEXE_SHA"
+    check_art "$M_WINSIG" "$M_WINSIG_SHA"
+    WIN_EXE="$M_WINEXE"; WIN_SIG="$M_WINSIG"; WIN_SHA="$M_WINEXE_SHA"
+    guard_live_platforms darwin-aarch64 windows-x86_64
+  else
+    [[ $WINDOWS -eq 0 ]] || die "지난 빌드에 Windows 설치본이 없다. --publish --windows 로 처음부터"
+    guard_live_platforms darwin-aarch64
+  fi
   xcrun stapler validate -q "$M_DMG" >/dev/null 2>&1 || die "DMG 에 공증 티켓이 없다: $M_DMG"
   DMG_PATH="$M_DMG"; UPDATER_TAR="$M_TAR"; UPDATER_SIG="$M_SIG"; LATEST_JSON="$M_LATEST"
   MCPB_PATH="$M_MCPB"; RELEASE_BODY="$M_BODY"; SHA256="$M_DMG_SHA"
   info "커밋 $GIT_SHA · 버전 $VERSION_CONF 의 산출물 그대로 — 배포 단계로 간다"
 else
+  # 15분 걸리는 맥 빌드 전에 먼저 받아 대조한다. 서명은 빌드·검증이 끝난 뒤에 한다.
+  [[ $PUBLISH -eq 0 ]] || guard_live_platforms "${UPDATER_TARGETS[@]}"
+  [[ $WINDOWS -eq 0 ]] || windows_fetch
   # shellcheck source=scripts/release/build.sh
   . "$REPO_ROOT/scripts/release/build.sh"
   # shellcheck source=scripts/release/verify.sh
   . "$REPO_ROOT/scripts/release/verify.sh"
+  [[ $WINDOWS -eq 0 ]] || windows_sign
   # shellcheck source=scripts/release/package.sh
   . "$REPO_ROOT/scripts/release/package.sh"
 fi
