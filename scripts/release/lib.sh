@@ -12,3 +12,10 @@ die()  { printf '\n\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 minisign_keyid() {
   base64 -d 2>/dev/null | sed -n '2p' | base64 -d 2>/dev/null | od -An -tx1 -j2 -N8 2>/dev/null | tr -d ' \n'
 }
+
+# 업데이트 서명. env 의 인자로 넘기면 키가 프로세스 목록에 잠깐 보이므로 하위 셸에서 export 한다.
+sign_update_file() (
+  export TAURI_SIGNING_PRIVATE_KEY="$UPDATER_KEY_VALUE"
+  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$CRED_UPDATER_PASS"
+  npx --no-install tauri signer sign "$1"
+)

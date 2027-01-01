@@ -186,6 +186,9 @@ if (!lintOnly) {
   step("홈 명령 바 파서·워커 규칙 초안 단위 테스트 (commandBar)");
   run("node", ["--test", "scripts/test-command-bar.mjs"]);
 
+  step("릴리스 파이프라인 단위 테스트 (latest.json · minisign · Windows 산출물)");
+  run("node", ["--test", "scripts/test-release-pipeline.mjs"]);
+
   step("kura-shared: test (--locked)");
   run("cargo", ["test", "--locked", "--quiet"], { cwd: sharedDir });
 

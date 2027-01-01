@@ -12,6 +12,8 @@ PUBLISH=0
 ASSUME_YES=0
 REPLACE_ASSETS=0
 RESUME=0
+WINDOWS=0
+WINDOWS_RUN=""
 for arg in "$@"; do
   case "$arg" in
     --universal)   UNIVERSAL=1 ;;
@@ -23,7 +25,11 @@ for arg in "$@"; do
     --skip-tests)  RUN_TESTS=0 ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
     --plain-dmg)   PLAIN_DMG=1 ;;
-    -h|--help)     sed -n '3,22p' "$0"; exit 0 ;;
+    --windows)     WINDOWS=1 ;;
+    --windows-run=*)
+      WINDOWS=1; WINDOWS_RUN="${arg#*=}"
+      [[ "$WINDOWS_RUN" =~ ^[0-9]+$ ]] || die "--windows-run 에는 실행 번호를 적는다: $arg" ;;
+    -h|--help)     sed -n '3,24p' "$0"; exit 0 ;;
     *)             die "모르는 옵션: $arg  (--help 로 사용법 확인)" ;;
   esac
 done
@@ -79,6 +85,7 @@ PROBE_DIR=""
 NOTARY_ERR=""
 UPDATER_DIR=""
 SIGN_TMP_DIR=""
+WIN_TMP=""
 BUNDLE_DIR=""
 OWNS_OUTPUT=0
 RELEASE_OK=0
@@ -87,6 +94,7 @@ cleanup() {
   if [[ -n "$NOTARY_ERR" ]]; then rm -f "$NOTARY_ERR"; fi
   if [[ -n "$UPDATER_DIR" ]]; then rm -rf "$UPDATER_DIR"; fi
   if [[ -n "$SIGN_TMP_DIR" ]]; then rm -rf "$SIGN_TMP_DIR"; fi
+  if [[ -n "$WIN_TMP" ]]; then rm -rf "$WIN_TMP"; fi
   # 이번 실행이 출력 폴더를 비운 뒤(OWNS_OUTPUT=1) 실패한 경우에만 처리한다.
   if [[ $RELEASE_OK -eq 1 || $OWNS_OUTPUT -eq 0 || ! -d "$BUNDLE_DIR/dmg" ]]; then return 0; fi
   local f dest

@@ -130,10 +130,7 @@ if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
   fi
 
   COPYFILE_DISABLE=1 tar -czf "$BUNDLE_DIR/macos/Kura.app.tar.gz" -C "$BUNDLE_DIR/macos" Kura.app
-  env "TAURI_SIGNING_PRIVATE_KEY=$UPDATER_KEY_VALUE" \
-      "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$CRED_UPDATER_PASS" \
-      npx --no-install tauri signer sign "$BUNDLE_DIR/macos/Kura.app.tar.gz" \
-    || die "업데이트 tar 서명 실패"
+  sign_update_file "$BUNDLE_DIR/macos/Kura.app.tar.gz" || die "업데이트 tar 서명 실패"
 
   DMG_ARCH="aarch64"
   [[ $UNIVERSAL -eq 0 ]] || DMG_ARCH="universal"
@@ -149,7 +146,11 @@ if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
   rm -rf "$SIGN_TMP_DIR"
   SIGN_TMP_DIR=""
 else
-  env "${BUNDLE_ENV[@]}" npm run tauri bundle -- "${BUNDLE_ARGS[@]}"
+  # env 의 인자로 넘기면 자격증명이 프로세스 목록에 잠깐 보인다.
+  (
+    export "${BUNDLE_ENV[@]}"
+    npm run tauri bundle -- "${BUNDLE_ARGS[@]}"
+  )
 fi
 
 # 빌드 도중 작업 트리나 HEAD 가 변경되면 태그·소스 일치를 보증할 수 없으므로 다시 검증한다.
