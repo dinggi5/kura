@@ -13,6 +13,9 @@ pub struct ExportRow {
     pub counterparty: String,
     pub amount: String,
     pub token: String,
+    /// 등록 토큰의 계약 주소. 기호는 누구나 지을 수 있어 같은 기호의 다른 토큰을 이 값으로 구분한다.
+    /// ETH·USDC는 빈 값.
+    pub token_address: String,
     /// 체인 거래 해시(x402는 정산 해시). 모르면 빈 값.
     pub tx: String,
     pub project: String,
@@ -163,6 +166,7 @@ pub fn export_rows(list: &[HistoryEntry], filter: &ExportFilter) -> Vec<ExportRo
                 counterparty,
                 amount: amount.to_string(),
                 token: e.token.trim().to_string(),
+                token_address: e.token_address.trim().to_string(),
                 tx: if is_tx_hash(tx) {
                     tx.to_string()
                 } else {
@@ -231,11 +235,16 @@ pub fn add_decimal(a: &str, b: &str) -> String {
     }
 }
 
+/// 합계를 나누는 기준 — (기호, 계약 주소).
+pub type AssetKey = (String, String);
+
 /// 토큰별 받은 합계·보낸 합계.
-pub fn export_totals(rows: &[ExportRow]) -> BTreeMap<String, (String, String)> {
-    let mut m: BTreeMap<String, (String, String)> = BTreeMap::new();
+pub fn export_totals(rows: &[ExportRow]) -> BTreeMap<AssetKey, (String, String)> {
+    let mut m: BTreeMap<AssetKey, (String, String)> = BTreeMap::new();
     for r in rows {
-        let t = m.entry(r.token.clone()).or_insert(("0".into(), "0".into()));
+        let t = m
+            .entry((r.token.clone(), r.token_address.clone()))
+            .or_insert(("0".into(), "0".into()));
         let side = if r.incoming { &mut t.0 } else { &mut t.1 };
         *side = add_decimal(side, &r.amount);
     }
@@ -297,7 +306,7 @@ pub fn csv_cell(raw: &str) -> String {
 }
 
 /// CSV 머리글. 회계 도구가 이름으로 열을 고를 수 있게 언어와 무관하게 고정한다.
-pub const CSV_HEADER: [&str; 13] = [
+pub const CSV_HEADER: [&str; 14] = [
     "date",
     "direction",
     "counterparty",
@@ -311,6 +320,7 @@ pub const CSV_HEADER: [&str; 13] = [
     "seller",
     "status",
     "unix_time",
+    "token_address",
 ];
 
 /// UTF-8 BOM + CRLF CSV. `name_of`는 주소록 이름, `offset_of`는 그 시각의 지역 UTC 오프셋(초)이다.
@@ -338,6 +348,7 @@ pub fn export_csv(
             r.seller.clone(),
             r.check.as_str().to_string(),
             r.ts.to_string(),
+            r.token_address.clone(),
         ];
         let line: Vec<String> = cells.iter().map(|c| csv_cell(c)).collect();
         out.push_str(&line.join(","));
