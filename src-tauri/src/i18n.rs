@@ -47,6 +47,7 @@ pub(crate) fn code(l: Lang) -> &'static str {
 
 /// macOS 시스템 선호 언어(`AppleLanguages`)를 읽는다.
 /// 지역(`AppleLocale`)과 언어가 다른 경우를 위해 선호 언어 순서를 보며, 실패 시 한국어로 폴백한다.
+#[cfg(not(windows))]
 fn detect_system() -> Lang {
     let out = std::process::Command::new("defaults")
         .args(["read", "-g", "AppleLanguages"])
@@ -62,6 +63,16 @@ fn detect_system() -> Lang {
             }
         }
         _ => Lang::Ko,
+    }
+}
+
+/// Windows 표시 언어를 읽는다.
+#[cfg(windows)]
+fn detect_system() -> Lang {
+    if crate::policy::windows_ui_is_korean() {
+        Lang::Ko
+    } else {
+        Lang::En
     }
 }
 

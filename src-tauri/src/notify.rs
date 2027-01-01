@@ -26,8 +26,50 @@ pub(crate) fn show_notification(title: &str, body: &str) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows 토스트로 표시한다. 시작 메뉴 바로가기에 설치 프로그램이 새긴 앱 ID를 그대로 쓴다.
+#[cfg(windows)]
+pub(crate) fn show_notification(title: &str, body: &str) {
+    let xml = toast_xml(title, body);
+    // 알림 서비스 응답이 늦어도 결제 경로를 막지 않는다.
+    std::thread::spawn(move || {
+        if let Err(e) = show_toast(&xml) {
+            eprintln!("알림을 표시하지 못했습니다: {e}");
+        }
+    });
+}
+
+#[cfg(windows)]
+fn show_toast(xml: &str) -> windows::core::Result<()> {
+    use windows::{
+        core::HSTRING,
+        Data::Xml::Dom::XmlDocument,
+        UI::Notifications::{ToastNotification, ToastNotificationManager},
+    };
+    /// `tauri.conf.json`의 `identifier`와 같아야 한다.
+    const APP_ID: &str = "com.dinggi5.kura";
+
+    let doc = XmlDocument::new()?;
+    doc.LoadXml(&HSTRING::from(xml))?;
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?
+        .Show(&ToastNotification::CreateToastNotification(&doc)?)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn show_notification(_title: &str, _body: &str) {}
+
+/// 토스트 본문 XML. 외부 입력(x402 리소스 URL)이 마크업이 되지 않게 이스케이프하고, XML이 못 담는 제어 문자는 뺀다.
+#[cfg(any(windows, test))]
+fn toast_xml(title: &str, body: &str) -> String {
+    let text = |s: &str| {
+        let clean: String = s.chars().filter(|c| !c.is_control()).collect();
+        crate::policy::statement::html_escape(&clean)
+    };
+    format!(
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+        text(title),
+        text(body)
+    )
+}
 
 /// AppleScript 문자열 이스케이프. 외부 입력(x402 리소스 URL)의 스크립트 주입을 차단한다.
 #[cfg(any(target_os = "macos", test))]
@@ -127,6 +169,17 @@ mod tests {
         );
         assert_eq!(t, "자율 결제");
         assert_eq!(b, "송금 · 0x8b7ba5…0161");
+    }
+
+    // 마크업으로 읽힐 글자와 제어 문자가 토스트 XML을 깨지 않는다.
+    #[test]
+    fn toast_xml_escapes_external_text() {
+        let xml = toast_xml(
+            "자율 결제 1 USDC",
+            "x402 서명 · https://a.b/?q=<x>&\"y\"\u{1}\n",
+        );
+        assert!(xml.contains("<text>자율 결제 1 USDC</text>"));
+        assert!(xml.contains("https://a.b/?q=&lt;x&gt;&amp;&quot;y&quot;</text>"));
     }
 
     // 따옴표와 백슬래시를 이스케이프해 AppleScript 주입을 차단한다.
