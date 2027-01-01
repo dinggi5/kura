@@ -80,6 +80,8 @@ export type WorkerStatusView = {
   total_rules: number;
   active_rules: number;
   next_due_at: number | null;
+  /** 결과 불명이 이어져 예약 실행을 멈춘 규칙 ID. */
+  halted_rules: string[];
   key_registered: boolean;
   key_file: boolean;
   key_address: string | null;

@@ -3,7 +3,7 @@
 
 import type { NotifyPolicy, WorkerHttpMethod, WorkerRule, WorkerRuleInput, WorkerTarget } from "./worker";
 
-export const MIN_INTERVAL_MIN = 5;
+export const MIN_INTERVAL_MIN = 12;
 export const MAX_INTERVAL_MIN = 30 * 24 * 60;
 export const MAX_RULE_NAME_CHARS = 64;
 const MAX_BODY_BYTES = 16 * 1024;

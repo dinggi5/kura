@@ -3,9 +3,9 @@
 use std::collections::HashSet;
 
 use super::{
-    WorkerHttpMethod, WorkerRule, WorkerRulesFile, WorkerTarget, WorkerTrigger, MAX_INTERVAL_SECS,
-    MAX_RULE_MEMO_CHARS, MAX_RULE_NAME_CHARS, MAX_STATIC_BODY_BYTES, MAX_WORKER_RULES,
-    MIN_INTERVAL_SECS, WORKER_RULES_VERSION,
+    WorkerHttpMethod, WorkerRule, WorkerRulesFile, WorkerTarget, WorkerTrigger,
+    LEGACY_MIN_INTERVAL_SECS, MAX_INTERVAL_SECS, MAX_RULE_MEMO_CHARS, MAX_RULE_NAME_CHARS,
+    MAX_STATIC_BODY_BYTES, MAX_WORKER_RULES, MIN_INTERVAL_SECS, WORKER_RULES_VERSION,
 };
 use crate::guard::has_unsafe_control_chars;
 use crate::settings::SUPPORTED_CHAIN_IDS;
@@ -140,13 +140,19 @@ pub fn validate_worker_rule(rule: &WorkerRule) -> Result<WorkerRule, String> {
     if !SUPPORTED_CHAIN_IDS.contains(&rule.chain_id) {
         return Err(format!("Unsupported chain_id: {}", rule.chain_id));
     }
-    if let WorkerTrigger::Interval { every_secs } = rule.trigger {
-        if !(MIN_INTERVAL_SECS..=MAX_INTERVAL_SECS).contains(&every_secs) {
-            return Err(format!(
-                "Interval must be {MIN_INTERVAL_SECS}..={MAX_INTERVAL_SECS} seconds"
-            ));
+    let trigger = match rule.trigger {
+        WorkerTrigger::Interval { every_secs } => {
+            if !(LEGACY_MIN_INTERVAL_SECS..=MAX_INTERVAL_SECS).contains(&every_secs) {
+                return Err(format!(
+                    "Interval must be {MIN_INTERVAL_SECS}..={MAX_INTERVAL_SECS} seconds"
+                ));
+            }
+            WorkerTrigger::Interval {
+                every_secs: every_secs.max(MIN_INTERVAL_SECS),
+            }
         }
-    }
+        WorkerTrigger::Manual => WorkerTrigger::Manual,
+    };
     let target = validate_target(&rule.target)?;
     let (_, max_price_usdc) = parse_usdc_micro_units(&rule.max_price_usdc)?;
     Ok(WorkerRule {
@@ -154,7 +160,7 @@ pub fn validate_worker_rule(rule: &WorkerRule) -> Result<WorkerRule, String> {
         name: name.to_string(),
         enabled: rule.enabled,
         chain_id: rule.chain_id,
-        trigger: rule.trigger,
+        trigger,
         target,
         max_price_usdc,
         notify: rule.notify,

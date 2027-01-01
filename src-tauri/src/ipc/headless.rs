@@ -4,7 +4,9 @@
 use super::approval::{approval_in_flight, settled_attempt_result, APPROVAL_ARBITER};
 use super::delivery::{record_terminal_attempt, release_slot};
 use super::{acquire_slot, agent_gate, live_locked, live_request, PaymentRequest, PaymentResult};
-use crate::policy::worker::{HEADLESS_BLOCKED_PREFIX, HEADLESS_PAUSED_LOCKED_PREFIX};
+use crate::policy::worker::{
+    HEADLESS_BLOCKED_PREFIX, HEADLESS_PAUSED_LOCKED_PREFIX, HEADLESS_REPEAT_PREFIX,
+};
 use crate::session::HeadlessOutcome;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -50,6 +52,9 @@ pub(crate) async fn handle_headless_request(req: PaymentRequest) {
         HeadlessOutcome::Approved(_) | HeadlessOutcome::RetryLater => {}
         HeadlessOutcome::PausedLocked(reason) => {
             finish_headless_rejection(&req, HEADLESS_PAUSED_LOCKED_PREFIX, &reason, false);
+        }
+        HeadlessOutcome::Repeat(reason) => {
+            finish_headless_rejection(&req, HEADLESS_REPEAT_PREFIX, &reason, true);
         }
         HeadlessOutcome::Blocked {
             reason,

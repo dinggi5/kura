@@ -7,10 +7,11 @@ use sha2::{Digest, Sha256};
 
 use super::ResolvedTarget;
 use crate::fetch::FetchedBody;
-use crate::flow::{self, X402Options, X402Outcome, X402Result, PAYMENT_UNKNOWN};
+use crate::flow::{self, SubmitMark, X402Options, X402Outcome, X402Result, PAYMENT_UNKNOWN};
 use crate::policy::worker::{
-    append_worker_run_with_notify_in, evaluate_change_and_notify, WorkerRule, WorkerRunRecord,
-    WorkerRunStatus, WorkerRunTrigger, HEADLESS_BLOCKED_PREFIX, HEADLESS_PAUSED_LOCKED_PREFIX,
+    append_worker_run_with_notify_in, evaluate_change_and_notify, is_unsettled_run,
+    read_worker_runs_in, WorkerRule, WorkerRunRecord, WorkerRunStart, WorkerRunStatus,
+    WorkerRunTrigger, HEADLESS_BLOCKED_PREFIX, HEADLESS_PAUSED_LOCKED_PREFIX,
 };
 use crate::x402::SettlementEvidence;
 use crate::{payment, tf, ts};
@@ -224,6 +225,7 @@ pub(super) async fn run_prepared(
     prepared: Result<(ResolvedTarget, X402Options), String>,
 ) -> WorkerRunRecord {
     let started_at = payment::now_secs();
+    let run_id = payment::new_id();
     let mapped = if rule.chain_id != active_chain_id {
         failed(
             ts!(
@@ -235,7 +237,20 @@ pub(super) async fn run_prepared(
     } else {
         match prepared {
             Err(e) => failed(e),
-            Ok((target, opts)) => {
+            Ok((target, mut opts)) => {
+                opts.submit_mark = Some(SubmitMark {
+                    dir: dir.to_path_buf(),
+                    start: WorkerRunStart {
+                        run_id: run_id.clone(),
+                        rule_id: rule.id.clone(),
+                        rule_name: rule.name.clone(),
+                        chain_id: rule.chain_id,
+                        trigger,
+                        notify: rule.notify,
+                        started_at,
+                        amount_usdc: String::new(),
+                    },
+                });
                 let memo = if rule.memo.is_empty() {
                     &rule.name
                 } else {
@@ -249,8 +264,8 @@ pub(super) async fn run_prepared(
         }
     };
     let status = mapped.status.unwrap_or(WorkerRunStatus::Error);
-    let record = WorkerRunRecord {
-        run_id: payment::new_id(),
+    let mut record = WorkerRunRecord {
+        run_id,
         rule_id: rule.id.clone(),
         rule_name: rule.name.clone(),
         chain_id: rule.chain_id,
@@ -268,6 +283,15 @@ pub(super) async fn run_prepared(
         summary: mapped.summary,
         detail: mapped.detail,
     };
+    if is_unsettled_run(&record)
+        && read_worker_runs_in(dir).is_ok_and(|f| f.halts_after(&rule.id))
+    {
+        record.summary.push(' ');
+        record.summary.push_str(ts!(
+            "같은 일이 이어져 이 규칙의 예약 실행을 멈췄습니다.",
+            "This happened again, so scheduled runs of this rule have stopped."
+        ));
+    }
     match append_worker_run_with_notify_in(dir, Some(rule.notify), record.clone()) {
         Ok(saved) => saved.runs.into_iter().next().unwrap_or(record),
         Err(e) => {

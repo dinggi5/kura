@@ -99,6 +99,7 @@ fn worker_options(rule: &WorkerRule, headless: bool, fresh: bool) -> Result<X402
         headless_auto_only: headless,
         agent_id_override: Some(crate::policy::WORKER_AGENT_ID.into()),
         require_public_https: true,
+        submit_mark: None,
     })
 }
 

@@ -330,6 +330,18 @@ pub async fn run_x402_with(
     } else {
         None
     };
+    if let Some(mark) = &opts.submit_mark {
+        let start = crate::policy::worker::WorkerRunStart {
+            amount_usdc: amount_usdc.clone(),
+            ..mark.start.clone()
+        };
+        crate::policy::worker::mark_worker_run_sent_in(&mark.dir, start).map_err(|e| {
+            tf!(
+                "실행 기록을 남기지 못해 서명을 보내지 않았습니다. 아무것도 결제하지 않았습니다: {e}",
+                "Couldn't write the run record, so the signature wasn't sent and nothing was paid: {e}"
+            )
+        })?;
+    }
     let root_owner = claimed.root_owner.clone();
     let nonce = payment.authorization.nonce.clone();
     let outcome = deliver_pinned(

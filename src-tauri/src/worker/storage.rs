@@ -6,9 +6,10 @@ use super::WorkerRuleInput;
 use crate::i18n::{tf, ts};
 use crate::integrity::{self, Check, WriteErr};
 use crate::policy::worker::{
-    read_worker_runs_in, rule_id_ok, validate_worker_rules_file, worker_rules_path, WorkerRule,
-    WorkerRulesFile, WorkerRunRecord, WORKER_RULES_FILE, WORKER_RULES_MAX_BYTES,
-    WORKER_RUNS_MAX_ENTRIES,
+    open_lock_nofollow, read_worker_runs_in, recover_interrupted_runs_in, rule_id_ok,
+    validate_worker_rules_file, worker_rules_path, WorkerRule, WorkerRulesFile, WorkerRunRecord,
+    WorkerRunStart, WorkerRunTrigger, WorkerRunsFile, WORKER_DAEMON_LOCK_FILE, WORKER_RULES_FILE,
+    WORKER_RULES_MAX_BYTES, WORKER_RUNS_MAX_ENTRIES,
 };
 use crate::store::{data_dir, now_secs, write_atomic_durable, DurableError};
 use std::fs;
@@ -264,10 +265,39 @@ pub(super) fn read_runs(
         .collect())
 }
 
-/// 규칙별 마지막 완료 시각(다음 예정 추정용). 읽지 못하면 비어 있다.
-pub(super) fn last_finished() -> std::collections::BTreeMap<String, u64> {
+/// 실행 기록 파일 전체(다음 예정·멈춘 규칙 판정용). 읽지 못하면 비어 있다.
+pub(super) fn runs_file() -> WorkerRunsFile {
     data_dir()
         .and_then(|d| read_worker_runs_in(&d))
-        .map(|r| r.last_finished_by_rule())
         .unwrap_or_default()
+}
+
+/// 중단된 프로세스가 서명을 보낸 뒤였으면 그 실행을 «결과 불명» 기록으로 남긴다.
+/// `dead`는 이미 끝난 것이 확실한 실행만 골라야 한다.
+pub(super) fn recover_interrupted(dead: impl Fn(&WorkerRunStart) -> bool) -> Vec<WorkerRunRecord> {
+    let summary = ts!(
+        "서명을 보낸 뒤 실행이 끊겼습니다. 결제됐을 수 있으니 지갑 내역을 확인하십시오.",
+        "The run was cut off after the signature was sent. It may have been paid, so check wallet history."
+    );
+    data_dir()
+        .and_then(|d| recover_interrupted_runs_in(&d, summary, dead))
+        .unwrap_or_else(|e| {
+            eprintln!("[kura] 끊긴 자동 실행을 확인하지 못했습니다: {e}");
+            Vec::new()
+        })
+}
+
+/// 데몬을 내린 뒤 끊긴 예약 실행을 되살린다. 터미널에서 띄운 다른 데몬이 살아 있으면 건드리지 않는다.
+pub(super) fn recover_scheduled() -> Vec<WorkerRunRecord> {
+    let Ok(lock) = data_dir()
+        .and_then(|d| open_lock_nofollow(&d, WORKER_DAEMON_LOCK_FILE).map_err(|e| e.to_string()))
+    else {
+        return Vec::new();
+    };
+    if lock.try_lock().is_err() {
+        return Vec::new();
+    }
+    let out = recover_interrupted(|s| s.trigger == WorkerRunTrigger::Scheduled);
+    let _ = lock.unlock();
+    out
 }

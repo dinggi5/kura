@@ -3,7 +3,7 @@ use crate::BASE_SEPOLIA_ID;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-fn temp_dir(tag: &str) -> PathBuf {
+pub(super) fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "kura-worker-{tag}-{}-{}",
         std::process::id(),
@@ -16,13 +16,13 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn rule(id: &str) -> WorkerRule {
+pub(super) fn rule(id: &str) -> WorkerRule {
     WorkerRule {
         id: id.into(),
         name: " 시세 확인 ".into(),
         enabled: true,
         chain_id: BASE_SEPOLIA_ID,
-        trigger: WorkerTrigger::Interval { every_secs: 600 },
+        trigger: WorkerTrigger::Interval { every_secs: 1_200 },
         target: WorkerTarget::Url {
             url: "https://api.example.com/price?x=1".into(),
             method: WorkerHttpMethod::Get,
@@ -36,7 +36,7 @@ fn rule(id: &str) -> WorkerRule {
     }
 }
 
-fn run(
+pub(super) fn run(
     rule_id: &str,
     status: WorkerRunStatus,
     finished_at: u64,
@@ -118,6 +118,12 @@ fn rule_validation_normalizes_and_rejects() {
     let mut r = rule("x");
     r.trigger = WorkerTrigger::Interval { every_secs: 299 };
     assert!(validate_worker_rule(&r).is_err());
+    // 이미 저장된 짧은 주기는 거부하지 않고 최소 주기로 올려 읽는다.
+    r.trigger = WorkerTrigger::Interval { every_secs: 300 };
+    assert_eq!(
+        validate_worker_rule(&r).unwrap().trigger,
+        WorkerTrigger::Interval { every_secs: MIN_INTERVAL_SECS }
+    );
     r.trigger = WorkerTrigger::Interval {
         every_secs: MAX_INTERVAL_SECS + 1,
     };
@@ -389,7 +395,7 @@ fn previous_lookup_is_newest_first() {
             run("a", WorkerRunStatus::Ok, 20, Some("new")),
             run("a", WorkerRunStatus::Ok, 10, Some("old")),
         ],
-        last_finished: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(
         file.previous_for("a"),
@@ -488,7 +494,7 @@ fn sleep_wake_coalesces_to_single_run() {
 fn sync_filters_rules_and_orders_due() {
     let now = 50_000u64;
     let mut a = rule("a");
-    a.trigger = WorkerTrigger::Interval { every_secs: 600 };
+    a.trigger = WorkerTrigger::Interval { every_secs: 1_200 };
     let mut b = rule("b");
     b.enabled = false;
     let mut c = rule("c");
@@ -502,7 +508,7 @@ fn sync_filters_rules_and_orders_due() {
         "gone".to_string(),
         RuleSchedule {
             next_due_at: 0,
-            every_secs: 600,
+            every_secs: 1_200,
         },
     );
     sync_schedules(
@@ -518,13 +524,13 @@ fn sync_filters_rules_and_orders_due() {
         vec!["a", "e"]
     );
     assert_eq!(schedules["a"].next_due_at, now);
-    assert_eq!(schedules["e"].next_due_at, now - 100 + 540);
+    assert_eq!(schedules["e"].next_due_at, now - 100 + 1_080);
     assert_eq!(next_due_rule(&schedules, now).as_deref(), Some("a"));
 
     // 주기가 같으면 기존 예정을 보존하고, 바뀌면 다시 잡는다.
     schedules.get_mut("a").unwrap().next_due_at = now + 999;
     let mut a2 = rule("a");
-    a2.trigger = WorkerTrigger::Interval { every_secs: 600 };
+    a2.trigger = WorkerTrigger::Interval { every_secs: 1_200 };
     sync_schedules(
         &mut schedules,
         &[a2.clone(), e.clone()],

@@ -20,6 +20,8 @@ use crate::{
 pub(crate) enum HeadlessOutcome {
     Approved(Box<PaymentResult>),
     PausedLocked(String),
+    /// 같은 결제가 최근에 나가 막았다. 차단 창이 지나면 풀리므로 워커가 곧 다시 시도한다.
+    Repeat(String),
     /// `log_blocked`가 참이면 종결 시 차단 내역을 1회 남긴다(이미 하위 단계가 남겼으면 거짓).
     Blocked { reason: String, log_blocked: bool },
     RetryLater,
@@ -108,6 +110,11 @@ async fn headless_work(
         risk::assess_with_policy_epoch(&req, &scope, now_secs(), FINANCE_GATE.policy_epoch());
     let route = match route(&req, &agent, &report, &policy, idle) {
         Ok(route) => route,
+        Err(e) if e == NEEDS_PASSWORD
+            && report.risks.iter().any(|r| matches!(r, risk::Risk::Repeat { .. })) =>
+        {
+            return HeadlessOutcome::Repeat(repeated());
+        }
         Err(e) => return blocked_out(blocked(e)),
     };
     match commit(permit, &req, &keys, &policy, &agent, route).await {
@@ -161,6 +168,14 @@ fn recovered() -> String {
     .into()
 }
 
+fn repeated() -> String {
+    ts!(
+        "같은 결제를 10분 안에 이미 해서 결제하지 않았습니다 — 10분이 지나면 다시 시도합니다.",
+        "The same payment already went out within 10 minutes, so it wasn't paid — it will be tried again after that."
+    )
+    .into()
+}
+
 /// 사람 승인 전환 신호는 무인 경로에서 쓸 수 없으므로 조건 미충족 사유로 바꾼다.
 fn blocked(e: String) -> String {
     if e != NEEDS_PASSWORD {
@@ -179,6 +194,7 @@ impl std::fmt::Debug for HeadlessOutcome {
         match self {
             Self::Approved(r) => f.debug_tuple("Approved").field(&r.status).finish(),
             Self::PausedLocked(s) => f.debug_tuple("PausedLocked").field(s).finish(),
+            Self::Repeat(s) => f.debug_tuple("Repeat").field(s).finish(),
             Self::Blocked { reason, .. } => f.debug_tuple("Blocked").field(reason).finish(),
             Self::RetryLater => f.write_str("RetryLater"),
         }

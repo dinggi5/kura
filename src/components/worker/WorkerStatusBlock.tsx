@@ -118,6 +118,7 @@ export function WorkerStatusBlock({
         <ul className="mt-4 flex flex-col gap-1 -mx-2">
           {shown.map((rule) => {
             const here = rule.chain_id === chainId;
+            const halted = here && rule.enabled && status?.halted_rules.includes(rule.id);
             return (
               <li key={rule.id} className="flex items-center gap-1 min-w-0">
                 <button
@@ -134,8 +135,8 @@ export function WorkerStatusBlock({
                   <span className={cn("block truncate text-md font-medium", rule.enabled && here ? "text-ink-900" : "text-ink-500")}>
                     {rule.name}
                   </span>
-                  <span className="mt-0.5 block truncate text-sm text-ink-500 num">
-                    {here ? ruleMeta(rule) : `${chainFromId(rule.chain_id).name} · ${ruleMeta(rule)}`}
+                  <span className={cn("mt-0.5 block truncate text-sm num", halted ? "text-danger" : "text-ink-500")}>
+                    {halted ? t("멈춤 · 결과 불명이 이어짐", "Stopped · results unknown") : here ? ruleMeta(rule) : `${chainFromId(rule.chain_id).name} · ${ruleMeta(rule)}`}
                   </span>
                 </button>
                 <IconButton
@@ -248,6 +249,14 @@ function Attention({ status: s, locked, off, canUnlock, onOpenUnlock, onBudget, 
       text: t("워커 예산을 쓸 수 없어 결제를 모두 막고 있습니다.", "The worker budget isn't usable, so every payment is blocked."),
       action: t("예산 다시 정하기", "Set the budget again"),
       onAction: onBudget,
+    });
+  }
+  if (s.halted_rules.length > 0) {
+    return row({
+      text: t(
+        "결제 결과를 2번 이어서 확인하지 못한 규칙을 멈췄습니다. 지갑 내역을 확인한 뒤 규칙을 다시 저장하거나 직접 실행해 성공하면 이어집니다.",
+        "A rule stopped after two payments in a row with unknown results. Check wallet history, then save the rule again or run it once successfully to resume.",
+      ),
     });
   }
   if (s.active_rules > 0 && !s.autopay_ready) {
