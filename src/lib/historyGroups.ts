@@ -4,7 +4,7 @@ import { fmtExact, formatBaseUnits, parseBaseUnits } from "./format";
 import { locale } from "./i18n";
 import type { HistoryEntry } from "./types";
 
-export type HistoryScope = "all" | "nojob" | `project:${string}`;
+export type HistoryScope = "all" | "vault" | "general" | "nojob" | `project:${string}`;
 
 export type ProjectGroup = {
   project: string;

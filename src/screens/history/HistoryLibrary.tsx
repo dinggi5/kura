@@ -1,4 +1,4 @@
-// 큰 창 거래 내역 왼쪽 접기 패널 — 프로젝트별 보기 + 기본 닫힘 «거래한 판매자» 목록.
+// 큰 창 거래 내역 왼쪽 접기 패널 — 기간 · 전체·일반·금고 보기 · 프로젝트별 보기 + 기본 닫힘 «거래한 판매자» 목록.
 
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -8,42 +8,43 @@ import { t } from "@/lib/i18n";
 import { allowedPayTosFor, fmtSellerPaid, type SellerSummary } from "@/lib/services";
 import type { TrustedAddrs } from "@/lib/types";
 import { Eyebrow, Library, LibraryItem } from "@/components/win";
+import type { HistoryPeriod, HistoryView, ViewScope } from "@/screens/history/historyFilter";
+import { PeriodPicker } from "@/screens/history/HistoryFilters";
 
 export function HistoryLibrary({
   chainId,
   scope,
-  entriesCount,
+  period,
+  view,
+  loading,
   plus,
-  paidAllUsdc,
   openProjectName,
   project,
   locked,
   pastProjects,
-  noProjectCount,
-  paidNoProjectUsdc,
-  sellers,
   trusted,
   sellerLabel,
   onPickScope,
+  onPickPeriod,
   onCollapse,
 }: {
   chainId: number;
-  scope: string;
-  entriesCount: number | null;
+  scope: ViewScope;
+  period: HistoryPeriod;
+  view: HistoryView;
+  loading: boolean;
   plus: string;
-  paidAllUsdc: bigint;
   openProjectName: string | null;
   project: ProjectView | null;
   locked: boolean;
   pastProjects: ProjectGroup[];
-  noProjectCount: number;
-  paidNoProjectUsdc: bigint;
-  sellers: SellerSummary[];
   trusted: TrustedAddrs | null;
   sellerLabel: (s: SellerSummary) => string;
-  onPickScope: (next: string) => void;
+  onPickScope: (next: ViewScope) => void;
+  onPickPeriod: (next: HistoryPeriod) => void;
   onCollapse: () => void;
 }) {
+  const { sellers } = view;
   const activeSellerKey = scope.startsWith("seller:") ? scope.slice(7) : null;
   const [sellersOpen, setSellersOpen] = useState(() => activeSellerKey !== null);
 
@@ -55,63 +56,95 @@ export function HistoryLibrary({
 
   return (
     <Library
-      label={t("프로젝트 및 거래한 판매자", "Projects and past sellers")}
+      label={t("거래 내역 보기", "Transaction views")}
       onCollapse={onCollapse}
     >
-      <Eyebrow className="px-3 mb-1.5">
-        {hasProjects ? t("프로젝트", "Projects") : t("보기", "Views")}
-      </Eyebrow>
+      {view.hasEntries && (
+        <div className="mb-5">
+          <Eyebrow className="px-3 mb-1.5">{t("기간", "Period")}</Eyebrow>
+          <PeriodPicker period={period} onPick={onPickPeriod} compact />
+        </div>
+      )}
+      <Eyebrow className="px-3 mb-1.5">{t("보기", "Views")}</Eyebrow>
       <ul className="flex flex-col gap-0.5">
         <LibraryItem
           on={scope === "all"}
           onPick={() => onPickScope("all")}
           name={t("전체 거래 내역", "All transactions")}
           meta={
-            entriesCount !== null
-              ? t(
-                  `${entriesCount}${plus}건 · ${fmtUsdcSum(paidAllUsdc)}${plus} USDC`,
-                  `${entriesCount}${plus} · ${fmtUsdcSum(paidAllUsdc)}${plus} USDC`,
+            loading
+              ? "…"
+              : t(
+                  `${view.all.length}${plus}건 · ${fmtUsdcSum(view.paidAllUsdc)}${plus} USDC`,
+                  `${view.all.length}${plus} · ${fmtUsdcSum(view.paidAllUsdc)}${plus} USDC`,
                 )
-              : "…"
           }
         />
-        {openProjectName && project && (
-          <LibraryItem
-            accent={!locked}
-            on={scope === `project:${openProjectName}`}
-            onPick={() => onPickScope(`project:${openProjectName}`)}
-            name={openProjectName}
-            meta={
-              locked
-                ? t("긴급 잠금 중", "Emergency lock on")
-                : t(`${remainingUsdc(project.budget, project.spent)} 남음`, `${remainingUsdc(project.budget, project.spent)} left`)
-            }
-          />
-        )}
-        {pastProjects.map((g) => (
-          <LibraryItem
-            key={g.project}
-            on={scope === `project:${g.project}`}
-            onPick={() => onPickScope(`project:${g.project}`)}
-            name={g.project}
-            meta={t(
-              `${g.rows.length}${plus}건 · ${fmtUsdcSum(g.paidUsdc)}${plus} USDC`,
-              `${g.rows.length}${plus} · ${fmtUsdcSum(g.paidUsdc)}${plus} USDC`,
-            )}
-          />
-        ))}
-        {hasProjects && noProjectCount > 0 && (
-          <LibraryItem
-            on={scope === "nojob"}
-            onPick={() => onPickScope("nojob")}
-            name={t("미분류", "Uncategorized")}
-            meta={t(
-              `${noProjectCount}${plus}건 · ${fmtUsdcSum(paidNoProjectUsdc)}${plus} USDC`,
-              `${noProjectCount}${plus} · ${fmtUsdcSum(paidNoProjectUsdc)}${plus} USDC`,
-            )}
-          />
+        {view.hasEntries && (
+          <>
+            <LibraryItem
+              on={scope === "general"}
+              onPick={() => onPickScope("general")}
+              name={t("일반 거래", "Regular transactions")}
+              meta={t(
+                `${view.general.length}${plus}건 · ${fmtUsdcSum(view.paidAllUsdc)}${plus} USDC`,
+                `${view.general.length}${plus} · ${fmtUsdcSum(view.paidAllUsdc)}${plus} USDC`,
+              )}
+            />
+            {/* 금고 자금 이동은 지출이 아니므로 금액 없이 건수만 보인다. */}
+            <LibraryItem
+              on={scope === "vault"}
+              onPick={() => onPickScope("vault")}
+              name={t("온체인 금고", "On-chain vault")}
+              meta={t(`${view.vault.length}${plus}건`, `${view.vault.length}${plus}`)}
+            />
+          </>
         )}
       </ul>
+
+      {hasProjects && (
+        <>
+          <Eyebrow className="mt-6 px-3 mb-1.5">{t("프로젝트", "Projects")}</Eyebrow>
+          <ul className="flex flex-col gap-0.5">
+            {openProjectName && project && (
+              <LibraryItem
+                accent={!locked}
+                on={scope === `project:${openProjectName}`}
+                onPick={() => onPickScope(`project:${openProjectName}`)}
+                name={openProjectName}
+                meta={
+                  locked
+                    ? t("긴급 잠금 중", "Emergency lock on")
+                    : t(`${remainingUsdc(project.budget, project.spent)} 남음`, `${remainingUsdc(project.budget, project.spent)} left`)
+                }
+              />
+            )}
+            {pastProjects.map((g) => (
+              <LibraryItem
+                key={g.project}
+                on={scope === `project:${g.project}`}
+                onPick={() => onPickScope(`project:${g.project}`)}
+                name={g.project}
+                meta={t(
+                  `${g.rows.length}${plus}건 · ${fmtUsdcSum(g.paidUsdc)}${plus} USDC`,
+                  `${g.rows.length}${plus} · ${fmtUsdcSum(g.paidUsdc)}${plus} USDC`,
+                )}
+              />
+            ))}
+            {view.hasNoProject && (
+              <LibraryItem
+                on={scope === "nojob"}
+                onPick={() => onPickScope("nojob")}
+                name={t("미분류", "Uncategorized")}
+                meta={t(
+                  `${view.noProject.length}${plus}건 · ${fmtUsdcSum(view.paidNoProjectUsdc)}${plus} USDC`,
+                  `${view.noProject.length}${plus} · ${fmtUsdcSum(view.paidNoProjectUsdc)}${plus} USDC`,
+                )}
+              />
+            )}
+          </ul>
+        </>
+      )}
 
       {sellers.length > 0 && (
         <div className="mt-6">

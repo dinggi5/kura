@@ -22,6 +22,11 @@ const VAULT_ADMIN_ACTIONS = new Set([
 
 const VAULT_INFLOW_ACTIONS = new Set(["vault_pull", "vault_withdraw"]);
 
+/** 온체인 금고 작업 기록인지 판별한다(생성·입금·충전·회수·정책·정지·재개 모두 포함). */
+export function isVaultEntry(entry: Pick<HistoryEntry, "vault_action">): boolean {
+  return Boolean(entry.vault_action);
+}
+
 /** 돈이 오가지 않는 금고 관리 작업인지 판별한다. */
 export function isVaultAdminAction(entry: Pick<HistoryEntry, "vault_action">): boolean {
   return Boolean(entry.vault_action && VAULT_ADMIN_ACTIONS.has(entry.vault_action));

@@ -186,6 +186,9 @@ if (!lintOnly) {
   step("홈 명령 바 파서·워커 규칙 초안 단위 테스트 (commandBar)");
   run("node", ["--test", "scripts/test-command-bar.mjs"]);
 
+  step("거래 내역 보기·기간 필터 단위 테스트 (historyFilter)");
+  run("node", ["--test", "scripts/test-history-filter.mjs"]);
+
   step("릴리스 파이프라인 단위 테스트 (latest.json · minisign · Windows 산출물)");
   run("node", ["--test", "scripts/test-release-pipeline.mjs"]);
 

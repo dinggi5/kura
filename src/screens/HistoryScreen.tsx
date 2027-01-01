@@ -1,4 +1,4 @@
-// 거래 내역 화면 — 큰 창은 스위스 그리드 4열 좌측 축 정렬 + 인라인 상세 펼침(+ 접기 패널에 프로젝트·거래한 판매자),
+// 거래 내역 화면 — 큰 창은 스위스 그리드 4열 좌측 축 정렬 + 인라인 상세 펼침(+ 접기 패널에 보기·기간·프로젝트·거래한 판매자),
 // 팝오버(420px)는 기존 컴팩트 카드 목록을 유지한다.
 
 import { AnimatePresence } from "framer-motion";
@@ -10,22 +10,18 @@ import { useChain } from "@/lib/chain";
 import { fmtExact, shortenAddress } from "@/lib/format";
 import {
   fmtUsdcSum,
-  groupByProject,
   paidTodayCount,
   remainingRatio,
   remainingUsdc,
-  type HistoryScope,
 } from "@/lib/historyGroups";
-import { allowedPayTosFor, sellersOf } from "@/lib/services";
+import { allowedPayTosFor } from "@/lib/services";
 import { useTrusted } from "@/lib/useTrusted";
 import type { HistoryEntry } from "@/lib/types";
 import {
-  Empty,
   Eyebrow,
   Gauge,
   GhostButton,
   IconButton,
-  Loading,
   PageTitle,
   usePref,
   useWidth,
@@ -35,12 +31,13 @@ import { isWindow } from "@/lib/win";
 import { useSealContext } from "@/screens/wallet/useSeal";
 import { SavingsLine } from "@/screens/history/HistoryExtras";
 import { ExportPanel } from "@/screens/history/ExportPanel";
+import { canExportScope, rowsInScope } from "@/screens/history/historyFilter";
+import { PeriodPicker, ScopeSelect } from "@/screens/history/HistoryFilters";
 import { HistoryLibrary } from "@/screens/history/HistoryLibrary";
-import { HistoryList } from "@/screens/history/HistoryList";
+import { HistoryErrorBar, HistoryRecords } from "@/screens/history/HistoryRecords";
 import { PopoverHistory } from "@/screens/history/PopoverHistory";
 import { SellerDetail } from "@/screens/history/SellerDetail";
-
-type ViewScope = HistoryScope | `seller:${string}`;
+import { useHistoryView } from "@/screens/history/useHistoryView";
 
 export function HistoryScreen({
   entries,
@@ -122,96 +119,72 @@ function WindowHistory({
   const { nameOf } = useAddressBook();
   const [pageRef, pageW] = useWidth<HTMLDivElement>();
   const wide = pageW >= 690;
-  // 거래 내역 왼쪽 패널(프로젝트·거래한 판매자)은 기본적으로 닫아 두고 필요할 때 펼쳐 본다.
+  // 거래 내역 왼쪽 패널은 기본적으로 닫아 두고 필요할 때 펼쳐 본다.
   const [lib, setLib] = usePref<"open" | "closed">("history.panel", "closed");
-  const [scope, setScope] = useState<ViewScope>("all");
   const [exporting, setExporting] = useState(false);
   const trusted = useTrusted(chain.id, seal.check?.digest);
 
-  const grouped = useMemo(
-    () => (entries ? groupByProject(entries) : { projects: [], noProject: [], paidAllUsdc: 0n, paidNoProjectUsdc: 0n }),
-    [entries],
-  );
-  const sellers = useMemo(() => (entries ? sellersOf(entries) : []), [entries]);
   const openProjectName = project?.project.trim() || null;
+  const { scope, setScope, period, setPeriod, view } = useHistoryView(entries, openProjectName);
+  const { sellers, hasEntries } = view;
   const pastProjects = useMemo(
-    () => grouped.projects.filter((g) => g.project !== openProjectName),
-    [grouped.projects, openProjectName],
+    () => view.projects.filter((g) => g.project !== openProjectName),
+    [view.projects, openProjectName],
   );
-  const hasProjects = Boolean(openProjectName || grouped.projects.length > 0);
-  const hasSidebar = hasProjects || sellers.length > 0;
+  const hasSidebar = hasEntries || openProjectName !== null;
   const showLib = hasSidebar && wide && lib === "open";
 
   const scopeProject = scope.startsWith("project:") ? scope.slice(8) : null;
   const scopeSeller = scope.startsWith("seller:") ? scope.slice(7) : null;
   const activeSeller = scopeSeller ? sellers.find((s) => s.key === scopeSeller) ?? null : null;
 
-  const scopeLost =
-    entries !== null &&
-    ((scopeProject !== null && scopeProject !== openProjectName && !grouped.projects.some((g) => g.project === scopeProject)) ||
-      (scope === "nojob" && (!hasProjects || grouped.noProject.length === 0)) ||
-      (scopeSeller !== null && !sellers.some((s) => s.key === scopeSeller)));
-
+  const canExport = canExportScope(scope, period);
   useEffect(() => {
-    if (scopeLost) setScope("all");
-  }, [scopeLost]);
+    if (!canExport) setExporting(false);
+  }, [canExport]);
 
-  useEffect(() => {
-    if (scope === "nojob" || scopeSeller !== null) setExporting(false);
-  }, [scope, scopeSeller]);
-
-  const plus = partial ? "+" : "";
-
-  const visibleEntries = useMemo(() => {
-    if (entries === null) return null;
-    if (scope === "all") return [...entries].sort((a, b) => b.ts - a.ts);
-    if (scope === "nojob") return grouped.noProject;
-    if (scopeProject !== null) return grouped.projects.find((g) => g.project === scopeProject)?.rows ?? [];
-    return [];
-  }, [entries, scope, scopeProject, grouped]);
+  const scopePartial = view.coversPeriod ? undefined : partial;
+  const scopeMore = view.coversPeriod ? undefined : onMore;
+  const plus = scopePartial ? "+" : "";
+  const visibleEntries = useMemo(
+    () => (entries === null ? null : rowsInScope(view, scope)),
+    [entries, view, scope],
+  );
 
   const sellerLabel = (s: (typeof sellers)[number]) =>
     s.host || (s.payTos[0] ? nameOf(s.payTos[0]) : null) || shortenAddress(s.key);
 
   const todayCount = paidTodayCount(entries);
-  const activeGroup = scopeProject ? grouped.projects.find((g) => g.project === scopeProject) ?? null : null;
+  const activeGroup = scopeProject ? view.projects.find((g) => g.project === scopeProject) ?? null : null;
   const isOpenScope = Boolean(scopeProject && scopeProject === openProjectName && project);
 
+  const exportButton = canExport && (
+    <GhostButton active={exporting} onClick={() => setExporting((v) => !v)}>
+      <Download size={13} />
+      {t("내보내기", "Export")}
+    </GhostButton>
+  );
+
   const scopeSwitcher =
-    hasSidebar && wide && lib === "closed" ? (
-      <div className="mb-6 flex items-center">
-        <IconButton label={t("목록 펼치기", "Show list")} onClick={() => setLib("open")}>
-          <PanelLeft size={15} />
-        </IconButton>
-      </div>
-    ) : hasSidebar && !wide ? (
-      <div className="mb-6 flex items-center gap-2">
-        <select
-          value={scope}
-          onChange={(e) => setScope(e.target.value as ViewScope)}
-          aria-label={t("거래 내역 보기 범위", "Transaction view scope")}
-          className="h-9 max-w-full rounded-[var(--radius-pill)] px-3.5 text-md bg-surface text-ink-900 outline-none focus:ring-2 focus:ring-ok/40"
-        >
-          <option value="all">{t("전체 거래 내역", "All transactions")}</option>
-          {openProjectName && <option value={`project:${openProjectName}`}>{openProjectName}</option>}
-          {pastProjects.map((g) => (
-            <option key={g.project} value={`project:${g.project}`}>
-              {g.project}
-            </option>
-          ))}
-          {hasProjects && grouped.noProject.length > 0 && (
-            <option value="nojob">{t("미분류", "Uncategorized")}</option>
-          )}
-          {sellers.length > 0 && (
-            <optgroup label={t("거래한 판매자", "Past sellers")}>
-              {sellers.map((s) => (
-                <option key={s.key} value={`seller:${s.key}`}>
-                  {sellerLabel(s)}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
+    hasSidebar && !showLib ? (
+      <div className="mb-6 flex flex-wrap items-center gap-2">
+        {wide ? (
+          <IconButton label={t("목록 펼치기", "Show list")} onClick={() => setLib("open")}>
+            <PanelLeft size={15} />
+          </IconButton>
+        ) : (
+          <ScopeSelect
+            scope={scope}
+            hasEntries={hasEntries}
+            openProjectName={openProjectName}
+            pastProjects={pastProjects}
+            hasNoProject={view.hasNoProject}
+            sellers={sellers}
+            sellerLabel={sellerLabel}
+            onPick={setScope}
+          />
+        )}
+        {hasEntries && <PeriodPicker period={period} onPick={setPeriod} />}
       </div>
     ) : null;
 
@@ -221,19 +194,18 @@ function WindowHistory({
         <HistoryLibrary
           chainId={chain.id}
           scope={scope}
-          entriesCount={entries ? entries.length : null}
+          period={period}
+          view={view}
+          loading={entries === null}
           plus={plus}
-          paidAllUsdc={grouped.paidAllUsdc}
           openProjectName={openProjectName}
           project={project}
           locked={locked}
           pastProjects={pastProjects}
-          noProjectCount={grouped.noProject.length}
-          paidNoProjectUsdc={grouped.paidNoProjectUsdc}
-          sellers={sellers}
           trusted={trusted}
           sellerLabel={sellerLabel}
-          onPickScope={(next) => setScope(next as ViewScope)}
+          onPickScope={setScope}
+          onPickPeriod={setPeriod}
           onCollapse={() => setLib("closed")}
         />
       )}
@@ -243,15 +215,19 @@ function WindowHistory({
           {scopeSwitcher}
 
           {activeSeller ? (
-            <SellerDetail
-              seller={activeSeller}
-              allowedPayTos={allowedPayTosFor(activeSeller, trusted, chain.id)}
-              partial={partial}
-              onMore={onMore}
-            />
+            <>
+              <SellerDetail
+                seller={activeSeller}
+                allowedPayTos={allowedPayTosFor(activeSeller, trusted, chain.id)}
+                periodOn={period !== "all"}
+                partial={scopePartial}
+                onMore={scopeMore}
+              />
+              {error && <HistoryErrorBar error={error} onRetry={onRetry} />}
+            </>
           ) : (
             <>
-              {scope === "all" ? (
+              {scope === "all" || scopeSeller !== null ? (
                 <PageTitle
                   title={t("거래 내역", "History")}
                   sub={
@@ -261,11 +237,31 @@ function WindowHistory({
                         : t(`오늘 출금·정산 ${partial ? `${todayCount}+` : todayCount}건`, `Today: ${partial ? `${todayCount}+` : todayCount} paid`)}
                     </span>
                   }
-                  aside={
-                    <GhostButton active={exporting} onClick={() => setExporting((v) => !v)}>
-                      <Download size={13} />
-                      {t("내보내기", "Export")}
-                    </GhostButton>
+                  aside={exportButton}
+                />
+              ) : scope === "vault" ? (
+                <PageTitle
+                  title={t("온체인 금고", "On-chain vault")}
+                  sub={
+                    <span className="num">
+                      {entries === null
+                        ? t("불러오는 중…", "Loading…")
+                        : t(`${view.vault.length}${plus}건`, `${view.vault.length}${plus} transactions`)}
+                    </span>
+                  }
+                />
+              ) : scope === "general" ? (
+                <PageTitle
+                  title={t("일반 거래", "Regular transactions")}
+                  sub={
+                    <span className="num">
+                      {entries === null
+                        ? t("불러오는 중…", "Loading…")
+                        : t(
+                            `${view.general.length}${plus}건 · 정산 ${fmtUsdcSum(view.paidAllUsdc)}${plus} USDC`,
+                            `${view.general.length}${plus} transactions · ${fmtUsdcSum(view.paidAllUsdc)}${plus} USDC settled`,
+                          )}
+                    </span>
                   }
                 />
               ) : scope === "nojob" ? (
@@ -294,10 +290,7 @@ function WindowHistory({
                     }
                     aside={
                       <>
-                        <GhostButton active={exporting} onClick={() => setExporting((v) => !v)}>
-                          <Download size={13} />
-                          {t("내보내기", "Export")}
-                        </GhostButton>
+                        {exportButton}
                         {isOpenScope && onEndProject && (
                           <GhostButton onClick={onEndProject} disabled={projectEndBusy}>
                             {projectEndBusy && <Loader2 size={13} className="animate-spin" />}
@@ -330,56 +323,19 @@ function WindowHistory({
 
               <div className="mt-5">
                 <AnimatePresence initial={false}>
-                  {exporting && scope !== "nojob" && <ExportPanel key="export" initialProject={scopeProject ?? ""} />}
+                  {exporting && canExport && <ExportPanel key="export" initialProject={scopeProject ?? ""} />}
                 </AnimatePresence>
                 <SavingsLine />
               </div>
 
               <div className="mt-6">
-                {entries === null && error ? (
-                  <div className="space-y-3 py-6">
-                    <p className="text-md font-medium text-ink-900">
-                      {t("거래 내역을 불러오지 못했습니다.", "Couldn't load transaction history.")}
-                    </p>
-                    <p className="text-sm text-danger break-words">{error}</p>
-                    {onRetry && (
-                      <GhostButton onClick={onRetry}>{t("다시 시도", "Retry")}</GhostButton>
-                    )}
-                  </div>
-                ) : visibleEntries === null ? (
-                  <Loading />
-                ) : visibleEntries.length === 0 ? (
-                  <Empty
-                    title={t("아직 거래 내역이 없습니다.", "No transactions yet.")}
-                    body={t(
-                      "받은 돈, 보낸 결제와 송금, 막힌 시도가 여기에 쌓입니다.",
-                      "Money you receive, payments and transfers you send, and blocked attempts show up here.",
-                    )}
-                  />
-                ) : (
-                  <>
-                    <HistoryList entries={visibleEntries} />
-                    {error && (
-                      <div className="mt-5 flex items-center justify-between gap-3 rounded-[var(--radius-control)] bg-danger-tint px-4 py-3 text-sm text-danger">
-                        <span className="min-w-0 truncate">{error}</span>
-                        {onRetry && (
-                          <button type="button" onClick={onRetry} className="shrink-0 font-medium underline underline-offset-2">
-                            {t("다시 시도", "Retry")}
-                          </button>
-                        )}
-                      </div>
-                    )}
-                    {onMore && !error && (
-                      <button
-                        type="button"
-                        onClick={onMore}
-                        className="mt-5 text-sm font-medium text-ink-500 hover:text-ink-900 underline underline-offset-2 transition-colors"
-                      >
-                        {t("더 오래된 기록 보기", "Load older transactions")}
-                      </button>
-                    )}
-                  </>
-                )}
+                <HistoryRecords
+                  rows={visibleEntries}
+                  hasEntries={hasEntries}
+                  error={error}
+                  onRetry={onRetry}
+                  onMore={scopeMore}
+                />
               </div>
             </>
           )}

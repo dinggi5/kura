@@ -11,15 +11,19 @@ import { t } from "@/lib/i18n";
 import { fmtSellerPaid, type SellerSummary } from "@/lib/services";
 import { Addr, Eyebrow, PageTitle, Tag } from "@/components/win";
 import { EntryMeta } from "@/screens/history/HistoryExtras";
+import { NoMatch } from "@/screens/history/HistoryRecords";
 
 export function SellerDetail({
   seller,
   allowedPayTos,
+  periodOn,
   partial,
   onMore,
 }: {
   seller: SellerSummary;
   allowedPayTos: string[];
+  /** 기간 조건이 걸려 건수·금액이 누적값이 아닌지 여부. */
+  periodOn: boolean;
   partial?: number;
   onMore?: () => void;
 }) {
@@ -39,13 +43,13 @@ export function SellerDetail({
       {/* 스위스 3열 요약 지표 */}
       <div className="mt-6 grid grid-cols-1 min-[560px]:grid-cols-3 gap-5">
         <div className="min-w-0">
-          <div className="text-sm text-ink-500">{t("누적 결제", "Payments")}</div>
+          <div className="text-sm text-ink-500">{periodOn ? t("기간 내 결제", "Payments in period") : t("누적 결제", "Payments")}</div>
           <div className="mt-1.5 num text-lg font-semibold text-ink-900">
             {t(`${seller.count}건`, `${seller.count}`)}
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-sm text-ink-500">{t("누적 정산 금액", "Total settled")}</div>
+          <div className="text-sm text-ink-500">{periodOn ? t("기간 내 정산 금액", "Settled in period") : t("누적 정산 금액", "Total settled")}</div>
           <div className="mt-1.5 num text-lg font-semibold text-ink-900 truncate">
             {fmtSellerPaid(seller)}
           </div>
@@ -80,56 +84,62 @@ export function SellerDetail({
 
       {/* 해당 판매자 결제 내역 — 전 열 좌측 축 정렬 + tabular-nums */}
       <Eyebrow className="mt-8 mb-3">{t("결제 내역", "Payment history")}</Eyebrow>
-      <div className="grid grid-cols-[minmax(8.5rem,auto)_minmax(0,1fr)_auto] gap-x-4 px-3 pb-2 text-sm text-ink-500">
-        <span>{t("시각", "When")}</span>
-        <span>{t("금액", "Amount")}</span>
-        <span>{t("상태", "Status")}</span>
-      </div>
-      <ul className="flex flex-col gap-1 -mx-3">
-        {seller.entries.map((entry, idx) => {
-          const st = historyStatusInfo(entry.status);
-          const tx = historyTxHash(entry);
-          return (
-            <li
-              key={entry.id ?? `${entry.ts}-${idx}`}
-              className="rounded-[10px] px-3 py-3 hover:bg-surface transition-colors duration-[var(--duration-fast)]"
-            >
-              <div className="grid grid-cols-[minmax(8.5rem,auto)_minmax(0,1fr)_auto] gap-x-4 items-baseline">
-                <span className="num text-sm text-ink-500 whitespace-nowrap">{fmtHistoryWhen(entry.ts)}</span>
-                <span className={cn("num text-md font-medium truncate", st.struck ? "line-through text-ink-300" : "text-ink-900")}>
-                  {historyAmountText(entry)}{" "}
-                  <span className="text-sm font-normal text-ink-500">{entry.token}</span>
-                </span>
-                <span className="shrink-0">
-                  {tx ? (
-                    <button
-                      type="button"
-                      onClick={() => openUrl(chain.explorerTx + tx).catch(() => {})}
-                      className={cn(
-                        "inline-flex items-center gap-1 text-sm hover:text-ok transition-colors",
-                        st.tone === "bad" ? "text-danger" : st.tone === "ok" ? "text-ink-700" : "text-ink-500",
-                      )}
-                    >
-                      {st.label}
-                      <ExternalLink size={11} />
-                    </button>
-                  ) : (
-                    <span
-                      className={cn(
-                        "text-sm",
-                        st.tone === "bad" ? "text-danger" : st.tone === "ok" ? "text-ink-700" : "text-ink-500",
-                      )}
-                    >
-                      {st.label}
+      {seller.entries.length === 0 ? (
+        <NoMatch />
+      ) : (
+        <>
+          <div className="grid grid-cols-[minmax(8.5rem,auto)_minmax(0,1fr)_auto] gap-x-4 px-3 pb-2 text-sm text-ink-500">
+            <span>{t("시각", "When")}</span>
+            <span>{t("금액", "Amount")}</span>
+            <span>{t("상태", "Status")}</span>
+          </div>
+          <ul className="flex flex-col gap-1 -mx-3">
+            {seller.entries.map((entry, idx) => {
+              const st = historyStatusInfo(entry.status);
+              const tx = historyTxHash(entry);
+              return (
+                <li
+                  key={entry.id ?? `${entry.ts}-${idx}`}
+                  className="rounded-[10px] px-3 py-3 hover:bg-surface transition-colors duration-[var(--duration-fast)]"
+                >
+                  <div className="grid grid-cols-[minmax(8.5rem,auto)_minmax(0,1fr)_auto] gap-x-4 items-baseline">
+                    <span className="num text-sm text-ink-500 whitespace-nowrap">{fmtHistoryWhen(entry.ts)}</span>
+                    <span className={cn("num text-md font-medium truncate", st.struck ? "line-through text-ink-300" : "text-ink-900")}>
+                      {historyAmountText(entry)}{" "}
+                      <span className="text-sm font-normal text-ink-500">{entry.token}</span>
                     </span>
-                  )}
-                </span>
-              </div>
-              <EntryMeta entry={entry} />
-            </li>
-          );
-        })}
-      </ul>
+                    <span className="shrink-0">
+                      {tx ? (
+                        <button
+                          type="button"
+                          onClick={() => openUrl(chain.explorerTx + tx).catch(() => {})}
+                          className={cn(
+                            "inline-flex items-center gap-1 text-sm hover:text-ok transition-colors",
+                            st.tone === "bad" ? "text-danger" : st.tone === "ok" ? "text-ink-700" : "text-ink-500",
+                          )}
+                        >
+                          {st.label}
+                          <ExternalLink size={11} />
+                        </button>
+                      ) : (
+                        <span
+                          className={cn(
+                            "text-sm",
+                            st.tone === "bad" ? "text-danger" : st.tone === "ok" ? "text-ink-700" : "text-ink-500",
+                          )}
+                        >
+                          {st.label}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <EntryMeta entry={entry} />
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
 
       {partial && (
         <p className="mt-6 text-sm leading-relaxed text-ink-500">
