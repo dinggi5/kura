@@ -1,0 +1,81 @@
+# Windows 설치본(NSIS)을 만들고 실제로 설치·교체·제거해 본다.
+# 산출물은 미서명이다. 업데이트 서명 키는 CI에 두지 않으며, 릴리스하는 맥이 SHA-256을 대조한 뒤 서명한다
+# (scripts/release/windows.sh · docs/RELEASE.md). 이 파일에서 시크릿을 참조하지 않는다.
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: NSIS installer (x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # 배포되는 바이너리를 만드는 잡이라 액션은 커밋 SHA로 고정하고, 다른 워크플로와 나누는 캐시는 쓰지 않는다.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install Rust 1.95.0
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup default 1.95.0
+
+      - name: Tag matches app version
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "::error::tag $GITHUB_REF_NAME != v$version"; exit 1; }
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Build sidecars, app, and installer
+        run: npm run tauri build -- --ci --bundles nsis -- --locked
+
+      - name: Collect installer and SHA-256
+        run: node scripts/release/windows-artifact.mjs collect --out dist-windows
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: kura-windows-x64
+          path: dist-windows/
+          if-no-files-found: error
+          retention-days: 30
+
+  smoke:
+    name: install, replace, uninstall
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: kura-windows-x64
+          path: installer
+
+      - name: Smoke test
+        shell: pwsh
+        run: ./scripts/release/smoke-windows.ps1 -Dir installer
