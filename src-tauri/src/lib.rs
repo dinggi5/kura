@@ -23,6 +23,8 @@ mod limits;
 mod lock;
 mod notify;
 mod project;
+#[cfg(windows)]
+mod relaunch;
 pub(crate) mod rpc_pool;
 /// 로컬 데이터 폴더 파일 해석 규칙 정본(공유 크레이트 `kura-shared`).
 pub(crate) use kura_shared as policy;
@@ -85,9 +87,23 @@ fn release_main_window(app: tauri::AppHandle) {
     tray::sync_always_on_top(&app);
 }
 
+/// Dock · 앱 아이콘으로 다시 열면 큰 창을 앞으로 가져온다(승인 대기 중이면 승인 팝오버 표시).
+#[cfg(any(target_os = "macos", windows))]
+fn reopen(app: &tauri::AppHandle) {
+    if ipc::visible_request().is_some() {
+        tray::show(app);
+    } else {
+        appwin::open(app);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use app_lock::AppLockOutcome;
+    let background_launch = std::env::args().skip(1).any(|a| a == appwin::BACKGROUND_ARG);
+    #[cfg(windows)]
+    let report = relaunch::acquire_or_hand_off(background_launch);
+    #[cfg(not(windows))]
     let report = app_lock::acquire_app_lock_report();
     match report.outcome {
         AppLockOutcome::Held if report.attempts > 1 => {
@@ -122,7 +138,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(tray::PopoverState::default())
         .manage(update::PendingUpdate::default())
-        .setup(|app| {
+        .setup(move |app| {
             use tauri::Emitter;
             let handle = app.handle().clone();
             seal::gate::on_change(move |change| {
@@ -151,10 +167,11 @@ pub fn run() {
             // 자동화 규칙이 있으면 격리 워커 데몬을 감독한다.
             worker::spawn_supervisor(app.handle().clone());
             // 앱 아이콘 실행 시 기본 큰 창을 바로 열고, 로그인 자동 시작(--background)은 지갑 설정 완료 시 백그라운드 상주한다.
-            let background_launch = std::env::args().skip(1).any(|a| a == appwin::BACKGROUND_ARG);
             if appwin::should_open_on_start(background_launch, wallet::needs_setup()) {
                 appwin::open(app.handle());
             }
+            #[cfg(windows)]
+            relaunch::listen(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -313,17 +330,14 @@ pub fn run() {
                 }
             }
             if let tauri::RunEvent::Exit = event {
+                #[cfg(windows)]
+                relaunch::stop_listening();
                 session::clear();
                 worker::shutdown_blocking();
             }
-            // Dock · 앱 아이콘 클릭 시 큰 창을 열고 앞으로 가져온다(승인 대기 중이면 승인 팝오버 표시).
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
-                if ipc::visible_request().is_some() {
-                    tray::show(app);
-                } else {
-                    appwin::open(app);
-                }
+                reopen(app);
             }
             #[cfg(not(target_os = "macos"))]
             let _ = app;
