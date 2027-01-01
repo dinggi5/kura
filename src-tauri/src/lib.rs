@@ -97,6 +97,14 @@ fn reopen(app: &tauri::AppHandle) {
     }
 }
 
+/// 프로세스가 끝나기 직전 정리. Windows 업데이트는 종료 이벤트 없이 프로세스를 끝내므로 `update`도 직접 부른다.
+fn release_runtime() {
+    #[cfg(windows)]
+    relaunch::stop_listening();
+    session::clear();
+    worker::shutdown_blocking();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use app_lock::AppLockOutcome;
@@ -333,10 +341,7 @@ pub fn run() {
                 }
             }
             if let tauri::RunEvent::Exit = event {
-                #[cfg(windows)]
-                relaunch::stop_listening();
-                session::clear();
-                worker::shutdown_blocking();
+                release_runtime();
             }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
@@ -350,3 +355,6 @@ pub fn run() {
 #[cfg(test)]
 #[path = "csp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod update_config_tests;
