@@ -1,5 +1,6 @@
 // RPC로 확인한 상태와 산술로 추정한 변화량을 구분한다.
 pub(crate) mod authorization;
+mod erc20;
 mod eval;
 pub(crate) mod fees;
 pub(crate) mod multicall;
@@ -28,7 +29,7 @@ pub(crate) enum SimulationStatus {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BalanceChange {
     pub role: &'static str,
-    pub token: &'static str,
+    pub token: String,
     pub before: String,
     pub after: String,
     pub delta: String,
@@ -143,6 +144,27 @@ impl SimError {
             "INVALID_PAYMENT" => ts!(
                 "보내는 주소와 받는 주소, 금액을 확인하십시오.",
                 "Check the sender, recipient and amount."
+            ),
+            "TOKEN_BALANCE" => ts!("토큰 잔액이 부족합니다.", "Not enough of this token."),
+            "TOKEN_RECIPIENT" => ts!(
+                "토큰 계약 주소로는 보낼 수 없습니다.",
+                "You can't send a token to its own contract."
+            ),
+            "TOKEN_UNREGISTERED" => ts!(
+                "홈에 추가한 토큰만 보낼 수 있습니다.",
+                "You can only send tokens added on Home."
+            ),
+            "TOKEN_DECIMALS" => ts!(
+                "토큰의 소수 자릿수가 추가할 때와 다릅니다. 홈에서 지우고 다시 추가하십시오.",
+                "The token's decimals changed since you added it. Remove it from Home and add it again."
+            ),
+            "TOKEN_CODE" | "TOKEN_STATE" => ts!(
+                "이 네트워크에서 토큰 계약을 확인하지 못했습니다.",
+                "Couldn't verify the token contract on this network."
+            ),
+            "TOKEN_TRANSFER" => ts!(
+                "토큰 계약이 이 전송을 받아들이지 않습니다.",
+                "The token contract doesn't accept this transfer."
             ),
             "PAUSED" | "BLACKLISTED" => ts!(
                 "USDC 전송이 제한된 상태입니다.",

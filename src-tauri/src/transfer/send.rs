@@ -1,32 +1,41 @@
 // 수동 송금과 IPC 결제 모두 검증한 정책과 같은 미서명 요청을 사용한다.
 use super::{
     broadcast, ensure_seen_target,
+    erc20::do_send_erc20,
     prepare::{Asset, Intent},
     settle_broadcast, Journal, ManualSendError, SendError,
 };
 use crate::{
     chain::{active_chain, with_pinned_chain},
     finance::{FinanceOp, FinancePermit, FINANCE_GATE},
-    history::{corpus::GuardScope, log_attempt},
+    history::{corpus::GuardScope, log_attempt, log_token_attempt},
     ipc::{review, PaymentRequest},
     limits::{parse_limit_eth, parse_limit_usdc, reserve_spend},
     seal::gate::{checked_settings, VerifiedPolicy},
     similar::check_for_scope,
+    simulate::SimError,
+    tokens::registered,
     wallet::{unlock_verified, with_pinned_account},
 };
 use alloy::primitives::U256;
 use alloy::signers::local::PrivateKeySigner;
 use zeroize::Zeroizing;
 
-struct ManualSend {
-    token: &'static str,
-    to: String,
-    amount: String,
-    chain_id: u64,
-    account: u32,
-    review_id: Option<String>,
-    address_confirmed: Option<bool>,
-    max_fee_wei: Option<String>,
+pub(super) enum SendAsset {
+    Builtin(&'static str),
+    /// 홈에 등록한 토큰의 계약 주소. 기호와 자릿수는 받지 않고 등록 목록에서 읽는다.
+    Registered(String),
+}
+
+pub(super) struct ManualSend {
+    pub(super) asset: SendAsset,
+    pub(super) to: String,
+    pub(super) amount: String,
+    pub(super) chain_id: u64,
+    pub(super) account: u32,
+    pub(super) review_id: Option<String>,
+    pub(super) address_confirmed: Option<bool>,
+    pub(super) max_fee_wei: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -42,7 +51,7 @@ pub(crate) async fn send_eth(
     max_fee_wei: Option<String>,
 ) -> Result<String, ManualSendError> {
     ManualSend {
-        token: "ETH",
+        asset: SendAsset::Builtin("ETH"),
         to,
         amount,
         chain_id,
@@ -68,7 +77,7 @@ pub(crate) async fn send_usdc(
     max_fee_wei: Option<String>,
 ) -> Result<String, ManualSendError> {
     ManualSend {
-        token: "USDC",
+        asset: SendAsset::Builtin("USDC"),
         to,
         amount,
         chain_id,
@@ -82,7 +91,7 @@ pub(crate) async fn send_usdc(
 }
 
 impl ManualSend {
-    async fn run(self, password: Zeroizing<String>) -> Result<String, ManualSendError> {
+    pub(super) async fn run(self, password: Zeroizing<String>) -> Result<String, ManualSendError> {
         let permit = FINANCE_GATE
             .try_enter(FinanceOp::ManualSend)
             .map_err(|e| e.user_message())?;
@@ -96,6 +105,14 @@ impl ManualSend {
             return Err("REVIEW_CHANGED".to_string().into());
         }
         let check = check_for_scope(&self.to, &scope)?;
+        let (listed, token_key) = match &self.asset {
+            SendAsset::Builtin(name) => (None, name.to_string()),
+            SendAsset::Registered(address) => {
+                let token = registered(active_chain(), address).map_err(SendError::from)?;
+                let key = token.review_key();
+                (Some(token), key)
+            }
+        };
         let normalized_to = crate::policy::normalize_evm_address(&self.to)?;
         let max_fee_wei = super::prepare::parse_fee_wei(self.max_fee_wei.as_deref())?;
         let bound_fee = review::verify_send_token(
@@ -103,7 +120,7 @@ impl ManualSend {
             &review::SendTokenExpect {
                 chain_id: self.chain_id,
                 account: self.account,
-                token: self.token,
+                token: &token_key,
                 normalized_to: &normalized_to,
                 amount: self.amount.trim(),
                 max_fee_wei,
@@ -117,24 +134,34 @@ impl ManualSend {
         with_pinned_chain(
             self.chain_id,
             with_pinned_account(self.account, async {
-                let keys = unlock_verified(&password).inspect_err(|e| {
-                    log_attempt(self.token, self.to.trim(), self.amount.trim(), "failed", e)
+                let (to, amount) = (self.to.trim(), self.amount.trim());
+                let keys = unlock_verified(&password).inspect_err(|e| match &listed {
+                    Some(token) => log_token_attempt(token, to, amount, "failed", e),
+                    None => log_attempt(&token_key, to, amount, "failed", e),
                 })?;
                 drop(password);
                 let policy = VerifiedPolicy::for_payment(&keys)?;
-                let sent = do_send(
-                    &permit,
-                    &policy,
-                    &keys.payment,
-                    self.token,
-                    &self.to,
-                    &self.amount,
-                    None,
-                    Some(bound_fee),
-                    None,
-                    None,
-                )
-                .await;
+                let sent = match &listed {
+                    Some(token) => {
+                        let signer = &keys.payment;
+                        do_send_erc20(&permit, &policy, signer, token, to, amount, bound_fee).await
+                    }
+                    None => {
+                        do_send(
+                            &permit,
+                            &policy,
+                            &keys.payment,
+                            &token_key,
+                            to,
+                            amount,
+                            None,
+                            Some(bound_fee),
+                            None,
+                            None,
+                        )
+                        .await
+                    }
+                };
                 if matches!(sent, Ok(_) | Err(SendError::Unknown { .. })) {
                     if let Some(id) = token_id.as_deref() {
                         review::consume_preview_token(id);
@@ -178,6 +205,7 @@ pub(crate) async fn do_send(
             parse_limit_usdc(&limits.daily_usdc, dec, chain.testnet)?,
             dec,
         ),
+        Asset::Erc20 { .. } => return Err(SimError::failed("INVALID_PAYMENT").into()),
     };
     policy.validate_payment(permit, req)?;
     let checked = super::prepare::prepare_and_simulate(
@@ -213,5 +241,5 @@ pub(crate) async fn do_send(
         tag,
     );
     let sent = Box::pin(broadcast(permit, policy, signer, checked, &journal, req)).await;
-    settle_broadcast(sent, &journal, &reservation).await
+    settle_broadcast(sent, &journal).await
 }

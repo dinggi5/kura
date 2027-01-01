@@ -5,7 +5,7 @@ use super::{
     humanize_chain_error,
     prepare::{self, Intent},
 };
-use crate::chain::active_chain;
+use crate::chain::{active_chain, ChainConfig};
 use crate::finance::FinancePermit;
 use crate::history::log_attempt;
 use crate::i18n::{tf, ts};
@@ -15,7 +15,9 @@ use crate::seal::gate::VerifiedPolicy;
 use crate::simulate::transfer::checked_transfer;
 use crate::simulate::transfer::CheckedTransfer;
 use crate::simulate::SimError;
+use crate::tokens::Token;
 use alloy::network::TransactionResponse;
+use alloy::primitives::Address;
 #[cfg(not(test))]
 use alloy::providers::Provider;
 #[cfg(test)]
@@ -74,15 +76,7 @@ pub(crate) async fn broadcast(
     journal: &Journal<'_>,
     req: Option<&crate::ipc::PaymentRequest>,
 ) -> Result<String, SendError> {
-    let chain = active_chain();
-    let intent = Intent::parse(
-        chain,
-        signer.address(),
-        &journal.token,
-        &journal.to,
-        &journal.amt,
-    )?;
-    if checked.intent != intent {
+    if checked.intent != journal.intent(active_chain(), signer.address())? {
         return Err(SimError::INVALID_TX.into());
     }
     submit(
@@ -95,15 +89,21 @@ pub(crate) async fn broadcast(
     .await
 }
 
+/// 한도 예약이 있는 자산과, 가격을 몰라 예약 없이 보내는 등록 토큰을 나눈다.
+enum Booking<'a> {
+    Reserved(&'a Reservation),
+    Token(&'a Token),
+}
+
 /// 송금 제출과 거래 내역을 연결하는 저널.
 /// 서명 직후·제출 직전에 "unknown"+해시로 선기록(`signed`)해 제출 중 앱이 종료돼도
 /// 체인 확인(`confirm`)이 해시로 최종 상태를 추적할 수 있게 한다.
 pub(crate) struct Journal<'a> {
+    booking: Booking<'a>,
     from: String,
     pub(crate) token: String,
     to: String,
     amt: String,
-    reservation: &'a Reservation,
     tag: Option<&'a crate::history::AgentTag>,
     id: std::sync::Mutex<Option<String>>,
 }
@@ -122,25 +122,50 @@ impl<'a> Journal<'a> {
             token: token.into(),
             to: to.into(),
             amt: amt.into(),
-            reservation,
+            booking: Booking::Reserved(reservation),
             tag,
             id: std::sync::Mutex::new(None),
         }
     }
 
+    pub(super) fn for_token(from: Address, token: &'a Token, to: &str, amt: String) -> Self {
+        Journal {
+            from: from.to_string(),
+            token: token.symbol.clone(),
+            to: to.into(),
+            amt,
+            booking: Booking::Token(token),
+            tag: None,
+            id: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// 내역에 남길 값으로 의도를 다시 만들어 서명할 거래와 기록이 어긋나지 않게 한다.
+    fn intent(&self, chain: ChainConfig, from: Address) -> Result<Intent, SimError> {
+        match self.booking {
+            Booking::Reserved(_) => Intent::parse(chain, from, &self.token, &self.to, &self.amt),
+            Booking::Token(token) => Intent::erc20(chain, from, token, &self.to, &self.amt),
+        }
+    }
+
     /// 제출 전 선기록을 수행한다. false 를 반환하면 호출자는 제출을 중단해야 한다.
     fn signed(&self, from: &str, hash: &str) -> bool {
-        let reservation = self.reservation;
+        let logged = match self.booking {
+            Booking::Reserved(reservation) => crate::history::log_pending_tagged(
+                from,
+                &self.token,
+                &self.to,
+                &self.amt,
+                hash,
+                reservation,
+                self.tag,
+            ),
+            Booking::Token(token) => {
+                crate::history::log_token_pending(from, token, &self.to, &self.amt, hash)
+            }
+        };
         // 디스크 동기화 실패(InPlace)여도 파일에 기록된 id 를 보관해 `finish("failed")` 로 정리한다.
-        let (id, ok) = match crate::history::log_pending_tagged(
-            from,
-            &self.token,
-            &self.to,
-            &self.amt,
-            hash,
-            reservation,
-            self.tag,
-        ) {
+        let (id, ok) = match logged {
             Ok(id) => (Some(id), true),
             Err(id) => (id, false),
         };
@@ -150,6 +175,15 @@ impl<'a> Journal<'a> {
 
     fn finish(&self, status: &str, detail: &str) {
         let id = self.id.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let reservation = match self.booking {
+            Booking::Reserved(reservation) => reservation,
+            Booking::Token(token) => {
+                let id = id.as_deref();
+                return crate::history::finish_token_pending(
+                    id, token, &self.to, &self.amt, status, detail,
+                );
+            }
+        };
         match id {
             Some(id) => crate::history::finish_pending(
                 &id,
@@ -165,7 +199,7 @@ impl<'a> Journal<'a> {
                 &self.to,
                 &self.amt,
                 detail,
-                self.reservation,
+                reservation,
                 self.tag,
             ),
             None => log_attempt(&self.token, &self.to, &self.amt, status, detail),
@@ -185,7 +219,12 @@ pub(super) async fn broadcast_via(
     on_signed: impl FnOnce(&str) -> bool,
 ) -> Result<String, SendError> {
     let chain = active_chain();
-    let intent = Intent::read(chain, signer.address(), token, tx)?;
+    let asset = if token == "USDC" {
+        prepare::Asset::Usdc
+    } else {
+        prepare::Asset::Eth
+    };
+    let intent = Intent::read(chain, signer.address(), asset, tx)?;
     let checked = Box::pin(checked_transfer(rpc, chain, intent, None)).await?;
     submit(signer, checked, token, validate, on_signed).await
 }
@@ -277,14 +316,13 @@ pub(crate) fn unknown_send_message(hash: &str, why: &str) -> String {
     )
 }
 
-/// 제출 결과를 내역과 한도에 반영한다(ETH·USDC 공용).
+/// 제출 결과를 내역과 한도에 반영한다(모든 송금 자산 공용, 등록 토큰은 환불할 예약이 없다).
 /// - 성공: 내역 "sent" 기록(사용액은 선예약 유지)
 /// - 확실한 실패: 선예약 한도 환불 + 내역 "failed"
 /// - 불명: 이중 송금 방지를 위해 한도 미환불 + 내역 "unknown" + OS 알림
 pub(crate) async fn settle_broadcast(
     sent: Result<String, SendError>,
     journal: &Journal<'_>,
-    reservation: &Reservation,
 ) -> Result<String, SendError> {
     match sent {
         Ok(hash) => {
@@ -292,9 +330,9 @@ pub(crate) async fn settle_broadcast(
             Ok(hash)
         }
         Err(SendError::Failed(msg)) => {
-            let status = match refund_reservation(reservation).await {
-                Ok(_) => "failed",
-                Err(_) => "refund_pending",
+            let status = match journal.booking {
+                Booking::Reserved(r) if refund_reservation(r).await.is_err() => "refund_pending",
+                _ => "failed",
             };
             journal.finish(status, "TRANSFER_FAILED");
             Err(SendError::Failed(msg))

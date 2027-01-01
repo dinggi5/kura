@@ -10,8 +10,11 @@ use std::path::{Path, PathBuf};
 pub struct HistoryEntry {
     /// 유닉스 초.
     pub ts: u64,
-    /// "ETH" | "USDC".
+    /// "ETH" | "USDC" 또는 홈에 등록한 토큰의 기호.
     pub token: String,
+    /// 등록 토큰의 계약 주소(소문자). ETH·USDC는 빈 문자열.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token_address: String,
     /// 받는 주소(입금 항목에서는 보낸 주소).
     pub to: String,
     /// 십진수 금액 문자열.

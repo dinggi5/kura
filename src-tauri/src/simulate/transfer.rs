@@ -1,5 +1,5 @@
 use super::{
-    eval, fees,
+    erc20, eval, fees,
     multicall::{call3, decode_bool_false, decode_word, eth_balance, Call3, CallResult},
     rpc::{pinned, Rpc, Snapshot},
     validate_payment, SimError, SimulationPreview,
@@ -60,16 +60,22 @@ pub(super) async fn check_call(
     asset: Asset,
 ) -> Result<(), SimError> {
     let result = at.call(tx).await?;
-    if asset == Asset::Usdc && result.as_ref() != U256::ONE.to_be_bytes::<32>() {
-        return Err(SimError::failed("USDC_TRANSFER"));
+    match asset {
+        Asset::Usdc if result.as_ref() != U256::ONE.to_be_bytes::<32>() => {
+            Err(SimError::failed("USDC_TRANSFER"))
+        }
+        Asset::Erc20 { .. } if !erc20::transfer_succeeded(&result) => {
+            Err(SimError::failed("TOKEN_TRANSFER"))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 pub(crate) struct CheckedTransfer {
     preview: SimulationPreview,
     pub(crate) fee_ceiling: U256,
     pub(crate) intent: Intent,
+    pub(crate) chain: ChainConfig,
     tx: TransactionRequest,
     provider: Rpc,
     url: String,
@@ -80,6 +86,10 @@ pub(crate) struct CheckedTransfer {
 impl CheckedTransfer {
     pub(crate) fn into_parts(self) -> (TransactionRequest, Rpc, String, u64) {
         (self.tx, self.provider, self.url, self.policy_epoch)
+    }
+
+    pub(super) fn into_preview(self) -> SimulationPreview {
+        self.preview
     }
 }
 
@@ -117,6 +127,10 @@ pub(crate) async fn checked_transfer(
                     decode_usdc_state(&at, chain.usdc_address, intent, &res[1..]).await?;
                 (eth, sender, recipient)
             }
+            Asset::Erc20 { contract, decimals } => {
+                let state = erc20::read_state(&at, chain, contract, decimals, intent).await?;
+                (state.eth, state.sender, state.recipient)
+            }
         };
         let (tx, estimate) = prepare::unsigned(&at, chain, intent, gas_limit_override).await?;
         let ((), fees) = tokio::try_join!(
@@ -126,10 +140,15 @@ pub(crate) async fn checked_transfer(
         let changes = match intent.asset {
             Asset::Eth => eval::eth(sender, recipient, intent.amount, fees)?,
             Asset::Usdc => eval::usdc(sender, recipient, intent.amount, Some((eth, fees)))?,
+            Asset::Erc20 { contract, decimals } => {
+                let token = (contract.to_string(), decimals);
+                eval::erc20(token, sender, recipient, intent.amount, (eth, fees))?
+            }
         };
         Ok(CheckedTransfer {
             fee_ceiling: fees.ceiling,
             intent,
+            chain,
             preview: SimulationPreview::success(&at.head, changes, Some(fees)),
             tx,
             provider: at.provider,

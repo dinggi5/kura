@@ -622,6 +622,7 @@ async fn manual_transfer_never_grants_trust_or_rewrites_the_seal() {
     let check = crate::similar::check_similar_address(to.into(), chain, 0).unwrap();
     let preview = crate::simulate::preview::preview_send(
         "USDC".into(),
+        None,
         to.into(),
         "0.5".into(),
         chain,
@@ -731,6 +732,7 @@ async fn final_fee_must_fit_the_preview_before_any_reservation() {
     let check = crate::similar::check_similar_address(PAYEE.into(), chain, 0).unwrap();
     let preview = preview::preview_send(
         "USDC".into(),
+        None,
         PAYEE.into(),
         "0.5".into(),
         chain,
@@ -789,6 +791,7 @@ async fn unexpected_submission_hash_is_unknown_and_keeps_the_reservation() {
     let check = crate::similar::check_similar_address(PAYEE.into(), chain, 0).unwrap();
     let preview = crate::simulate::preview::preview_send(
         "USDC".into(),
+        None,
         PAYEE.into(),
         "0.5".into(),
         chain,
@@ -922,6 +925,7 @@ async fn preview_send_rejects_stale_address_review_id_changed_during_simulation(
     });
     let err = preview::preview_send(
         "USDC".into(),
+        None,
         to.into(),
         "0.5".into(),
         chain,
@@ -953,6 +957,7 @@ async fn rejected_send_with_refund_write_failure_recovers_via_refund_pending() {
     let check = crate::similar::check_similar_address(PAYEE.into(), chain, 0).unwrap();
     let preview = preview::preview_send(
         "USDC".into(),
+        None,
         PAYEE.into(),
         "0.5".into(),
         chain,

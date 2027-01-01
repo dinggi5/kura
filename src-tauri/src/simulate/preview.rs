@@ -1,6 +1,7 @@
 // 미리보기에서는 공개 계정 정보만 읽는다. RPC 대기 전후에 요청과 활성 대상을 대조한다.
 use super::{
     authorization::simulate_x402_preview,
+    erc20::simulate_erc20_transfer,
     transfer::{simulate_eth_transfer, simulate_usdc_transfer},
     SimError, SimulationPreview,
 };
@@ -11,6 +12,7 @@ use crate::ipc::{self, PaymentRequest};
 use crate::policy::{KIND_TRANSFER, KIND_X402};
 use crate::seal::gate::checked_settings;
 use crate::store::now_secs;
+use crate::tokens::registered;
 use crate::transfer::prepare::{parse_fee_wei, Asset, Intent};
 use crate::wallet::active_account;
 use alloy::primitives::Address;
@@ -169,6 +171,7 @@ pub(crate) async fn preview_payment(
 #[tauri::command]
 pub(crate) async fn preview_send(
     token: String,
+    token_address: Option<String>,
     to: String,
     amount: String,
     chain_id: u64,
@@ -186,17 +189,25 @@ pub(crate) async fn preview_send(
             return Err(CHANGED.into());
         }
     }
-    let result = simulate(
-        &target.rpc,
-        target.from,
-        chain,
-        KIND_TRANSFER,
-        &token,
-        &to,
-        &amount,
-    )
-    .await
-    .unwrap_or_else(|e| SimulationPreview::blocked(e, false));
+    let (rpc, from) = (target.rpc.as_str(), target.from);
+    let (result, token) = match token_address {
+        None => (
+            simulate(rpc, from, chain, KIND_TRANSFER, &token, &to, &amount).await,
+            token,
+        ),
+        Some(address) => match registered(chain, &address) {
+            Err(e) => (Err(e), token),
+            Ok(found) if found.symbol != token => return Err(CHANGED.into()),
+            Ok(found) => {
+                let result = simulate_erc20_transfer(rpc, chain, from, &found, &to, &amount).await;
+                if registered(chain, &address).ok().as_ref() != Some(&found) {
+                    return Err(CHANGED.into());
+                }
+                (result, found.review_key())
+            }
+        },
+    };
+    let result = result.unwrap_or_else(|e| SimulationPreview::blocked(e, false));
     let mut preview = target.verify_unchanged(result)?;
     if preview.status == super::SimulationStatus::Ok {
         let check = current_address_check(&to, &target)?;

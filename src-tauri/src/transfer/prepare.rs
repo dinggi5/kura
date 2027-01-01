@@ -21,6 +21,11 @@ use alloy::sol_types::SolCall;
 pub(crate) enum Asset {
     Eth,
     Usdc,
+    /// 홈에 등록한 토큰. 수동 송금에서만 만들며 문자열 요청(`Intent::parse`)으로는 만들 수 없다.
+    Erc20 {
+        contract: Address,
+        decimals: u8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,15 +70,19 @@ impl Intent {
         };
         match self.asset {
             Asset::Eth => tx.to(self.to).value(self.amount),
-            Asset::Usdc => tx.to(chain.usdc_address).value(U256::ZERO).input(
-                IERC20::transferCall {
-                    to: self.to,
-                    amount: self.amount,
-                }
-                .abi_encode()
-                .into(),
-            ),
+            Asset::Usdc => self.token_call(tx, chain.usdc_address),
+            Asset::Erc20 { contract, .. } => self.token_call(tx, contract),
         }
+    }
+
+    fn token_call(self, tx: TransactionRequest, contract: Address) -> TransactionRequest {
+        let call = IERC20::transferCall {
+            to: self.to,
+            amount: self.amount,
+        };
+        tx.to(contract)
+            .value(U256::ZERO)
+            .input(call.abi_encode().into())
     }
 
     pub(crate) fn request(self, chain: ChainConfig) -> TransactionRequest {
@@ -88,7 +97,7 @@ impl Intent {
     pub(super) fn read(
         chain: ChainConfig,
         from: Address,
-        token: &str,
+        asset: Asset,
         mut tx: TransactionRequest,
     ) -> Result<Self, SimError> {
         let invalid = SimError::INVALID_TX;
@@ -97,7 +106,7 @@ impl Intent {
         let Some(TxKind::Call(to)) = tx.to else {
             return Err(invalid);
         };
-        if token == "USDC" {
+        if asset != Asset::Eth {
             tx.value.get_or_insert(U256::ZERO);
         }
         let value = tx.value.ok_or(invalid)?;
@@ -106,7 +115,7 @@ impl Intent {
             .unique_input()
             .map_err(|_| invalid)?
             .ok_or(invalid)?;
-        let intent = parse_kura_call(chain, from, token, to, value, input)?;
+        let intent = parse_kura_call(chain, from, asset, to, value, input)?;
         if tx != intent.request(chain) {
             return Err(invalid);
         }
@@ -117,28 +126,38 @@ impl Intent {
 fn parse_kura_call(
     chain: ChainConfig,
     from: Address,
-    token: &str,
+    asset: Asset,
     to: Address,
     value: U256,
     input: &[u8],
 ) -> Result<Intent, SimError> {
     let invalid = SimError::INVALID_TX;
-    let intent = match token {
-        "ETH" if to != chain.usdc_address => {
+    let intent = match asset {
+        Asset::Eth if to != chain.usdc_address => {
             if input != kura_shared::erc8021::kura_data_suffix() {
                 return Err(invalid);
             }
             Intent {
-                asset: Asset::Eth,
+                asset,
                 from,
                 to,
                 amount: value,
             }
         }
-        "USDC" if to == chain.usdc_address && value.is_zero() => {
+        Asset::Usdc if to == chain.usdc_address && value.is_zero() => {
             let (recipient, amount) = decode_transfer(input)?;
             Intent {
-                asset: Asset::Usdc,
+                asset,
+                from,
+                to: recipient,
+                amount,
+            }
+        }
+        Asset::Erc20 { contract, .. } if to == contract && value.is_zero() => {
+            let (recipient, amount) = decode_transfer(input)?;
+            super::erc20::check_contract(chain, contract, from, recipient)?;
+            Intent {
+                asset,
                 from,
                 to: recipient,
                 amount,
@@ -167,12 +186,7 @@ pub(crate) async fn unsigned(
     gas_limit_override: Option<u64>,
 ) -> Result<(TransactionRequest, u64), SimError> {
     let mut tx = intent.request(chain);
-    let token = if intent.asset == Asset::Eth {
-        "ETH"
-    } else {
-        "USDC"
-    };
-    if Intent::read(chain, intent.from, token, tx.clone())? != intent {
+    if Intent::read(chain, intent.from, intent.asset, tx.clone())? != intent {
         return Err(SimError::INVALID_TX);
     }
     let (nonce, priority, estimate) =
@@ -189,35 +203,38 @@ pub(crate) async fn unsigned(
     Ok((tx, estimate))
 }
 
-fn verify_kura_tx(from: Address, tx: &TxEip1559) -> Result<(), SimError> {
+// 거래에서 자산을 추측하지 않고, 검사를 통과한 의도와 체인·계약·받는 주소·금액이 모두 같은지 본다.
+fn verify_kura_tx(chain: ChainConfig, intent: Intent, tx: &TxEip1559) -> Result<(), SimError> {
     let invalid = SimError::INVALID_TX;
-    if !tx.access_list.is_empty() {
+    if !tx.access_list.is_empty()
+        || tx.chain_id != chain.chain_id
+        || crate::chain::chain_by_id(tx.chain_id).is_none()
+    {
         return Err(invalid);
     }
-    let chain = crate::chain::chain_by_id(tx.chain_id).ok_or(invalid)?;
     let TxKind::Call(to) = tx.to else {
         return Err(invalid);
     };
-    let token = if to == chain.usdc_address {
-        "USDC"
-    } else {
-        "ETH"
-    };
-    parse_kura_call(chain, from, token, to, tx.value, tx.input.as_ref()).map_err(|_| invalid)?;
-    Ok(())
+    let input = tx.input.as_ref();
+    match parse_kura_call(chain, intent.from, intent.asset, to, tx.value, input) {
+        Ok(read) if read == intent => Ok(()),
+        _ => Err(invalid),
+    }
 }
 
 pub(super) fn verify_envelope(
     raw: &[u8],
     request: &TransactionRequest,
+    chain: ChainConfig,
+    intent: Intent,
 ) -> Result<TxEnvelope, SimError> {
     let invalid = SimError::INVALID_TX;
-    let from = request.from.ok_or(invalid)?;
+    let from = request.from.filter(|f| *f == intent.from).ok_or(invalid)?;
     let _ = request.input.unique_input().map_err(|_| invalid)?;
     let mut rest = raw;
     let decoded = TxEnvelope::decode_2718(&mut rest).map_err(|_| invalid)?;
     let expected = request.clone().build_1559().map_err(|_| invalid)?;
-    verify_kura_tx(from, &expected)?;
+    verify_kura_tx(chain, intent, &expected)?;
     // 거래 유형과 서명 주체에 더해 nonce, 수수료, 체인, 수취인, 금액, ERC-8021 접미사 포함 입력까지 비교한다.
     if !rest.is_empty()
         || decoded.as_eip1559().map(|s| s.tx()) != Some(&expected)
@@ -275,6 +292,7 @@ pub(super) async fn sign(
     signer: &PrivateKeySigner,
     checked: CheckedTransfer,
 ) -> Result<(Rpc, String, u64, TxEnvelope, Vec<u8>), SimError> {
+    let (chain, intent) = (checked.chain, checked.intent);
     let (request, provider, url, policy_epoch) = checked.into_parts();
     if request.from != Some(signer.address()) {
         return Err(SimError::INVALID_TX);
@@ -290,7 +308,7 @@ pub(super) async fn sign(
         provider,
         url,
         policy_epoch,
-        verify_envelope(&raw, &request)?,
+        verify_envelope(&raw, &request, chain, intent)?,
         raw,
     ))
 }

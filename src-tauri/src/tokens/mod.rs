@@ -1,5 +1,8 @@
-// 홈에 더 보여 줄 ERC-20 토큰 — 체인별로 계약 주소 · 기호 · 소수 자릿수를 저장하고 잔액만 읽는다.
-// 결제 · 한도 · 보내기는 USDC 그대로라 이 목록은 표시에만 쓴다.
+// 홈에 추가한 ERC-20 토큰 — 체인별로 계약 주소 · 기호 · 소수 자릿수를 저장하고 잔액을 읽는다.
+// 수동 송금은 이 목록에 있는 계약만 받는다. 결제 · 한도 · AI 경로는 목록을 쓰지 않는다.
+
+mod registered;
+pub(crate) use registered::registered;
 
 use crate::chain::{active_chain, chain_file_name, ChainConfig, IERC20::balanceOfCall};
 use crate::i18n::{tf, ts};
@@ -53,6 +56,7 @@ struct TokensFile {
 pub(crate) struct TokenBalance {
     address: String,
     symbol: String,
+    decimals: u8,
     balance: Option<String>,
 }
 
@@ -156,7 +160,7 @@ fn read_unlocked(chain: ChainConfig) -> Result<Vec<Token>, String> {
     }
 }
 
-// 저장할 때 손상된 파일을 빈 목록으로 덮어쓰지 않는다. 표시 전용이라 읽을 때는 빈 목록으로 넘긴다.
+// 저장할 때 손상된 파일을 빈 목록으로 덮어쓰지 않는다. 읽을 때는 빈 목록이 되어 송금도 거절된다.
 fn read_for_save(chain: ChainConfig) -> Result<Vec<Token>, String> {
     read_unlocked(chain).map_err(|_| {
         ts!(
@@ -361,6 +365,7 @@ pub(crate) async fn balances_of<P: Provider>(
                 .and_then(|raw| format_units(*raw, t.decimals).ok()),
             address: t.address,
             symbol: t.symbol,
+            decimals: t.decimals,
         })
         .collect()
 }

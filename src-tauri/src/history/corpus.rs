@@ -101,6 +101,7 @@ pub(super) fn merge(
                 let prev = &mut rows[index];
                 if prev.ts != e.ts
                     || prev.token != e.token
+                    || prev.token_address != e.token_address
                     || prev.amount != e.amount
                     || !prev.to.eq_ignore_ascii_case(&e.to)
                     || prev.origin != e.origin

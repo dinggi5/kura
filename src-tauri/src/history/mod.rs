@@ -16,6 +16,7 @@ pub(crate) mod savings;
 mod settle;
 mod signed;
 pub(crate) mod verify;
+mod token_log;
 mod vault_log;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ pub(crate) use crate::policy::HistoryEntry;
 pub(crate) use repeat::*;
 pub(crate) use settle::*;
 pub(crate) use signed::*;
+pub(crate) use token_log::{finish_token_pending, log_token_attempt, log_token_pending};
 pub(crate) use vault_log::{finish_vault_pending, log_vault_attempt, log_vault_pending};
 
 use archive::{
