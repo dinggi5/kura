@@ -1,7 +1,7 @@
 // 수동 송금과 IPC 결제 모두 검증한 정책과 같은 미서명 요청을 사용한다.
 use super::{
     broadcast, ensure_seen_target,
-    erc20::do_send_erc20,
+    erc20::{do_send_erc20, units_text},
     prepare::{Asset, Intent},
     settle_broadcast, Journal, ManualSendError, SendError,
 };
@@ -232,11 +232,12 @@ pub(crate) async fn do_send(
     .inspect_err(|e| {
         crate::x402::log_blocked_unless_handoff(token, to, amt, e, None, blocked_tag.as_ref())
     })?;
+    // `.5`·`1.`처럼 적은 금액도 내역에는 한 가지 표기로 남긴다.
     let journal = Journal::new(
         &signer.address().to_string(),
         token,
         to,
-        amt,
+        &units_text(intent.amount, decimals),
         &reservation,
         tag,
     );

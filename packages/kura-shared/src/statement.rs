@@ -1,6 +1,6 @@
 // 인쇄용 정산서 — 외부 요청·스크립트 없는 단일 HTML. 브라우저의 인쇄 → PDF 저장으로 보관한다.
 
-use crate::export::{export_totals, local_datetime, Check, ExportRow};
+use crate::export::{export_totals, export_vault_totals, local_datetime, Check, ExportRow};
 
 /// 정산서 머리에 적는 값. 문자열은 호출자가 언어에 맞게 준비한다.
 pub struct StatementMeta<'a> {
@@ -136,18 +136,21 @@ pub fn statement_html(
     );
     h.push_str("</dl><div class=\"totals\">");
     for ((token, address), (inc, out)) in export_totals(rows) {
-        let sign = |v: &str, s: &'static str| if v == "0" { "" } else { s };
-        h.push_str(&format!(
-            "<div class=\"total\"><p>{} · {}</p><b class=\"in\">{}{}</b><br><p>{} · {}</p><b>{}{}</b>{}</div>",
-            t("받은 금액", "Received"),
-            e(&token),
-            sign(&inc, "+"),
-            e(&inc),
-            t("보낸 금액", "Paid"),
-            e(&token),
-            sign(&out, "−"),
-            e(&out),
-            contract_html(&address),
+        h.push_str(&total_html(
+            &token,
+            &address,
+            (t("받은 금액", "Received"), &inc),
+            (t("보낸 금액", "Paid"), &out),
+            meta.ko,
+        ));
+    }
+    for ((token, address), (inc, out)) in export_vault_totals(rows) {
+        h.push_str(&total_html(
+            &token,
+            &address,
+            (t("금고에서 받음", "From vault"), &inc),
+            (t("금고에 넣음", "To vault"), &out),
+            meta.ko,
         ));
     }
     h.push_str("</div>");
@@ -212,6 +215,38 @@ pub fn statement_html(
     h
 }
 
+/// 합계 한 칸. 등록 토큰은 받은 내역을 기록하지 않으므로 0 대신 기록하지 않는다고 적는다.
+fn total_html(
+    token: &str,
+    address: &str,
+    (in_label, inc): (&str, &str),
+    (out_label, out): (&str, &str),
+    ko: bool,
+) -> String {
+    let token = html_escape(token);
+    let sign = |v: &str, s: &'static str| if v == "0" { "" } else { s };
+    let received = if address.is_empty() {
+        format!(
+            "<p>{in_label} · {token}</p><b class=\"in\">{}{}</b><br>",
+            sign(inc, "+"),
+            html_escape(inc)
+        )
+    } else {
+        String::new()
+    };
+    let note = match (address.is_empty(), ko) {
+        (true, _) => "",
+        (false, true) => "<div class=\"sub\">받은 내역은 기록하지 않습니다</div>",
+        (false, false) => "<div class=\"sub\">Received amounts aren't recorded</div>",
+    };
+    format!(
+        "<div class=\"total\">{received}<p>{out_label} · {token}</p><b>{}{}</b>{}{note}</div>",
+        sign(out, "−"),
+        html_escape(out),
+        contract_html(address),
+    )
+}
+
 fn contract_html(address: &str) -> String {
     if address.is_empty() {
         return String::new();
@@ -251,6 +286,12 @@ fn row_html(
             e(&short(&r.tx))
         )
     };
+    let vault = match r.vault_action.as_str() {
+        "" => "",
+        "vault_deposit" => t("금고 입금", "Vault deposit"),
+        "vault_pull" => t("금고에서 충전", "Vault top-up"),
+        _ => t("금고에서 회수", "Vault withdrawal"),
+    };
     let reported = match r.check {
         Check::Confirmed => String::new(),
         Check::Submitted => format!(
@@ -262,7 +303,7 @@ fn row_html(
             t("판매자 보고", "Seller-reported")
         ),
     };
-    let tags: Vec<String> = [agent_label(&r.agent, meta.ko), r.project.as_str()]
+    let tags: Vec<String> = [vault, agent_label(&r.agent, meta.ko), r.project.as_str()]
         .iter()
         .filter(|s| !s.is_empty())
         .map(|s| e(s))

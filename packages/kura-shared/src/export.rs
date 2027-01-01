@@ -24,6 +24,8 @@ pub struct ExportRow {
     pub receipt_sha256: String,
     /// x402 판매자 origin.
     pub seller: String,
+    /// 금고 작업 종류(`vault_deposit`·`vault_pull`·`vault_withdraw`). 금고 이동이 아니면 빈 값.
+    pub vault_action: String,
     pub check: Check,
 }
 
@@ -61,14 +63,20 @@ fn is_tx_hash(s: &str) -> bool {
     s.len() == 66 && s.starts_with("0x") && s.bytes().skip(2).all(|b| b.is_ascii_hexdigit())
 }
 
-fn is_decimal(s: &str) -> bool {
-    let mut parts = s.split('.');
-    let int = parts.next().unwrap_or("");
-    let frac = parts.next();
-    parts.next().is_none()
-        && !int.is_empty()
-        && int.bytes().all(|b| b.is_ascii_digit())
-        && frac.is_none_or(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
+/// 음이 아닌 십진 금액을 정수부가 있는 표기로 맞춘다. 송금 입력이 받는 `.5`·`1.`도 금액으로 읽는다.
+fn decimal_text(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if (int.is_empty() && frac.is_empty()) || !digits(int) || !digits(frac) {
+        return None;
+    }
+    let int = if int.is_empty() { "0" } else { int };
+    Some(if frac.is_empty() {
+        int.to_string()
+    } else {
+        format!("{int}.{frac}")
+    })
 }
 
 /// 영수증 메시지에서 SHA-256을 꺼낸다. 서명 검증은 기록할 때 이미 거쳤다.
@@ -147,10 +155,7 @@ pub fn export_rows(list: &[HistoryEntry], filter: &ExportFilter) -> Vec<ExportRo
                 "settled" => e.settle_tx.trim(),
                 _ => return None,
             };
-            let amount = e.amount.trim();
-            if !is_decimal(amount) {
-                return None;
-            }
+            let amount = decimal_text(&e.amount)?;
             let incoming = is_incoming(e);
             let counterparty = if crate::is_vault_inflow_action(&e.vault_action)
                 && incoming
@@ -164,7 +169,7 @@ pub fn export_rows(list: &[HistoryEntry], filter: &ExportFilter) -> Vec<ExportRo
                 ts: e.ts,
                 incoming,
                 counterparty,
-                amount: amount.to_string(),
+                amount,
                 token: e.token.trim().to_string(),
                 token_address: e.token_address.trim().to_string(),
                 tx: if is_tx_hash(tx) {
@@ -176,6 +181,7 @@ pub fn export_rows(list: &[HistoryEntry], filter: &ExportFilter) -> Vec<ExportRo
                 agent: e.agent.clone(),
                 receipt_sha256: receipt_sha(e),
                 seller: e.origin.clone(),
+                vault_action: e.vault_action.clone(),
                 check: match e.status.as_str() {
                     _ if e.checked || e.status == "received" => Check::Confirmed,
                     "settled" => Check::Reported,
@@ -238,8 +244,19 @@ pub fn add_decimal(a: &str, b: &str) -> String {
 /// 합계를 나누는 기준 — (기호, 계약 주소).
 pub type AssetKey = (String, String);
 
-/// 토큰별 받은 합계·보낸 합계.
+/// 토큰별 받은 합계·보낸 합계. 금고 이동은 벌거나 쓴 돈이 아니므로 빠진다.
 pub fn export_totals(rows: &[ExportRow]) -> BTreeMap<AssetKey, (String, String)> {
+    sum_by_asset(rows.iter().filter(|r| r.vault_action.is_empty()))
+}
+
+/// 토큰별 금고에서 들어온 합계·금고로 넣은 합계.
+pub fn export_vault_totals(rows: &[ExportRow]) -> BTreeMap<AssetKey, (String, String)> {
+    sum_by_asset(rows.iter().filter(|r| !r.vault_action.is_empty()))
+}
+
+fn sum_by_asset<'a>(
+    rows: impl Iterator<Item = &'a ExportRow>,
+) -> BTreeMap<AssetKey, (String, String)> {
     let mut m: BTreeMap<AssetKey, (String, String)> = BTreeMap::new();
     for r in rows {
         let t = m
@@ -306,7 +323,7 @@ pub fn csv_cell(raw: &str) -> String {
 }
 
 /// CSV 머리글. 회계 도구가 이름으로 열을 고를 수 있게 언어와 무관하게 고정한다.
-pub const CSV_HEADER: [&str; 14] = [
+pub const CSV_HEADER: [&str; 15] = [
     "date",
     "direction",
     "counterparty",
@@ -321,6 +338,7 @@ pub const CSV_HEADER: [&str; 14] = [
     "status",
     "unix_time",
     "token_address",
+    "vault_action",
 ];
 
 /// UTF-8 BOM + CRLF CSV. `name_of`는 주소록 이름, `offset_of`는 그 시각의 지역 UTC 오프셋(초)이다.
@@ -349,6 +367,7 @@ pub fn export_csv(
             r.check.as_str().to_string(),
             r.ts.to_string(),
             r.token_address.clone(),
+            r.vault_action.clone(),
         ];
         let line: Vec<String> = cells.iter().map(|c| csv_cell(c)).collect();
         out.push_str(&line.join(","));

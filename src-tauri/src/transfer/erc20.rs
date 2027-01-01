@@ -34,7 +34,7 @@ fn parse_units_exact(raw: &str, decimals: u8) -> Option<U256> {
 }
 
 /// 최소 단위를 끝의 0 없는 십진 문자열로 바꾼다.
-fn units_text(amount: U256, decimals: u8) -> String {
+pub(super) fn units_text(amount: U256, decimals: u8) -> String {
     let scale = usize::from(decimals);
     let digits = format!("{:0>width$}", amount.to_string(), width = scale + 1);
     let (int, frac) = digits.split_at(digits.len() - scale);
