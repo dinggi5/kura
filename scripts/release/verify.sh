@@ -52,10 +52,11 @@ check_dp_entitlements() {
   ent_xml="$(codesign -d --entitlements - --xml "$target_app" 2>/dev/null)" || die \
     "$label 의 엔타이틀먼트를 읽지 못했다"
   [[ -n "$ent_xml" ]] || die "$label 에 엔타이틀먼트가 비어 있다"
+  # 스크립트가 표준 입력을 쓰므로 엔타이틀먼트는 환경변수로 넘긴다.
   local ent_err
-  ent_err="$(python3 - <<'PY' <<<"$ent_xml" 2>&1
-import plistlib, sys
-ent = plistlib.loads(sys.stdin.buffer.read())
+  ent_err="$(ENT_XML="$ent_xml" python3 - <<'PY' 2>&1
+import os, plistlib, sys
+ent = plistlib.loads(os.environb[b"ENT_XML"])
 if ent.get("com.apple.application-identifier") != "74ZAMXKVXN.com.dinggi5.kura":
     sys.exit("com.apple.application-identifier 불일치")
 groups = ent.get("keychain-access-groups") or []

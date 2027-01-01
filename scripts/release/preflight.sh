@@ -41,9 +41,10 @@ if [[ -n "$CRED_PROVISIONING_PROFILE_PATH" ]]; then
   VALID_CERT_SHAS="$(awk -v id="$CRED_IDENTITY" 'index($0, "\"" id "\"") > 0 { print toupper($2) }' <<<"$IDENTITIES")"
   [[ -n "$VALID_CERT_SHAS" ]] || die \
     "유효한 서명 인증서 지문을 찾지 못했다: $CRED_IDENTITY"
-  PROFILE_INFO="$(SIGNING_CERTS_PEM="$SIGNING_CERTS_PEM" VALID_CERT_SHAS="$VALID_CERT_SHAS" python3 - <<'PY' <<<"$PROFILE_XML" 2>&1
+  # 스크립트가 표준 입력을 쓰므로 프로파일은 환경변수로 넘긴다.
+  PROFILE_INFO="$(SIGNING_CERTS_PEM="$SIGNING_CERTS_PEM" VALID_CERT_SHAS="$VALID_CERT_SHAS" PROFILE_XML="$PROFILE_XML" python3 - <<'PY' 2>&1
 import base64, datetime, hashlib, os, plistlib, re, sys
-data = plistlib.loads(sys.stdin.buffer.read())
+data = plistlib.loads(os.environb[b"PROFILE_XML"])
 ent = data.get("Entitlements", {})
 app_id = ent.get("com.apple.application-identifier", "")
 groups = ent.get("keychain-access-groups", [])
