@@ -1,13 +1,11 @@
 // Windows 중복 실행 — 새로 켠 Kura가 이미 켜진 Kura에 «창 열기»를 알리고 바로 물러난다.
 // macOS는 시스템이 기존 앱에 Reopen 이벤트를 보내므로 이 모듈이 필요 없다.
 
-use crate::app_lock::{
-    acquire_app_lock_report, acquire_with_policy, AppLockOutcome, LockPolicy, LockReport,
-};
+use crate::app_lock::{acquire_with_policy, AppLockOutcome, LockPolicy, LockReport};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Threading::{
     CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE,
@@ -111,20 +109,28 @@ fn signal(name: &str) -> bool {
 /// 지갑 폴더를 잠근다. 이미 켜진 Kura가 있으면 창을 열게 하고 기다리지 않는다.
 /// 로그인 자동 시작은 창을 열지 않는 실행이므로 알리지 않는다.
 pub(crate) fn acquire_or_hand_off(background: bool) -> LockReport {
-    let hand_off = || !background && signal(EVENT_NAME);
-    let first = acquire_with_policy(LockPolicy {
-        wait: Duration::ZERO,
-        ..LockPolicy::default()
-    });
-    if first.outcome != AppLockOutcome::Busy || hand_off() {
-        return first;
+    acquire_or(LockPolicy::default(), || !background && signal(EVENT_NAME))
+}
+
+/// 잠금과 알림을 번갈아 시도한다.
+/// 기존 Kura가 켜지는 중이면 신호 받을 준비가 되는 대로 알리고, 꺼지는 중이면 잠금이 풀리는 대로 이어받는다.
+fn acquire_or(policy: LockPolicy, hand_off: impl Fn() -> bool) -> LockReport {
+    let start = Instant::now();
+    let mut attempts = 0;
+    loop {
+        let last = start.elapsed() >= policy.wait;
+        let mut report = acquire_with_policy(LockPolicy {
+            wait: Duration::ZERO,
+            poll: policy.poll,
+        });
+        attempts += report.attempts;
+        report.attempts = attempts;
+        report.elapsed = start.elapsed();
+        if report.outcome != AppLockOutcome::Busy || hand_off() || last {
+            return report;
+        }
+        std::thread::sleep(policy.poll);
     }
-    // 받는 쪽이 없으면 기존 Kura가 켜지거나 꺼지는 중이다. 업데이트 재시작이면 기다리는 동안 잠금이 풀린다.
-    let report = acquire_app_lock_report();
-    if report.outcome == AppLockOutcome::Busy {
-        hand_off();
-    }
-    report
 }
 
 /// 다른 실행이 보낸 신호를 받아 메인 스레드에서 창을 연다.
@@ -165,5 +171,29 @@ mod tests {
         drop(listener);
         assert!(rx.try_recv().is_err());
         assert!(!signal(&name));
+    }
+    // 기존 Kura가 켜지는 중이라 아직 신호를 못 받아도, 준비되면 기한을 채우지 않고 물러난다.
+    #[test]
+    fn busy_lock_keeps_offering_until_handed_off() {
+        let _dir = crate::store::test_dir::use_temp("relaunch");
+        let dir = crate::store::data_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let held = std::fs::File::create(dir.join("app.lock")).unwrap();
+        held.lock().unwrap();
+        let policy = |wait| LockPolicy {
+            wait: Duration::from_millis(wait),
+            poll: Duration::from_millis(5),
+        };
+
+        let offers = std::cell::Cell::new(0);
+        let report = acquire_or(policy(60_000), || {
+            offers.set(offers.get() + 1);
+            offers.get() == 3
+        });
+        assert_eq!(report.outcome, AppLockOutcome::Busy);
+        assert_eq!((offers.get(), report.attempts), (3, 3));
+
+        let report = acquire_or(policy(0), || false);
+        assert_eq!((report.outcome, report.attempts), (AppLockOutcome::Busy, 1));
     }
 }

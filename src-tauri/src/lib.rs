@@ -324,6 +324,9 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { ref api, .. } = event {
                 if app_menu::decide_terminate(&FINANCE_GATE) {
+                    // 워커를 정리하는 동안 새로 켠 Kura가 꺼지는 쪽에 창을 맡기고 물러나지 않게 먼저 닫는다.
+                    #[cfg(windows)]
+                    relaunch::stop_listening();
                     worker::shutdown_blocking();
                 } else {
                     api.prevent_exit();

@@ -39,6 +39,7 @@ pub(crate) fn app_lock_held() -> bool {
     APP_LOCK.get().is_some()
 }
 
+#[cfg(any(not(windows), test))]
 pub(crate) fn acquire_app_lock_report() -> LockReport {
     acquire_with_policy(LockPolicy::default())
 }
