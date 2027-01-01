@@ -3,7 +3,7 @@ import type { SimulationPreview } from "./types";
 import { useReviewQuery } from "./useReviewQuery";
 
 export type SendIntent = {
-  token: "USDC" | "ETH"; to: string; amount: string; chainId: number; account: number;
+  token: string; tokenAddress: string | null; to: string; amount: string; chainId: number; account: number;
 };
 type PreviewInput =
   | { id: string; requestDigest: string }

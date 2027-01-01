@@ -10,7 +10,8 @@ import { useSimilarAddress } from "@/lib/useSimilarAddress";
 import { isSealBlocked } from "@/lib/seal";
 import { SendForm } from "./send/SendForm";
 import { SendConfirm } from "./send/SendConfirm";
-import type { Settings, SpendView } from "@/lib/types";
+import { BUILTIN_ASSETS, tokenRemoved, type SendAsset } from "@/lib/sendAsset";
+import type { Settings, SpendView, TokenBalance } from "@/lib/types";
 import { cardBase, enter, CloseButton } from "@/components/ui";
 import { SendDoneView, SendUnknownView } from "@/components/send/SendResultViews";
 import { holdLangReload, t } from "@/lib/i18n";
@@ -27,11 +28,11 @@ function asSendFail(e: unknown): SendFail {
   }
   return { msg: String(e), unknownHash: null };
 }
-type SendToken = "USDC" | "ETH";
 
 export function SendCard({
   usdcBalance,
   ethBalance,
+  tokens,
   settings,
   spend,
   account, address, locked, onSealBlocked,
@@ -42,6 +43,7 @@ export function SendCard({
 }: {
   usdcBalance: string | undefined;
   ethBalance: string | undefined;
+  tokens: TokenBalance[] | undefined;
   settings: Settings | null;
   spend: SpendView | null;
   account: number;
@@ -52,7 +54,7 @@ export function SendCard({
   onClose: () => void;
   onSent: () => void;
   /** 명령 바에서 채워 온 값. 검증·확인·비밀번호 단계는 그대로 거친다. */
-  prefill?: { token: SendToken; to: string; amount: string } | null;
+  prefill?: { token: "USDC" | "ETH"; to: string; amount: string } | null;
 }) {
   const chain = useChain();
   // 카드가 열린 시점의 체인·계정을 고정해 다른 창 전환 시 엉뚱한 체인으로 송금되는 것을 방지한다.
@@ -73,20 +75,27 @@ export function SendCard({
     if (busy) return;
     if (changed || locked) onClose();
   }, [changed, locked, busy, onClose]);
-  const [token, setToken] = useState<SendToken>(prefill?.token ?? "USDC");
+  const [asset, setAsset] = useState<SendAsset>(BUILTIN_ASSETS[prefill?.token ?? "USDC"]);
+  const token = asset.symbol;
+  const removed = tokenRemoved(asset, tokens);
   const [to, setTo] = useState(prefill?.to ?? "");
   const [amount, setAmount] = useState(prefill?.amount ?? "");
   const [error, setError] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const [confirmSeq, setConfirmSeq] = useState(0);
-  const similar = useSimilarAddress(to, chain.id, account, JSON.stringify([token, address]));
-  const intent = { token, to: to.trim(), amount: amount.trim(), chainId: chain.id, account };
+  const similar = useSimilarAddress(to, chain.id, account, JSON.stringify([asset.address ?? token, address]));
+  const intent = { token, tokenAddress: asset.address, to: to.trim(), amount: amount.trim(), chainId: chain.id, account };
   useEffect(() => {
     if (similar.error && isSealBlocked(similar.error)) onSealBlocked();
   }, [similar.error, onSealBlocked]);
 
+  // 확인하는 동안 홈에서 지운 토큰은 승인받지 않고 선택 단계로 돌려보낸다.
+  useEffect(() => {
+    if (step === "confirm" && removed) setStep("form");
+  }, [step, removed]);
+
   async function send(password: string, reviewId: string, maxFeeWei: string) {
-    if (!present || busyRef.current || locked || changed || step !== "confirm" ||
+    if (!present || busyRef.current || locked || changed || removed || step !== "confirm" ||
       !reviewId || !maxFeeWei || !similar.similarCheck?.review_id ||
       (similar.needsAddrConfirm && !similar.addrConfirmed)) return;
     busyRef.current = true;
@@ -94,10 +103,11 @@ export function SendCard({
     setStep("sending");
     setError(null);
     try {
-      const { token, ...args } = intent;
-      const hash = await invoke<string>(token === "USDC" ? "send_usdc" : "send_eth", {
-        ...args, password, maxFeeWei, reviewId, addressConfirmed: similar.addrConfirmed,
-      });
+      const { token, tokenAddress, ...target } = intent;
+      const args = { ...target, password, maxFeeWei, reviewId, addressConfirmed: similar.addrConfirmed };
+      const hash = tokenAddress !== null
+        ? await invoke<string>("send_erc20", { ...args, tokenAddress })
+        : await invoke<string>(token === "USDC" ? "send_usdc" : "send_eth", args);
       setTxHash(hash);
       setStep("done");
     } catch (e) {
@@ -160,7 +170,7 @@ export function SendCard({
       </div>
 
       {step === "form" && (
-        <SendForm {...{ usdcBalance, ethBalance, settings, spend, token, setToken, to, setTo, amount, setAmount, similar }}
+        <SendForm {...{ usdcBalance, ethBalance, tokens, settings, spend, asset, setAsset, to, setTo, amount, setAmount, similar }}
           prefilled={Boolean(prefill)} onNext={() => setStep("confirm")} />
       )}
 

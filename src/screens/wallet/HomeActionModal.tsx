@@ -222,6 +222,7 @@ export function HomeActionModal({
             key={sendKey}
             usdcBalance={balances?.usdc}
             ethBalance={balances?.eth}
+            tokens={balances?.tokens}
             settings={settings}
             spend={spend}
             account={activeAccount}

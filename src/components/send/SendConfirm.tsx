@@ -83,6 +83,12 @@ export function SendConfirm({ intent, similar, error, onSealBlocked, onSend }: {
         <span className={cn("balance num text-ink-900", amount.length > 7 ? "text-lg" : "text-hero")}>{amount}</span>
         <span className="text-md font-medium text-ink-700">{intent.token}</span>
       </div>
+      {intent.tokenAddress && (
+        <div className="space-y-1 text-sm">
+          <p className="text-ink-500">{t("토큰 계약", "Token contract")}</p>
+          <p dir="ltr" className="font-mono break-all text-ink-900 select-text">{intent.tokenAddress}</p>
+        </div>
+      )}
       {error && <p role="alert" className="text-sm text-danger break-all">{error}</p>}
       {!error && changedNotice && !preview.error && (
         <p role="alert" className="text-sm text-danger">
@@ -105,6 +111,12 @@ export function SendConfirm({ intent, similar, error, onSealBlocked, onSend }: {
           <div className="rounded-[var(--radius-card)] border border-line">
             <SimulationPreview {...preview} refresh={refresh} onReviewChanged={refreshAll} onSealBlocked={onSealBlocked} />
           </div>
+          {intent.tokenAddress && (
+            <p className="text-sm text-ink-500">
+              {t("전송 수수료를 떼는 토큰은 받는 금액이 더 적을 수 있습니다.",
+                "If the token charges a transfer fee, the recipient may get less.")}
+            </p>
+          )}
           <fieldset disabled={!previewReady}>
             <PwInput value={password} onChange={setPassword} placeholder={t("비밀번호", "Password")} onEnter={submit} />
           </fieldset>

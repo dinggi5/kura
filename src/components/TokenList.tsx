@@ -1,4 +1,4 @@
-// 홈에 더한 ERC-20 토큰 — 잔액만 보여 주고, 계약 주소로 추가 · 삭제한다. 결제 · 보내기는 USDC 그대로다.
+// 홈에 더한 ERC-20 토큰 — 잔액을 보여 주고, 계약 주소로 추가 · 삭제한다. 수동 보내기에서 고를 수 있고 AI 결제에는 쓰이지 않는다.
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
