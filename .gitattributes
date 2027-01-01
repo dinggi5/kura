@@ -10,6 +10,7 @@ index.html linguist-detectable=false
 *.css linguist-detectable=false
 # 온체인 금고 보조 컨트랙트(Solidity)
 contracts/** linguist-detectable=false
+*.sol linguist-detectable=false
 # Windows 인스톨러·셸 스크립트(0.1% 잔여 언어 방지)
 *.nsi linguist-detectable=false
 *.nsh linguist-detectable=false
