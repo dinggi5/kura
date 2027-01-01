@@ -5,8 +5,9 @@ use super::process::{ExitInfo, ProcessHandle, ProcessSpawner};
 use super::storage::{self, RulesIntegrity};
 use super::{commands, status, verify_rules_for_headless, WorkerRuleInput};
 use crate::policy::worker::{
-    append_worker_run_in, NotifyPolicy, WorkerHttpMethod, WorkerRunRecord, WorkerRunStatus,
-    WorkerRunTrigger, WorkerTarget, WorkerTrigger,
+    append_worker_run_in, mark_worker_run_sent_in, open_lock_nofollow, read_worker_runs_in,
+    NotifyPolicy, WorkerHttpMethod, WorkerRunRecord, WorkerRunStart, WorkerRunStatus,
+    WorkerRunTrigger, WorkerTarget, WorkerTrigger, WORKER_DAEMON_LOCK_FILE,
 };
 use crate::policy::{BASE_MAINNET_ID, WORKER_AGENT_ID};
 use crate::store::test_dir;
@@ -515,4 +516,58 @@ fn status_counts_active_interval_rules_on_this_network() {
     assert!(view.key_registered && view.key_file);
     assert_eq!(view.state, "stopped");
     assert!(view.next_due_at.is_some());
+}
+
+fn sent(id: &str, trigger: WorkerRunTrigger) -> WorkerRunStart {
+    WorkerRunStart {
+        run_id: format!("run-{id}"),
+        rule_id: id.into(),
+        rule_name: id.into(),
+        chain_id: crate::policy::BASE_SEPOLIA_ID,
+        trigger,
+        notify: NotifyPolicy::OnChange,
+        started_at: crate::store::now_secs() + 1,
+        amount_usdc: "0.01".into(),
+    }
+}
+
+#[test]
+fn killed_run_after_signing_returns_an_uncertain_record() {
+    let _s = serial();
+    let dir = test_dir::use_temp("worker-once-cut");
+    mark_worker_run_sent_in(&dir.0, sent("feed", WorkerRunTrigger::Manual)).unwrap();
+    mark_worker_run_sent_in(&dir.0, sent("other", WorkerRunTrigger::Manual)).unwrap();
+    let spawner = scripted(b"", b"", None);
+    let got = run_child(&spawner, "feed", false, false, Duration::from_millis(100)).unwrap();
+    assert_eq!(got.status, WorkerRunStatus::Uncertain);
+    assert_eq!(got.quoted_usdc.as_deref(), Some("0.01"));
+    let left = read_worker_runs_in(&dir.0).unwrap().in_flight;
+    assert_eq!(left.len(), 1, "다른 규칙의 실행은 건드리지 않는다");
+}
+
+#[test]
+fn stopped_daemon_runs_are_recovered_only_without_a_live_daemon() {
+    let _s = serial();
+    let dir = test_dir::use_temp("worker-daemon-cut");
+    mark_worker_run_sent_in(&dir.0, sent("feed", WorkerRunTrigger::Scheduled)).unwrap();
+    let lock = open_lock_nofollow(&dir.0, WORKER_DAEMON_LOCK_FILE).unwrap();
+    lock.try_lock().unwrap();
+    assert!(storage::recover_scheduled().is_empty());
+    lock.unlock().unwrap();
+    assert_eq!(storage::recover_scheduled().len(), 1);
+    assert!(storage::recover_scheduled().is_empty());
+}
+
+#[test]
+fn status_lists_halted_rules_until_they_are_saved_again() {
+    let _s = serial();
+    let dir = wallet("worker-halted");
+    let saved = commands::save_rule(input("Feed"), Some("pw".into())).unwrap();
+    for at in 1..=2 {
+        let rec = record(&saved.id, WorkerRunStatus::Uncertain, saved.updated_at + at);
+        append_worker_run_in(&dir.0, rec).unwrap();
+    }
+    let view = status::status_view(Default::default());
+    assert_eq!(view.halted_rules, [saved.id]);
+    assert_eq!((view.active_rules, view.next_due_at), (0, None));
 }

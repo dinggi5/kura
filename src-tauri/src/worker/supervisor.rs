@@ -46,6 +46,8 @@ pub(super) trait Host: Send + Sync {
     fn spawn(&self) -> io::Result<Box<dyn ProcessHandle>>;
     fn record(&self, record: WorkerRunRecord);
     fn status_changed(&self, core: &Core);
+    /// 실행 중이던 데몬을 감독기가 내린 직후.
+    fn stopped(&self) {}
 }
 
 #[derive(Default)]
@@ -217,6 +219,7 @@ impl Supervisor {
                 Desired::Stop(reason) => {
                     if let Some(mut l) = live.take() {
                         l.child.terminate(STOP_GRACE);
+                        host.stopped();
                     }
                     match reason {
                         StopReason::IntegrityBroken { error } => last_error = Some(error.clone()),
@@ -343,6 +346,11 @@ impl Host for AppHost {
     }
     fn record(&self, record: WorkerRunRecord) {
         super::status::publish_record(&self.0, &record);
+    }
+    fn stopped(&self) {
+        for record in super::storage::recover_scheduled() {
+            self.record(record);
+        }
     }
     fn status_changed(&self, core: &Core) {
         use tauri::Emitter;

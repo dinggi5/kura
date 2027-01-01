@@ -172,8 +172,8 @@ test("규칙 초안: 저장된 규칙을 왕복해도 값이 바뀌지 않는다
 test("규칙 초안: 백엔드와 같은 경계를 검증한다", () => {
   const errors = (patch) => draft.draftErrors({ ...draft.newDraft(exa, false), ...patch });
   assert.deepEqual(errors({}), []);
-  for (const m of ["4", "43201", "1.5", "", "-5"]) assert.deepEqual(errors({ minutes: m }), ["minutes"], m);
-  for (const m of ["5", "43200"]) assert.deepEqual(errors({ minutes: m }), [], m);
+  for (const m of ["11", "43201", "1.5", "", "-5"]) assert.deepEqual(errors({ minutes: m }), ["minutes"], m);
+  for (const m of ["12", "43200"]) assert.deepEqual(errors({ minutes: m }), [], m);
   for (const p of ["0", "", "00.1", ".5", "0.0000001", "1000000", "1e2"]) {
     assert.deepEqual(errors({ maxPrice: p }), ["maxPrice"], p);
   }

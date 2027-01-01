@@ -7,15 +7,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::inflight::{is_unsettled_run, track_unsettled};
 use super::{
     evaluate_change_and_notify, sanitize_run_text, validate_worker_rules_file, NotifyPolicy,
-    WorkerRulesFile, WorkerRunRecord, WorkerRunsFile, MAX_ERROR_CHARS, MAX_RULE_NAME_CHARS,
+    WorkerRulesFile, WorkerRunRecord, WorkerRunStatus, WorkerRunsFile, MAX_ERROR_CHARS, MAX_RULE_NAME_CHARS,
     MAX_SUMMARY_CHARS, WORKER_RULES_FILE, WORKER_RULES_MAX_BYTES, WORKER_RUNS_FILE,
     WORKER_RUNS_MAX_BYTES, WORKER_RUNS_MAX_ENTRIES, WORKER_RUNS_VERSION,
 };
 
 /// 실행 기록 덧붙이기를 직렬화하는 잠금 파일. 모든 참여자가 같은 inode를 잠그도록 지우지 않는다.
 pub const WORKER_RUNS_LOCK_FILE: &str = "worker_runs.lock";
+/// 세션 열림 표식 파일. 잠금으로 보류한 규칙을 다음 주기까지 기다리지 않고 다시 돌리는 데만 쓴다.
+const WORKER_UNLOCK_FILE: &str = "worker_unlock";
 const MAX_LAST_FINISHED_KEYS: usize = 64;
 
 // 크레이트 의존을 늘리지 않으려고 OS·아키텍처별 상수를 직접 둔다.
@@ -270,13 +273,11 @@ fn record_last_finished(file: &mut WorkerRunsFile, rule_id: &str, finished_at: u
     }
 }
 
-/// 잠금 안에서 실행 기록을 맨 앞에 덧붙이고 최신 100건만 남긴다.
-/// `notify`를 주면 같은 잠금 안에서 직전 기록을 대조해 `changed`·`should_notify`를 원자적으로 확정한다.
+/// 잠금 안에서 실행 기록 파일을 읽어 고치고 원자적으로 바꿔 쓴다.
 /// 손상된 기록은 `worker_runs.json.broken.<ts>.<pid>`로 옮긴 뒤 새로 시작하고, 링크는 오류로 멈춘다.
-pub fn append_worker_run_with_notify_in(
+pub(super) fn update_runs(
     dir: &Path,
-    notify: Option<NotifyPolicy>,
-    mut record: WorkerRunRecord,
+    edit: impl FnOnce(&mut WorkerRunsFile),
 ) -> Result<WorkerRunsFile, String> {
     let lock = open_lock(dir).map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
@@ -295,21 +296,7 @@ pub fn append_worker_run_with_notify_in(
             WorkerRunsFile::default()
         }
     };
-    if let Some(policy) = notify {
-        let (prev_status, prev_ok) = file.previous_for(&record.rule_id);
-        let (changed, should_notify) = evaluate_change_and_notify(
-            policy,
-            record.status,
-            record.body_sha256.as_deref(),
-            prev_ok,
-            prev_status,
-        );
-        record.changed = changed;
-        record.should_notify = should_notify;
-    }
-    let clean = clean_record(record);
-    record_last_finished(&mut file, &clean.rule_id, clean.finished_at);
-    file.runs.insert(0, clean);
+    edit(&mut file);
     file.runs.truncate(WORKER_RUNS_MAX_ENTRIES);
     let mut bytes = serde_json::to_vec(&file).map_err(|e| e.to_string())?;
     while bytes.len() > WORKER_RUNS_MAX_BYTES && file.runs.len() > 1 {
@@ -321,6 +308,64 @@ pub fn append_worker_run_with_notify_in(
     }
     write_atomic(dir, &path, &bytes).map_err(|e| e.to_string())?;
     Ok(file)
+}
+
+/// 기록 한 건을 맨 앞에 넣는다. `notify`를 주면 직전 기록과 대조해 `changed`·`should_notify`를 확정한다.
+pub(super) fn apply_run(
+    file: &mut WorkerRunsFile,
+    notify: Option<NotifyPolicy>,
+    mut record: WorkerRunRecord,
+) -> WorkerRunRecord {
+    file.in_flight.retain(|s| s.run_id != record.run_id);
+    if let Some(policy) = notify {
+        let (prev_status, prev_ok) = file.previous_for(&record.rule_id);
+        let (changed, should_notify) = evaluate_change_and_notify(
+            policy,
+            record.status,
+            record.body_sha256.as_deref(),
+            prev_ok,
+            prev_status,
+        );
+        record.changed = changed;
+        // 규칙이 멈추는 실행은 알림 설정이 무엇이든 알린다.
+        record.should_notify =
+            should_notify || (is_unsettled_run(&record) && file.halts_after(&record.rule_id));
+    }
+    let clean = clean_record(record);
+    // 잠금 보류는 실행한 것이 아니므로 주기를 쓰지 않는다.
+    if clean.status != WorkerRunStatus::PausedLocked {
+        record_last_finished(file, &clean.rule_id, clean.finished_at);
+    }
+    track_unsettled(&mut file.unsettled, &clean);
+    file.runs.insert(0, clean.clone());
+    clean
+}
+
+/// 실행 기록을 잠금 안에서 덧붙이고 최신 100건만 남긴다.
+pub fn append_worker_run_with_notify_in(
+    dir: &Path,
+    notify: Option<NotifyPolicy>,
+    record: WorkerRunRecord,
+) -> Result<WorkerRunsFile, String> {
+    update_runs(dir, |file| {
+        apply_run(file, notify, record);
+    })
+}
+
+fn unlock_signal_path(dir: &Path) -> PathBuf {
+    dir.join(WORKER_UNLOCK_FILE)
+}
+
+/// 자율 결제 세션이 열렸음을 데몬에 알린다. 값은 매번 달라지는 표식일 뿐 권한이 아니다.
+pub fn signal_worker_unlock_in(dir: &Path) -> Result<(), String> {
+    let target = unlock_signal_path(dir);
+    reject_non_regular_existing(&target).map_err(|e| e.to_string())?;
+    write_atomic(dir, &target, now_nanos().to_string().as_bytes()).map_err(|e| e.to_string())
+}
+
+/// 마지막 세션 열림 표식. 없거나 읽지 못하면 `None`이다.
+pub fn read_worker_unlock_in(dir: &Path) -> Option<Vec<u8>> {
+    read_capped(&unlock_signal_path(dir), 64).ok().flatten()
 }
 
 /// 잠금 안에서 실행 기록을 맨 앞에 덧붙이고 최신 100건만 남긴다.

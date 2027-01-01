@@ -16,6 +16,13 @@ pub use outcome::{X402Outcome, X402Result, PAYMENT_CONFIRMED, PAYMENT_NONE, PAYM
 pub use transfer::{run_payment, run_payment_with, PayOutcome};
 pub use x402::{run_x402, run_x402_with};
 
+/// 서명을 판매자에게 보내기 직전에 남길 실행 표식. 그 뒤 프로세스가 끊겨도 결제 가능성을 잃지 않게 한다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubmitMark {
+    pub dir: std::path::PathBuf,
+    pub start: crate::policy::worker::WorkerRunStart,
+}
+
 /// `x402_fetch` 부가 선택지.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct X402Options {
@@ -31,6 +38,8 @@ pub struct X402Options {
     pub agent_id_override: Option<String>,
     /// 참이면 첫 주소와 모든 리다이렉트·결제 대상을 공개 HTTPS로만 허용한다.
     pub require_public_https: bool,
+    /// 지정하면 서명을 보내기 전에 기록하고, 기록하지 못하면 보내지 않는다.
+    pub submit_mark: Option<SubmitMark>,
 }
 
 /// 승인 불가 사유 안내 메시지를 반환한다.

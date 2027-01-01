@@ -43,6 +43,8 @@ pub(crate) struct WorkerStatusView {
     pub(crate) total_rules: usize,
     pub(crate) active_rules: usize,
     pub(crate) next_due_at: Option<u64>,
+    /// 결과 불명이 이어져 예약 실행을 멈춘 규칙 ID.
+    pub(crate) halted_rules: Vec<String>,
     pub(crate) key_registered: bool,
     pub(crate) key_file: bool,
     pub(crate) key_address: Option<String>,
@@ -83,9 +85,15 @@ pub(super) fn status_view(core: Core) -> WorkerStatusView {
         RulesIntegrity::Tampered => (false, false, Some(storage::tampered()), Vec::new()),
         RulesIntegrity::StoreUnavailable(e) => (false, false, Some(e), Vec::new()),
     };
+    let runs = storage::runs_file();
+    let halted_rules: Vec<String> = rules
+        .iter()
+        .filter(|r| matches!(r.trigger, WorkerTrigger::Interval { .. }) && runs.is_halted(r))
+        .map(|r| r.id.clone())
+        .collect();
     let active: Vec<(&str, u64)> = rules
         .iter()
-        .filter(|r| r.enabled && r.chain_id == chain_id)
+        .filter(|r| r.enabled && r.chain_id == chain_id && !halted_rules.contains(&r.id))
         .filter_map(|r| match r.trigger {
             WorkerTrigger::Interval { every_secs } => Some((r.id.as_str(), every_secs)),
             WorkerTrigger::Manual => None,
@@ -93,7 +101,7 @@ pub(super) fn status_view(core: Core) -> WorkerStatusView {
         .collect();
     // 데몬의 지터(±10%)를 뺀 추정치다.
     let next_due_at = (!paused && !active.is_empty())
-        .then(storage::last_finished)
+        .then(|| runs.last_finished_by_rule())
         .and_then(|last| {
             active
                 .iter()
@@ -140,6 +148,7 @@ pub(super) fn status_view(core: Core) -> WorkerStatusView {
         total_rules: rules.len(),
         active_rules: active.len(),
         next_due_at,
+        halted_rules,
         key_registered: entry.is_some(),
         key_file,
         key_address: entry.map(|e| e.address.clone()),

@@ -138,6 +138,15 @@ impl Drop for Hold {
     }
 }
 
+/// 잠금 때문에 보류한 예약 실행을 데몬이 바로 이어서 돌리게 알린다. 실패해도 다음 주기에 실행된다.
+pub(crate) fn on_session_unlocked() {
+    let signalled = crate::store::data_dir()
+        .and_then(|dir| crate::policy::worker::signal_worker_unlock_in(&dir));
+    if let Err(e) = signalled {
+        eprintln!("[kura] 워커에 잠금 해제를 알리지 못했습니다: {e}");
+    }
+}
+
 /// 일반 AI 연결 커맨드에서 `kura-worker` 키를 발급·복구했을 때 감독기 실패 계수를 풀고 다시 판정한다.
 pub(crate) fn on_worker_key_ensured() {
     reset_and_reconcile();

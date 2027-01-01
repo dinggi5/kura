@@ -8,7 +8,7 @@ use crate::agents::{self, keys};
 use crate::chain::active_chain;
 use crate::finance::{GateError, GatePhase, FINANCE_GATE};
 use crate::i18n::{tf, ts};
-use crate::policy::worker::{rule_id_ok, WorkerRule, WorkerRunRecord};
+use crate::policy::worker::{rule_id_ok, WorkerRule, WorkerRunRecord, WorkerRunTrigger};
 use crate::policy::WORKER_AGENT_ID;
 use alloy::primitives::hex;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -213,7 +213,15 @@ pub(super) fn run_child(
         }
         s.child = true;
     }
-    let result = watch(spawner, rule_id, headless, fresh, timeout);
+    let since = crate::store::now_secs();
+    // 서명을 보낸 뒤 끊겼으면 «실행 중단» 오류로 덮지 않고 결제 가능성을 담은 기록을 돌려준다.
+    let result = watch(spawner, rule_id, headless, fresh, timeout).or_else(|e| {
+        storage::recover_interrupted(|s| {
+            s.trigger == WorkerRunTrigger::Manual && s.rule_id == rule_id && s.started_at >= since
+        })
+        .pop()
+        .ok_or(e)
+    });
     once().child = false;
     ONCE_CV.notify_all();
     result

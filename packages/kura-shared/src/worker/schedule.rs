@@ -42,6 +42,13 @@ pub fn next_due_after_run(finished_at: u64, every_secs: u64, seed: u64) -> u64 {
     finished_at.saturating_add(jittered_interval_secs(every_secs, seed))
 }
 
+/// 반복 결제로 막힌 규칙의 다음 예정. 차단 창이 지난 직후로 잡되 원래 주기보다 늦추지 않는다.
+pub fn due_after_repeat_block(finished_at: u64, every_secs: u64, seed: u64) -> u64 {
+    finished_at
+        .saturating_add(crate::REPEAT_WINDOW_SECS + 30 + seed % 60)
+        .min(next_due_after_run(finished_at, every_secs, seed))
+}
+
 /// 이번 체인에서 켜져 있는 주기 규칙만 남기고, 새 규칙·주기가 바뀐 규칙은 다시 잡는다.
 pub fn sync_schedules(
     schedules: &mut BTreeMap<String, RuleSchedule>,

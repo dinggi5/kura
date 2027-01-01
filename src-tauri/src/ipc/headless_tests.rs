@@ -483,3 +483,26 @@ async fn non_headless_worker_request_cannot_bypass_tampered_or_paused_rules() {
     assert_eq!(err, crate::session::NEEDS_PASSWORD);
     crate::session::clear();
 }
+
+#[tokio::test]
+async fn repeat_block_is_told_apart_from_other_blocks() {
+    let _serial = crate::finance::TEST_GATE.lock().await;
+    let env = setup("headless-repeat");
+    let _rpc = crate::simulate::tests::payment_rpc(|r| {
+        assert_ne!(r["method"], "eth_sendRawTransaction");
+        None
+    });
+    mandate("0.5");
+    let first = worker_req(&env, "7951", "x402", "0.3");
+    trust_seller(&first);
+    crate::session::unlock_for_test().unwrap();
+    post(&env, &first);
+    assert!(matches!(
+        try_headless_auto(first).await,
+        HeadlessOutcome::Approved(_)
+    ));
+    // 같은 결제를 바로 다시 청하면 차단 창이 지난 뒤 시도하라는 사유가 따로 간다.
+    let again = worker_req(&env, "7952", "x402", "0.3");
+    expect_rejected(&env, again, crate::policy::worker::HEADLESS_REPEAT_PREFIX).await;
+    crate::session::clear();
+}

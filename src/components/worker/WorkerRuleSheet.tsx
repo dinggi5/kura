@@ -21,7 +21,7 @@ const PRESETS = ["60", "360", "1440"];
 const ERROR_TEXT: Record<DraftField, string> = {
   service: t("서비스를 고르십시오.", "Pick a service."),
   name: t("이름을 1~64자로 입력하십시오.", "Enter a name of 1–64 characters."),
-  minutes: t("5분에서 43,200분(30일) 사이 정수로 입력하십시오.", "Enter whole minutes from 5 to 43,200 (30 days)."),
+  minutes: t("12분에서 43,200분(30일) 사이 정수로 입력하십시오.", "Enter whole minutes from 12 to 43,200 (30 days)."),
   maxPrice: t("0보다 큰 USDC 금액을 소수 6자리 이내로 입력하십시오.", "Enter a USDC amount above 0, up to 6 decimals."),
   body: t("JSON 객체로 입력하십시오.", "Enter a JSON object."),
 };
@@ -162,6 +162,11 @@ export function WorkerRuleSheet({
                 onBlur={() => touch("minutes")} className={cn(inputBase, "mt-2 text-md num")} />
             )}
             {!d.manual && hint("minutes")}
+            {!d.manual && (
+              <p className="mt-1.5 text-sm text-ink-500">
+                {t("자율 결제가 잠겨 있으면 다음에 열 때 이어서 실행합니다.", "If autopay is locked, the run waits until you unlock it.")}
+              </p>
+            )}
           </Field>}
 
           <label className="block">

@@ -268,6 +268,7 @@ fn opts(max_micro: u64) -> X402Options {
         headless_auto_only: true,
         agent_id_override: Some(policy::WORKER_AGENT_ID.into()),
         require_public_https: false,
+        submit_mark: None,
     }
 }
 
@@ -384,6 +385,89 @@ fn signed_headless_request_pays_and_records() {
     let runs = read_worker_runs_in(&env.dir).unwrap();
     assert_eq!(runs.runs.len(), 2);
     assert_eq!(runs.runs[0].run_id, second.run_id);
+}
+
+/// 서명을 받으면 그 순간의 실행 표식을 보관하고 응답 없이 끊는 판매자.
+fn spawn_dropping_mock(dir: PathBuf) -> (String, Arc<Mutex<Vec<WorkerRunStart>>>) {
+    let (real, _) = spawn_mock();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/data", listener.local_addr().unwrap());
+    let marks = Arc::new(Mutex::new(Vec::new()));
+    let seen = marks.clone();
+    let (upstream, own) = (real, url.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { break };
+            let head = read_head(&mut s);
+            if head.to_ascii_lowercase().contains("payment-signature") {
+                seen.lock().unwrap().extend(read_worker_runs_in(&dir).unwrap().in_flight);
+                continue;
+            }
+            let addr = upstream.trim_start_matches("http://").trim_end_matches("/data");
+            let mut up = TcpStream::connect(addr).unwrap();
+            up.write_all(head.as_bytes()).unwrap();
+            let mut body = Vec::new();
+            let _ = up.read_to_end(&mut body);
+            let text = String::from_utf8(body).unwrap();
+            let fixed = text
+                .lines()
+                .map(|l| match l.strip_prefix("payment-required: ") {
+                    Some(b) => {
+                        let raw = String::from_utf8(B64.decode(b.trim()).unwrap()).unwrap();
+                        format!("payment-required: {}", B64.encode(raw.replace(&upstream, &own)))
+                    }
+                    None => l.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join("\r\n");
+            let _ = s.write_all(fixed.as_bytes());
+        }
+    });
+    (url, marks)
+}
+
+#[test]
+fn unanswered_payments_leave_a_mark_then_halt_the_rule() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let env = setup(true);
+    let stop = Arc::new(AtomicBool::new(false));
+    let app = spawn_app(&env, stop.clone());
+    std::thread::sleep(Duration::from_millis(50));
+    let (url, marks) = spawn_dropping_mock(env.dir.clone());
+
+    let first = run(&env, &url, "0.05");
+    let after_first = read_worker_runs_in(&env.dir).unwrap();
+    let second = run(&env, &url, "0.05");
+    stop.store(true, Ordering::SeqCst);
+    app.join().unwrap();
+
+    assert_eq!(first.status, WorkerRunStatus::Uncertain, "{first:?}");
+    assert_eq!(second.status, WorkerRunStatus::Uncertain, "{second:?}");
+    let marks = marks.lock().unwrap();
+    assert_eq!(marks[0].run_id, first.run_id, "서명이 나갈 때 이미 표식이 있어야 한다");
+    assert_eq!(marks[0].amount_usdc, "0.01");
+    assert!(!after_first.is_halted(&rule("0.05")));
+    let runs = read_worker_runs_in(&env.dir).unwrap();
+    assert!(runs.in_flight.is_empty());
+    assert!(runs.is_halted(&rule("0.05")));
+    assert!(second.should_notify && second.summary.contains("stopped"), "{second:?}");
+}
+
+#[test]
+fn unwritable_run_record_stops_before_the_signature_leaves() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let env = setup(true);
+    let stop = Arc::new(AtomicBool::new(false));
+    let app = spawn_app(&env, stop.clone());
+    std::thread::sleep(Duration::from_millis(50));
+    let (url, hits) = spawn_mock();
+    std::fs::create_dir(env.dir.join("worker_runs.json")).unwrap();
+    let rec = run(&env, &url, "0.05");
+    stop.store(true, Ordering::SeqCst);
+    app.join().unwrap();
+    assert_eq!(rec.status, WorkerRunStatus::Error, "{rec:?}");
+    assert_eq!(rec.paid_usdc, None);
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "견적만 묻고 서명은 보내지 않는다");
 }
 
 #[test]

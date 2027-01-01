@@ -184,9 +184,13 @@ fn store_session(key: SessionKey) -> Result<(), String> {
 pub(crate) async fn unlock_session(password: String) -> Result<(), String> {
     let password = Zeroizing::new(password);
     let epochs = unlock_epochs()?;
-    tokio::task::spawn_blocking(move || unlock(password, epochs))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        unlock(password, epochs)?;
+        crate::worker::on_session_unlocked();
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
