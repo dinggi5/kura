@@ -17,7 +17,7 @@ export type WalletStatus = {
 };
 
 /** 홈에 더한 ERC-20 토큰 잔액. 이 토큰만 읽지 못했으면 balance 가 null 이다. */
-export type TokenBalance = { address: string; symbol: string; balance: string | null };
+export type TokenBalance = { address: string; symbol: string; decimals: number; balance: string | null };
 export type Balances = { eth: string; usdc: string; tokens: TokenBalance[] };
 
 export type ChainLimits = {
@@ -97,6 +97,8 @@ export type HistoryEntry = {
   id?: string;
   ts: number;
   token: string;
+  /** 등록 토큰의 계약 주소(USDC·ETH 는 없음). */
+  token_address?: string;
   /** 보낸 계정 주소(소유자 식별·금고 수령 방향 판별). */
   from?: string;
   to: string;
@@ -270,7 +272,8 @@ export type RiskReport = {
 export type SimulationStatus = "ok" | "failed" | "mismatch" | "unavailable";
 export type BalanceChange = {
   role: "sender" | "recipient" | "seller";
-  token: "ETH" | "USDC";
+  /** "ETH" · "USDC" 또는 등록 토큰의 기호. */
+  token: string;
   before: string;
   after: string;
   delta: string;

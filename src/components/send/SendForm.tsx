@@ -4,21 +4,23 @@ import { useChain } from "@/lib/chain";
 import { cn } from "@/lib/cn";
 import { fmtExact, formatBaseUnits, isAddressLike, parseBaseUnits } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import type { Settings, SpendView } from "@/lib/types";
+import { BUILTIN_ASSETS, listedToken, tokenRemoved, type SendAsset } from "@/lib/sendAsset";
+import type { Settings, SpendView, TokenBalance } from "@/lib/types";
 import type { useSimilarAddress } from "@/lib/useSimilarAddress";
 import { FieldHint, inputBase, primaryBtn } from "../ui";
-
-type SendToken = "USDC" | "ETH";
+import { AssetPicker } from "./AssetPicker";
 
 export function SendForm({
-  usdcBalance, ethBalance, settings, spend, token, setToken, to, setTo, amount, setAmount, similar, prefilled = false, onNext,
+  usdcBalance, ethBalance, tokens, settings, spend, asset, setAsset, to, setTo, amount, setAmount, similar, prefilled = false, onNext,
 }: {
   usdcBalance?: string;
   ethBalance?: string;
+  /** 홈에 등록한 토큰. 잔액을 아직 읽지 못했으면 undefined. */
+  tokens?: TokenBalance[];
   settings: Settings | null;
   spend: SpendView | null;
-  token: SendToken;
-  setToken: (token: SendToken) => void;
+  asset: SendAsset;
+  setAsset: (asset: SendAsset) => void;
   to: string;
   setTo: (value: string) => void;
   amount: string;
@@ -34,10 +36,17 @@ export function SendForm({
   const [toTouched, setToTouched] = useState(prefilled);
   const [amountTouched, setAmountTouched] = useState(prefilled);
 
-  const cfg =
-    token === "USDC"
-      ? { balance: usdcBalance, decimals: 6 }
-      : { balance: ethBalance, decimals: 18 };
+  const token = asset.symbol;
+  // 가격을 모르는 등록 토큰에는 금액 한도를 걸 수 없다.
+  const limited = asset.address === null;
+  const removed = tokenRemoved(asset, tokens);
+  const registered = listedToken(asset, tokens);
+  const cfg = {
+    balance: limited
+      ? (token === "USDC" ? usdcBalance : ethBalance)
+      : registered?.balance ?? undefined,
+    decimals: asset.decimals,
+  };
 
   const singleRaw = token === "USDC" ? settings?.single_usdc : settings?.single_eth;
   const dailyRaw = token === "USDC" ? settings?.daily_usdc : settings?.daily_eth;
@@ -49,11 +58,11 @@ export function SendForm({
   const mainnetZeroLimit =
     settings != null && !allowUnlimited && (singleUnits === 0n || dailyUnits === 0n);
   const limitsBlocked =
-    settings != null && (singleUnits === null || dailyUnits === null || mainnetZeroLimit);
+    limited && settings != null && (singleUnits === null || dailyUnits === null || mainnetZeroLimit);
   const singleUnlimited = allowUnlimited && singleUnits === 0n;
   const dailyUnlimited = allowUnlimited && dailyUnits === 0n;
   const remainingUnits =
-    !limitsBlocked && !dailyUnlimited && dailyUnits != null && spentUnits != null
+    limited && !limitsBlocked && !dailyUnlimited && dailyUnits != null && spentUnits != null
       ? dailyUnits > spentUnits
         ? dailyUnits - spentUnits
         : 0n
@@ -65,17 +74,17 @@ export function SendForm({
   const amountUnits = parseBaseUnits(amount, cfg.decimals);
   const amountPositive = amountUnits != null && amountUnits > 0n;
   const overSingle =
-    amountPositive && !limitsBlocked && !singleUnlimited && singleUnits != null && amountUnits > singleUnits;
+    limited && amountPositive && !limitsBlocked && !singleUnlimited && singleUnits != null && amountUnits > singleUnits;
   const amountOk = settings != null && amountPositive && !limitsBlocked && !overSingle;
   const toOk = isAddressLike(to);
   const balUnits = parseBaseUnits(cfg.balance, cfg.decimals);
   const overBalance = amountPositive && balUnits != null && amountUnits > balUnits;
   const overDaily = amountPositive && remainingUnits != null && amountUnits > remainingUnits;
   const ethUnits = parseBaseUnits(ethBalance, 18);
-  const noGas = token === "USDC" && ethUnits === 0n;
+  const noGas = asset !== BUILTIN_ASSETS.ETH && ethUnits === 0n;
 
-  function switchToken(nextToken: SendToken) {
-    setToken(nextToken);
+  function switchAsset(next: SendAsset) {
+    setAsset(next);
     setAmount("");
     setAmountTouched(false);
     setToTouched(false);
@@ -83,24 +92,7 @@ export function SendForm({
 
   return (
     <div className="mt-6 space-y-4">
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-control)] bg-bg border border-line">
-        {(["USDC", "ETH"] as SendToken[]).map((tk) => (
-          <button
-            key={tk}
-            type="button"
-            onClick={() => switchToken(tk)}
-            className={cn(
-              "h-9 rounded-[var(--radius-control)] text-md tracking-tight",
-              "transition-colors duration-[var(--duration-base)]",
-              token === tk
-                ? "bg-surface text-ink-900 font-medium"
-                : "text-ink-500 hover:text-ink-900",
-            )}
-          >
-            {tk}
-          </button>
-        ))}
-      </div>
+      <AssetPicker asset={asset} tokens={tokens} onPick={switchAsset} />
 
       <div>
         <label htmlFor="send-recipient" className="text-sm text-ink-500">{t("받는 주소", "Recipient address")}</label>
@@ -146,13 +138,15 @@ export function SendForm({
             setAmountTouched(false);
           }}
           onBlur={() => setAmountTouched(true)}
-          placeholder={token === "USDC" ? t("1.00", "1.00") : t("0.001", "0.001")}
+          placeholder={asset === BUILTIN_ASSETS.ETH ? "0.001" : asset.decimals === 0 ? "1" : "1.00"}
           inputMode="decimal"
           className={cn(inputBase, "mt-1.5 num text-md")}
         />
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-sm text-ink-500">
           <span>
-            {limitsBlocked
+            {!limited
+              ? t("결제 한도가 적용되지 않습니다", "Payment limits don't apply")
+              : limitsBlocked
               ? t("건당 한도 확인 필요", "Check per-payment limit")
               : t(
                   `건당 한도 ${singleUnlimited ? "무제한" : `${singleLabel ?? "—"} ${token}`}`,
@@ -175,7 +169,7 @@ export function SendForm({
                   "Limits couldn't be read from Settings. Save your limits again in Settings.",
                 )}
           </p>
-        ) : dailyUnlimited ? (
+        ) : limited && dailyUnlimited ? (
           <div className="mt-0.5 text-sm text-ink-500">
             {t("하루 누적 한도 무제한", "Daily total unlimited")}
           </div>
@@ -210,9 +204,15 @@ export function SendForm({
         {noGas && (
           <p className="mt-1.5 text-sm text-danger">
             {t(
-              "USDC를 보내려면 수수료로 쓸 ETH가 필요합니다.",
-              "You need ETH to pay the network fee for USDC transfers.",
+              `${limited ? "USDC를" : "토큰을"} 보내려면 수수료로 쓸 ETH가 필요합니다.`,
+              `You need ETH to pay the network fee for ${token} transfers.`,
             )}
+          </p>
+        )}
+        {registered && registered.balance === null && (
+          <p className="mt-1.5 text-sm text-ink-500">
+            {t("잔액을 읽지 못했습니다. 다음 단계에서 다시 확인합니다.",
+              "Couldn't read the balance. It's checked again in the next step.")}
           </p>
         )}
       </div>
@@ -220,7 +220,7 @@ export function SendForm({
       <button
         type="button"
         onClick={onNext}
-        disabled={!toOk || !amountOk || overDaily || overBalance || !similar.similarCheck?.review_id}
+        disabled={removed || !toOk || !amountOk || overDaily || overBalance || !similar.similarCheck?.review_id}
         className={cn(primaryBtn, "mt-2")}
       >
         {t("다음", "Next")}

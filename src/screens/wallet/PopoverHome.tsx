@@ -218,6 +218,7 @@ export function PopoverHome({
               key="send"
               usdcBalance={balances?.usdc}
               ethBalance={balances?.eth}
+              tokens={balances?.tokens}
               settings={settings}
               spend={spend}
               account={activeAccount}
