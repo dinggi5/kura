@@ -57,6 +57,18 @@ spctl -a -vv /Applications/Kura.app
 
 첫 줄은 아무것도 출력하지 않고 끝나야 통과입니다. 서명 뒤에 바뀐 부분이 있는지는 이 줄이 검사합니다. 둘째 줄은 서명 정보를 출력하며, 팀 ID가 `74ZAMXKVXN`이어야 합니다. 셋째 줄은 `accepted`와 `source=Notarized Developer ID`가 나와야 합니다. 하나라도 다르면 쓰지 말고 알려 주십시오.
 
+### Windows 설치본
+
+Windows용 `Kura_<버전>_x64-setup.exe`는 1.0부터 함께 배포합니다. 아직 Windows 코드 서명 인증서가 없어서, 내려받아 처음 열면 SmartScreen이 'Windows의 PC 보호' 창을 띄우고 게시자를 '알 수 없는 게시자'로 표시합니다. 이 창만으로는 진짜 Kura와 가짜를 가릴 수 없으니, 실행하기 전에 PowerShell에서 해시를 확인해 주십시오.
+
+```powershell
+Get-FileHash .\Kura_1.0.0_x64-setup.exe -Algorithm SHA256
+```
+
+나온 값이 같은 버전의 [릴리스](https://github.com/dinggi5/kura/releases) 본문에 적힌 `sha256(Kura_…_x64-setup.exe)`와 같아야 합니다(대소문자는 상관없습니다). 같으면 '추가 정보' → '실행'으로 설치하고, 다르면 열지 말고 알려 주십시오. SmartScreen이나 백신을 끌 필요는 없습니다. 다만 Windows 11의 스마트 앱 컨트롤이 켜진 PC에서는 '실행' 선택지 없이 막힐 수 있습니다. Kura 때문에 이 기능을 끄는 것은 권하지 않습니다.
+
+해시는 릴리스에 올라간 파일을 그대로 받았는지 확인하는 값입니다. 릴리스 페이지 자체가 바뀐 경우까지 막지는 못합니다. 설치한 뒤의 업데이트는 아래 서명 검사를 거칩니다.
+
 Kura는 [GitHub Releases](https://github.com/dinggi5/kura/releases)와 Homebrew tap(`dinggi5/tap`)으로만 배포합니다. 다른 곳에서 받은 Kura는 제가 만든 것이 아닙니다.
 
 ## 업데이트
@@ -70,6 +82,7 @@ Kura는 [GitHub Releases](https://github.com/dinggi5/kura/releases)와 Homebrew 
 - 화면(웹뷰)은 업데이터를 직접 부를 수 없습니다. 위 규칙을 지키는 앱 쪽 명령만 부를 수 있으므로, 화면 코드에 문제가 생겨도 규칙을 건너뛸 수 없습니다.
 - 승인을 기다리는 결제가 있으면 설치하지 않습니다. 설치가 끝나면 앱이 다시 시작되는데, 그때 기다리던 요청이 응답 없이 끊기지 않게 하기 위해서입니다.
 - 자동 확인은 신규 설치에서 기본으로 꺼져 있습니다(이전 설치는 기존 설정 유지). 설정 → 정보 → '시작할 때 확인'을 켜거나 수동으로 확인하지 않으면 GitHub로 나가는 통신이 없습니다.
+- Windows 설치본은 GitHub Actions에서 서명 없이 만듭니다. 개발자 맥이 같은 커밋에서 나온 파일인지와 SHA-256을 확인한 뒤에만 업데이트 서명을 붙입니다. 이 확인은 파일이 도중에 바뀌지 않았다는 뜻일 뿐이라, Windows판은 GitHub의 빌드 환경까지 믿어야 합니다. 위 규칙은 macOS와 Windows에 똑같이 적용됩니다.
 - 서명 키는 개발자 맥에 암호를 걸어 보관하고 CI에는 두지 않습니다. 배포 스크립트는 매번 산출물의 서명이 앱에 든 공개키와 짝이 맞는지 대조하고, 맞지 않으면 배포를 멈춥니다.
 
 직접 확인하고 싶다면 릴리스의 `latest.json`에 든 서명과 `src-tauri/tauri.conf.json`의 `plugins.updater.pubkey`를 대조해 보십시오. 둘 다 공개되어 있습니다.
@@ -112,10 +125,22 @@ Every direct on-chain transfer submitted by Kura (USDC `transfer` and ETH transf
 
 ### Verify a build
 
-Run the three commands in the Korean section above. The first should print nothing. The Team ID must be `74ZAMXKVXN`, and `spctl -a -vv` must report `accepted` with `source=Notarized Developer ID`. Kura is distributed only through GitHub Releases and the `dinggi5/tap` Homebrew tap.
+Run the three commands in the Korean section above. The first should print nothing. The Team ID must be `74ZAMXKVXN`, and `spctl -a -vv` must report `accepted` with `source=Notarized Developer ID`.
+
+The Windows installer (`Kura_<version>_x64-setup.exe`) ships from 1.0 and isn't code-signed yet, so SmartScreen shows "Windows protected your PC" with an unknown publisher. That screen can't tell a real Kura from a fake one, so check the hash before you run it:
+
+```powershell
+Get-FileHash .\Kura_1.0.0_x64-setup.exe -Algorithm SHA256
+```
+
+It must match the `sha256(Kura_…_x64-setup.exe)` line in that version's [release notes](https://github.com/dinggi5/kura/releases) (case doesn't matter). If it does, choose More info → Run anyway; if not, don't open it and let me know. You don't need to turn off SmartScreen or your antivirus. On PCs with Windows 11 Smart App Control turned on, the installer may be blocked with no Run anyway option; I don't recommend turning that feature off for Kura. The hash shows that you got the file that was uploaded; it can't protect you if the release page itself was altered.
+
+Kura is distributed only through GitHub Releases and the `dinggi5/tap` Homebrew tap.
 
 ### Updates
 
 Since 0.1.1 Kura updates itself, which makes the update signing key a second thing you have to trust: whoever holds it could push code into wallets that are already installed. So signature verification can't be turned off, and a download installs only if it verifies against the minisign public key built into the app. Nothing installs silently. Even with automatic checks enabled, only the check is automatic, and installing starts when a person reads the notes and presses the button. The webview has no updater permission. Installing is refused while a payment is waiting for approval. On fresh installs, Settings → About → Check at startup is off by default (earlier installs keep their existing setting), so Kura contacts GitHub only when you turn it on or check manually. If you don't use automatic checks, watch Releases and download new versions directly or run `brew upgrade --cask --greedy dinggi5/tap/kura`.
+
+The Windows installer is built unsigned in GitHub Actions. The developer's Mac signs it for updates only after checking that it came from the same commit and that its SHA-256 matches. That shows the file wasn't swapped along the way, so on Windows you're also trusting GitHub's build environment. The rules above apply equally on macOS and Windows.
 
 The signing key is kept on the developer's Mac under a passphrase and never goes into CI. The release script stops if an artifact's signature doesn't match the key built into the app. To check this yourself, compare the signature in the release's `latest.json` with `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. Both are public.

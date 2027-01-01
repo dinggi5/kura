@@ -183,7 +183,7 @@ APPLE_PROVISIONING_PROFILE_PATH="$HOME/.tauri/Kura_Direct.provisionprofile"
 9. **Claude 데스크톱 확장** — `scripts/build-mcpb.sh` 로 `kura-<버전>.mcpb` 를 만든다. 실행 파일 없는 런처라 공증 대상이 아니다
 10. **결과** — DMG 경로와 `sha256`(Homebrew Cask 에 넣을 값), 업데이트 3종·확장 경로 출력
 
-단계별 본문은 `scripts/release/` 에 나눠 두고 `release.sh` 가 한 셸에서 순서대로 읽는다(`lib` → `options` → `preflight` → `build` → `verify` → `package` → `publish`).
+단계별 본문은 `scripts/release/` 에 나눠 두고 `release.sh` 가 한 셸에서 순서대로 읽는다(`lib` → `options` → `preflight` → `windows` → `build` → `verify` → `package` → `publish`).
 
 공증은 애플 서버 응답을 기다리므로 **처음엔 5~15분** 걸릴 수 있다. 그동안 맥이
 잠들지 않게 두는 게 좋다.
@@ -200,6 +200,8 @@ APPLE_PROVISIONING_PROFILE_PATH="$HOME/.tauri/Kura_Direct.provisionprofile"
 | `--yes` | `--publish` 의 확인 프롬프트 생략. 사람이 안 보는 자리에서만 |
 | `--replace-assets` | 릴리스에 이미 올라간 자산을 이번 빌드로 덮어쓴다. **릴리스가 만들어진 뒤 실패해서 다시 돌릴 때만** (아래) |
 | `--resume-publish` | 빌드·공증을 건너뛰고 **지난 빌드 산출물로 배포 단계만** 다시 한다. 산출물이 지금 커밋·버전의 것인지 sha256 으로 전부 대조한 뒤에만 간다 (아래) |
+| `--windows` | 이 커밋의 Windows CI 산출물을 받아 대조·서명하고 `latest.json` 에 두 플랫폼을 함께 싣는다 (아래 "Windows 설치본 함께 내기") |
+| `--windows-run=ID` | 받을 CI 실행을 직접 고른다. `--windows` 를 포함한다 |
 | `--allow-dirty` | 커밋 안 된 변경이 있어도 진행. 어떤 소스로 만든 배포본인지 추적이 안 되므로 비권장 |
 
 ---
@@ -281,7 +283,7 @@ staple 부터 의심하되 단정하지는 말 것 — 스테이플이 없어도
 git add docs/release-notes/v0.1.2.md && git commit -am "v0.1.2"
 # 4. main 에 올린다 — 태그가 가리키는 커밋이 브랜치에 있어야 한다
 git checkout main && git merge --ff-only <그 커밋> && git push origin main
-# 5. 빌드·검증·배포를 한 번에
+# 5. 빌드·검증·배포를 한 번에 (Windows 도 내면 아래 "Windows 설치본 함께 내기" 를 먼저)
 ./scripts/release.sh --publish
 ```
 
@@ -291,8 +293,8 @@ git checkout main && git merge --ff-only <그 커밋> && git push origin main
 | 단계 | 하는 것 | 이미 돼 있으면 |
 |---|---|---|
 | 태그 | `git tag v<버전> <빌드한 커밋>` → 그 태그 하나만 푸시 | 건너뛴다 (원격 태그가 **다른** 커밋이면 멈춘다) |
-| 릴리스 | `gh release create` 로 자산 5종(DMG · tar · sig · latest.json · .mcpb) 업로드 | 빠진 자산만 올린다 |
-| 재검증 | 올라간 자산 **다섯 개를 다 다시 받아** 로컬 산출물과 바이트 대조. 업데이트 엔드포인트가 이 버전을 광고할 때까지 최대 5번 확인(끝내 다르면 멈춘다) | — |
+| 릴리스 | `gh release create` 로 자산 5종(DMG · tar · sig · latest.json · .mcpb) 업로드. `--windows` 면 설치본과 그 서명까지 7종 | 빠진 자산만 올린다 |
+| 재검증 | 올라간 자산을 **모두 다시 받아** 로컬 산출물과 바이트 대조. 업데이트 엔드포인트가 이 버전을 광고할 때까지 최대 5번 확인(끝내 다르면 멈춘다) | — |
 | 캐스크 | tap 의 `Casks/kura.rb` 에 version·sha256 반영, `brew audit` 통과 후 커밋·푸시 | 커밋할 것 없음 (안 밀린 커밋이 남아 있으면 민다) |
 | tap CI | 캐스크를 민 커밋의 GitHub Actions 런에 붙어서 결과를 요약에 적는다(빨강이어도 배포는 이미 끝났으므로 멈추지 않는다) | 「안 봄 (캐스크에 밀 게 없었다)」로 요약에 적는다 |
 
@@ -303,6 +305,7 @@ git checkout main && git merge --ff-only <그 커밋> && git push origin main
 배포 전에 먼저 막는 것들: `--no-notarize`/`--skip-tests`/`--allow-dirty`/`--universal` 과의 조합,
 릴리스 노트 파일 없음, gh 미로그인, origin·tap 의 fetch/push URL 이 우리 리포가 아닌 경우,
 tap 에 안 밀린 커밋, `tauri.conf.json` 의 업데이트 엔드포인트가 다른 리포를 가리키는 경우,
+지금 업데이트를 받는 플랫폼이 `latest.json` 에서 빠지는 배포,
 캐스크 버전이 **내려가는** 배포(옛 태그를 다시 빌드했을 때 — 원격 tap 기준으로 빌드 전에 본다).
 
 자동화해도 **사람이 계속 하는 것 셋**: 버전 올리기 · 릴리스 노트 쓰기 · 키체인
@@ -313,14 +316,14 @@ tap 에 안 밀린 커밋, `tauri.conf.json` 의 업데이트 엔드포인트가
 아니다 — 아래 "아직 안 한 것"). 그래서 재검증 단계에서 "올라간 자산이 방금 만든 것과 다르다"로
 멈춘다. **먼저 `./scripts/release.sh --resume-publish` 를 쓴다** — 다시 빌드하지 않고 지난 빌드의
 **같은 바이트**로 배포 단계만 이어 하므로 재검증이 통과한다. 빌드가 끝날 때 남긴 지문 파일
-(`src-tauri/target/release/bundle/macos/release-manifest.env` — 커밋·버전·산출물 여섯 개의 sha256)과 하나라도
+(`src-tauri/target/release/bundle/macos/release-manifest.env` — 커밋·버전·산출물 전부의 sha256)과 하나라도
 안 맞으면(다른 커밋·손댄 파일·지워진 산출물) 멈추고 `--publish` 로 처음부터 하라고 한다. 네트워크가 흔들려 태그나
 공증 업로드에서 끊긴 경우(실전)도 같다 — 15분 빌드를 다시 돌 필요가 없다.
 
 산출물이 사라져 이어 할 수 없을 때는 스크립트가 찍어 주는 두 갈래를 쓴다:
 
-1. `./scripts/release.sh --publish --replace-assets` — 자산 다섯 개를 **같은 실행 안에서**
-   이번 빌드로 덮어쓰고 그대로 진행한다. (그냥 `--publish` 로 다시 돌리면 또 새로 빌드해서
+1. `./scripts/release.sh --publish --replace-assets` — 자산 전부를 **같은 실행 안에서**
+   이번 빌드로 덮어쓰고 그대로 진행한다. Windows 도 낸 릴리스면 `--windows` 를 붙인다. (그냥 `--publish` 로 다시 돌리면 또 새로 빌드해서
    또 같은 자리에서 막힌다 — 바이트가 매번 다르니 영원히 안 끝난다.)
 2. 이미 올라간 것을 그대로 둔다 — 이 스크립트로 캐스크를 갱신하지 말고, 릴리스에서 받은
    DMG 의 해시로 손수 갱신한다.
@@ -364,8 +367,59 @@ Release 노트에는 **sha256 을 반드시 적는다.** 받는 사람이 전송
 | `Kura.app.tar.gz.sig` | (참고용. 실제 검증에 쓰는 서명은 `latest.json` 안에 들어간다) |
 | `latest.json` | **기존 사용자가 새 버전이 나온 걸 영영 모른다** |
 
+Windows 도 함께 내면 `Kura_<버전>_x64-setup.exe` 와 `.sig` 가 더해진다. 설치본이 빠지면 Windows 쪽 설치가 404 로 죽는다.
+
 앱이 물어보는 주소는 `releases/latest/download/latest.json` 하나다. 이건 **가장 최신 정식 릴리스**(프리릴리스 제외)를
 가리키므로, 프리릴리스로 올리면 아무한테도 안 간다.
+
+### Windows 설치본 함께 내기
+
+Windows 설치본(`Kura_<버전>_x64-setup.exe`)은 GitHub Actions 의 `build-windows` 가 만들고,
+**서명은 이 맥에서만** 한다. CI 에는 업데이트 서명 키도, 그 키를 가리키는 시크릿도 없다.
+
+```bash
+# 1. 배포할 커밋을 main 에 올린 뒤 그 커밋으로 Windows 빌드를 돌린다
+gh workflow run build-windows.yml --repo dinggi5/kura --ref main
+# 2. 끝나면(설치·교체·제거 점검까지 초록이어야 한다) 맥에서 함께 배포한다
+./scripts/release.sh --publish --windows
+```
+
+`--windows` 가 하는 일:
+
+1. **실행 고르기** — 지금 HEAD 와 **같은 커밋**에서 성공한 `build-windows` 실행만 받는다. 다른 커밋·다른
+   워크플로·PR·포크에서 나온 산출물은 거부한다. 여러 개면 가장 최근 것을 쓰고, `--windows-run=ID` 로 고를 수 있다
+2. **대조** — 내려받은 묶음의 SHA-256 을 GitHub 이 기록한 값과, 안에 든 설치본을 `SHA256SUMS` 와 맞춰 본다.
+   묶음에는 이 두 파일만 있어야 한다. 15분 걸리는 맥 빌드보다 먼저 하므로 어긋나면 바로 멈춘다
+3. **서명** — 맥 쪽 검증이 끝난 뒤 해시를 한 번 더 확인하고 minisign 개인키로 서명한다
+4. **`latest.json`** — `darwin-aarch64` 와 `windows-x86_64` 를 함께 싣는다. 쓰기 전에 두 파일의 서명을 앱에 든
+   공개키로 **실제로 검증**하고, 서명에 적힌 파일 이름·주소·버전까지 맞는지 본다
+
+NSIS 설치본이 곧 업데이트 파일이라 따로 만드는 압축본은 없다. `src-tauri/tauri.windows.conf.json` 이
+`createUpdaterArtifacts` 를 끄는 것도 그래서다. 켜 두면 Tauri 가 CI 에서 바로 서명하려다 키가 없어 실패한다.
+
+🔴 **Windows 를 한 번 낸 뒤에는 늘 `--windows` 를 붙인다.** `latest.json` 에서 `windows-x86_64` 가 빠지면
+Windows 사용자는 업데이트 확인부터 오류가 난다. `--publish` 는 지금 배포 중인 `latest.json` 을 먼저 읽어,
+빠지는 플랫폼이 있으면 빌드 전에 멈춘다. 자산을 덮어쓰다 끊겨 이 릴리스에 `latest.json` 만 없는 상태라면 직전 정식
+릴리스의 것으로 대조하므로 `--resume-publish --replace-assets` 로 이어 간다.
+
+`v*` 태그를 밀 때도 `build-windows` 가 돈다. `--publish` 가 태그를 민 뒤에 도는 실행은 같은 소스가 그대로
+빌드되는지 보는 재확인용이고, 그 산출물은 릴리스에 올리지 않는다(빌드마다 바이트가 다르다).
+
+설치본의 동작:
+
+- 현재 사용자 폴더(`%LOCALAPPDATA%\Kura`)에 설치하므로 관리자 권한이 필요 없다. 화면은 Windows 언어에 따라 한국어나 영어로 뜬다
+- WebView2 가 없는 PC 를 위해 Microsoft 부트스트래퍼를 설치본에 넣어 둔다(그때는 인터넷이 필요하다)
+- 앱 안에서 업데이트할 때 AI 도구가 띄운 `kura-mcp.exe`·`kura-cli.exe` 가 돌고 있으면, 끄지 않고 이름만 바꿔 비켜 둔 뒤 새 파일을 놓는다.
+  비켜 둔 파일은 다음 설치나 제거 때 지운다 (`src-tauri/windows/hooks.nsh`)
+- 직접 제거하거나, 내려받은 새 설치본을 열어 기본값인 '제거 후 설치'로 올리면 두 프로그램을 꺼야 한다. 돌고 있으면
+  먼저 묻고, 취소하면 아무것도 바꾸지 않는다. 묻지 않는 `/S`·`/P` 로 제거하면 바로 끈다
+- 업데이트를 눌렀는데 Kura 가 꺼진 뒤 다시 켜지지 않으면 백신 등이 설치본 실행을 막은 것이다. 기존 설치는 그대로이니
+  Kura 를 다시 열거나 릴리스에서 설치본을 직접 받는다
+- 제거해도 지갑 폴더(`%USERPROFILE%\.kura`)는 남는다. 제거 화면의 '애플리케이션 데이터 삭제하기' 도 화면 캐시만 지운다
+
+**SmartScreen**: 아직 Windows 코드 서명 인증서가 없어, 브라우저로 받은 설치본을 열면 "Windows의 PC 보호" 창이
+뜨고 게시자가 "알 수 없는 게시자"로 나온다. 릴리스 본문에 들어가는 설치본 sha256 과 `SECURITY.md` 의 확인 절차가
+이 창 앞에서 사용자가 기댈 근거이므로 빼지 않는다. 인앱 업데이트는 minisign 서명을 앱이 직접 검증한다.
 
 ### 릴리스 노트 파일
 
@@ -465,4 +519,5 @@ ID 가 아니라 `Kura` 라는 것과, `zap` 에 `~/.kura` · `~/.jigap` 를 **�
 - **재현 가능 빌드** — 태그를 찍고 `npm ci` 로 빌드하면 소스는 같지만 바이트 단위로는 다르다
 - **다른 맥에서 실제로 열어보기** — 같은 맥에서 quarantine 을 붙여 재현한 판정까지가 한계
 - **`--universal`** — x86_64 타깃 미설치라 사전 점검에서 멈춘다
+- **Windows 코드 서명(Authenticode)** — 설치본이 미서명이라 SmartScreen 경고가 뜬다
 - **DMG 배경 디자인** — 지금은 Tauri 기본 레이아웃
