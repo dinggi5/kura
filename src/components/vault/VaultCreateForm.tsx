@@ -200,6 +200,12 @@ export function VaultCreateForm({
                 {localOwner}
               </p>
             )}
+            <p className="text-sm leading-relaxed text-ink-500">
+              {t(
+                "이 지갑의 키가 새면 한도와 관계없이 금고도 비워질 수 있습니다. 큰 금액은 외부 지갑을 소유자로 두십시오.",
+                "If this wallet's key leaks, the vault can be emptied regardless of its limits. For larger amounts, use an external wallet as owner.",
+              )}
+            </p>
             {!accountsVerified && accounts.length > 1 && (
               <p className="text-sm text-ink-500">
                 {t(

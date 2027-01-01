@@ -218,6 +218,14 @@ pub(super) fn load_record(
         .cloned())
 }
 
+/// 유사 주소 비교에 쓰는 연결된 금고 주소.
+pub(crate) fn connected_address(
+    owner: &WalletOwner,
+    chain_id: u64,
+) -> Result<Option<String>, String> {
+    Ok(load_record(owner, chain_id)?.map(|r| r.address))
+}
+
 fn update(
     owner: &WalletOwner,
     apply: impl FnOnce(&mut BTreeMap<String, VaultRecord>) -> bool,

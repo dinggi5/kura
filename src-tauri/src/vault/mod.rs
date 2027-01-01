@@ -16,6 +16,7 @@ mod tests;
 pub(crate) use calldata::*;
 pub(crate) use execute::*;
 pub(crate) use query::*;
+pub(crate) use storage::connected_address;
 
 use crate::simulate::{SimError, SimulationStatus};
 use serde::{Deserialize, Serialize};

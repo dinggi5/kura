@@ -117,6 +117,10 @@ export const VAULT_HELP: HelpSection = {
         정지 중에도 소유자 주소나 안전한 다른 주소로 전액을 회수할 수 있습니다. 외부 콜드 지갑을
         소유자로 지정하면 Kura가 서명용 콜데이터를 만들어 줍니다.
       </p>
+      <p>
+        이 지갑을 소유자로 두면 지갑 키가 샜을 때 <b className={em}>금고도 함께 비워질 수 있습니다.</b>{" "}
+        큰 금액은 외부 지갑을 소유자로 두십시오.
+      </p>
       <p className="text-ink-500">
         금고 배포와 입금·충전·관리는 Base 네트워크 수수료(소량의 ETH)가 들며, 현재 Base 테스트넷에서
         먼저 시험해 볼 수 있습니다.
@@ -136,6 +140,10 @@ export const VAULT_HELP: HelpSection = {
         The vault <b className={em}>owner</b> can update limits, pause pulls, or withdraw funds
         to the owner address or another safe address at any time — even while paused. If
         you assign an external cold wallet as owner, Kura builds ready-to-sign calldata for it.
+      </p>
+      <p>
+        If this wallet is the owner, a leaked wallet key <b className={em}>can empty the vault too</b>.
+        For larger amounts, use an external wallet as owner.
       </p>
       <p className="text-ink-500">
         Vault transactions require a small amount of ETH for Base gas. You can try the full flow on

@@ -3,6 +3,7 @@ import { t } from "@/lib/i18n";
 
 const sources: Record<AddressSource, string> = {
   account: t("내 계정", "My account"),
+  vault: t("내 금고", "My vault"),
   trusted: t("신뢰 주소", "Trusted address"),
   payment: t("이전 결제", "Past payment"),
   send: t("이전 송금", "Past transfer"),

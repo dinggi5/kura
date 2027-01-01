@@ -25,6 +25,14 @@ impl Corpus {
             }
             corpus.insert(&account.address, AddressSource::Account, &account.label);
         }
+        // 금고는 큰 금액이 오가는 주소라 연결 정보를 읽지 못하면 비교가 불완전하다고 알린다.
+        match crate::vault::connected_address(&scope.root_owner, scope.chain_id) {
+            Ok(Some(addr)) => {
+                corpus.insert(&addr, AddressSource::Vault, "");
+            }
+            Ok(None) => {}
+            Err(_) => corpus.corpus_error = true,
+        }
         // 허용 판매자의 수취 주소도 사용자가 고른 주소라 신뢰 주소와 같은 비교 기준에 넣는다.
         match crate::trusted::checked_known_addrs(scope.chain_id, &scope.root_owner) {
             Ok(addresses) => {

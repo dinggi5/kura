@@ -843,6 +843,30 @@ async fn vault_history_does_not_evict_similar_address_corpus() {
     );
 }
 
+#[tokio::test]
+async fn connected_vault_address_joins_similar_check() {
+    let _serial = TEST_GATE.lock().await;
+    let e = env("vault-lookalike");
+    let scope = crate::history::corpus::GuardScope::active().unwrap();
+    let vault = vault_str().to_ascii_lowercase();
+    let mut near = vault.clone();
+    let mid = if &near[20..21] == "0" { "1" } else { "0" };
+    near.replace_range(20..21, mid);
+    super::storage::save_record(
+        &scope.root_owner,
+        e.chain_id,
+        super::storage::VaultRecord::new(vault.parse().unwrap(), Address::repeat_byte(0x11), 1),
+    )
+    .unwrap();
+    let check = crate::similar::check_for_scope(&near, &scope).unwrap();
+    assert!(!check.unreadable);
+    let hit = check.matches.iter().find(|m| m.address == vault).unwrap();
+    assert_eq!(hit.source, crate::similar::AddressSource::Vault);
+    // 연결 정보를 읽지 못하면 비슷한 주소가 없다고 단정하지 않는다.
+    std::fs::write(super::storage::file_path(), b"{").unwrap();
+    assert!(crate::similar::check_for_scope(&near, &scope).unwrap().unreadable);
+}
+
 fn is_batch(r: &Value) -> bool {
     r["method"] == "eth_call" && r["params"][0]["to"] == json!(MULTICALL3_ADDRESS)
 }
