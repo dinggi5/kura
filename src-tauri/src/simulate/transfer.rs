@@ -76,6 +76,7 @@ pub(crate) struct CheckedTransfer {
     pub(crate) fee_ceiling: U256,
     pub(crate) intent: Intent,
     pub(crate) chain: ChainConfig,
+    pub(crate) onchain_symbol: Option<String>,
     tx: TransactionRequest,
     provider: Rpc,
     url: String,
@@ -102,7 +103,7 @@ pub(crate) async fn checked_transfer(
 ) -> Result<CheckedTransfer, SimError> {
     validate_payment(intent.from, intent.to, intent.amount)?;
     pinned(url, chain, |at| async move {
-        let (eth, sender, recipient) = match intent.asset {
+        let (eth, sender, recipient, onchain_symbol) = match intent.asset {
             Asset::Eth => {
                 let (balances, has_code) = tokio::join!(
                     at.aggregate3(vec![eth_balance(intent.from), eth_balance(intent.to)]),
@@ -116,7 +117,7 @@ pub(crate) async fn checked_transfer(
                     check_call(&at, &intent.plain_request(chain), Asset::Eth).await?;
                     return Err(SimError::unavailable("CONTRACT_RECIPIENT"));
                 }
-                (eth, eth, recipient)
+                (eth, eth, recipient, None)
             }
             Asset::Usdc => {
                 let mut calls = vec![eth_balance(intent.from)];
@@ -125,11 +126,11 @@ pub(crate) async fn checked_transfer(
                 let eth = decode_word(&res[0])?;
                 let (sender, recipient) =
                     decode_usdc_state(&at, chain.usdc_address, intent, &res[1..]).await?;
-                (eth, sender, recipient)
+                (eth, sender, recipient, None)
             }
             Asset::Erc20 { contract, decimals } => {
                 let state = erc20::read_state(&at, chain, contract, decimals, intent).await?;
-                (state.eth, state.sender, state.recipient)
+                (state.eth, state.sender, state.recipient, Some(state.symbol))
             }
         };
         let (tx, estimate) = prepare::unsigned(&at, chain, intent, gas_limit_override).await?;
@@ -149,6 +150,7 @@ pub(crate) async fn checked_transfer(
             fee_ceiling: fees.ceiling,
             intent,
             chain,
+            onchain_symbol,
             preview: SimulationPreview::success(&at.head, changes, Some(fees)),
             tx,
             provider: at.provider,

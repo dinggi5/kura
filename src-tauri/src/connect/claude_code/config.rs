@@ -115,7 +115,7 @@ pub(in crate::connect) fn registered_cli_entry() -> Option<Value> {
 }
 
 /// Windows 터미널용 복구 명령. JSON 인자의 따옴표는 PowerShell과 명령 프롬프트가 서로 다르게 벗기므로
-/// stdio 항목은 `mcp add`로 풀어 쓴다. 풀어 쓸 수 없는 모양(http 등)이면 None.
+/// stdio 항목은 `mcp add`로 풀어 쓴다. 풀어 쓸 수 없는 모양(http·비안전 문자 등)이면 None.
 #[cfg(any(windows, test))]
 pub(in crate::connect) fn windows_add_command(head: &str, entry: &Value) -> Option<String> {
     use super::super::quote::windows_quote;
@@ -125,15 +125,19 @@ pub(in crate::connect) fn windows_add_command(head: &str, entry: &Value) -> Opti
     let mut cmd = format!("{head} mcp add");
     if let Some(env) = entry.get("env").and_then(Value::as_object) {
         for (k, v) in env {
-            cmd.push_str(&format!(" -e {}", windows_quote(&format!("{k}={}", v.as_str()?))));
+            if k.is_empty() || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                return None;
+            }
+            let quoted = windows_quote(&format!("{k}={}", v.as_str()?))?;
+            cmd.push_str(&format!(" -e {quoted}"));
         }
     }
     // 여러 값을 받는 `-e` 뒤에 다른 옵션을 두어야 `--`를 넘기지 않는 실행기에서도 이름과 경로가 섞이지 않는다.
     cmd.push_str(" --scope user kura -- ");
-    cmd.push_str(&windows_quote(entry.get("command")?.as_str()?));
+    cmd.push_str(&windows_quote(entry.get("command")?.as_str()?)?);
     if let Some(args) = entry.get("args").and_then(Value::as_array) {
         for arg in args {
-            cmd.push_str(&format!(" {}", windows_quote(arg.as_str()?)));
+            cmd.push_str(&format!(" {}", windows_quote(arg.as_str()?)?));
         }
     }
     Some(cmd)

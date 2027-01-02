@@ -2,18 +2,31 @@
 // macOS는 시스템이 기존 앱에 Reopen 이벤트를 보내므로 이 모듈이 필요 없다.
 
 use crate::app_lock::{acquire_with_policy, AppLockOutcome, LockPolicy, LockReport};
+use alloy::primitives::keccak256;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::System::Threading::{
     CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
-/// 로그인 세션 안에서만 보이는 이벤트 이름.
-const EVENT_NAME: &str = r"Local\Kura.OpenWindow";
+/// 지갑 데이터 폴더마다 분리한 세션 로컬 이벤트 이름(고정 이름 선점과 계정 간 충돌 방지).
+fn event_name() -> String {
+    let base = crate::store::data_dir()
+        .map(|d| d.canonicalize().unwrap_or(d))
+        .map(|d| {
+            let s = d.to_string_lossy().to_lowercase();
+            s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+        })
+        .unwrap_or_default();
+    let hex = format!("{:x}", keccak256(base.as_bytes()));
+    format!(r"Local\Kura.OpenWindow.{}", &hex[..16])
+}
 
 static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
 
@@ -31,7 +44,12 @@ impl Event {
     fn create(name: &str) -> Option<Self> {
         let name = wide(name);
         // SAFETY: name은 호출 동안 살아 있는 NUL 종료 문자열이다. 자동 재설정, 초기 상태는 꺼짐.
-        Self::from_raw(unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) })
+        let event = Self::from_raw(unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) })?;
+        // 이미 다른 프로세스가 선점한 이벤트는 받아 쓰지 않는다.
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            return None;
+        }
+        Some(event)
     }
 
     fn open(name: &str) -> Option<Self> {
@@ -109,7 +127,8 @@ fn signal(name: &str) -> bool {
 /// 지갑 폴더를 잠근다. 이미 켜진 Kura가 있으면 창을 열게 하고 기다리지 않는다.
 /// 로그인 자동 시작은 창을 열지 않는 실행이므로 알리지 않는다.
 pub(crate) fn acquire_or_hand_off(background: bool) -> LockReport {
-    acquire_or(LockPolicy::default(), || !background && signal(EVENT_NAME))
+    let name = event_name();
+    acquire_or(LockPolicy::default(), || !background && signal(&name))
 }
 
 /// 잠금과 알림을 번갈아 시도한다.
@@ -136,7 +155,8 @@ fn acquire_or(policy: LockPolicy, hand_off: impl Fn() -> bool) -> LockReport {
 /// 다른 실행이 보낸 신호를 받아 메인 스레드에서 창을 연다.
 pub(crate) fn listen(app: &tauri::AppHandle) {
     let app = app.clone();
-    let listener = Listener::start(EVENT_NAME, move || {
+    let name = event_name();
+    let listener = Listener::start(&name, move || {
         let target = app.clone();
         // 종료할 때 메인 스레드가 이 스레드를 기다리므로 여기서는 맡기기만 한다.
         let _ = app.run_on_main_thread(move || crate::reopen(&target));
@@ -171,6 +191,15 @@ mod tests {
         drop(listener);
         assert!(rx.try_recv().is_err());
         assert!(!signal(&name));
+    }
+
+    #[test]
+    fn existing_event_is_rejected_by_listener() {
+        let name = format!(r"Local\Kura.Dup.{:016x}", rand::random::<u64>());
+        let first = Event::create(&name).unwrap();
+        assert!(Event::create(&name).is_none());
+        drop(first);
+        assert!(Event::create(&name).is_some());
     }
     // 기존 Kura가 켜지는 중이라 아직 신호를 못 받아도, 준비되면 기한을 채우지 않고 물러난다.
     #[test]

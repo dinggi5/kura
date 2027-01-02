@@ -35,6 +35,7 @@ for arg in "$@"; do
 done
 
 [[ $REPLACE_ASSETS -eq 0 || $PUBLISH -eq 1 ]] || die "--replace-assets 는 --publish 와 같이 쓴다"
+[[ $RESUME -eq 0 || -z "$WINDOWS_RUN" ]] || die "--resume-publish 와 --windows-run 은 같이 쓸 수 없다"
 
 # --- 0. 자격증명 불러오기 ---
 # scripts/release.env 는 .gitignore 대상이라 워크트리에서는 메인 워킹트리 경로로 폴백한다.

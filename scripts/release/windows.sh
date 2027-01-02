@@ -18,7 +18,7 @@ UPDATER_TARGETS=(darwin-aarch64)
 fetch_live_manifest() {
   local out="$1" code state prev
   shift
-  code="$(curl -sSL --proto '=https' -o "$out" -w '%{http_code}' \
+  code="$(curl -sSL --proto '=https' --proto-redir '=https' -o "$out" -w '%{http_code}' \
     "https://github.com/$GH_REPO_SLUG/releases/latest/download/latest.json")" \
     || die "배포 중인 latest.json 을 받지 못했다. 네트워크를 확인하고 다시 돌릴 것"
   [[ "$code" != 200 ]] || return 0

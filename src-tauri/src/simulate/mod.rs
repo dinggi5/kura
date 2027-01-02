@@ -158,6 +158,10 @@ impl SimError {
                 "토큰의 소수 자릿수가 추가할 때와 다릅니다. 홈에서 지우고 다시 추가하십시오.",
                 "The token's decimals changed since you added it. Remove it from Home and add it again."
             ),
+            "TOKEN_SYMBOL" => ts!(
+                "토큰 기호가 추가할 때와 다릅니다. 홈에서 지우고 다시 추가하십시오.",
+                "The token's symbol changed since you added it. Remove it from Home and add it again."
+            ),
             "TOKEN_CODE" | "TOKEN_STATE" => ts!(
                 "이 네트워크에서 토큰 계약을 확인하지 못했습니다.",
                 "Couldn't verify the token contract on this network."

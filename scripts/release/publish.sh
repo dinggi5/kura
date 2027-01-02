@@ -145,7 +145,11 @@ EOF
   # 덮어쓰다 끊긴 릴리스를 이어 가면 본문에 옛 빌드의 sha256 이 남는다. 받는 사람이 대조하는 값이므로 맞춘다.
   BODY_NOW="$(gh release view "$VERSION_TAG" --repo "$GH_REPO_SLUG" --json body --jq .body)" \
     || die "릴리스 본문을 읽지 못했다"
-  if ! grep -Fq "$SHA256" <<<"$BODY_NOW"; then
+  BODY_STALE=0
+  grep -Fq "$SHA256" <<<"$BODY_NOW" || BODY_STALE=1
+  [[ -z "${WIN_SHA:-}" ]] || grep -Fq "$WIN_SHA" <<<"$BODY_NOW" || BODY_STALE=1
+  [[ -z "${MCPB_SHA256:-}" ]] || grep -Fq "$MCPB_SHA256" <<<"$BODY_NOW" || BODY_STALE=1
+  if [[ $BODY_STALE -eq 1 ]]; then
     gh release edit "$VERSION_TAG" --repo "$GH_REPO_SLUG" --notes-file "$RELEASE_BODY" || die \
       "릴리스 본문 갱신 실패 — 페이지의 sha256 이 옛 빌드 값으로 남아 있다. 손으로 고칠 것:
        gh release edit $VERSION_TAG --repo $GH_REPO_SLUG --notes-file \"$RELEASE_BODY\""

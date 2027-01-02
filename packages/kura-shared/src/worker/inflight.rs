@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::storage::{apply_run, update_runs};
-use super::{NotifyPolicy, WorkerRule, WorkerRunRecord, WorkerRunStatus, WorkerRunTrigger, WorkerRunsFile};
+use super::{
+    NotifyPolicy, WorkerRule, WorkerRunRecord, WorkerRunStatus, WorkerRunTrigger, WorkerRunsFile,
+    WorkerTrigger,
+};
 
 /// 돈이 나갔는지 모르거나 낸 값을 못 받은 실행이 이만큼 이어지면 예약 실행을 멈춘다.
 pub const UNSETTLED_STOP_COUNT: u32 = 2;
@@ -67,13 +70,45 @@ impl WorkerRunsFile {
     pub fn is_halted(&self, rule: &WorkerRule) -> bool {
         self.unsettled
             .get(&rule.id)
-            .is_some_and(|s| s.count >= UNSETTLED_STOP_COUNT && s.at >= rule.updated_at)
+            .is_some_and(|s| s.count >= UNSETTLED_STOP_COUNT && s.at > rule.updated_at)
     }
 
-    /// 이 실행이 불명으로 끝나면 규칙이 멈추는지.
+    /// 이 실행이 불명으로 끝나면 규칙이 멈추는지(저장소 기록용 — 규칙 메타 없음).
     pub fn halts_after(&self, rule_id: &str) -> bool {
         self.unsettled.get(rule_id).map_or(0, |s| s.count) + 1 >= UNSETTLED_STOP_COUNT
     }
+
+    /// 주기 규칙이 이번 불명 실행으로 멈추는지(`updated_at` 이전 이력과 수동 규칙은 제외).
+    pub fn halts_after_rule(&self, rule: &WorkerRule) -> bool {
+        if !matches!(rule.trigger, WorkerTrigger::Interval { .. }) {
+            return false;
+        }
+        let prior = self
+            .unsettled
+            .get(&rule.id)
+            .filter(|s| s.at > rule.updated_at)
+            .map_or(0, |s| s.count);
+        prior + 1 >= UNSETTLED_STOP_COUNT
+    }
+}
+
+/// 규칙을 다시 저장·삭제·초기화한 뒤 누적 불명 횟수를 비워 재개 후 1회만으로 재중단되지 않게 한다.
+pub fn clear_worker_unsettled_in(dir: &Path, rule_id: Option<&str>) -> Result<(), String> {
+    let current = super::read_worker_runs_in(dir)?;
+    let has = match rule_id {
+        Some(id) => current.unsettled.contains_key(id),
+        None => !current.unsettled.is_empty(),
+    };
+    if !has {
+        return Ok(());
+    }
+    update_runs(dir, |file| match rule_id {
+        Some(id) => {
+            file.unsettled.remove(id);
+        }
+        None => file.unsettled.clear(),
+    })
+    .map(|_| ())
 }
 
 /// 서명을 보내기 직전에 남긴다. 남기지 못하면 결제를 보내지 않아야 한다.

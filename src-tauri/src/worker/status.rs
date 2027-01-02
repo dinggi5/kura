@@ -88,7 +88,12 @@ pub(super) fn status_view(core: Core) -> WorkerStatusView {
     let runs = storage::runs_file();
     let halted_rules: Vec<String> = rules
         .iter()
-        .filter(|r| matches!(r.trigger, WorkerTrigger::Interval { .. }) && runs.is_halted(r))
+        .filter(|r| {
+            r.enabled
+                && r.chain_id == chain_id
+                && matches!(r.trigger, WorkerTrigger::Interval { .. })
+                && runs.is_halted(r)
+        })
         .map(|r| r.id.clone())
         .collect();
     let active: Vec<(&str, u64)> = rules

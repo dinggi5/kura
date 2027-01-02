@@ -19,8 +19,8 @@ export function AssetPicker({ asset, tokens, onPick }: {
   const address = asset.address;
   const removed = tokenRemoved(asset, tokens);
   const segments = [
-    { label: "USDC", active: asset === BUILTIN_ASSETS.USDC, pick: () => onPick(BUILTIN_ASSETS.USDC) },
-    { label: "ETH", active: asset === BUILTIN_ASSETS.ETH, pick: () => onPick(BUILTIN_ASSETS.ETH) },
+    { label: "USDC", active: asset === BUILTIN_ASSETS.USDC, pick: () => { if (asset !== BUILTIN_ASSETS.USDC) onPick(BUILTIN_ASSETS.USDC); } },
+    { label: "ETH", active: asset === BUILTIN_ASSETS.ETH, pick: () => { if (asset !== BUILTIN_ASSETS.ETH) onPick(BUILTIN_ASSETS.ETH); } },
   ];
   if (list.length > 0 || address !== null) {
     segments.push({

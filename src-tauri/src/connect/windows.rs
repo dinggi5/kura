@@ -4,7 +4,7 @@
 #[cfg(windows)]
 use std::ffi::OsString;
 #[cfg(windows)]
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 /// CLI 설치 위치의 기준 폴더(`%USERPROFILE%` · `%APPDATA%` · `%LOCALAPPDATA%`).
 /// 회사 정책으로 옮긴 로밍 폴더도 따라가도록 홈에서 조립하지 않고 시스템에 묻는다.
@@ -45,13 +45,23 @@ pub(super) fn cli_candidates(
         out.push(local.join(r"Microsoft\WinGet\Links").join(&exe));
     }
     if let Some(path) = path {
-        for dir in std::env::split_paths(&path).filter(|d| d.is_absolute() && !is_store_alias_dir(d))
+        for dir in std::env::split_paths(&path)
+            .filter(|d| d.is_absolute() && !is_unc_dir(d) && !is_store_alias_dir(d))
         {
             out.push(dir.join(&exe));
             out.push(dir.join(&cmd));
         }
     }
     out
+}
+
+/// PATH에 섞인 UNC 네트워크 경로는 외부 SMB 접속과 원격 실행을 막기 위해 제외한다.
+#[cfg(windows)]
+fn is_unc_dir(dir: &Path) -> bool {
+    matches!(
+        dir.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+    )
 }
 
 /// 스토어 앱 실행 별칭 폴더인지 확인한다.
@@ -71,5 +81,40 @@ pub(super) fn same_path(a: &str, b: &str) -> bool {
 
 #[cfg(any(windows, test))]
 fn normalized(path: &str) -> String {
-    path.replace('/', "\\").to_lowercase()
+    let slash = path.replace('/', "\\");
+    let (unc, body) = if let Some(rest) = slash
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| slash.strip_prefix(r"\\?\unc\"))
+    {
+        (true, rest)
+    } else if let Some(rest) = slash.strip_prefix(r"\\?\") {
+        (false, rest)
+    } else if slash.starts_with(r"\\") {
+        (true, slash.as_str())
+    } else {
+        (false, slash.as_str())
+    };
+    let mut out = String::with_capacity(body.len() + 2);
+    let rest = if unc {
+        out.push_str(r"\\");
+        body.trim_start_matches('\\')
+    } else {
+        body
+    };
+    let mut prev_sep = false;
+    for ch in rest.chars() {
+        if ch == '\\' {
+            if !prev_sep {
+                out.push('\\');
+                prev_sep = true;
+            }
+        } else {
+            out.extend(ch.to_lowercase());
+            prev_sep = false;
+        }
+    }
+    while out.len() > 1 && out.ends_with('\\') && !out.ends_with(":\\") {
+        out.pop();
+    }
+    out
 }

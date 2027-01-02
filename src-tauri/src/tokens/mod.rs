@@ -81,7 +81,7 @@ fn reserved_symbol(symbol: &str) -> bool {
     core.starts_with("USDC") || RESERVED.contains(&core.as_str())
 }
 
-fn check_meta(addr: &str, symbol: &str, decimals: u8) -> Result<Token, String> {
+pub(crate) fn check_meta(addr: &str, symbol: &str, decimals: u8) -> Result<Token, String> {
     let symbol = clean_symbol(symbol);
     if symbol.is_empty() || decimals > MAX_DECIMALS {
         return Err(ts!(

@@ -65,9 +65,21 @@ fn two_unsettled_runs_halt_until_success_or_edit() {
     let halted = add(WorkerRunStatus::Error, 40, Some("0.01"));
     assert!(halted.is_halted(&r) && halted.runs[0].should_notify);
 
-    r.updated_at = 41;
-    assert!(!halted.is_halted(&r), "다시 저장하면 풀린다");
+    // 같은 초에 수정 저장해도 정지가 풀려야 한다.
+    r.updated_at = 40;
+    assert!(!halted.is_halted(&r), "같은 초에 다시 저장해도 풀린다");
+    assert!(!halted.halts_after_rule(&r));
     r.updated_at = 2;
+    assert!(halted.halts_after_rule(&r));
+    // 수동 규칙은 자동 반복 정지 대상이 아니다.
+    let mut manual = r.clone();
+    manual.trigger = WorkerTrigger::Manual;
+    assert!(!halted.halts_after_rule(&manual));
+    // unsettled 초기화는 지정 규칙 또는 전체를 비운다.
+    clear_worker_unsettled_in(&dir, Some("a")).unwrap();
+    assert!(!read_worker_runs_in(&dir).unwrap().is_halted(&r));
+    assert!(!add(WorkerRunStatus::Uncertain, 45, None).is_halted(&r), "초기화 뒤 첫 실패는 정지되지 않는다");
+    assert!(add(WorkerRunStatus::Uncertain, 46, None).is_halted(&r));
     assert!(!add(WorkerRunStatus::Ok, 50, Some("0.01")).is_halted(&r), "성공하면 풀린다");
     let _ = std::fs::remove_dir_all(&dir);
 }

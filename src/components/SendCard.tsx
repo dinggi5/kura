@@ -91,8 +91,12 @@ export function SendCard({
 
   // 확인하는 동안 홈에서 지운 토큰은 승인받지 않고 선택 단계로 돌려보낸다.
   useEffect(() => {
-    if (step === "confirm" && removed) setStep("form");
-  }, [step, removed]);
+    if (step === "confirm" && removed) {
+      setStep("form");
+      setError(null);
+      similar.setAddrConfirmed(false);
+    }
+  }, [step, removed, similar]);
 
   async function send(password: string, reviewId: string, maxFeeWei: string) {
     if (!present || busyRef.current || locked || changed || removed || step !== "confirm" ||

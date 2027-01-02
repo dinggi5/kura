@@ -123,7 +123,7 @@ pub(super) fn merge(
         notify: input.notify,
         memo: input.memo.clone().unwrap_or_default(),
         created_at: pos.map_or(now, |i| file.rules[i].created_at),
-        updated_at: now,
+        updated_at: pos.map_or(now, |i| now.max(file.rules[i].updated_at.saturating_add(1))),
     };
     match pos {
         Some(i) => file.rules[i] = rule.clone(),

@@ -6,6 +6,7 @@ mod execute;
 mod intent;
 mod prepare;
 mod query;
+mod review;
 mod state;
 mod storage;
 #[cfg(test)]
@@ -16,6 +17,8 @@ mod tests;
 pub(crate) use calldata::*;
 pub(crate) use execute::*;
 pub(crate) use query::*;
+#[cfg(test)]
+pub(crate) use review::clear_preview_tokens_for_dir;
 pub(crate) use storage::connected_address;
 
 use crate::simulate::{SimError, SimulationStatus};

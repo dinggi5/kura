@@ -210,13 +210,13 @@ pub(super) fn add_args(
     out
 }
 
-/// 사람이 칠 복구 명령 — 공개 설정 외 env 값은 가린다.
+/// 사람이 칠 복구 명령 — 공개 설정 외 env 값은 가린다. 안전하게 인용할 수 없으면 None.
 pub(super) fn restore_command(
     head: &str,
     keyed: bool,
     env: &[(String, String)],
     command: &str,
-) -> String {
+) -> Option<String> {
     let mut flags = String::new();
     if keyed {
         flags.push_str(&format!(" --env {AGENT_ENV}={ID}"));
@@ -227,12 +227,11 @@ pub(super) fn restore_command(
         } else {
             format!("{k}=<VALUE>")
         };
-        flags.push_str(&format!(" --env {}", shell_quote(&shown)));
+        let quoted = shell_quote(&shown)?;
+        flags.push_str(&format!(" --env {quoted}"));
     }
-    format!(
-        "{head} mcp add kura{flags} -- {}",
-        shell_quote(command)
-    )
+    let quoted_cmd = shell_quote(command)?;
+    Some(format!("{head} mcp add kura{flags} -- {quoted_cmd}"))
 }
 
 fn run_add(
@@ -269,12 +268,8 @@ fn reregister(
     let restore_command = old.and_then(|o| {
         let cmd = o.command.as_deref()?;
         let _ = run_add(cli, o.keyed, &o.extra_env, Path::new(cmd));
-        Some(restore_command(
-            &cli_cmd_head(cli, "codex"),
-            o.keyed,
-            &o.extra_env,
-            cmd,
-        ))
+        let head = cli_cmd_head(cli, "codex")?;
+        restore_command(&head, o.keyed, &o.extra_env, cmd)
     });
     Err(ConnectError {
         message: failure,

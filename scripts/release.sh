@@ -84,7 +84,7 @@ if [[ $RESUME -eq 1 ]]; then
   fi
   xcrun stapler validate -q "$M_DMG" >/dev/null 2>&1 || die "DMG 에 공증 티켓이 없다: $M_DMG"
   DMG_PATH="$M_DMG"; UPDATER_TAR="$M_TAR"; UPDATER_SIG="$M_SIG"; LATEST_JSON="$M_LATEST"
-  MCPB_PATH="$M_MCPB"; RELEASE_BODY="$M_BODY"; SHA256="$M_DMG_SHA"
+  MCPB_PATH="$M_MCPB"; MCPB_SHA256="$M_MCPB_SHA"; RELEASE_BODY="$M_BODY"; SHA256="$M_DMG_SHA"
   info "커밋 $GIT_SHA · 버전 $VERSION_CONF 의 산출물 그대로 — 배포 단계로 간다"
 else
   # 15분 걸리는 맥 빌드 전에 먼저 받아 대조한다. 서명은 빌드·검증이 끝난 뒤에 한다.

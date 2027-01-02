@@ -46,6 +46,8 @@ fn digitless_input_is_not_zero() {
     );
     assert_eq!(parse_usdc_nonneg("0", 6).unwrap(), U256::ZERO);
     assert!(parse_usdc_nonneg("-1", 6).is_err());
+    assert!(parse_usdc_nonneg("+1", 6).is_err());
+    assert!(parse_eth_nonneg("+0.5").is_err());
 }
 
 // 장부 영속화 실패 시 롤백 및 기존 장부 보존을 검증한다.

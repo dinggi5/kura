@@ -55,6 +55,10 @@ fn token_rpc(
         if is_call(req, crate::tokens::IERC20Meta::decimalsCall::SELECTOR) {
             return Some(Reply::Ok(word(U256::from(decimals))));
         }
+        if is_call(req, crate::tokens::IERC20Meta::symbolCall::SELECTOR) {
+            let encoded = crate::tokens::IERC20Meta::symbolCall::abi_encode_returns(&"DAI".to_string());
+            return Some(Reply::Ok(json!(alloy::hex::encode_prefixed(encoded))));
+        }
         let code_of_token = req["method"] == "eth_getCode"
             && [TOKEN, OTHER].contains(&req["params"][0].as_str()?.to_lowercase().as_str());
         code_of_token.then(|| Reply::Ok(json!("0x6000")))
@@ -749,4 +753,32 @@ async fn token_rows_feed_address_checks_but_not_spending() {
     let rows = get_history(None).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows[0].token_address.is_empty() && rows[0].spend_owner.is_some());
+}
+
+/// 저장된 토큰 기호가 온체인 symbol() 과 다르면 미리보기와 송금 모두 fail-closed 로 차단한다.
+#[tokio::test]
+async fn spoofed_token_symbol_blocks_preview_and_send() {
+    let _serial = TEST_GATE.lock().await;
+    let _dir = scope("erc20-symbol-spoof");
+    let t = token(TOKEN, "DAI", 6);
+    register(&t);
+    let spoof = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let spoof_rpc = spoof.clone();
+    let _rpc = token_rpc(6, move |req| {
+        if spoof_rpc.load(Ordering::SeqCst)
+            && is_call(req, crate::tokens::IERC20Meta::symbolCall::SELECTOR)
+        {
+            let encoded =
+                crate::tokens::IERC20Meta::symbolCall::abi_encode_returns(&"WETH".to_string());
+            return Some(Reply::Ok(json!(alloy::hex::encode_prefixed(encoded))));
+        }
+        never_submits(req)
+    });
+    // 정상 기호로 미리보기를 받은 뒤 온체인 기호가 달라지면 송금 직전에 차단한다.
+    let p = preview(&t, PAYEE, "0.5").await.unwrap();
+    assert_eq!(p.status, SimulationStatus::Ok);
+    spoof.store(true, Ordering::SeqCst);
+    assert_eq!(blocked(&t, PAYEE, "0.5").await, Some("TOKEN_SYMBOL"));
+    let err = send(&t, "0.5", &p).await.unwrap_err();
+    assert!(err.msg.contains("DAI") || err.msg.contains("기호") || err.msg.contains("symbol"), "{}", err.msg);
 }

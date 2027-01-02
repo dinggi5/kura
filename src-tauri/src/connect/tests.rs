@@ -252,16 +252,30 @@ fn restore_command_quoting() {
         r#"'/Users/a/it'\''s here/kura-mcp'"#
     );
     assert_eq!(
-        windows_quote(r"C:\Program Files\Kura\kura-mcp.exe"),
-        r#""C:\Program Files\Kura\kura-mcp.exe""#
+        windows_quote(r"C:\Program Files\Kura\kura-mcp.exe").as_deref(),
+        Some(r#""C:\Program Files\Kura\kura-mcp.exe""#)
     );
+    for unsafe_val in [
+        r#"a"b"#,
+        "$env:PATH",
+        "a`nb",
+        "%TEMP%",
+        "line1\nline2",
+        r"C:\Program Files\",
+    ] {
+        assert_eq!(windows_quote(unsafe_val), None, "{unsafe_val:?}");
+    }
 }
 
-// 대소문자·구분자만 다른 등록은 같은 설치본이다.
+// 대소문자·구분자·`\\?\` 접두사·중복/끝 슬래시만 다른 등록은 같은 설치본이다.
 #[test]
 fn windows_paths_compare_loosely() {
     let ours = r"C:\Users\홍길동\AppData\Local\Kura\kura-mcp.exe";
     assert!(same_path("c:/users/홍길동/appdata/local/kura/KURA-MCP.exe", ours));
+    assert!(same_path(r"\\?\C:\Users\홍길동\\AppData\Local\Kura\kura-mcp.exe", ours));
+    assert!(same_path(r"C:\Users\홍길동\AppData\Local\Kura\", r"c:/users/홍길동/appdata/local/kura"));
+    assert!(same_path(r"\\server\share\kura-mcp.exe", r"\\SERVER\\share/kura-mcp.exe"));
+    assert!(same_path(r"\\?\UNC\server\share\kura-mcp.exe", r"\\server\share\kura-mcp.exe"));
     assert!(!same_path(r"C:\Users\a\AppData\Local\Kura\kura-mcp.exe", ours));
 }
 

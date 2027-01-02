@@ -295,6 +295,7 @@ fn drive(
         };
         let mut l = live.take().expect("live child");
         l.child.terminate(Duration::ZERO);
+        host.stopped();
         *last_error = Some(l.last_error().unwrap_or_else(|| exited(&exit)));
         return crashed(backoff, l.since.elapsed(), now);
     }

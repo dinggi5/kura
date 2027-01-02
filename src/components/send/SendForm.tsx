@@ -87,7 +87,6 @@ export function SendForm({
     setAsset(next);
     setAmount("");
     setAmountTouched(false);
-    setToTouched(false);
   }
 
   return (
@@ -153,7 +152,7 @@ export function SendForm({
                   `Per-payment limit ${singleUnlimited ? "unlimited" : `${singleLabel ?? "—"} ${token}`}`,
                 )}
           </span>
-          <span className="num">
+          <span className="num min-w-0 break-all">
             {t(`보유 ${fmtExact(cfg.balance)} ${token}`, `Balance ${fmtExact(cfg.balance)} ${token}`)}
           </span>
         </div>

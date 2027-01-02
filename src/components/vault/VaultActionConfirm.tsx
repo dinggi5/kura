@@ -11,10 +11,12 @@ import { useChain } from "@/lib/chain";
 import { fmtExact, formatBaseUnits, shortenAddress } from "@/lib/format";
 import { holdLangReload, t } from "@/lib/i18n";
 import { isSealBlocked } from "@/lib/seal";
+import { useSimilarAddress } from "@/lib/useSimilarAddress";
 import { useVaultPreview } from "@/lib/useVault";
 import { asVaultExecFail, extractVaultErrorDetail, parseVaultErrorCode } from "@/lib/vaultCore";
 import { vaultActionTitle, vaultActionVerb, vaultErrorMessage } from "@/lib/vaultFormat";
 import type { VaultAction, VaultExecResult } from "@/lib/vaultTypes";
+import { SimilarAddressAlert } from "@/components/SimilarAddressAlert";
 import { primaryBtn, PwInput, secondaryBtn } from "@/components/ui";
 import { Skel } from "@/components/win";
 
@@ -99,13 +101,34 @@ export function VaultActionConfirm({
 
   const needsExternalConfirm =
     action.kind === "deposit" && preview?.status === "ok" && preview.isExternalOwner;
+  const withdrawTo =
+    action.kind === "emergency_withdraw" &&
+    preview?.status === "ok" &&
+    !expired &&
+    action.to.trim().toLowerCase() !== preview.onchainOwner.toLowerCase()
+      ? action.to.trim()
+      : "";
+  const similar = useSimilarAddress(
+    withdrawTo,
+    seen.current.chainId,
+    seen.current.account,
+    JSON.stringify([action.kind === "emergency_withdraw" ? action.asset : null, preview?.reviewId ?? "", confirmSeq]),
+  );
+  useEffect(() => {
+    if (similar.error && isSealBlocked(similar.error)) onSealBlocked();
+  }, [similar.error, onSealBlocked]);
+  const similarReady =
+    !withdrawTo ||
+    (Boolean(similar.similarCheck) && !similar.loading && !similar.failed &&
+      (!similar.needsAddrConfirm || similar.addrConfirmed));
   const previewReady = previewQuery.canSubmit() && !locked;
   const canSubmit =
     step === "confirm" &&
     previewReady &&
     Boolean(password) &&
     !busyRef.current &&
-    (!needsExternalConfirm || externalConfirmed);
+    (!needsExternalConfirm || externalConfirmed) &&
+    similarReady;
 
   async function execute() {
     if (!canSubmit || !preview?.reviewId || !preview.feeCeilingWei) return;
@@ -124,6 +147,7 @@ export function VaultActionConfirm({
         reviewId: preview.reviewId,
         maxFeeWei: preview.feeCeilingWei,
         externalOwnerConfirmed: needsExternalConfirm ? externalConfirmed : null,
+        addressConfirmed: withdrawTo ? similar.addrConfirmed : null,
       });
       setTxHash(res.txHash);
       setExecResult(res);
@@ -274,6 +298,15 @@ export function VaultActionConfirm({
         ) : !previewBlockMsg && preview?.status === "ok" ? (
           <dl className="space-y-1.5">
             <AddressRow label={t("금고 주소", "Vault")} value={preview.vaultAddress} />
+            {action.kind === "emergency_withdraw" && action.asset.kind === "erc20" && (
+              <AddressRow label={t("토큰 계약", "Token contract")} value={action.asset.tokenAddress} />
+            )}
+            {(action.kind === "create_vault" || action.kind === "set_policy") && (
+              <>
+                <AddressRow label={t("충전 권한자", "Spender")} value={action.policy.spender} />
+                <AddressRow label={t("충전 받는 주소", "Destination")} value={action.policy.destination} />
+              </>
+            )}
             {preview.recipient && preview.recipient.toLowerCase() !== preview.vaultAddress.toLowerCase() && (
               <AddressRow label={t("받는 주소", "Recipient")} value={preview.recipient} />
             )}
@@ -309,47 +342,33 @@ export function VaultActionConfirm({
 
       {needsExternalConfirm && preview && (
         <label className="flex items-start gap-2.5 rounded-[var(--radius-control)] bg-danger-tint p-3.5 text-sm cursor-pointer">
-          <input
-            type="checkbox"
-            checked={externalConfirmed}
-            onChange={(e) => setExternalConfirmed(e.target.checked)}
-            className="mt-0.5 shrink-0"
-          />
+          <input type="checkbox" checked={externalConfirmed} onChange={(e) => setExternalConfirmed(e.target.checked)} className="mt-0.5 shrink-0" />
           <span className="min-w-0 space-y-1 text-ink-900 leading-relaxed">
-            <span className="block font-medium text-danger">
-              {t("외부 소유자 금고 입금 확인", "Confirm external-owner vault deposit")}
-            </span>
-            <span dir="ltr" className="block font-mono text-sm break-all select-text text-ink-700">
-              {preview.onchainOwner}
-            </span>
-            <span className="block text-ink-700">
-              {t(
-                "이 외부 소유자 주소가 본인의 콜드 지갑임을 확인했습니다. 회수와 정책 변경은 이 소유자 지갑에서만 가능합니다.",
-                "I verified this external owner address belongs to my cold wallet. Only that owner can change policy or withdraw.",
-              )}
-            </span>
+            <span className="block font-medium text-danger">{t("외부 소유자 금고 입금 확인", "Confirm external-owner vault deposit")}</span>
+            <span dir="ltr" className="block font-mono text-sm break-all select-text text-ink-700">{preview.onchainOwner}</span>
+            <span className="block text-ink-700">{t("이 외부 소유자 주소가 본인의 콜드 지갑임을 확인했습니다. 회수와 정책 변경은 이 소유자 지갑에서만 가능합니다.", "I verified this external owner address belongs to my cold wallet. Only that owner can change policy or withdraw.")}</span>
           </span>
         </label>
       )}
 
-      <fieldset disabled={!previewReady || (needsExternalConfirm && !externalConfirmed)}>
-        <PwInput
-          value={password}
-          onChange={setPassword}
-          placeholder={t("지갑 비밀번호", "Wallet password")}
-          onEnter={() => void execute()}
-        />
+      {withdrawTo && similar.loading && (
+        <p className="text-sm text-ink-500">{t("받는 주소 확인 중…", "Checking recipient address…")}</p>
+      )}
+      {withdrawTo && similar.failed && (
+        <p role="alert" className="text-sm text-danger">
+          {t("받는 주소를 확인하지 못했습니다.", "Couldn't check the recipient address.")}{" "}
+          <button type="button" className="underline" onClick={similar.refresh}>{t("다시 확인", "Check again")}</button>
+        </p>
+      )}
+      {withdrawTo && similar.similarCheck && !similar.failed && (
+        <SimilarAddressAlert address={withdrawTo} matches={similar.similarCheck.matches} unreadable={similar.similarCheck.unreadable} confirmed={similar.addrConfirmed} onConfirm={similar.setAddrConfirmed} />
+      )}
+
+      <fieldset disabled={!previewReady || (needsExternalConfirm && !externalConfirmed) || !similarReady}>
+        <PwInput value={password} onChange={setPassword} placeholder={t("지갑 비밀번호", "Wallet password")} onEnter={() => void execute()} />
       </fieldset>
 
-      <button
-        type="button"
-        disabled={!canSubmit}
-        onClick={() => void execute()}
-        className={cn(
-          primaryBtn,
-          dangerAction && "bg-danger text-danger-fg hover:not-disabled:bg-danger-hover",
-        )}
-      >
+      <button type="button" disabled={!canSubmit} onClick={() => void execute()} className={cn(primaryBtn, dangerAction && "bg-danger text-danger-fg hover:not-disabled:bg-danger-hover")}>
         <Lock size={15} />
         {vaultActionVerb(action.kind)}
       </button>

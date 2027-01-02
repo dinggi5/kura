@@ -6,10 +6,11 @@ import { useAddressBook } from "@/lib/addressBook";
 import { cn } from "@/lib/cn";
 import { explorerAddrUrl, useChain } from "@/lib/chain";
 import { shortenAddress } from "@/lib/format";
-import { fmtHistoryWhen, historyAmountText, historyStatusInfo, historyTxHash } from "@/lib/historyFormat";
+import { fmtHistoryWhen, historyStatusInfo, historyTxHash } from "@/lib/historyFormat";
 import { t } from "@/lib/i18n";
 import { fmtSellerPaid, type SellerSummary } from "@/lib/services";
 import { Addr, Eyebrow, PageTitle, Tag } from "@/components/win";
+import { HistoryAmount, TokenContract } from "@/components/HistoryAmount";
 import { EntryMeta } from "@/screens/history/HistoryExtras";
 import { NoMatch } from "@/screens/history/HistoryRecords";
 
@@ -104,9 +105,12 @@ export function SellerDetail({
                 >
                   <div className="grid grid-cols-[minmax(8.5rem,auto)_minmax(0,1fr)_auto] gap-x-4 items-baseline">
                     <span className="num text-sm text-ink-500 whitespace-nowrap">{fmtHistoryWhen(entry.ts)}</span>
-                    <span className={cn("num text-md font-medium truncate", st.struck ? "line-through text-ink-300" : "text-ink-900")}>
-                      {historyAmountText(entry)}{" "}
-                      <span className="text-sm font-normal text-ink-500">{entry.token}</span>
+                    <span className="min-w-0">
+                      <HistoryAmount
+                        entry={entry}
+                        className={st.struck ? "line-through text-ink-300" : "text-ink-900"}
+                      />
+                      <TokenContract entry={entry} />
                     </span>
                     <span className="shrink-0">
                       {tx ? (
