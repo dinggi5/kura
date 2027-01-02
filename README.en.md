@@ -30,6 +30,10 @@
 
 Private keys and payment approvals stay strictly on your local machine, with no accounts or hosted relay servers. By default, Kura opens an approval prompt and signs only after you enter your password. When you opt into autopay, AI budgets, isolated worker rules, or an on-chain personal vault, automation runs strictly within the bounds you set.
 
+<p align="center">
+  <img src=".github/readme/hero-home-en.png" width="100%" alt="Kura v1.0 dual home — balance, command bar, isolated worker, and recent activity" />
+</p>
+
 <table>
   <thead>
     <tr>
@@ -85,6 +89,10 @@ Private keys and payment approvals stay strictly on your local machine, with no 
 - **Isolated Worker & Command Bar (`⌘K` / `Ctrl+K`)**: Run scheduled or on-demand paid data calls in an isolated `kura-worker` process supervised by the wallet app. Trigger `/run`, `/send`, `/lock`, and `/pause` from the home command bar; rule files are integrity-pinned in the OS secure store.
 - **AI Budgets, Project Budgets & Serverless Verification**: Constrain each agent with signed mandates (total, daily, and autopay per-tx caps) and sign SHA-256 procurement receipts verifiable directly in the browser via the [Payment Verifier](https://dinggi5.github.io/kura/verify/).
 - **Direct Transfers & History Filters**: Send Base ETH, USDC, and registered ERC-20 tokens (verified on-chain for `symbol` and `decimals`), filter history by general, vault, or time range, and export CSV or printable HTML statements.
+
+<p align="center">
+  <img src=".github/readme/hero-showcase-en.png" width="100%" alt="Kura v1.0 On-Chain Personal Vault (KuraVault) and x402 Payment Approval Popover" />
+</p>
 
 <br />
 
