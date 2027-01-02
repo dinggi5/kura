@@ -199,7 +199,7 @@ APPLE_PROVISIONING_PROFILE_PATH="$HOME/.tauri/Kura_Direct.provisionprofile"
 | `--publish` | 빌드·검증이 통과하면 태그·릴리스·캐스크까지 (아래 "새 버전 내기"). `--universal`·`--no-notarize`·`--skip-tests`·`--allow-dirty` 와는 같이 못 쓴다 |
 | `--yes` | `--publish` 의 확인 프롬프트 생략. 사람이 안 보는 자리에서만 |
 | `--replace-assets` | 릴리스에 이미 올라간 자산을 이번 빌드로 덮어쓴다. **릴리스가 만들어진 뒤 실패해서 다시 돌릴 때만** (아래) |
-| `--resume-publish` | 빌드·공증을 건너뛰고 **지난 빌드 산출물로 배포 단계만** 다시 한다. 산출물이 지금 커밋·버전의 것인지 sha256 으로 전부 대조한 뒤에만 간다 (아래) |
+| `--resume-publish` | 빌드·공증을 건너뛰고 **지난 빌드 산출물로 배포 단계만** 다시 한다. 산출물이 지금 커밋·버전의 것인지 sha256 으로 전부 대조한 뒤에만 간다(`--windows-run` 과는 함께 쓰지 못한다) |
 | `--windows` | 이 커밋의 Windows CI 산출물을 받아 대조·서명하고 `latest.json` 에 두 플랫폼을 함께 싣는다 (아래 "Windows 설치본 함께 내기") |
 | `--windows-run=ID` | 받을 CI 실행을 직접 고른다. `--windows` 를 포함한다 |
 | `--allow-dirty` | 커밋 안 된 변경이 있어도 진행. 어떤 소스로 만든 배포본인지 추적이 안 되므로 비권장 |

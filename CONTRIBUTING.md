@@ -6,13 +6,13 @@ English below: [English](#english)
 
 ## 소스에서 빌드
 
-[Rust](https://rustup.rs)와 [Node.js](https://nodejs.org) 20.19 이상 또는 22.12 이상이 필요합니다.
+[Rust](https://rustup.rs)와 [Node.js](https://nodejs.org) 20.19 이상 또는 22.12 이상이 필요합니다. Windows에서는 Visual Studio Build Tools(C++ 데스크톱 워크로드)와 WebView2 런타임이 함께 필요합니다.
 
 ```bash
 git clone https://github.com/dinggi5/kura.git
 cd kura
 # 배포본 소스를 그대로 재현할 때만 릴리스 태그로 이동하십시오 (PR·개발 작업은 최신 main 사용)
-git checkout v0.9.3   # Releases의 최신 버전으로 바꾸십시오
+git checkout v1.0.0   # Releases의 최신 버전으로 바꾸십시오
 npm ci
 ```
 
@@ -24,12 +24,20 @@ npm ci
 npm run tauri dev
 ```
 
-앱으로 빌드해서 설치하려면:
+앱으로 빌드해서 설치하려면(macOS):
 
 ```bash
+npm run sidecars
 npm run tauri build -- --bundles app --no-sign
 ditto src-tauri/target/release/bundle/macos/Kura.app /Applications/Kura.app
 open /Applications/Kura.app
+```
+
+Windows에서 NSIS 설치본을 로컬 빌드하려면:
+
+```powershell
+npm run sidecars
+npm run tauri build -- --config src-tauri/tauri.windows.conf.json --bundles nsis
 ```
 
 ## MCP를 붙여서 개발하기
@@ -62,7 +70,13 @@ PR 전에 아래 한 줄 검사를 통과시켜 주십시오. PR에서도 같은
 npm run check
 ```
 
-핵심 문서 링크·앵커·마크다운, 디자인 규칙, 프런트엔드 빌드(`tsc` · `vite build`), 사이드카·`.mcpb` 패키징, `kura-shared`·`kura-mcp`·`src-tauri`의 `clippy --locked -D warnings` 및 전체 단위 테스트를 한 번에 확인합니다. 결제 코어(서명·한도·송금·정산)를 고쳤다면 PR 설명 첫 줄에 **«결제 코어 변경»** 이라고 적어 주십시오. 시드·비밀번호·키 파일은 절대 커밋하지 마십시오.
+핵심 문서 링크·앵커·마크다운, 디자인 규칙, 프런트엔드 빌드(`tsc` · `vite build`), 무서버 검증기·온체인 금고·명령 바·내역 필터·릴리스 파이프라인 단위 테스트, 사이드카·`.mcpb` 패키징, `kura-shared`·`kura-mcp`·`src-tauri`의 `clippy --locked -D warnings` 및 전체 단위 테스트를 한 번에 확인합니다. CI는 macOS·Windows·Foundry 컨트랙트 3종을 병렬 실행합니다. 결제 코어(서명·한도·송금·금고·워커·정산)를 고쳤다면 PR 설명 첫 줄에 **«결제 코어 변경»** 이라고 적어 주십시오. 시드·비밀번호·키 파일은 절대 커밋하지 마십시오.
+
+`contracts/`의 Solidity 컨트랙트를 수정했다면 Foundry 테스트도 함께 확인하십시오:
+
+```bash
+cd contracts && forge test
+```
 
 개별 실행이 필요하면(신규 체크아웃에서는 `src-tauri` 테스트 전 `npm run sidecars`가 먼저 필요합니다):
 
@@ -82,17 +96,17 @@ Rust 코어(`src-tauri`)가 지갑의 일을 하고, MCP 서버와 CLI(`kura-mcp
 
 | | |
 |---|---|
-| 앱 | Tauri (Rust와 웹 화면) |
+| 앱 | Tauri 2 (Rust와 웹 화면 · macOS / Windows) |
 | 화면 | React, Tailwind CSS, Framer Motion, Lucide, Pretendard |
-| 체인 | Base, alloy-rs |
-| 결제 | x402, EIP-3009 서명 (페이실리테이터 정산) |
-| AI 연결 | MCP 서버 (rmcp) |
+| 체인 · 금고 | Base, alloy-rs, Solidity / Foundry (`KuraVault`) |
+| 결제 · 자동화 | x402 EIP-3009 (페이실리테이터 정산), 격리 워커(`kura-worker`) |
+| AI 연결 | MCP 서버 (rmcp) · `kura` CLI |
 
 MCP 도구 설명은 영어로만 둡니다. 읽는 쪽이 모델이고, 도구 설명이 컴파일할 때 정해지는 상수라 실행 중에 언어를 바꿀 수 없습니다.
 
 ## 배포
 
-서명하고 공증한 DMG를 만드는 방법은 [docs/RELEASE.md](docs/RELEASE.md)에 있습니다. Apple Developer 계정과 처음 한 번의 설정이 필요하고, 그다음부터는 `./scripts/release.sh` 한 줄입니다.
+macOS 서명·공증 DMG 및 Windows NSIS 통합 배포 절차는 [docs/RELEASE.md](docs/RELEASE.md)에 있습니다. Apple Developer 계정과 처음 한 번의 설정이 필요하고, 그다음부터는 `./scripts/release.sh`로 진행합니다.
 
 ---
 
@@ -102,24 +116,32 @@ This is for building or changing Kura from source. If you only want to use the a
 
 ### Build from source
 
-You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20.19+ or 22.12+.
+You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 20.19+ or 22.12+. On Windows, you also need Visual Studio Build Tools (C++ desktop workload) and WebView2.
 
 ```bash
 git clone https://github.com/dinggi5/kura.git
 cd kura
 # Only check out a release tag to reproduce a published build; use `main` for PRs and `npm run check`
-git checkout v0.9.3   # replace with the latest version on Releases
+git checkout v1.0.0   # replace with the latest version on Releases
 npm ci
 ```
 
 Use the latest version shown on [Releases](https://github.com/dinggi5/kura/releases/latest) to reproduce a published build. Release tags sit on the commit each release was built from, so you get the same source as the released app. For development or PRs, stay on `main` (which includes `npm run check`). `npm ci` installs exactly the versions in `package-lock.json`.
 
-Run in development mode with `npm run tauri dev`, or build and install the app:
+Run in development mode with `npm run tauri dev`, or build the app:
 
 ```bash
+# macOS
+npm run sidecars
 npm run tauri build -- --bundles app --no-sign
 ditto src-tauri/target/release/bundle/macos/Kura.app /Applications/Kura.app
 open /Applications/Kura.app
+```
+
+```powershell
+# Windows (NSIS installer)
+npm run sidecars
+npm run tauri build -- --config src-tauri/tauri.windows.conf.json --bundles nsis
 ```
 
 ### Working with MCP
@@ -146,7 +168,7 @@ Run the full repository check before opening a PR (the same command runs in CI):
 npm run check
 ```
 
-This runs document link/anchor/Markdown checks, design-system lint, `npm run build` (`tsc` + `vite build`), sidecar and `.mcpb` packaging, and `cargo clippy --locked --all-targets -- -D warnings` plus all unit tests for `kura-shared`, `kura-mcp`, and `src-tauri`. If your PR modifies the payment core (signing, limits, transfers, or settlement), note **«결제 코어 변경»** (or **Payment core change**) on the first line of the PR description. Never commit seeds, passwords, or key files. For individual commands (run `npm run sidecars` first on a fresh checkout):
+This runs document link/anchor/Markdown checks, design-system lint, `npm run build` (`tsc` + `vite build`), unit tests (serverless verifier, vault core, command bar, history filters, release pipeline), sidecar and `.mcpb` packaging, and `cargo clippy --locked --all-targets -- -D warnings` plus all unit tests for `kura-shared`, `kura-mcp`, and `src-tauri`. CI runs macOS, Windows, and Foundry contract checks in parallel. If your PR modifies the payment core (signing, limits, transfers, vault, worker, or settlement), note **«결제 코어 변경»** (or **Payment core change**) on the first line of the PR description. Never commit seeds, passwords, or key files. When changing `contracts/`, also run `cd contracts && forge test`. For individual commands (run `npm run sidecars` first on a fresh checkout):
 
 ```bash
 npm run sidecars
@@ -162,8 +184,8 @@ These cover the shared policy crate, the wallet core (encryption, limits, transf
 
 The Rust core in `src-tauri` does the wallet's work, and the MCP server and CLI in `kura-mcp` are adapters that call it. Only the app process can sign with the key, so a problem on the MCP or CLI side can't reach it.
 
-Stack: Tauri, React with Tailwind CSS, Framer Motion, Lucide and Pretendard, alloy-rs for Base, x402 with EIP-3009 signatures (settled by a facilitator), and an MCP server built on rmcp. MCP tool descriptions are English-only because a model reads them and they're compile-time constants.
+Stack: Tauri 2 (macOS & Windows), React with Tailwind CSS, Framer Motion, Lucide and Pretendard, alloy-rs and Foundry (`KuraVault`) for Base, x402 with EIP-3009 signatures (settled by a facilitator), isolated worker (`kura-worker`), and an MCP server built on rmcp. MCP tool descriptions are English-only because a model reads them and they're compile-time constants.
 
 ### Releases
 
-Building a signed, notarized DMG is described in [docs/RELEASE.md](docs/RELEASE.md), in Korean. It needs an Apple Developer account and a one-time setup; after that it's `./scripts/release.sh`.
+Building signed, notarized macOS DMGs and packaging Windows NSIS installers is described in [docs/RELEASE.md](docs/RELEASE.md), in Korean. It needs an Apple Developer account and a one-time setup; after that it's `./scripts/release.sh`.
