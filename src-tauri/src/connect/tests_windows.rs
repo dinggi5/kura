@@ -44,6 +44,36 @@ fn trusted_executable_rules_windows() {
     assert!(!is_trusted_executable(Path::new("claude.exe")));
     assert!(!is_trusted_executable(&dir.0));
     assert!(!is_trusted_executable(&dir.0.join("none.exe")));
+    assert!(!is_trusted_executable(Path::new(r"\\server\share\claude.exe")));
+}
+
+// Everyone 쓰기 권한이 열린 파일이나 부모 디렉터리 안의 실행 파일은 DACL 검증에서 차단한다.
+#[test]
+fn world_writable_file_and_parent_are_rejected_windows() {
+    let dir = TempDir::new("dacl");
+    let bad_file = dir.0.join("open.exe");
+    std::fs::write(&bad_file, b"MZ").unwrap();
+    assert!(is_trusted_executable(&bad_file));
+    let grant = std::process::Command::new("icacls")
+        .arg(&bad_file)
+        .args(["/grant", "*S-1-1-0:(W)"])
+        .status()
+        .unwrap();
+    assert!(grant.success());
+    assert!(!is_trusted_executable(&bad_file));
+
+    let open_dir = dir.0.join("open-dir");
+    std::fs::create_dir_all(&open_dir).unwrap();
+    let nested = open_dir.join("claude.exe");
+    std::fs::write(&nested, b"MZ").unwrap();
+    assert!(is_trusted_executable(&nested));
+    let grant_dir = std::process::Command::new("icacls")
+        .arg(&open_dir)
+        .args(["/grant", "*S-1-1-0:(W)"])
+        .status()
+        .unwrap();
+    assert!(grant_dir.success());
+    assert!(!is_trusted_executable(&nested));
 }
 
 fn user_dirs(home: &Path) -> UserDirs {

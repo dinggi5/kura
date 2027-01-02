@@ -55,10 +55,13 @@ pub(super) fn is_trusted_executable(p: &Path) -> bool {
     }
 }
 
-/// 외부 CLI 실행 전 안전성 검사(Windows) — 절대 경로·일반 파일·실행 확장자(`.exe`/`.cmd`/`.bat`/`.com`) 및 경로 해석 가능 여부를 확인한다.
+/// 외부 CLI 실행 전 안전성 검사(Windows) — 로컬 절대 경로·일반 파일·실행 확장자(`.exe`/`.cmd`/`.bat`/`.com`) 및
+/// 파일·부모 디렉터리(심볼릭 링크 실경로 포함)의 NTFS DACL 비전역 쓰기를 검증한다.
 #[cfg(windows)]
 pub(super) fn is_trusted_executable(p: &Path) -> bool {
-    if !p.is_absolute() {
+    use super::dacl_windows::is_path_private;
+    use super::windows::{is_unc_path, same_path};
+    if !p.is_absolute() || is_unc_path(p) {
         return false;
     }
     let Ok(meta) = std::fs::metadata(p) else {
@@ -73,7 +76,20 @@ pub(super) fn is_trusted_executable(p: &Path) -> bool {
             || e.eq_ignore_ascii_case("bat")
             || e.eq_ignore_ascii_case("com")
     });
-    ext_ok && std::fs::canonicalize(p).is_ok()
+    if !ext_ok {
+        return false;
+    }
+    if !is_path_private(p) || !p.parent().is_some_and(is_path_private) {
+        return false;
+    }
+    match std::fs::canonicalize(p) {
+        Ok(real) => {
+            !is_unc_path(&real)
+                && (same_path(&real.to_string_lossy(), &p.to_string_lossy())
+                    || (is_path_private(&real) && real.parent().is_some_and(is_path_private)))
+        }
+        Err(_) => false,
+    }
 }
 
 #[cfg(not(any(unix, windows)))]

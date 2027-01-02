@@ -5,6 +5,8 @@ mod antigravity;
 mod claude_code;
 mod codex;
 mod common;
+#[cfg(windows)]
+mod dacl_windows;
 mod fsutil;
 mod json_mcp;
 mod process;
