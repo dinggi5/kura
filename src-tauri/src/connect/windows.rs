@@ -46,7 +46,7 @@ pub(super) fn cli_candidates(
     }
     if let Some(path) = path {
         for dir in std::env::split_paths(&path)
-            .filter(|d| d.is_absolute() && !is_unc_dir(d) && !is_store_alias_dir(d))
+            .filter(|d| d.is_absolute() && !is_unc_path(d) && !is_store_alias_dir(d))
         {
             out.push(dir.join(&exe));
             out.push(dir.join(&cmd));
@@ -55,9 +55,9 @@ pub(super) fn cli_candidates(
     out
 }
 
-/// PATH에 섞인 UNC 네트워크 경로는 외부 SMB 접속과 원격 실행을 막기 위해 제외한다.
+/// UNC 네트워크 경로는 외부 SMB 접속과 원격 실행을 막기 위해 제외한다.
 #[cfg(windows)]
-fn is_unc_dir(dir: &Path) -> bool {
+pub(super) fn is_unc_path(dir: &Path) -> bool {
     matches!(
         dir.components().next(),
         Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))

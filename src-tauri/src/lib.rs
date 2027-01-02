@@ -7,6 +7,8 @@ mod app_lock;
 mod app_menu;
 mod appwin;
 mod autostart;
+#[cfg(any(windows, test))]
+mod autostart_win;
 mod catalog;
 mod chain;
 mod checkpoint_key;
@@ -131,18 +133,20 @@ pub fn run() {
         }
     }
     FINANCE_GATE.set_emergency_locked(lock::is_locked());
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .enable_macos_default_menu(false)
         .on_menu_event(|app, event| {
             if event.id().as_ref() == "app_quit" {
                 app_menu::handle_quit(app);
             }
         })
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec![appwin::BACKGROUND_ARG]),
-        ))
+        .plugin(tauri_plugin_opener::init());
+    #[cfg(not(windows))]
+    let builder = builder.plugin(tauri_plugin_autostart::init(
+        tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+        Some(vec![appwin::BACKGROUND_ARG]),
+    ));
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(tray::PopoverState::default())
         .manage(update::PendingUpdate::default())
