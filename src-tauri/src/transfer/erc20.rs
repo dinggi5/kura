@@ -34,7 +34,7 @@ fn parse_units_exact(raw: &str, decimals: u8) -> Option<U256> {
 }
 
 /// 최소 단위를 끝의 0 없는 십진 문자열로 바꾼다.
-pub(super) fn units_text(amount: U256, decimals: u8) -> String {
+pub(crate) fn units_text(amount: U256, decimals: u8) -> String {
     let scale = usize::from(decimals);
     let digits = format!("{:0>width$}", amount.to_string(), width = scale + 1);
     let (int, frac) = digits.split_at(digits.len() - scale);
@@ -129,6 +129,9 @@ pub(super) async fn do_send_erc20(
     let intent = Intent::erc20(chain, signer.address(), token, to, amount)?;
     policy.validate_payment(permit, None)?;
     let checked = prepare_and_simulate(policy, chain, intent, false, Some(max_fee_wei)).await?;
+    if checked.onchain_symbol.as_deref() != Some(token.symbol.as_str()) {
+        return Err(SimError::mismatch("TOKEN_SYMBOL").into());
+    }
     policy.validate_payment(permit, None)?;
     // 검사하는 동안 목록에서 지우거나 바꾼 토큰은 서명하지 않는다.
     if registered(chain, &token.address)? != *token {

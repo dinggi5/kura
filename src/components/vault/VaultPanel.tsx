@@ -317,6 +317,7 @@ export function VaultPanel({
           activeAddress={activeAddress}
           asCalldata={effectiveView.asCalldata}
           initialDraft={effectiveView.draft}
+          onSealBlocked={onSealBlocked}
           onSubmitAction={(action, draft) =>
             openConfirm(action, { kind: "withdraw", asCalldata: false, draft })
           }

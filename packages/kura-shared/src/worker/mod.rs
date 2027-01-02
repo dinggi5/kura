@@ -10,8 +10,9 @@ mod storage;
 mod validate;
 
 pub use inflight::{
-    is_unsettled_run, mark_worker_run_sent_in, recover_interrupted_runs_in, UnsettledStreak,
-    WorkerRunStart, UNSETTLED_STOP_COUNT, WORKER_DAEMON_LOCK_FILE,
+    clear_worker_unsettled_in, is_unsettled_run, mark_worker_run_sent_in,
+    recover_interrupted_runs_in, UnsettledStreak, WorkerRunStart, UNSETTLED_STOP_COUNT,
+    WORKER_DAEMON_LOCK_FILE,
 };
 pub use schedule::{
     due_after_repeat_block, initial_due_at, jittered_interval_secs, next_due_after_run,

@@ -6,10 +6,11 @@ use super::WorkerRuleInput;
 use crate::i18n::{tf, ts};
 use crate::integrity::{self, Check, WriteErr};
 use crate::policy::worker::{
-    open_lock_nofollow, read_worker_runs_in, recover_interrupted_runs_in, rule_id_ok,
-    validate_worker_rules_file, worker_rules_path, WorkerRule, WorkerRulesFile, WorkerRunRecord,
-    WorkerRunStart, WorkerRunTrigger, WorkerRunsFile, WORKER_DAEMON_LOCK_FILE, WORKER_RULES_FILE,
-    WORKER_RULES_MAX_BYTES, WORKER_RUNS_MAX_ENTRIES,
+    clear_worker_unsettled_in, open_lock_nofollow, read_worker_runs_in,
+    recover_interrupted_runs_in, rule_id_ok, validate_worker_rules_file, worker_rules_path,
+    WorkerRule, WorkerRulesFile, WorkerRunRecord, WorkerRunStart, WorkerRunTrigger,
+    WorkerRunsFile, WORKER_DAEMON_LOCK_FILE, WORKER_RULES_FILE, WORKER_RULES_MAX_BYTES,
+    WORKER_RUNS_MAX_ENTRIES,
 };
 use crate::store::{data_dir, now_secs, write_atomic_durable, DurableError};
 use std::fs;
@@ -194,6 +195,9 @@ pub(super) fn upsert_rule(input: &WorkerRuleInput, chain_id: u64) -> Result<Work
     let (current, fresh) = writable(&path)?;
     let (merged, rule) = merge(current, input, chain_id, now_secs())?;
     let saved = commit_rules(&path, &merged, Some(&rule), fresh)?;
+    if let Some(dir) = path.parent() {
+        let _ = clear_worker_unsettled_in(dir, Some(&rule.id));
+    }
     saved
         .rules
         .into_iter()
@@ -218,6 +222,9 @@ pub(super) fn delete_rule(id: &str) -> Result<(bool, usize), String> {
         return Ok((false, before));
     }
     let saved = commit_rules(&path, &file, None, fresh)?;
+    if let Some(dir) = path.parent() {
+        let _ = clear_worker_unsettled_in(dir, Some(id));
+    }
     Ok((true, saved.rules.len()))
 }
 
@@ -247,7 +254,9 @@ pub(super) fn reset_rules() -> Result<(), String> {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => return Err(e.to_string()),
     }
-    commit_rules(&path, &WorkerRulesFile::default(), None, true).map(|_| ())
+    commit_rules(&path, &WorkerRulesFile::default(), None, true)?;
+    let _ = clear_worker_unsettled_in(&dir, None);
+    Ok(())
 }
 
 /// 실행 기록(최신순). 규칙 ID로 거르고 최대 100건까지 돌려준다.

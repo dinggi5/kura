@@ -163,8 +163,12 @@ export function friendlyError(e: unknown, onBlocked: () => void): string {
   return text;
 }
 
-/** 터미널에 붙여 넣을 인자 인용. Windows는 PowerShell과 명령 프롬프트가 함께 알아듣는 큰따옴표를 쓴다. */
-const shellQuote = (s: string) => (isWindows ? `"${s}"` : `'${s.replace(/'/g, `'\\''`)}'`);
+/** 터미널에 붙여 넣을 인자 인용. Windows는 메타문자가 있으면 PowerShell 리터럴 작은따옴표를 쓴다. */
+const shellQuote = (s: string) => {
+  if (!isWindows) return `'${s.replace(/'/g, `'\\''`)}'`;
+  if (/["$`%]|\\$/.test(s)) return `'${s.replace(/'/g, "''")}'`;
+  return `"${s}"`;
+};
 
 // PowerShell과 앱 설정 파일은 `%LOCALAPPDATA%`를 풀지 않으므로, 바꿔 넣을 자리가 보이는 절대 경로를 쓴다.
 export const FALLBACK_MCP_PATH = byOs(

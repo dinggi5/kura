@@ -23,11 +23,11 @@ pub(super) fn is_app_bundled_cli(p: &Path) -> bool {
 }
 
 /// 사용자에게 보여 줄 명령의 머리 — 앱 내장본만 절대 경로, 나머지는 이름.
-pub(super) fn cli_cmd_head(cli: &Path, name: &str) -> String {
+pub(super) fn cli_cmd_head(cli: &Path, name: &str) -> Option<String> {
     if is_app_bundled_cli(cli) {
         shell_quote(&cli.to_string_lossy())
     } else {
-        name.into()
+        Some(name.into())
     }
 }
 

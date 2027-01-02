@@ -16,7 +16,7 @@ import {
 import { historyEntryKey } from "@/lib/historyGroups";
 import { t } from "@/lib/i18n";
 import type { HistoryEntry } from "@/lib/types";
-import { HistoryAmount } from "@/components/HistoryAmount";
+import { HistoryAmount, TokenContract } from "@/components/HistoryAmount";
 import { Empty, Eyebrow, Loading } from "@/components/win";
 
 const RECENT_LIMIT = 5;
@@ -137,17 +137,19 @@ export function RecentActivityBlock({
                       {adminVault ? (
                         <span className="shrink-0 text-sm text-ink-500">—</span>
                       ) : (
-                        <HistoryAmount
-                          entry={entry}
-                          className={cn(
-                            "shrink-0 max-w-[55%]",
-                            info.struck
-                              ? "line-through text-ink-300"
-                              : info.tone === "bad"
-                                ? "text-danger"
-                                : "text-ink-900",
-                          )}
-                        />
+                        <span className="shrink-0 max-w-[55%] flex flex-col items-end min-w-0">
+                          <HistoryAmount
+                            entry={entry}
+                            className={cn(
+                              info.struck
+                                ? "line-through text-ink-300"
+                                : info.tone === "bad"
+                                  ? "text-danger"
+                                  : "text-ink-900",
+                            )}
+                          />
+                          <TokenContract entry={entry} className="text-right" />
+                        </span>
                       )}
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-3 min-w-0 pl-5">

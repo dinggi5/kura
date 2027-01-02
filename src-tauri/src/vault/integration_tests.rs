@@ -310,6 +310,7 @@ impl Env {
             p.review_id,
             p.fee_ceiling_wei,
             confirmed,
+            None,
         )
         .await
     }
@@ -501,7 +502,7 @@ async fn deposit_needs_confirmation_for_external_owners_and_stops_on_owner_chang
     let p = e.preview(&action).await;
     assert!(p.is_external_owner);
     let exec = |confirmed| {
-        execute_vault_action("pw".into(), action.clone(), e.chain_id, 0, p.review_id.clone(), p.fee_ceiling_wei.clone(), confirmed)
+        execute_vault_action("pw".into(), action.clone(), e.chain_id, 0, p.review_id.clone(), p.fee_ceiling_wei.clone(), confirmed, None)
     };
     assert_eq!(exec(None).await.unwrap_err().msg, "EXTERNAL_OWNER_CONFIRMATION_REQUIRED");
     assert_eq!(exec(Some(false)).await.unwrap_err().msg, "EXTERNAL_OWNER_CONFIRMATION_REQUIRED");
@@ -512,7 +513,7 @@ async fn deposit_needs_confirmation_for_external_owners_and_stops_on_owner_chang
     let p = e.preview(&action).await;
     e.set(|c| c.owner = e.me);
     let before = crate::history::get_history(None).unwrap().len();
-    let err = execute_vault_action("pw".into(), action.clone(), e.chain_id, 0, p.review_id, p.fee_ceiling_wei, Some(true))
+    let err = execute_vault_action("pw".into(), action.clone(), e.chain_id, 0, p.review_id, p.fee_ceiling_wei, Some(true), None)
         .await
         .unwrap_err();
     assert_eq!(err.msg, CHANGED);
@@ -554,7 +555,7 @@ async fn pull_signs_for_the_spender_and_blocks_policy_violations_before_signing(
     assert_eq!(p.recipient, e.me.to_string());
     e.set(|c| c.destination = OTHER);
     let sent_before_toctou = e.sent();
-    let err = execute_vault_action("pw".into(), pull("0.25"), e.chain_id, 0, p.review_id, p.fee_ceiling_wei, None)
+    let err = execute_vault_action("pw".into(), pull("0.25"), e.chain_id, 0, p.review_id, p.fee_ceiling_wei, None, None)
         .await
         .unwrap_err();
     assert_eq!(err.msg, CHANGED);
@@ -699,7 +700,7 @@ async fn gates_reverts_fees_and_submission_outcomes_fail_safe() {
     let p = e.preview(&deposit).await;
     {
         let _lock = EmergencyLockGuard::lock();
-        let err = execute_vault_action("pw".into(), deposit.clone(), e.chain_id, 0, p.review_id.clone(), p.fee_ceiling_wei.clone(), None)
+        let err = execute_vault_action("pw".into(), deposit.clone(), e.chain_id, 0, p.review_id.clone(), p.fee_ceiling_wei.clone(), None, None)
             .await
             .unwrap_err();
         assert_eq!(err.msg, GateError::EmergencyLocked.user_message());
@@ -716,12 +717,12 @@ async fn gates_reverts_fees_and_submission_outcomes_fail_safe() {
 
     let p = e.preview(&deposit).await;
     e.set(|c| c.priority = 3);
-    let err = execute_vault_action("pw".into(), deposit.clone(), e.chain_id, 0, p.review_id.clone(), p.fee_ceiling_wei.clone(), None)
+    let err = execute_vault_action("pw".into(), deposit.clone(), e.chain_id, 0, p.review_id.clone(), p.fee_ceiling_wei.clone(), None, None)
         .await
         .unwrap_err();
     assert_eq!(err.msg, CHANGED);
     let higher = Some("999999999999".to_string());
-    let err = execute_vault_action("pw".into(), deposit.clone(), e.chain_id, 0, p.review_id, higher, None).await.unwrap_err();
+    let err = execute_vault_action("pw".into(), deposit.clone(), e.chain_id, 0, p.review_id, higher, None, None).await.unwrap_err();
     assert_eq!(err.msg, CHANGED);
     e.set(|c| c.priority = 2);
     assert_eq!(e.sent(), 0);
@@ -768,7 +769,7 @@ async fn gates_reverts_fees_and_submission_outcomes_fail_safe() {
     for fail in [crate::store::fault::Fail::NotWritten, crate::store::fault::Fail::NotDurable] {
         let p = e.preview(&deposit).await;
         crate::store::fault::next(fail);
-        let err = execute_vault_action("pw".into(), deposit.clone(), e.chain_id, 0, p.review_id, p.fee_ceiling_wei, None)
+        let err = execute_vault_action("pw".into(), deposit.clone(), e.chain_id, 0, p.review_id, p.fee_ceiling_wei, None, None)
             .await
             .unwrap_err();
         assert!(serde_json::to_value(&err).unwrap()["unknownHash"].is_null());
@@ -808,7 +809,7 @@ async fn gates_reverts_fees_and_submission_outcomes_fail_safe() {
         let _seal = SealBlockGuard::block();
         assert_eq!(get_vault_status(None).await.unwrap_err(), crate::seal::gate::BLOCKED);
         assert!(preview_vault_action(deposit.clone(), e.chain_id, 0).await.is_err());
-        let err = execute_vault_action("pw".into(), deposit.clone(), e.chain_id, 0, None, Some("1".into()), None).await.unwrap_err();
+        let err = execute_vault_action("pw".into(), deposit.clone(), e.chain_id, 0, None, Some("1".into()), None, None).await.unwrap_err();
         assert_eq!(err.msg, crate::seal::gate::BLOCKED);
         assert!(build_vault_owner_calldata(VaultOwnerAction::Pause, Some(vault_str()), e.chain_id).await.is_err());
     }
@@ -934,7 +935,7 @@ async fn other_chain_rpc_stops_preview_and_execute_after_one_chain_id_call() {
     assert_eq!(last_method(), "eth_chainId");
 
     let before = e.state.lock().unwrap().calls;
-    let err = execute_vault_action("pw".into(), deposit, e.chain_id, 0, p.review_id, p.fee_ceiling_wei, None)
+    let err = execute_vault_action("pw".into(), deposit, e.chain_id, 0, p.review_id, p.fee_ceiling_wei, None, None)
         .await
         .unwrap_err();
     assert!(err.msg.contains("CHAIN_ID"), "{}", err.msg);
@@ -960,7 +961,7 @@ async fn tampered_multicall_code_blocks_status_preview_and_execute() {
     assert!(err.contains("MULTICALL_CODE"), "{err}");
     let blocked = e.preview(&deposit).await;
     assert_eq!((blocked.error_code, blocked.review_id), (Some("MULTICALL_CODE"), None));
-    let err = execute_vault_action("pw".into(), deposit, e.chain_id, 0, p.review_id, p.fee_ceiling_wei, None)
+    let err = execute_vault_action("pw".into(), deposit, e.chain_id, 0, p.review_id, p.fee_ceiling_wei, None, None)
         .await
         .unwrap_err();
     assert!(err.msg.contains("MULTICALL_CODE"), "{}", err.msg);
@@ -983,4 +984,39 @@ async fn non_vault_contract_still_reports_not_kura_vault_when_the_batch_reverts(
     storage::save_record(&e.owner(), e.chain_id, storage::VaultRecord::new(TOKEN, factory(), 1)).unwrap();
     let err = get_vault_status(None).await.unwrap_err();
     assert!(err.contains("NOT_KURA_VAULT"), "{err}");
+}
+
+#[tokio::test]
+async fn emergency_withdraw_to_lookalike_requires_address_confirmation() {
+    let _serial = TEST_GATE.lock().await;
+    let e = env("vault-withdraw-similar");
+    let external = "0x1234567890abcdef1234567890abcdef12345678";
+    let lookalike = "0x1234567890abcdef1234567890abcdef12345679";
+    crate::history::log_attempt("USDC", external, "1", "sent", &format!("0x{}", "22".repeat(32)));
+
+    let action = VaultAction::EmergencyWithdraw {
+        vault: vault_str(),
+        asset: WithdrawAsset::Usdc,
+        to: lookalike.into(),
+        amount: "0.25".into(),
+    };
+    let p = e.preview(&action).await;
+    assert_eq!(p.status, SimulationStatus::Ok);
+    let exec = |confirmed| {
+        execute_vault_action(
+            "pw".into(),
+            action.clone(),
+            e.chain_id,
+            0,
+            p.review_id.clone(),
+            p.fee_ceiling_wei.clone(),
+            None,
+            confirmed,
+        )
+    };
+    assert_eq!(exec(None).await.unwrap_err().msg, "ADDRESS_CONFIRMATION_REQUIRED");
+    assert_eq!(exec(Some(false)).await.unwrap_err().msg, "ADDRESS_CONFIRMATION_REQUIRED");
+    assert_eq!(e.sent(), 0);
+    exec(Some(true)).await.unwrap();
+    assert_eq!(e.sent(), 1);
 }

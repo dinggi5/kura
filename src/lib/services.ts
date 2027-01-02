@@ -80,6 +80,8 @@ export type SellerSummary = {
   paidUsdc: bigint;
   /** 송금된 ETH 합계(1e-18). */
   paidEth: bigint;
+  /** USDC·ETH 외 등록 ERC-20 송금 기록이 있는지. */
+  hasOtherToken?: boolean;
   last: number;
   entries: HistoryEntry[];
 };
@@ -128,6 +130,7 @@ export function sellersOf(entries: HistoryEntry[]): SellerSummary[] {
       count: 0,
       paidUsdc: 0n,
       paidEth: 0n,
+      hasOtherToken: false,
       last: 0,
       entries: [],
     };
@@ -143,6 +146,8 @@ export function sellersOf(entries: HistoryEntry[]): SellerSummary[] {
         cur.paidUsdc += parseBaseUnits(e.amount, 6) ?? 0n;
       } else if (e.token === "ETH") {
         cur.paidEth += parseBaseUnits(e.amount, 18) ?? 0n;
+      } else {
+        cur.hasOtherToken = true;
       }
     }
     map.set(id.key, cur);
@@ -155,8 +160,9 @@ export function sellersOf(entries: HistoryEntry[]): SellerSummary[] {
   return list.sort((a, b) => b.last - a.last);
 }
 
-/** 누적 금액 요약 문자열(USDC 우선, ETH 병기). */
+/** 누적 금액 요약 문자열(USDC 우선, ETH 병기; 등록 ERC-20 전용 상대는 0 USDC 대신 대시). */
 export function fmtSellerPaid(seller: SellerSummary): string {
+  if (seller.paidUsdc === 0n && seller.paidEth === 0n && seller.hasOtherToken) return "—";
   const parts: string[] = [];
   if (seller.paidUsdc > 0n || seller.paidEth === 0n) {
     parts.push(`${fmtExact(formatBaseUnits(seller.paidUsdc, 6))} USDC`);

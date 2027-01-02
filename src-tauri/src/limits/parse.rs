@@ -50,8 +50,11 @@ fn limit_known(s: &str) -> Result<(), String> {
 /// alloy `parse_units`가 초과 소수를 절삭하거나 곱셈 오버플로로 감는 동작과 `"."`를 0으로 읽는 동작을 차단한다.
 fn check_decimals(s: &str, dec: u8) -> Result<(), String> {
     let t = s.trim();
-    // 부호·숫자·소수점 하나만 허용하며 숫자가 최소 한 자리 있어야 한다.
-    let body = t.strip_prefix(['+', '-']).unwrap_or(t);
+    // 음수 판정을 위해 선행 `-`만 떼어 숫자를 검증하고, `+` 기호는 거부한다.
+    if t.starts_with('+') {
+        return Err(ts!("숫자로 입력해 주십시오", "Enter a number").into());
+    }
+    let body = t.strip_prefix('-').unwrap_or(t);
     if !body.bytes().any(|b| b.is_ascii_digit())
         || !body.bytes().all(|b| b.is_ascii_digit() || b == b'.')
         || body.matches('.').count() > 1

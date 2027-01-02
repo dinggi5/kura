@@ -1,6 +1,6 @@
 // 금고 소유자 관리 폼 — 정책 수정 · 일시정지/재개 확인 · 긴급 회수(직접 서명 및 외부 소유자 콜데이터 공용).
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
 import { fmtExact, shortenAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -13,6 +13,7 @@ import {
   type PolicyDraft,
 } from "@/lib/vaultCore";
 import { useSimilarAddress } from "@/lib/useSimilarAddress";
+import { isSealBlocked } from "@/lib/seal";
 import type { VaultAction, VaultOnchainState, VaultOwnerAction, WithdrawAsset } from "@/lib/vaultTypes";
 import { FieldHint, inputBase, primaryBtn, secondaryBtn } from "@/components/ui";
 import { VaultDirectionBar } from "./VaultMoveForms";
@@ -181,6 +182,7 @@ export function VaultWithdrawForm({
   activeAddress: _activeAddress,
   asCalldata,
   initialDraft,
+  onSealBlocked,
   onSubmitAction,
   onSubmitCalldata,
 }: {
@@ -190,6 +192,7 @@ export function VaultWithdrawForm({
   activeAddress: string;
   asCalldata: boolean;
   initialDraft?: WithdrawDraft;
+  onSealBlocked: () => void;
   onSubmitAction: (action: Extract<VaultAction, { kind: "emergency_withdraw" }>, draft: WithdrawDraft) => void;
   onSubmitCalldata: (action: Extract<VaultOwnerAction, { kind: "emergency_withdraw" }>, draft: WithdrawDraft) => void;
 }) {
@@ -208,13 +211,21 @@ export function VaultWithdrawForm({
   const toValid = isValidEvmAddress(toTrim);
   const toIsSelf = toTrim.toLowerCase() === vault.address.toLowerCase();
   // 소유자가 아닌 주소는 송금과 같이 기존 주소와 비슷한지 확인한 뒤에만 넘어간다.
+  const tokenTrim = tokenAddress.trim();
   const checkTo = customTo && toValid && !toIsSelf;
-  const similar = useSimilarAddress(checkTo ? toTrim : "", chainId, account);
+  const similar = useSimilarAddress(
+    checkTo ? toTrim : "",
+    chainId,
+    account,
+    JSON.stringify([assetTab, tokenTrim, vault.address]),
+  );
+  useEffect(() => {
+    if (similar.error && isSealBlocked(similar.error)) onSealBlocked();
+  }, [similar.error, onSealBlocked]);
   const recipientReady =
     !checkTo ||
     (Boolean(similar.similarCheck) && !similar.loading && !similar.failed &&
       (!similar.needsAddrConfirm || similar.addrConfirmed));
-  const tokenTrim = tokenAddress.trim();
   const tokenValid =
     assetTab !== "erc20" ||
     (isValidEvmAddress(tokenTrim) && tokenTrim.toLowerCase() !== vault.token.toLowerCase());

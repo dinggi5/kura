@@ -18,6 +18,7 @@ use super::fsutil::is_trusted_executable;
 #[cfg(not(windows))]
 use super::process::CLAUDE_DESKTOP_CODE_DIR;
 use super::process::{build_cli_command, cli_cmd_head, output_within};
+#[cfg(not(windows))]
 use super::quote::shell_single_quote;
 #[cfg(windows)]
 use super::windows::{cli_candidates, UserDirs};
@@ -117,18 +118,26 @@ fn run(cli: &Path, args: &[&str], extra: Option<&str>) -> std::io::Result<std::p
 }
 
 /// 복구 명령과, 명령만으로는 원본을 다 살리지 못하는지 여부 — 비밀 env는 가린 JSON으로 만든다.
-pub(super) fn restore_command(cli: &Path, entry: &Value) -> (String, bool) {
+pub(super) fn restore_command(cli: &Path, entry: &Value) -> (Option<String>, bool) {
     let (safe, redacted) = redact(entry);
     #[cfg(windows)]
-    if let Some(cmd) = config::windows_add_command(&cli_cmd_head(cli, "claude"), &safe) {
-        return (cmd, redacted || config::has_extra_fields(entry));
+    {
+        let cmd = cli_cmd_head(cli, "claude")
+            .and_then(|head| config::windows_add_command(&head, &safe));
+        let incomplete = redacted || cmd.is_none() || config::has_extra_fields(entry);
+        (cmd, incomplete)
     }
-    let cmd = format!(
-        "{} mcp add-json --scope user kura {}",
-        cli_cmd_head(cli, "claude"),
-        shell_single_quote(&safe.to_string())
-    );
-    (cmd, redacted)
+    #[cfg(not(windows))]
+    {
+        let cmd = cli_cmd_head(cli, "claude").map(|head| {
+            format!(
+                "{head} mcp add-json --scope user kura {}",
+                shell_single_quote(&safe.to_string())
+            )
+        });
+        let incomplete = redacted || cmd.is_none();
+        (cmd, incomplete)
+    }
 }
 
 /// 기존 kura 등록을 지우고 `json`으로 다시 만든다. 실패하면 `old` 스냅숏으로 원복한다.
@@ -160,7 +169,7 @@ fn reregister(cli: &Path, json: &str, old: Option<Value>) -> Result<(), ConnectE
     )
     .is_ok_and(|o| o.status.success());
     let (command, redacted) = restore_command(cli, &old);
-    let backup_dir = if redacted && !restored {
+    let backup_dir = if (redacted || command.is_none()) && !restored {
         crate::store::data_dir()
             .and_then(|d| {
                 crate::store::write_atomic(&d.join("claude_mcp_backup.json"), old_json.as_bytes())
@@ -177,14 +186,21 @@ fn reregister(cli: &Path, json: &str, old: Option<Value>) -> Result<(), ConnectE
         )
         .to_string()
     } else if let Some(dir_label) = backup_dir {
-        tf!(
-            " 기존 kura 등록을 되돌리지 못했습니다 — 비밀 값은 가렸고 원본은 {dir_label}/claude_mcp_backup.json 에 저장했습니다.",
-            " Couldn't restore your previous kura entry — secrets are hidden below and the original was saved to {dir_label}/claude_mcp_backup.json."
-        )
-    } else if redacted {
+        if command.is_some() {
+            tf!(
+                " 기존 kura 등록을 되돌리지 못했습니다 — 비밀 값은 가렸고 원본은 {dir_label}/claude_mcp_backup.json 에 저장했습니다.",
+                " Couldn't restore your previous kura entry — secrets are hidden below and the original was saved to {dir_label}/claude_mcp_backup.json."
+            )
+        } else {
+            tf!(
+                " 기존 kura 등록을 되돌리지 못했습니다 — 원본을 {dir_label}/claude_mcp_backup.json 에 저장했습니다.",
+                " Couldn't restore your previous kura entry — the original was saved to {dir_label}/claude_mcp_backup.json."
+            )
+        }
+    } else if redacted || command.is_none() {
         ts!(
-            " 기존 kura 등록을 되돌리지 못했습니다 — 비밀 값은 가렸습니다(원본 백업은 저장하지 못했습니다).",
-            " Couldn't restore your previous kura entry — secrets are hidden below (the backup couldn't be saved)."
+            " 기존 kura 등록을 되돌리지 못했습니다 — 안전한 복구 명령을 만들지 못했고 원본 백업도 저장하지 못했습니다.",
+            " Couldn't restore your previous kura entry — no safe restore command could be built and the backup couldn't be saved."
         )
         .to_string()
     } else {
@@ -197,7 +213,7 @@ fn reregister(cli: &Path, json: &str, old: Option<Value>) -> Result<(), ConnectE
     // 자동 원복 성공 여부와 무관하게 수동 재시도 중 유실에 대비해 복구 명령을 준다.
     Err(ConnectError {
         message: format!("{failure}{note}"),
-        restore_command: Some(command),
+        restore_command: command,
     })
 }
 

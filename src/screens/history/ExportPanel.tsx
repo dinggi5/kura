@@ -3,11 +3,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, FileSpreadsheet, FileText, Loader2 } from "lucide-react";
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useChain } from "@/lib/chain";
 import { cn } from "@/lib/cn";
 import { cardBase, enter, secondaryBtn } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { shortcutLabel } from "@/lib/platform";
+import { useSync } from "@/lib/sync";
 import { isWindow } from "@/lib/win";
 import { Segmented } from "@/screens/settings/Rows";
 
@@ -26,6 +28,7 @@ export function periodRange(p: Period, now = new Date()): { from: number; to: nu
 }
 
 export function ExportPanel({ initialProject = "" }: { initialProject?: string }) {
+  const chain = useChain();
   const [period, setPeriod] = useState<Period>("month");
   const [project, setProject] = useState(initialProject);
   const [projects, setProjects] = useState<string[]>([]);
@@ -33,14 +36,27 @@ export function ExportPanel({ initialProject = "" }: { initialProject?: string }
   const [done, setDone] = useState<{ kind: Kind; path: string; rows: number; pending: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const loadProjects = useCallback(() => {
+    invoke<string[]>("get_export_projects").then(setProjects).catch(() => setProjects([]));
+  }, []);
+
   useEffect(() => {
     setProject(initialProject);
     setDone(null);
   }, [initialProject]);
 
   useEffect(() => {
-    invoke<string[]>("get_export_projects").then(setProjects).catch(() => setProjects([]));
-  }, []);
+    setDone(null);
+    setError(null);
+    loadProjects();
+  }, [chain.id, loadProjects]);
+
+  useSync((reason) => {
+    if (reason !== "sync") return;
+    setDone(null);
+    setError(null);
+    loadProjects();
+  });
 
   const projectOptions = project && !projects.includes(project) ? [project, ...projects] : projects;
 

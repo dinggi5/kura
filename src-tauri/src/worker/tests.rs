@@ -563,11 +563,31 @@ fn status_lists_halted_rules_until_they_are_saved_again() {
     let _s = serial();
     let dir = wallet("worker-halted");
     let saved = commands::save_rule(input("Feed"), Some("pw".into())).unwrap();
+    let mut other_net = input("MainnetFeed");
+    other_net.chain_id = Some(BASE_MAINNET_ID);
+    let saved_other = commands::save_rule(other_net, None).unwrap();
     for at in 1..=2 {
-        let rec = record(&saved.id, WorkerRunStatus::Uncertain, saved.updated_at + at);
-        append_worker_run_in(&dir.0, rec).unwrap();
+        append_worker_run_in(&dir.0, record(&saved.id, WorkerRunStatus::Uncertain, saved.updated_at + at)).unwrap();
+        append_worker_run_in(&dir.0, record(&saved_other.id, WorkerRunStatus::Uncertain, saved_other.updated_at + at)).unwrap();
     }
+    // 다른 네트워크의 정지 규칙은 현재 네트워크 상태에 섞이지 않는다.
     let view = status::status_view(Default::default());
-    assert_eq!(view.halted_rules, [saved.id]);
+    assert_eq!(view.halted_rules, std::slice::from_ref(&saved.id));
     assert_eq!((view.active_rules, view.next_due_at), (0, None));
+
+    // 규칙을 비활성화하면 halted_rules 에서 빠진다.
+    let mut off = input("Feed");
+    off.id = Some(saved.id.clone());
+    off.enabled = false;
+    commands::save_rule(off, None).unwrap();
+    assert!(status::status_view(Default::default()).halted_rules.is_empty());
+
+    // 다시 켜서 저장하면 연속 불명 카운터도 초기화되어 첫 1회 실패로는 정지되지 않는다.
+    let mut on = input("Feed");
+    on.id = Some(saved.id.clone());
+    let reenabled = commands::save_rule(on, None).unwrap();
+    append_worker_run_in(&dir.0, record(&reenabled.id, WorkerRunStatus::Uncertain, reenabled.updated_at + 1)).unwrap();
+    assert!(status::status_view(Default::default()).halted_rules.is_empty());
+    append_worker_run_in(&dir.0, record(&reenabled.id, WorkerRunStatus::Uncertain, reenabled.updated_at + 2)).unwrap();
+    assert_eq!(status::status_view(Default::default()).halted_rules, [reenabled.id]);
 }

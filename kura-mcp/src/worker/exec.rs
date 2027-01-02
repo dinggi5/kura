@@ -284,7 +284,7 @@ pub(super) async fn run_prepared(
         detail: mapped.detail,
     };
     if is_unsettled_run(&record)
-        && read_worker_runs_in(dir).is_ok_and(|f| f.halts_after(&rule.id))
+        && read_worker_runs_in(dir).is_ok_and(|f| f.halts_after_rule(rule))
     {
         record.summary.push(' ');
         record.summary.push_str(ts!(

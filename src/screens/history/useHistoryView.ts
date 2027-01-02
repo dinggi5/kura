@@ -32,14 +32,18 @@ function useMinuteTick(on: boolean): number {
 export function useHistoryView(entries: HistoryEntry[] | null, openProject: string | null) {
   const [scope, setScope] = useState<ViewScope>("all");
   const [picked, setPeriod] = useState<HistoryPeriod>("all");
+  const empty = entries !== null && entries.length === 0;
   // 기록이 없으면 기간 선택이 보이지 않으므로 숨은 조건이 남지 않게 한다.
-  const period: HistoryPeriod = entries !== null && entries.length > 0 ? picked : "all";
+  const period: HistoryPeriod = !empty && entries !== null ? picked : "all";
   const tick = useMinuteTick(period !== "all");
 
   const start = useMemo(() => periodStart(period, new Date()), [period, entries, tick]);
   const view = useMemo(() => buildHistoryView(entries ?? [], start), [entries, start]);
 
   const lost = entries !== null && isScopeLost(view, scope, openProject);
+  useEffect(() => {
+    if (empty && picked !== "all") setPeriod("all");
+  }, [empty, picked]);
   useEffect(() => {
     if (lost) setScope("all");
   }, [lost]);

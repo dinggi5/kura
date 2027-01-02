@@ -76,6 +76,7 @@ export function buildHistoryView(entries: HistoryEntry[], start: number | null):
         count: inPeriod?.count ?? 0,
         paidUsdc: inPeriod?.paidUsdc ?? 0n,
         paidEth: inPeriod?.paidEth ?? 0n,
+        hasOtherToken: inPeriod?.hasOtherToken ?? false,
         entries: start === null ? s.entries : s.entries.filter((e) => e.ts >= start),
       };
     }),

@@ -93,7 +93,7 @@ fn codex_candidate_order_windows() {
     );
 }
 
-// 옮겨진 로밍 폴더를 따라가고, 데스크톱 앱 별칭이 든 스토어 폴더는 CLI 후보에서 뺀다.
+// 옮겨진 로밍 폴더를 따라가고, 데스크톱 앱 별칭·PATH의 원격 UNC 경로는 CLI 후보에서 뺀다.
 #[test]
 fn redirected_roaming_and_store_alias_windows() {
     let dirs = UserDirs {
@@ -103,6 +103,7 @@ fn redirected_roaming_and_store_alias_windows() {
     let path = std::env::join_paths([
         r"C:\Users\a\AppData\Local\Microsoft\WindowsApps",
         r"C:\Users\a\AppData\Local\microsoft\windowsapps\",
+        r"\\evil\share\bin",
         r"C:\tools",
     ])
     .unwrap();

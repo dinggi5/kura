@@ -424,7 +424,7 @@ fn codex_restore_command_redacts() {
         ("KURA_CHAIN_ID".to_string(), "84532".to_string()),
         ("API_TOKEN".to_string(), "s3cret".to_string()),
     ];
-    let cmd = codex_restore("codex", true, &env, "/it's/kura-mcp");
+    let cmd = codex_restore("codex", true, &env, "/it's/kura-mcp").unwrap();
     #[cfg(windows)]
     assert_eq!(
         cmd,
@@ -438,8 +438,8 @@ fn codex_restore_command_redacts() {
     assert!(!cmd.contains("s3cret"));
     #[cfg(not(windows))]
     assert_eq!(
-        codex_restore("codex", false, &[], "/a"),
-        "codex mcp add kura -- '/a'"
+        codex_restore("codex", false, &[], "/a").as_deref(),
+        Some("codex mcp add kura -- '/a'")
     );
 }
 
@@ -509,6 +509,7 @@ fn claude_restore_redacts_secrets() {
 
     let (cmd, redacted) = claude_restore(Path::new("/usr/local/bin/claude"), &entry);
     assert!(redacted);
+    let cmd = cmd.unwrap();
     #[cfg(windows)]
     assert!(cmd.starts_with("claude mcp add -e "));
     #[cfg(not(windows))]
@@ -516,7 +517,7 @@ fn claude_restore_redacts_secrets() {
     assert!(!cmd.contains("abc"));
 }
 
-// Windows 복구 명령은 stdio 항목을 `mcp add`로 풀고, 풀 수 없는 모양은 넘긴다.
+// Windows 복구 명령은 stdio 항목을 `mcp add`로 풀고, 위험 문자나 비정상 env 키는 건너뛴다.
 #[test]
 fn claude_windows_add_command() {
     let entry = json!({"type":"stdio","command":r"C:\Program Files\Kura\kura-mcp.exe","args":["--x"],"env":{"KURA_AGENT":"claude-code"}});
@@ -530,6 +531,10 @@ fn claude_windows_add_command() {
     );
     assert!(windows_add_command("claude", &json!({"type":"http","url":"https://x"})).is_none());
     assert!(windows_add_command("claude", &json!({"env":{}})).is_none());
+    assert!(windows_add_command("claude", &json!({"command":r"C:\a.exe","env":{"BAD-KEY":"1"}})).is_none());
+    assert!(windows_add_command("claude", &json!({"command":r"C:\a.exe","args":["$(calc)"]})).is_none());
+    assert!(windows_add_command("claude", &json!({"command":r"C:\a.exe","args":["%TEMP%"]})).is_none());
+    assert!(windows_add_command("claude", &json!({"command":r#"C:\a"b.exe"#})).is_none());
     assert!(!has_extra_fields(&entry));
     assert!(has_extra_fields(&json!({"command":"a","timeout":5})));
 }
@@ -541,14 +546,16 @@ fn bundled_cli_head_uses_path() {
     let bundled =
         PathBuf::from("/Users/a/Library/Application Support/Claude/claude-code/2.1.0/claude");
     assert_eq!(
-        cli_cmd_head(&bundled, "claude"),
-        "'/Users/a/Library/Application Support/Claude/claude-code/2.1.0/claude'"
+        cli_cmd_head(&bundled, "claude").as_deref(),
+        Some("'/Users/a/Library/Application Support/Claude/claude-code/2.1.0/claude'")
     );
     let chatgpt = PathBuf::from("/Applications").join(CHATGPT_BUNDLED_CODEX);
-    assert!(cli_cmd_head(&chatgpt, "codex").starts_with("'/Applications/ChatGPT.app"));
+    assert!(cli_cmd_head(&chatgpt, "codex")
+        .unwrap()
+        .starts_with("'/Applications/ChatGPT.app"));
     assert_eq!(
-        cli_cmd_head(Path::new("/opt/homebrew/bin/codex"), "codex"),
-        "codex"
+        cli_cmd_head(Path::new("/opt/homebrew/bin/codex"), "codex").as_deref(),
+        Some("codex")
     );
 }
 

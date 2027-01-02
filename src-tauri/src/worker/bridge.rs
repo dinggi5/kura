@@ -14,9 +14,10 @@ use alloy::primitives::hex;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-const HEADLESS_TIMEOUT: Duration = Duration::from_secs(75);
-/// 사람 승인 창(최대 5분)을 기다리는 몫까지 둔다.
-const MANUAL_TIMEOUT: Duration = Duration::from_secs(360);
+/// 자율 승인(최대 30초)과 결제 후 API 응답 대기(최대 180초)를 덮는 상한.
+const HEADLESS_TIMEOUT: Duration = Duration::from_secs(240);
+/// 사람 승인 창(최대 5분)과 결제 후 API 응답 대기(최대 180초)를 덮는 상한.
+const MANUAL_TIMEOUT: Duration = Duration::from_secs(510);
 const STDOUT_MAX: usize = 256 * 1024;
 const POLL: Duration = Duration::from_millis(25);
 const KILL_GRACE: Duration = Duration::from_millis(500);

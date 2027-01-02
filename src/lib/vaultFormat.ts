@@ -176,6 +176,11 @@ export function vaultErrorMessage(code: VaultErrorCode, detail?: string | null):
         "외부 소유자 주소를 확인하고 동의 항목을 선택하십시오.",
         "Review the external owner address and confirm before depositing.",
       );
+    case "ADDRESS_CONFIRMATION_REQUIRED":
+      return t(
+        "받는 주소 전체를 확인하고 동의 항목을 선택하십시오.",
+        "Review the full recipient address and confirm before withdrawing.",
+      );
     case "STORAGE_CORRUPT":
       return t(
         "금고 연결 정보가 손상되어 안전을 위해 불러오지 않았습니다.",

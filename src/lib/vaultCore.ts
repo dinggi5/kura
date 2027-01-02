@@ -64,6 +64,7 @@ export const VAULT_ERROR_CODES = [
   "SIGNING",
   "REVIEW_CHANGED",
   "EXTERNAL_OWNER_CONFIRMATION_REQUIRED",
+  "ADDRESS_CONFIRMATION_REQUIRED",
   "STORAGE_CORRUPT",
   "UNKNOWN",
 ] as const;
@@ -77,6 +78,9 @@ export function parseVaultErrorCode(raw: string): VaultErrorCode {
   if (!raw) return "UNKNOWN";
   if (raw.includes("EXTERNAL_OWNER_CONFIRMATION_REQUIRED")) {
     return "EXTERNAL_OWNER_CONFIRMATION_REQUIRED";
+  }
+  if (raw.includes("ADDRESS_CONFIRMATION_REQUIRED")) {
+    return "ADDRESS_CONFIRMATION_REQUIRED";
   }
   if (raw.includes("REVIEW_CHANGED")) return "REVIEW_CHANGED";
   if (

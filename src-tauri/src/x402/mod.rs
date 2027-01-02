@@ -129,9 +129,10 @@ pub(crate) async fn do_sign_x402_tagged(
     let (origin, target_hash) = normalize_resource_url(&req.resource)?;
     let chain = active_chain();
     let dec = chain.usdc_decimals;
-    let amt = req.amount.trim();
     let to = req.to.trim();
-    let value = parse_usdc_nonneg(amt, dec)?;
+    let value = parse_usdc_nonneg(req.amount.trim(), dec)?;
+    let amt_norm = crate::transfer::units_text(value, dec);
+    let amt = amt_norm.as_str();
     let now = now_secs();
     let draft = AuthorizationDraft {
         from: signer.address(),

@@ -111,7 +111,9 @@ export function WorkerStatusBlock({
             />
           </div>
         )}
-        {status && <Attention status={status} locked={locked} off={off} canUnlock={canUnlock}
+        {status && <Attention status={status}
+          hasHalted={list.some((r) => r.chain_id === chainId && r.enabled && status.halted_rules.includes(r.id))}
+          locked={locked} off={off} canUnlock={canUnlock}
           onOpenUnlock={onOpenUnlock} onBudget={onBudget}
           onRestart={() => void worker.restart()} onRestoreKey={() => void worker.restoreKey()} />}
 
@@ -214,8 +216,9 @@ function Problem({ text, action, disabled, onAction }: {
 }
 
 /** 예약 실행을 막는 사유 하나만 골라 다음 행동과 함께 보여 준다. */
-function Attention({ status: s, locked, off, canUnlock, onOpenUnlock, onBudget, onRestart, onRestoreKey }: {
+function Attention({ status: s, hasHalted, locked, off, canUnlock, onOpenUnlock, onBudget, onRestart, onRestoreKey }: {
   status: WorkerStatusView;
+  hasHalted: boolean;
   locked: boolean;
   off: boolean;
   canUnlock: boolean;
@@ -251,7 +254,7 @@ function Attention({ status: s, locked, off, canUnlock, onOpenUnlock, onBudget, 
       onAction: onBudget,
     });
   }
-  if (s.halted_rules.length > 0) {
+  if (hasHalted) {
     return row({
       text: t(
         "결제 결과를 2번 이어서 확인하지 못한 규칙을 멈췄습니다. 지갑 내역을 확인한 뒤 규칙을 다시 저장하거나 직접 실행해 성공하면 이어집니다.",

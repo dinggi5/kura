@@ -2,6 +2,10 @@
 // 미리보기에서 본 금고·소유자·수수료 상한과 실행 직전 다시 검증한 값이 다르면 서명하지 않는다.
 use super::intent::{history_meta, NormalizedVaultIntent};
 use super::prepare::{checked_vault_tx, sign_and_verify};
+use super::review::{
+    consume, issue, verify_vault_token, verify_withdraw_address, withdraw_address_review, Expect,
+    VaultPreviewToken,
+};
 use super::storage::{self, VaultRecord};
 use super::{
     ensure_target, sim_message, verified_accounts, VaultAction, VaultExecResult, VaultPreview,
@@ -18,93 +22,17 @@ use crate::transfer::{humanize_chain_error, prepare::parse_fee_wei, ManualSendEr
 use crate::wallet::{active_account, unlock_verified, with_pinned_account};
 use alloy::consensus::TxEnvelope;
 use alloy::network::TransactionResponse;
-use alloy::primitives::{hex, Address, B256, U256};
+use alloy::primitives::Address;
 #[cfg(not(test))]
 use alloy::providers::Provider;
-use rand::{rngs::OsRng, RngCore};
-use std::collections::VecDeque;
-use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
 use zeroize::Zeroizing;
 
-const PREVIEW_TTL: Duration = Duration::from_secs(30);
-const MAX_PREVIEW_TOKENS: usize = 64;
 /// raw tx 제출 단계 타임아웃(초과 시 전송 여부 불명).
 const SEND_WAIT: Duration = Duration::from_secs(30);
 /// 불명 시 tx 해시 조회 타임아웃.
 const LOOKUP_WAIT: Duration = Duration::from_secs(10);
-
-#[derive(Clone, Debug)]
-struct VaultPreviewToken {
-    chain_id: u64,
-    account: u32,
-    action_digest: B256,
-    vault_address: Address,
-    destination: Address,
-    onchain_owner: Address,
-    is_external_owner: bool,
-    fee_ceiling_wei: U256,
-    policy_epoch: u64,
-    wallet_epoch: u64,
-    issued_at: Instant,
-    #[cfg(test)]
-    dir: Option<std::path::PathBuf>,
-}
-
-type Tokens = VecDeque<(String, VaultPreviewToken)>;
-static TOKENS: LazyLock<Mutex<Tokens>> = LazyLock::new(Default::default);
-
-fn tokens() -> MutexGuard<'static, Tokens> {
-    let mut entries = TOKENS.lock().unwrap_or_else(|e| e.into_inner());
-    let now = Instant::now();
-    entries.retain(|(_, t)| now.saturating_duration_since(t.issued_at) <= PREVIEW_TTL);
-    entries
-}
-
-fn issue(token: VaultPreviewToken) -> String {
-    let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
-    let id = hex::encode(bytes);
-    let mut entries = tokens();
-    while entries.len() >= MAX_PREVIEW_TOKENS {
-        entries.pop_front();
-    }
-    entries.push_back((id.clone(), token));
-    id
-}
-
-fn consume(id: &str) {
-    tokens().retain(|(k, _)| k != id);
-}
-
-#[cfg(test)]
-pub(crate) fn clear_preview_tokens_for_dir(dir: &std::path::Path) {
-    tokens().retain(|(_, t)| t.dir.as_deref() != Some(dir));
-}
-
-struct Expect {
-    chain_id: u64,
-    account: u32,
-    action_digest: B256,
-    max_fee_wei: U256,
-}
-
-fn verify_vault_token(id: Option<&str>, expect: &Expect) -> Result<VaultPreviewToken, String> {
-    let id = id.ok_or(CHANGED)?;
-    let entries = tokens();
-    let (_, tok) = entries.iter().find(|(k, _)| k == id).ok_or(CHANGED)?;
-    if tok.chain_id != expect.chain_id
-        || tok.account != expect.account
-        || tok.action_digest != expect.action_digest
-        || tok.fee_ceiling_wei != expect.max_fee_wei
-        || tok.policy_epoch != FINANCE_GATE.policy_epoch()
-        || tok.wallet_epoch != FINANCE_GATE.wallet_epoch()
-    {
-        return Err(CHANGED.into());
-    }
-    Ok(tok.clone())
-}
 
 #[derive(PartialEq, Eq)]
 struct Target {
@@ -153,6 +81,7 @@ pub(crate) async fn preview_vault_action(
     let kind = intent.kind();
     let digest = chain.vault_factory.map(|f| intent.digest(chain, f));
     let accounts = verified_accounts()?;
+    let is_withdraw = matches!(intent, NormalizedVaultIntent::EmergencyWithdraw { .. });
     let result = checked_vault_tx(&target.rpc, chain, target.from, intent, &accounts).await;
     if target != Target::read(chain_id, account)? {
         return Err(CHANGED.into());
@@ -163,6 +92,11 @@ pub(crate) async fn preview_vault_action(
         (Ok(_), None) => return Err(CHANGED.into()),
     };
     let (checked, action_digest) = checked;
+    let address_review_id = if is_withdraw {
+        withdraw_address_review(chain_id, account, checked.destination, checked.onchain_owner)?
+    } else {
+        None
+    };
     let mut preview = checked.preview;
     preview.review_id = Some(issue(VaultPreviewToken {
         chain_id,
@@ -172,6 +106,7 @@ pub(crate) async fn preview_vault_action(
         destination: checked.destination,
         onchain_owner: checked.onchain_owner,
         is_external_owner: checked.is_external_owner,
+        address_review_id,
         fee_ceiling_wei: checked.fee_ceiling,
         policy_epoch: target.policy_epoch,
         wallet_epoch: target.wallet_epoch,
@@ -207,6 +142,7 @@ pub(crate) async fn execute_vault_action(
     review_id: Option<String>,
     max_fee_wei: Option<String>,
     external_owner_confirmed: Option<bool>,
+    address_confirmed: Option<bool>,
 ) -> Result<VaultExecResult, ManualSendError> {
     let password = Zeroizing::new(password);
     let permit = FINANCE_GATE
@@ -232,6 +168,9 @@ pub(crate) async fn execute_vault_action(
     let is_deposit = matches!(intent, NormalizedVaultIntent::Deposit { .. });
     if token.is_external_owner && is_deposit && external_owner_confirmed != Some(true) {
         return Err("EXTERNAL_OWNER_CONFIRMATION_REQUIRED".to_string().into());
+    }
+    if matches!(intent, NormalizedVaultIntent::EmergencyWithdraw { .. }) {
+        verify_withdraw_address(chain_id, account, &token, address_confirmed)?;
     }
     let (tag, kind) = (intent.history_tag(), intent.kind());
     let is_create = matches!(intent, NormalizedVaultIntent::CreateVault { .. });
