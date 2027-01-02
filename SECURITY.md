@@ -14,7 +14,7 @@ English below: [English](#english)
 
 ## 지원 버전
 
-보안 수정은 최신 릴리스에만 들어갑니다. 아직 0.x 버전이라 이전 버전은 따로 고치지 않습니다.
+보안 수정은 최신 릴리스에만 들어갑니다. 이전 버전은 따로 고치지 않습니다.
 
 앱에서 새 버전을 확인할 수 있지만 설치는 직접 눌러야 합니다. 신규 설치에서는 설정 → 정보의 '시작할 때 확인'이 기본으로 꺼져 있으며(이전 설치는 기존 설정 유지), 설정에서 켜거나 수동으로 확인할 때만 GitHub에 요청합니다. 자동 확인을 쓰지 않는다면 [Releases](https://github.com/dinggi5/kura/releases)를 Watch 해 두십시오. Homebrew로 설치했어도 `brew upgrade`만으로는 Kura가 올라가지 않습니다. 앱이 스스로 업데이트하는 캐스크이므로 `brew upgrade --cask --greedy dinggi5/tap/kura`처럼 `--greedy`를 붙여야 합니다.
 
@@ -26,11 +26,14 @@ English below: [English](#english)
 - 한도(전역 건당·하루 · 자율 건당·하루), 긴급 잠금, 허용 판매자 `(origin, pay_to)`·신뢰 주소, 자율 결제 조건(반복·금액/주소 변경·오염·IDN 도메인 재승인)을 우회하는 방법
 - 승인 창이 실제와 다른 금액이나 주소를 보여 주게 만드는 방법
 - AI 예산(위임장)이나 프로젝트 예산 밖의 결제를 통과시키는 방법, 다른 에이전트로 행세하는 방법
+- 격리 자동화 워커 규칙(`worker_rules.json`)의 무결성 검증을 우회하거나, 무인 요청(`headless_auto_only`)으로 승인 창·자율 한도를 건너뛰는 방법
+- 온체인 개인 금고(`KuraVault`)의 한도·소유자 검증·유사 주소 확인을 우회하거나 의도와 다른 콜데이터를 서명하게 만드는 방법
+- 등록 ERC-20 토큰의 온체인 기호·소수점 검증을 속이거나 Windows 설치·AI 연결 경로에서 명령을 주입하는 방법
 - 배포본의 서명, 공증, 업데이트 경로를 깨는 방법
 
 ## Kura가 막지 못하는 것
 
-- 이미 뚫린 맥. 키로거나 화면 녹화, 임의 코드 실행이 가능한 상태라면 비밀번호를 입력하는 순간 막을 수 없습니다. 로컬 지갑의 한계입니다.
+- 이미 뚫린 기기(macOS · Windows). 키로거나 화면 녹화, 임의 코드 실행이 가능한 상태라면 비밀번호를 입력하는 순간 막을 수 없습니다. 같은 계정 권한의 다른 프로그램이 로컬 파일이나 OS 보안 저장소(macOS 키체인 · Windows Credential Manager)를 변조하려는 시도는 계정 0 서명 기준값과 HMAC 체크포인트로 탐지하지만, 실행 중 프로세스 메모리 침해 자체는 로컬 지갑의 한계입니다.
 - 비밀번호를 잊었는데 12단어도 없는 경우. 되살릴 방법이 있다면 남도 같은 방법을 쓸 수 있어, 일부러 복구 수단을 두지 않았습니다.
 - 사용자가 승인한 결제. AI가 속아서 요청했더라도, 승인 창에서 금액과 주소를 보고 비밀번호를 넣는 것은 사람의 결정입니다.
 - RPC 서버와 체인이 보는 것. 잔액 조회, 입금 찾기, 송금은 설정에서 고른 RPC 서버를 거칩니다. 입금 찾기는 앱이 켜져 있으면 창이 닫혀 있어도 돕니다. RPC 서버는 IP와 주소를 볼 수 있고, 거래는 공개 블록체인에 영구히 남습니다. 키가 내 맥에 있다고 해서 활동까지 비공개인 것은 아닙니다.
@@ -39,7 +42,7 @@ English below: [English](#english)
 
 ## 온체인 빌더 코드(ERC-8021)
 
-Kura가 직접 제출하는 온체인 송금(USDC `transfer` · EOA 대상 ETH 송금)의 calldata 끝에는 Base Builder Codes(ERC-8021 Schema 0) 공개 식별자(`bc_gdvtjrbf`, 29바이트 접미사)를 항상 붙입니다. 별도의 끄기 옵션은 두지 않습니다.
+Kura가 직접 제출하는 온체인 트랜잭션(USDC · 등록 ERC-20 `transfer`, EOA 대상 ETH 송금, 온체인 개인 금고 `KuraVault` · `KuraVaultFactory` 실행 및 외부 소유자 콜데이터)의 calldata 끝에는 Base Builder Codes(ERC-8021 Schema 0) 공개 식별자(`bc_gdvtjrbf`, 29바이트 접미사)를 항상 붙입니다. 별도의 끄기 옵션은 두지 않습니다.
 
 - 이 접미사에는 앱 공통 공개 코드만 담습니다. 지갑 주소, 기기, 계정, 거래 메모 같은 개인 식별 정보는 넣지 않습니다. 다만 체인을 보는 누구나 그 주소의 직접 송금을 Kura에서 보냈다는 사실은 확인할 수 있습니다.
 - 서명 전 검증에서 Kura가 조립한 고정 29바이트 접미사만 통과시키며, 접미사가 빠지거나 임의 바이트·다른 빌더 코드가 섞인 calldata는 차단합니다.
@@ -109,15 +112,18 @@ Security fixes go into the latest release only. On fresh installs, automatic upd
 - Getting around the limits (global & autopay per-tx/daily), the emergency lock, allowed `(origin, pay_to)` sellers or trusted addresses, or the autopay conditions (repeat, amount/recipient change, taint, or IDN domains always re-prompt)
 - Making the approval window show a different amount or address from what gets signed
 - Getting a payment past an AI budget (mandate) or project budget, or posing as a different agent
+- Bypassing integrity pinning on isolated worker rules (`worker_rules.json`) or getting a headless worker request (`headless_auto_only`) past autopay bounds or into a human approval prompt
+- Bypassing `KuraVault` on-chain vault limits, owner checks, or lookalike-address verification, or inducing malformed calldata signing
+- Spoofing registered ERC-20 token metadata (`symbol` / `decimals`) or injecting commands via Windows install or AI client connection paths
 - Breaking the signing, notarization, or update path of a release
 
 ### Out of scope
 
-An already compromised Mac; a forgotten password with no 12-word backup (there's deliberately no recovery path); payments the user approved; another program running as the same user reading an agent key in `~/.kura/agents/` (or `~/.jigap/agents/` on earlier installs — those keys only say which agent sent a request and can't pay outside that agent's AI budget and approval rules); what the RPC server and the public chain can see; problems in other wallets, exchanges, or x402 counterparties.
+An already compromised machine (macOS or Windows — tampering with local files or the OS secure store such as macOS Keychain or Windows Credential Manager by another same-user process is detected via account-0 signed anchors and HMAC checkpoints, but keyloggers, screen capture, and live process memory compromise remain outside the local wallet boundary); a forgotten password with no 12-word backup (there's deliberately no recovery path); payments the user approved; another program running as the same user reading an agent key in `~/.kura/agents/` (or `~/.jigap/agents/` on earlier installs — those keys only say which agent sent a request and can't pay outside that agent's AI budget and approval rules); what the RPC server and the public chain can see; problems in other wallets, exchanges, or x402 counterparties.
 
 ### On-chain Builder Code (ERC-8021)
 
-Every direct on-chain transfer submitted by Kura (USDC `transfer` and ETH transfers to EOAs) appends Kura's public Base Builder Code (`bc_gdvtjrbf`, 29-byte ERC-8021 Schema 0 suffix) to calldata. There is no opt-out toggle.
+Every direct on-chain transaction submitted by Kura (USDC and registered ERC-20 `transfer`, ETH transfers to EOAs, and `KuraVault` / `KuraVaultFactory` transactions and external-owner calldata) appends Kura's public Base Builder Code (`bc_gdvtjrbf`, 29-byte ERC-8021 Schema 0 suffix) to calldata. There is no opt-out toggle.
 
 - The suffix carries only the shared public app identifier and no personally identifying information such as wallet addresses, device details, accounts, or payment memos. Anyone inspecting the public chain can still tell that those direct transfers were sent from Kura.
 - Pre-signing verification accepts only the exact 29-byte suffix assembled by Kura and fails closed on missing suffixes, foreign builder codes, or arbitrary trailing calldata.
@@ -126,6 +132,8 @@ Every direct on-chain transfer submitted by Kura (USDC `transfer` and ETH transf
 ### Verify a build
 
 Run the three commands in the Korean section above. The first should print nothing. The Team ID must be `74ZAMXKVXN`, and `spctl -a -vv` must report `accepted` with `source=Notarized Developer ID`.
+
+#### Windows installer
 
 The Windows installer (`Kura_<version>_x64-setup.exe`) ships from 1.0 and isn't code-signed yet, so SmartScreen shows "Windows protected your PC" with an unknown publisher. That screen can't tell a real Kura from a fake one, so check the hash before you run it:
 
